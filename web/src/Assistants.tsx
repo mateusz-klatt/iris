@@ -32,7 +32,7 @@ async function load(signal: AbortSignal): Promise<AssistantRow[]> {
  */
 function ConnectedAssistants(props: AssistantCardOwner) {
   const heading = useRef<HTMLHeadingElement>(null);
-  return <AssistantCard {...props} texts="assistants" action="disconnect" done="disconnected" heading={heading} load={load} end={(id) => revokeAssistant(id)} />;
+  return <AssistantCard {...props} texts="assistants" action="disconnect" done="disconnected" heading={heading} load={load} end={({ id }) => revokeAssistant(id)} />;
 }
 
 /** The Account page's cards about assistants: those that are connected, and those the person added. */

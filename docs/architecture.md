@@ -1786,7 +1786,8 @@ the steps only a human can do, such as Codex's `/hooks` review, and reports `Iri
 the client's step that only a human can do.
 `iris setup --enroll` adds the computer to a hub that already runs
 ([ADR 051](adr/051-account-scoped-host-tokens.md)). It asks for a code from the console, saves the
-host ID and the token that the hub answers, and installs no service.
+host ID and the token that the hub answers, and installs no service. The console's Account page makes
+the code, and lists and removes the person's computers.
 Running `iris service install` (or local `iris setup`) over a running managed service replaces the
 service definition and restarts the hub with the new binary and flags, causing a short
 interruption. On Linux, `install` refuses a unit file without Iris's marker before changing or

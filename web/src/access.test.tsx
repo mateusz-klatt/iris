@@ -73,6 +73,18 @@ describe("operator access editor", () => {
     expect(screen.queryByLabelText(accessA)).not.toBeInTheDocument();
   });
 
+  it("says that a member's computers get into every repository when the member becomes an operator", async () => {
+    setup();
+    const text = "Operators have access to every repository. So do the computers that this person has added.";
+    await chooseMember();
+    expect(screen.queryByText(text)).toBeNull();
+    choose("Role", "operator");
+    expect(screen.getByText(text)).toBeVisible();
+    // Nothing changes for the computers of a person who is an operator already.
+    fireEvent.click(person(/^Operator/));
+    expect(screen.getByText("Operators have access to every repository.")).toBeVisible();
+  });
+
   it("leaves a disabled operator editable while one other operator is enabled", async () => {
     vi.mocked(listAccounts).mockResolvedValue([operator, { ...otherOperator, disabled: true }]);
     setup();

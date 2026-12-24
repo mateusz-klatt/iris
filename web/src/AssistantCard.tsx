@@ -9,7 +9,7 @@ import { sessionEnded } from "./sessionEnded";
 import { Isolated } from "./SharedAuthor";
 import "./account.css";
 
-/** What a card shows of one assistant. */
+/** What a card shows of one assistant or computer. */
 export interface AssistantRow {
   /** Names are chosen freely and can repeat, so each row also shows the start of its own ID. */
   id: string;
@@ -18,6 +18,8 @@ export interface AssistantRow {
   name: string;
   since: number;
   details: ReactNode;
+  /** The section of the catalog with the row's own texts, when they are not the card's. */
+  texts?: string;
 }
 
 /** What the two cards of the Account page have in common. */
@@ -42,13 +44,13 @@ interface AssistantCardProps extends AssistantCardOwner {
   hideEmpty?: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
   load: (signal: AbortSignal) => Promise<AssistantRow[]>;
-  end: (id: string) => Promise<void>;
+  end: (row: AssistantRow) => Promise<void>;
   children?: ReactNode;
 }
 
-type Outcome = { key: string; client: string; name: string };
+type Outcome = { key: string; client: string; name: string; texts: string };
 
-/** A card of the Account page that lists assistants and, after a question, ends one of them. */
+/** A card of the Account page that lists assistants or computers and, after a question, ends one of them. */
 export default function AssistantCard({ texts, action, done, note, hideEmpty = false, heading, load, end, session, revision, onChanged, onSignedOut, children }: AssistantCardProps) {
   const { t, i18n } = useTranslation();
   const [rows, setRows] = useState<AssistantRow[] | null>(null);
@@ -113,10 +115,11 @@ export default function AssistantCard({ texts, action, done, note, hideEmpty = f
     onChanged();
   };
 
-  const finish = async ({ id, client, name }: AssistantRow) => {
+  const finish = async (row: AssistantRow) => {
+    const { client, name, texts: section = texts } = row;
     setBusy(true);
     try {
-      await end(id);
+      await end(row);
     } catch (error) {
       if (!mounted.current) return;
       const status = error instanceof ApiError ? error.status : 0;
@@ -130,13 +133,13 @@ export default function AssistantCard({ texts, action, done, note, hideEmpty = f
       // 404 means that it is already gone, which is what the person asked for.
       if (status !== 404) {
         setBusy(false);
-        setOutcome({ key: "failed", client, name });
+        setOutcome({ key: "failed", client, name, texts: section });
         return;
       }
     }
     if (!mounted.current) return;
     setBusy(false);
-    setOutcome({ key: done, client, name });
+    setOutcome({ key: done, client, name, texts: section });
     startOver();
   };
 
@@ -158,26 +161,27 @@ export default function AssistantCard({ texts, action, done, note, hideEmpty = f
     {rows?.length === 0 ? <p>{t(`${texts}.empty`)}</p> : null}
     {note !== undefined && rows?.length ? <p>{t(`${texts}.${note}`)}</p> : null}
     {rows?.length ? <ul ref={list} className="iris-assistant-list">{rows.map((row) => {
+      const { texts: section = texts } = row;
       const details = `iris-assistant-${row.id}`;
       const shortID = <small><code>{row.id.slice(0, 11)}</code></small>;
       return <li key={row.id}>
         {/* The name was chosen freely, so it keeps its writing direction to itself. */}
         <h3 id={`${details}-name`}><bdi>{row.name}</bdi></h3>
         <div id={details}>
-          <p>{t(`${texts}.since`, { date: formatWhen(new Date(row.since).toISOString(), i18n.language) })} {shortID}</p>
+          <p>{t(`${section}.since`, { date: formatWhen(new Date(row.since).toISOString(), i18n.language) })} {shortID}</p>
           {row.details}
         </div>
         {asking === row.id ? <div role="group" aria-labelledby={`${details}-confirm`}>
-          <p id={`${details}-confirm`}><Isolated values={{ client: <><bdi>{row.name}</bdi> {shortID}</> }} text={(slots) => t(`${texts}.confirm`, slots)} /></p>
+          <p id={`${details}-confirm`}><Isolated values={{ client: <><bdi>{row.name}</bdi> {shortID}</> }} text={(slots) => t(`${section}.confirm`, slots)} /></p>
           <div className="iris-connect-actions">
-            <button type="button" className="primary-button" aria-describedby={`${details}-confirm`} disabled={busy} onClick={() => void finish(row)}>{t(`${texts}.${action}`)}</button>
-            <button type="button" ref={keep} className="secondary-button" aria-describedby={`${details}-confirm`} disabled={busy} onClick={() => { returnTo.current = `${details}-end`; setAsking(""); setOutcome(null); }}>{t(`${texts}.keep`)}</button>
+            <button type="button" className="primary-button" aria-describedby={`${details}-confirm`} disabled={busy} onClick={() => void finish(row)}>{t(`${section}.${action}`)}</button>
+            <button type="button" ref={keep} className="secondary-button" aria-describedby={`${details}-confirm`} disabled={busy} onClick={() => { returnTo.current = `${details}-end`; setAsking(""); setOutcome(null); }}>{t(`${section}.keep`)}</button>
           </div>
-        </div> : <button type="button" className="secondary-button" id={`${details}-end`} aria-labelledby={`${details}-end ${details}-name`} aria-describedby={details} disabled={busy} onClick={() => { setAsking(row.id); setOutcome(null); }}>{t(`${texts}.${action}`)}</button>}
+        </div> : <button type="button" className="secondary-button" id={`${details}-end`} aria-labelledby={`${details}-end ${details}-name`} aria-describedby={details} disabled={busy} onClick={() => { setAsking(row.id); setOutcome(null); }}>{t(`${section}.${action}`)}</button>}
       </li>;
     })}</ul> : null}
     {/* Always present, so that a screen reader hears its text arrive. */}
-    <p className="form-status" role="status">{report === null ? "" : <Isolated values={{ client: report.name }} text={(slots) => t(`${texts}.${report.key}`, slots)} />}</p>
+    <p className="form-status" role="status">{report === null ? "" : <Isolated values={{ client: report.name }} text={(slots) => t(`${report.texts}.${report.key}`, slots)} />}</p>
     {children}
   </section>;
 }

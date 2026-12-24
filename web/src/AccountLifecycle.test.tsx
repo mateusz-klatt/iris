@@ -119,24 +119,29 @@ describe("named account lifecycle in the console", () => {
 
   const assistantsStay = "Assistants you added stay registered. After you sign in, open Account and remove any that you do not recognise.";
 
+  const computersStay = "Computers you added keep their access. After you sign in, open Account and remove any that you do not recognise.";
+
   it.each([
-    ["sends the person to their assistants after a password change when people can add assistants", true],
-    ["does not speak of assistants after a password change when nobody can add one", false],
-    ["does not speak of assistants after a password change when an older hub does not say", undefined],
-  ])("%s", async (_, selfRegister) => {
-    Object.assign(installSession(), { connectors: true, connector_self_register: selfRegister });
+    ["sends the person to their assistants after a password change when people can add assistants", true, false],
+    ["does not speak of assistants after a password change when nobody can add one", false, false],
+    ["does not speak of assistants after a password change when an older hub does not say", undefined, undefined],
+    ["sends the person to their computers after a password change when people can add computers", false, true],
+  ])("%s", async (_, assistants, computers) => {
+    Object.assign(installSession(), { connectors: true, connector_self_register: assistants, host_self_register: computers });
     server.use(http.post("*/v1/ui/password", () => HttpResponse.json({ login_required: true })));
     render(<App connect={() => () => {}} />);
     expect(await screen.findByRole("heading", { name: "Messages" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Iris person" }));
     for (const field of ["Current password", "New password", "Confirm new password"]) {
-      fireEvent.change(screen.getByLabelText(field), { target: { value: "a synthetic password" } });
+      // The forms further down the page ask for the current password too.
+      fireEvent.change(screen.getAllByLabelText(field)[0]!, { target: { value: "a synthetic password" } });
     }
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
     expect(await screen.findByLabelText("Username")).toBeVisible();
     const status = within(screen.getByRole("status"));
     expect(status.getByText("Password changed. Sign in again.")).toBeVisible();
-    expect(status.queryAllByText(assistantsStay)).toHaveLength(selfRegister ? 1 : 0);
+    expect(status.queryAllByText(assistantsStay)).toHaveLength(assistants ? 1 : 0);
+    expect(status.queryAllByText(computersStay)).toHaveLength(computers ? 1 : 0);
   });
 
   it("does not speak of a password change after a plain sign-out", async () => {

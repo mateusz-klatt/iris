@@ -52,11 +52,11 @@ describe("console form controls", () => {
     assertEveryFormControlHasUniqueIdAndName(container);
   });
 
-  it("gives the fields that add an assistant their own ids beside the other account forms", async () => {
+  it("gives the fields that add an assistant or a computer their own ids beside the other account forms", async () => {
     const user = userEvent.setup();
     server.use(
       http.get("*/v1/ui/session", () =>
-        HttpResponse.json({ ...operatorSession, connectors: true, connector_self_register: true, connector_mcp_url: "https://iris.example.test/mcp" }),
+        HttpResponse.json({ ...operatorSession, connectors: true, connector_self_register: true, connector_mcp_url: "https://iris.example.test/mcp", host_self_register: true }),
       ),
     );
     const { container } = render(<App connect={() => () => {}} />);
@@ -64,7 +64,8 @@ describe("console form controls", () => {
     // Only "Other" shows every field.
     await user.selectOptions(await screen.findByRole("combobox", { name: "Assistant" }), "Other");
     expect(screen.getByRole("combobox", { name: "Token authentication method" })).toBeVisible();
-    expect(screen.getAllByLabelText("Current password")).toHaveLength(2);
+    expect(await screen.findByLabelText("Name of the computer")).toBeVisible();
+    expect(screen.getAllByLabelText("Current password")).toHaveLength(3);
     assertEveryFormControlHasUniqueIdAndName(container);
   });
 
