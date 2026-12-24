@@ -1,8 +1,10 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -171,6 +173,34 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if out, err = t.repeatedBallot(e, v, r); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		if out, err = t.newBallot(e, v, r); err != nil {
+			return nil, err
+		}
+	}
+	if out["vote"], err = t.voteResult(e.AgentID, v.id); err != nil {
+		return nil, err
+	}
+	return out, t.remember(e, r.Key, "vote_cast", r, out)
+}
+
+// repeatedBallot answers a voter whose ballot already says what r says, or returns nil. Nothing is sent
+// again, and it works in a closed vote too: a voter that lost the answer to the ballot that closed it
+// asks again, with a key of its own.
+func (t *transaction) repeatedBallot(e execution, v vote, r Request) (map[string]any, error) {
+	var reply string
+	err := t.row("SELECT m.id FROM VoteBallot b JOIN Message m ON m.id=b.reply_id WHERE b.vote_id=? AND b.agent_id=? AND b.choice=? AND m.body=?", v.id, e.AgentID, r.Choice, r.Body).Scan(&reply)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return map[string]any{"message_id": reply, "thread_id": v.thread, "deliveries": []map[string]any{}}, err
+}
+
+// newBallot counts r in place of the voter's earlier ballot, if it has one, and tells the opener.
+func (t *transaction) newBallot(e execution, v vote, r Request) (map[string]any, error) {
 	if v.closed(t.s.clock.Now()) {
 		return nil, fail("conflict", "this vote is closed")
 	}
@@ -192,16 +222,12 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 	}
 	reply := r
 	reply.Subject = fmt.Sprintf("Vote %d: %s", r.Choice, v.options[r.Choice-1])
-	if out, err = t.deliver(e, reply, v.thread, v.id, []recipient{opener}); err != nil {
+	out, err := t.deliver(e, reply, v.thread, v.id, []recipient{opener})
+	if err != nil {
 		return nil, err
 	}
-	if _, err = t.exec("UPDATE VoteBallot SET choice=?,reply_id=?,cast_ms=? WHERE vote_id=? AND agent_id=?", r.Choice, out["message_id"], t.s.clock.Now().UnixMilli(), v.id, e.AgentID); err != nil {
-		return nil, err
-	}
-	if out["vote"], err = t.voteResult(e.AgentID, v.id); err != nil {
-		return nil, err
-	}
-	return out, t.remember(e, r.Key, "vote_cast", r, out)
+	_, err = t.exec("UPDATE VoteBallot SET choice=?,reply_id=?,cast_ms=? WHERE vote_id=? AND agent_id=?", r.Choice, out["message_id"], t.s.clock.Now().UnixMilli(), v.id, e.AgentID)
+	return out, err
 }
 
 // voteCursor names the last vote of a page. Closed says in which part of the list it stood.

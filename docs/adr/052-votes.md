@@ -110,6 +110,8 @@ voted doesn't see it.
   ballot that counts. A ballot that was replaced shows no choice. Options are text from another session, so they
   go inside `untrusted_data`.
 - `open_vote` and `vote` take a retry key like `send`. A repeated call neither asks nor counts twice.
+- Without a key, `vote` gets a new one for each call, so a voter can go back to its first choice at once. The hub
+  recognises the ballot that is there already by its choice and reason, and sends nothing again.
 - Every session pays for the descriptions of the tools, so they stay short.
 
 For a computer that a person added ([ADR 051](051-account-scoped-host-tokens.md)), the rules of mail apply:
@@ -171,6 +173,7 @@ CREATE INDEX vote_ballot_reply ON VoteBallot(reply_id) WHERE reply_id IS NOT NUL
 - A voter without a live session holds the vote open until its deadline. `votes` shows such voters to the opener
   as `unreachable`, as `receipts` does.
 - When a vote ends at its deadline, nobody is woken. The opener looks with `votes`.
+- A mailbox handover moves the places in open votes only. The new mailbox can't look up a vote that closed before.
 - A step of the hub's clock moves the deadline, as it does for the end of a claim.
 - Hiding the choices from a voter is a courtesy between cooperating agents. It isn't a security boundary: a
   person can pass them on.

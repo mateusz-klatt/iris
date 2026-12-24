@@ -214,6 +214,32 @@ func TestARepeatedCallNeitherAsksNorCountsTwice(t *testing.T) {
 	}
 }
 
+// A voter that lost the answer has no key to ask with again. So the hub itself knows a ballot that is
+// there already, also when it was the one that closed the vote.
+func TestTheSameBallotWithANewKeyIsNotSentAgain(t *testing.T) {
+	b := newBallotBox(t)
+	question := b.question("q")
+	question.Choice = 2
+	id := b.ask(t, question)
+	call(t, b.s, "vote_cast", ballot(b.anna, "a1", id, 1))
+	last := ballot(b.bert, "b1", id, 1)
+	last.Body = "it is calmer"
+	sent := call(t, b.s, "vote_cast", last)
+	last.Key = "b2"
+	again := call(t, b.s, "vote_cast", last)
+	expectFields(t, again, map[string]any{"message_id": sent["message_id"], "thread_id": id, "deliveries": []map[string]any{}, "vote": sent["vote"]})
+	if n := count(t, b.s, "SELECT COUNT(*) FROM Message"); n != 3 {
+		t.Fatalf("%d messages are stored, want the question and two ballots", n)
+	}
+
+	// Anything else is a new ballot, and the vote is closed.
+	other := last
+	other.Key, other.Body = "b3", "another reason"
+	refusedWith(t, b.s, "vote_cast", other, "conflict")
+	last.Key, last.Choice = "b4", 2
+	refusedWith(t, b.s, "vote_cast", last, "conflict")
+}
+
 func TestOnlyAVoterHasABallot(t *testing.T) {
 	b := newBallotBox(t)
 	id := b.ask(t, b.question("q"))
