@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as accountApi from "./accountApi";
 import { getSession, type AccountSession, type IssuedHostCode, type OwnHost, type OwnHostEnrollment } from "./accountApi";
-import Computers, { codeCheckInterval } from "./Computers";
+import Computers, { codeCheckInterval, failedChecksLimit } from "./Computers";
 import { formatWhen, loadLocale } from "./i18n";
 import { operatorSession, server } from "./test/server";
 
@@ -294,6 +294,91 @@ it("does not take an answer that arrives after the person left", async () => {
   await act(async () => answer({ hosts: [], enrollments: [kitchen] }));
   expect(checks.size).toBe(0);
   expect(onSignedOut).not.toHaveBeenCalled();
+});
+
+it("goes on asking by itself after requests that fail, and takes the message away when one arrives", async () => {
+  const { checks, run } = holdChecks();
+  const state = hub();
+  const { user } = setup();
+  await card().findByText("You have not added a computer.");
+  let lost = 0;
+  const lose = http.get("*/v1/ui/hosts", () => { lost++; return HttpResponse.error(); });
+  server.use(lose);
+  await send(user);
+  const shown = await panel();
+  // Not even the first list with the code arrives.
+  expect(await card().findByText("Iris could not load your computers.")).toBeVisible();
+  for (let request = 2; request <= 3; request++) {
+    await waitFor(() => expect(checks.size).toBe(1));
+    await run();
+    await waitFor(() => expect(lost).toBe(request));
+  }
+  await waitFor(() => expect(checks.size).toBe(1));
+  expect(shown).toHaveTextContent(code);
+  use(state);
+  server.use(http.get("*/v1/ui/hosts", () => HttpResponse.json({ hosts: state.hosts, enrollments: state.enrollments })));
+  await run();
+  expect(await within(shown).findByText(/was added/)).toBeVisible();
+  expect(card().queryByText("Iris could not load your computers.")).toBeNull();
+  expect(checks.size).toBe(0);
+});
+
+it("goes on asking when a request fails while the list shows a code, until as many failed as fit into its time", async () => {
+  const { checks, run } = holdChecks();
+  hub([], [kitchen]);
+  setup();
+  await waitFor(() => expect(checks.size).toBe(1));
+  const list = vi.spyOn(accountApi, "listOwnHosts").mockRejectedValue(new Error("offline"));
+  for (let failed = 0; failed < failedChecksLimit; failed++) {
+    expect(checks.size).toBe(1);
+    await run();
+  }
+  expect(checks.size).toBe(0);
+  expect(list).toHaveBeenCalledTimes(failedChecksLimit);
+  // The person can still ask, and an answer starts it again.
+  list.mockRestore();
+  await userEvent.setup().click(card().getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(checks.size).toBe(1));
+});
+
+it("waits for an answer that takes long, since asking again would only cancel the request", async () => {
+  const { checks } = holdChecks();
+  const state = hub();
+  let answer: () => void = () => undefined;
+  let requests = 0;
+  server.use(http.get("*/v1/ui/hosts", async () => {
+    requests++;
+    await new Promise<void>((resolve) => { answer = resolve; });
+    return HttpResponse.json({ hosts: state.hosts, enrollments: state.enrollments });
+  }));
+  const { user } = setup();
+  await waitFor(() => expect(requests).toBe(1));
+  // The new code cancels the first request, which is no failure.
+  await send(user);
+  await panel();
+  await waitFor(() => expect(requests).toBe(2));
+  expect(checks.size).toBe(0);
+  answer();
+  await waitFor(() => expect(checks.size).toBe(1));
+});
+
+it("asks no more after a failure when no code is open, or when the session is over", async () => {
+  const { checks } = holdChecks();
+  hub([laptop]);
+  server.use(http.get("*/v1/ui/hosts", () => HttpResponse.error()));
+  const first = setup();
+  expect(await card().findByRole("button", { name: "Try again" })).toBeVisible();
+  expect(checks.size).toBe(0);
+  first.unmount();
+  hub([], [kitchen]);
+  const { onSignedOut } = setup();
+  await waitFor(() => expect(checks.size).toBe(1));
+  server.use(http.get("*/v1/ui/hosts", () => new HttpResponse(null, { status: 401 })));
+  const due = [...checks.values()];
+  checks.clear();
+  await act(async () => { for (const callback of due) callback(); });
+  await waitFor(() => expect(onSignedOut).toHaveBeenCalledOnce());
+  expect(checks.size).toBe(0);
 });
 
 it("stops asking when the person leaves while a code is open", async () => {
