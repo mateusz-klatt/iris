@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -54,4 +55,14 @@ func TestASendUnderAnotherSessionsKeyStaysRefused(t *testing.T) {
 	}
 	b := Request{ExecutionID: second["execution_id"].(string), Generation: second["generation"].(int64)}
 	refusedWith(t, s, "messages", sendTo(b, "1", "hello", agentName(to)), "key_reused")
+}
+
+// Every send of an agent looks up who sent its key first. A hub with much mail must not make that
+// slower.
+func TestTheLookupOfAFirstSenderSeeksEachTable(t *testing.T) {
+	s, _, _ := testStore(t)
+	plan := consoleExplainLines(t, s.db, firstSenderSQL, []any{"agent", "key", "session"})
+	if len(plan) != 3 || !strings.HasPrefix(plan[0], "SEARCH o ") || !strings.HasPrefix(plan[1], "SEARCH m ") || !strings.HasPrefix(plan[2], "SEARCH x ") {
+		t.Errorf("the lookup reads:\n%s", strings.Join(plan, "\n"))
+	}
 }

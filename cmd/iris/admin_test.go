@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -51,11 +52,13 @@ func TestAdminForgetReportsARefusal(t *testing.T) {
 }
 
 func TestAdminUsage(t *testing.T) {
+	// A command that gets past its check must meet this server and not the computer's own hub.
+	client := tokenClient(t, func(_ http.ResponseWriter, r *http.Request) { t.Errorf("a wrong command reached %s", r.URL.Path) })
 	for _, args := range [][]string{nil, {"nope"}, {"forget"}, {"forget", "--agent", "a", "--repository", "r"}, {"forget", "--bogus"}, {"forget", "--agent", "a", "extra"}, {"restore-check", "only-one"}, {"restore-check", "--bogus", "a.db", "scratch"}, {"backup", "only-one"}, {"mark-restored"}, {"mark-restored", "a.db", "b.db"}, {"merge"}, {"merge", "--from", "a"}, {"merge", "--into", "b"}, {"merge", "--from", "a", "--into", "a"}, {"merge", "--bogus"}, {"merge", "--from", "a", "--into", "b", "extra"}, {"unalias"}, {"unalias", "--repository", "rp_a"}, {"unalias", "local:x"}, {"unalias", "--bogus"}, {"policy"}, {"policy", "--repository", "rp"}, {"policy", "--claim-auto-scope", "worktree"}, {"policy", "--repository", "rp", "--claim-auto-scope", "seat"}, {"policy", "--repository", "rp", "--claim-auto-scope", "worktree", "extra"}, {"policy", "--bogus"},
 		{"--owner-token-file"}, {"--owner-token-file", "owner.token"}, {"--owner-token-file=", "forget", "--agent", "a"}, {"--bogus", "forget", "--agent", "a"},
 		// The local commands call no hub, so they refuse a credential that would do nothing.
 		{"--owner-token-file", "owner.token", "backup", "a.db", "b.db"}, {"--owner-token-file", "owner.token", "restore-check", "a.db", "scratch"}, {"--owner-token-file", "owner.token", "mark-restored", "a.db"}} {
-		if err := runAdmin(args); err == nil || err.Error() != adminUsage {
+		if err := adminCommand(t.Context(), client, args, io.Discard); err == nil || err.Error() != adminUsage {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
