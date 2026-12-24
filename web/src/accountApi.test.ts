@@ -2,7 +2,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "./api";
-import { addOwnAssistant, changePassword, clearAccountSession, ConsoleClosedError, getSession, listAccounts, listOwnAssistants, login, logout, removeOwnAssistant, updateAccess, updateProfile, type AccountSession } from "./accountApi";
+import { addOwnAssistant, addOwnHost, changePassword, clearAccountSession, ConsoleClosedError, getSession, listAccounts, listOwnAssistants, listOwnHosts, login, logout, removeOwnAssistant, removeOwnHost, updateAccess, updateProfile, type AccountSession } from "./accountApi";
 import { server } from "./test/server";
 
 const session: AccountSession = {
@@ -77,6 +77,33 @@ describe("account browser API", () => {
       ["GET", "/v1/ui/connector/clients", session.csrf, null],
       ["POST", "/v1/ui/connector/clients", session.csrf, input],
       ["POST", "/v1/ui/connector/clients/remove", session.csrf, { id: "cc_one" }],
+    ]);
+  });
+
+  it("lists, adds and removes a person's own computers with the session's CSRF token", async () => {
+    const enrollment = { enrollment_id: "he_one", host_id: "h_one", label: "Laptop", created_ms: 1, expires_ms: 300_001 };
+    const host = { name: "ht_two", host_id: "h_two", label: "Desktop", created_ms: 1, last_used_ms: null, requests: 0 };
+    const input = { label: "Laptop", current_password: "synthetic" };
+    const sent: unknown[] = [];
+    const record = async (request: Request) => {
+      sent.push([request.method, new URL(request.url).pathname, request.headers.get("X-Iris-CSRF"), request.method === "GET" ? null : await request.json()]);
+    };
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json(session)),
+      http.get("*/v1/ui/hosts", async ({ request }) => { await record(request); return HttpResponse.json({ hosts: [host], enrollments: [enrollment] }); }),
+      http.post("*/v1/ui/hosts/enroll", async ({ request }) => { await record(request); return HttpResponse.json({ ...enrollment, code: "synthetic-code" }); }),
+      http.post("*/v1/ui/hosts/revoke", async ({ request }) => { await record(request); return HttpResponse.json({}); }),
+    );
+    await getSession();
+    expect(await listOwnHosts()).toEqual({ hosts: [host], enrollments: [enrollment] });
+    expect(await addOwnHost(input)).toEqual({ ...enrollment, code: "synthetic-code" });
+    await removeOwnHost({ name: "ht_two" });
+    await removeOwnHost({ enrollment_id: "he_one" });
+    expect(sent).toEqual([
+      ["GET", "/v1/ui/hosts", session.csrf, null],
+      ["POST", "/v1/ui/hosts/enroll", session.csrf, input],
+      ["POST", "/v1/ui/hosts/revoke", session.csrf, { name: "ht_two" }],
+      ["POST", "/v1/ui/hosts/revoke", session.csrf, { enrollment_id: "he_one" }],
     ]);
   });
 

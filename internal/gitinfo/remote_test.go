@@ -88,6 +88,26 @@ func TestStripRemoteCredentials(t *testing.T) {
 		"/srv/repo.git # was https://" + login + "@forge/repo.git":           "",
 		"my.helper::https://forge/repo.git":                                  "my.helper::https://forge/repo.git",
 		"https://mirror/https://forge/repo.git":                              "https://mirror/https://forge/repo.git",
+		// The other URL can be encoded, once or more, as a whole or in part.
+		"https://mirror/https%3A%2F%2F" + login + "%3A" + secret + "%40forge%2Frepo.git":             "",
+		"https://mirror/https%3a%2f%2f" + login + "%3a" + secret + "@forge/repo.git":                 "",
+		"https://mirror/https://" + login + ":" + secret + "%40forge/repo.git":                       "",
+		"https://mirror/https%253A%252F%252F" + login + "%253A" + secret + "%2540forge%252Frepo.git": "",
+		"ssh://git@mirror/https:%2F/" + login + ":" + secret + "%40forge/100%":                       "",
+		"https://mirror/https%3A%2F%2Fforge%2Frepo.git":                                              "https://mirror/https%3A%2F%2Fforge%2Frepo.git",
+		"https://forge/%40scope/repo.git":                                                            "https://forge/%40scope/repo.git",
+		"https://forge/a%3Ab%2F%40c/repo.git":                                                        "https://forge/a%3Ab%2F%40c/repo.git",
+		// Git's HTTP client skips a third slash and logs in.
+		"https:///" + login + ":" + secret + "@forge/repo.git":       "",
+		"hg::HTTP:///" + login + ":" + secret + "@forge/repo.git":    "",
+		"https://" + login + "@/" + login + ":" + secret + "@forge/": "",
+		"https://" + login + "@/srv/repo.git":                        "https:///srv/repo.git",
+		"https:///srv/repo.git":                                      "https:///srv/repo.git",
+		"dropbox:///team/a@b/repo":                                   "dropbox:///team/a@b/repo",
+		"FTPS:///" + login + ":" + secret + "@forge/repo.git":        "",
+		"ftp:///" + secret + "@forge/repo.git":                       "",
+		"http:///" + secret + "@forge/repo.git":                      "",
+		"///srv/a@b/repo.git":                                        "///srv/a@b/repo.git",
 		// The rest is judged like a remote that never had a userinfo.
 		"https://" + login + "@forge/repo.git # ask a@corp": "",
 	} {
@@ -104,7 +124,7 @@ func TestStripRemoteCredentials(t *testing.T) {
 func TestStripRemoteCredentialsInCombination(t *testing.T) {
 	const secret = "fake-pass"
 	before := []string{"", " ", `"`, "'", "url=", "x:", "hg::", "a::b::", "hg:: ", "a:: b::", "my_helper::", "my.helper::", "my+helper::", "ext::", "Ext::sh -c "}
-	address := []string{"https://fake-user:" + secret + "@forge.example", "HTTP://" + secret + "@forge", "ssh://git:" + secret + "@[::1]:22", "https://fake-user:" + secret + "/x@forge", "https://fake-user:" + secret + "?x@forge", "fake-user:" + secret + "@forge"}
+	address := []string{"https://fake-user:" + secret + "@forge.example", "HTTP://" + secret + "@forge", "ssh://git:" + secret + "@[::1]:22", "https://fake-user:" + secret + "/x@forge", "https://fake-user:" + secret + "?x@forge", "fake-user:" + secret + "@forge", "https:///fake-user:" + secret + "@forge", "https://mirror/https%3A%2F%2Ffake-user%3A" + secret + "%40forge", "https://mirror/https%253A%252F%252F" + secret + "%2540forge"}
 	after := []string{"", "/", "/repo.git", "/repo@old.git", ":repo.git", "/repo.git ", `/repo.git" # note`, "/repo.git ; ask a@corp", "/repo.git # see https://forge/x@y"}
 	for _, b := range before {
 		for _, a := range address {

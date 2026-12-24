@@ -55,6 +55,18 @@ describe("Iris sign in", () => {
     expect(localStorage.getItem(uiLocalePreferenceKey)).toBe("en");
   });
 
+  it("starts in the browser's language, which a language picked here overrides", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["pl-PL", "en-US"]);
+    const first = render(<Login onLogin={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Zaloguj się" })).toBeVisible();
+    expect(document.documentElement.lang).toBe("pl");
+    expect(localStorage.getItem(uiLocalePreferenceKey)).toBeNull();
+    first.unmount();
+    localStorage.setItem(uiLocalePreferenceKey, "de");
+    render(<Login onLogin={vi.fn()} />);
+    await vi.waitFor(() => expect(document.documentElement.lang).toBe("de"));
+  });
+
   it("reports language loading failures instead of leaving an unhandled rejection", async () => {
     vi.spyOn(languages, "loadLocale").mockRejectedValue(new Error("language unavailable"));
     render(<Login onLogin={vi.fn()} />);

@@ -67,6 +67,10 @@ const clientSecret = "0123456789abcdef".repeat(4); // gitleaks:allow (a made-up 
 const connected = (id: string, name: string, scopes: string[]) => ({ id, client_id: `cc_${id}`, client_name: name, scopes, resource: mcpURL, created_ms: Date.UTC(2026, 11, 12, 9, 30) });
 const registered = (id: string, name: string, redirect: string, method: string, grants: number) => ({ client_id: id, name, auth_method: method, redirect_uris: [redirect], created_ms: Date.UTC(2026, 11, 12, 9, 0), grants, owner_account_id: account.id });
 
+const enrollmentCode = "a-made-up-enrollment-code-".padEnd(48, "0");
+const computer = (name: string, hostID: string, label: string) => ({ name, host_id: hostID, label, created_ms: Date.UTC(2026, 11, 20, 9, 0), last_used_ms: Date.UTC(2026, 11, 23, 18, 0), requests: 12 });
+const enrollment = (id: string, hostID: string, label: string) => ({ enrollment_id: id, host_id: hostID, label, created_ms: Date.UTC(2026, 11, 24, 12, 0), expires_ms: Date.UTC(2026, 11, 24, 12, 5) });
+
 async function installAccounts(page: Page, signedIn = true) {
   const state = {
     signedIn,
@@ -84,6 +88,8 @@ async function installAccounts(page: Page, signedIn = true) {
     sent: [] as Record<string, unknown>[],
     assistants: [] as ReturnType<typeof connected>[],
     clients: [] as ReturnType<typeof registered>[],
+    hosts: [] as ReturnType<typeof computer>[],
+    codes: [] as ReturnType<typeof enrollment>[],
     // What the hub's session says about connectors. An older hub says nothing.
     connectors: {} as Record<string, unknown>,
   };
@@ -153,6 +159,20 @@ async function installAccounts(page: Page, signedIn = true) {
       const { id } = request.postDataJSON() as { id: string };
       state.clients = state.clients.filter((client) => client.client_id !== id);
       state.assistants = state.assistants.filter((assistant) => assistant.client_id !== id);
+      await route.fulfill({ json: {} });
+      return;
+    }
+    if (path === "/v1/ui/hosts") { await route.fulfill(state.signedIn ? { json: { hosts: state.hosts, enrollments: state.codes } } : { status: 401 }); return; }
+    if (path === "/v1/ui/hosts/enroll") {
+      const made = enrollment("he_made_by_the_person", "h_newlaptop", (request.postDataJSON() as { label: string }).label);
+      state.codes = [...state.codes, made];
+      await route.fulfill({ json: { ...made, code: enrollmentCode, hub_url: "https://iris.example.test" } });
+      return;
+    }
+    if (path === "/v1/ui/hosts/revoke") {
+      const target = request.postDataJSON() as { name?: string; enrollment_id?: string };
+      state.hosts = state.hosts.filter((host) => host.name !== target.name);
+      state.codes = state.codes.filter((made) => made.enrollment_id !== target.enrollment_id);
       await route.fulfill({ json: {} });
       return;
     }
@@ -619,6 +639,50 @@ test("a person removes an assistant they added after confirming, and its connect
   await expect(card.getByRole("heading", { name: "Assistants you added", exact: true })).toBeFocused();
   await expect(connections.getByText("No assistant is connected.", { exact: true })).toBeVisible();
   expect(state.mutations).toEqual([{ path: "/v1/ui/connector/clients/remove", csrf, origin: "http://127.0.0.1:4173", body: { id: "cc_cg_first" } }]);
+  await page.locator("#iris-account-language").selectOption("ar");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await fitsScreen(page);
+});
+
+test("a person adds a computer with a code, sees it arrive, and removes another one", async ({ page }) => {
+  const state = await installAccounts(page);
+  state.connectors = { host_self_register: true };
+  state.hosts = [computer("ht_old0123456789", "h_oldlaptop", "A long name that has to wrap on a narrow phone screen")];
+  await page.goto("/");
+  await page.getByRole("navigation").getByRole("button", { name: "Account", exact: true }).click();
+  const card = page.getByRole("region", { name: "Your computers", exact: true });
+  const form = card.getByRole("form", { name: "Add a computer", exact: true });
+  await expect(card.getByText("Computer ID: h_oldlaptop", { exact: true })).toBeVisible();
+  await fitsScreen(page);
+  await form.getByLabel("Name of the computer", { exact: true }).fill("Kitchen laptop");
+  await form.getByLabel("Current password", { exact: true }).fill("existing password");
+  await page.keyboard.press("Enter");
+  const panel = card.getByRole("group", { name: "Code for Kitchen laptop", exact: true });
+  await expect(panel).toBeFocused();
+  await expect(panel.getByText("iris setup --hub https://iris.example.test --enroll", { exact: true })).toBeVisible();
+  await expect(panel.getByText(enrollmentCode, { exact: true })).toBeVisible();
+  await expect(card.getByRole("listitem").filter({ hasText: "Kitchen laptop" })).toContainText("Not added yet.");
+  await expect(form).toHaveCount(0);
+  await fitsScreen(page);
+  expect(await page.evaluate(() => JSON.stringify([location.href, document.title, { ...localStorage }, { ...sessionStorage }]))).not.toContain(enrollmentCode);
+  // The computer uses the code, and the page finds out by itself.
+  state.codes = [];
+  state.hosts = [...state.hosts, computer("ht_new0123456789", "h_newlaptop", "Kitchen laptop")];
+  await expect(panel.getByText("Kitchen laptop was added.", { exact: true })).toBeVisible();
+  await expect(page.getByText(enrollmentCode)).toHaveCount(0);
+  await panel.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(card.getByRole("heading", { name: "Your computers", exact: true })).toBeFocused();
+  await expect(form.getByLabel("Current password", { exact: true })).toHaveValue("");
+  await card.getByRole("button", { name: "Remove Kitchen laptop", exact: true }).click();
+  await expect(card.getByRole("button", { name: "Keep", exact: true })).toBeFocused();
+  await fitsScreen(page);
+  await card.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(card.getByRole("status").filter({ hasText: "Kitchen laptop was removed." })).toBeVisible();
+  const request = { csrf, origin: "http://127.0.0.1:4173" };
+  expect(state.mutations).toEqual([
+    { ...request, path: "/v1/ui/hosts/enroll", body: { label: "Kitchen laptop", current_password: "existing password" } },
+    { ...request, path: "/v1/ui/hosts/revoke", body: { name: "ht_new0123456789" } },
+  ]);
   await page.locator("#iris-account-language").selectOption("ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await fitsScreen(page);

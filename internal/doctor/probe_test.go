@@ -536,3 +536,24 @@ func TestOldKimiIsNamedBeforeItsConfiguration(t *testing.T) {
 		}
 	}
 }
+
+// Another program can hold the hub's port, take the connection and never answer. Doctor then says that
+// the hub is unreachable, and its other checks still have the caller's time.
+func TestAHubThatNeverAnswersDoesNotUseUpTheOtherChecks(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	res, err := Run(ctx, Options{Layout: emptyLayout(t), HubURL: "https://hub.example", HTTP: client, HubTimeout: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HubUp || res.HubDetail != "hub unreachable" {
+		t.Errorf("up=%v detail=%q", res.HubUp, res.HubDetail)
+	}
+	if ctx.Err() != nil {
+		t.Error("the silent hub used up the caller's time")
+	}
+}

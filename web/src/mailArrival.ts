@@ -25,7 +25,7 @@ export interface MailNews {
   known: Set<string | undefined>;
   arrivals: string[];
   /** The listed messages that the reader has read as their own. Their shared copy can still be unread. */
-  seen: string[];
+  seen: (string | undefined)[];
 }
 
 function namedMail({ recent_mail: recent = [], newest_mail: shared, newest_to_you: toYou }: Overview) {

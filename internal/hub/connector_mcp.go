@@ -230,9 +230,10 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 		switch {
 		case errors.As(err, &domain):
 			h.connectorUnauthorized(w, invalidToken)
-		case errors.Is(err, context.DeadlineExceeded):
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			// Reads for the console and for other assistants can hold every read connection for
 			// longer than a lookup may take. Nothing is broken, so the assistant can try again.
+			// The context is asked and not the error: SQLite can call the same end "interrupted".
 			connectorRateLimited(w, 1)
 		default:
 			oauthError(w, http.StatusInternalServerError, "server_error", "the access token could not be checked")

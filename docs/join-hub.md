@@ -36,18 +36,21 @@ If you have an account in the hub's console, you may not need the owner: see
 ## Adding your own computer
 
 On a hub that runs with [`--host-self-register`](deploy.md#computers-that-people-add), a person with a
-console account adds their computer with a code, and no token has to be copied. The console has no page
-for it yet, so for now a code comes only from [the console's API](api.md#a-persons-own-computers).
-Install Iris as below, without the steps for the token, and run:
+console account adds their computer with a code, and no token has to be copied:
+
+1. Install Iris on the computer as below, without the steps for the token.
+2. Open **Account** in the console and go to **Add a computer**.
+3. Enter a name for the computer and your Iris password, and select **Make a code**. The code works
+   once, for five minutes. The console shows it only this once.
+4. Run the command that the console shows on the computer:
 
 ```bash
 iris setup --hub https://<hub> --enroll
 ```
 
-Setup shows what it will change and asks for the code from the console. The code works once, for five
-minutes. The hub answers it with the computer's host ID and its token, and setup saves both. Then it
-integrates the clients and runs `iris doctor`, as usual. Some things are different from a token of the
-hub's owner:
+Setup shows what it will change and asks for the code. The hub answers it with the computer's host ID
+and its token, and setup saves both. Then it integrates the clients and runs `iris doctor`, as usual.
+Some things are different from a token of the hub's owner:
 
 - As a `member` you work only in the repositories where the console gives you `rw`, and you can't
   create one. In any other checkout hooks allow the edits and claim nothing, and `iris doctor` says why.
@@ -60,7 +63,8 @@ hub's owner:
 - To go back to a hub that Iris installed on this computer, delete the token file, `hub.token`, and run
   `iris setup --hub http://127.0.0.1:7878`, with that hub's address. Setup then gets a new token from it.
   If the file stays, setup keeps the other hub's token, and your own hub rejects it. The computer keeps
-  the host ID that the other hub gave it, unless you add `--host-id`.
+  the host ID that the other hub gave it, unless you add `--host-id`. Deleting the file doesn't end the
+  other hub's token. To end it, remove the computer there, as described below.
 
 If the hub refuses the code, make a new one. If setup failed after it sent the code, your account can
 list a computer that nobody uses: remove it, because it counts against your ten. If the hub says that
@@ -152,6 +156,7 @@ limits.
 With a loopback `--hub`, `iris setup` installs a LaunchAgent at `~/Library/LaunchAgents/iris.plist`.
 Running `iris service install` or local `iris setup` over a running service replaces the plist and
 restarts the hub with a short interruption so the updated binary and flags take effect.
+launchd can need a moment before it loads the job again, so both try for up to five seconds.
 `iris service status` reports `active: true` only while the hub process runs. launchd restarts a hub
 that exits, so a job can stay loaded and be inactive. The command exits 0 when the hub runs, 3 when it is
 installed but not running, and 4 when it is not installed.

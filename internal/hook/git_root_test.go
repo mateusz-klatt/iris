@@ -33,6 +33,8 @@ func TestAShellCommandWhereGitCannotWorkIsLogged(t *testing.T) {
 		after:      never,
 		logAfter:   never,
 		lockClock:  stands,
+		// The budget of a shell reconcile is real time too, and a slow computer can spend it first.
+		shellTimeout: noShellWallTimeout,
 	}).Run()
 	assertAllow(t, ClientClaude, out)
 	if reconciled != "" {

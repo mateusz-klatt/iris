@@ -903,8 +903,9 @@ If `after` is older than the log keeps, it returns `{"reset":true,"high_water":2
 client must take a snapshot. The response includes `snapshot` with live `claims` and
 `unread` count captured in the same transaction as `high_water`. Optional `stream` detects
 a changed stream identity. Optional `consumer_id` persists a monotonic cursor; lower
-`after` values never move that stored cursor backwards. A read answered with a `reset` stores
-nothing, because its position is not in the log. These parameters also apply to
+`after` values don't move that stored cursor backwards, unless it is ahead of the log, as an older hub
+could store it after a restore. A read answered with a `reset` stores nothing, because its position is
+not in the log. These parameters also apply to
 watch; a reset frame instructs the consumer to fetch the events snapshot.
 
 `GET /v1/watch?execution_id=...&after=123` upgrades to a WebSocket. Authentication is the bearer
@@ -1652,6 +1653,10 @@ when it is the newest unread because the new message was read elsewhere first, n
   - If other new mail came with it, that can be for the shared address too. The alert then says that mail
     arrived, without a name or a conversation. That can be one alert too many.
   - Otherwise an alert for another message stays, even if that message was read meanwhile.
+- **Opened by a member:** a member's reading doesn't mark shared mail as read. Once the page has shown them
+  the message, its alert goes from that page and stays away. It then says nothing about older mail
+  that is still unread. An alert for several messages stays, because the page can't tell where the others
+  are. After a reload the page has forgotten this, but then that mail is old and brings no alert.
 - **One message, one alert:** when a shared alert counts one message and its `newest_mail.id` matches
   the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
   when the shared count is higher or the IDs differ. When the personal alert moves on to a newer message,
