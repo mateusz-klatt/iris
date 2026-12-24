@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Тајни кључ клијента (client secret)",
     done: "Готово",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Гласање",
+    open: "Отворено до {{date}}",
+    closed: "Затворено",
+    voted: "Гласало: {{voted}} од {{voters}}",
+    count: "Гласови: {{number}}",
+    leading: "Највише гласова",
+    missing: "Нису гласали",
+    partial: "Не можете да читате репозиторијуме свих гласача, па ови бројеви не показују цело гласање.",
+    note: "Iris само броји. Резултат сам по себи ништа не одлучује.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Ваши рачунари",

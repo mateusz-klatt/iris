@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Client secret",
     done: "ပြီးပါပြီ",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "မဲပေးခြင်း",
+    open: "{{date}} အထိ ဖွင့်ထားသည်",
+    closed: "ပိတ်ပြီး",
+    voted: "{{voters}} ဦးအနက် {{voted}} ဦး မဲပေးပြီး",
+    count: "မဲ: {{number}}",
+    leading: "မဲအများဆုံး",
+    missing: "မဲမပေးရသေး",
+    partial: "မဲပေးသူအားလုံး၏ repository ကို သင်မဖတ်နိုင်သောကြောင့် ဤကိန်းဂဏန်းများသည် မဲပေးခြင်းတစ်ခုလုံးကို မပြပါ။",
+    note: "Iris သည် ရေတွက်ရုံသာ ရေတွက်သည်။ ရလဒ်တစ်ခုတည်းက ဘာကိုမျှ မဆုံးဖြတ်ပါ။",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "သင့်ကွန်ပျူတာများ",

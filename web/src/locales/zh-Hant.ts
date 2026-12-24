@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "用戶端密鑰（client secret）",
     done: "完成",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "投票",
+    open: "開放至 {{date}}",
+    closed: "已結束",
+    voted: "{{voters}} 個中已有 {{voted}} 個投票",
+    count: "票數：{{number}}",
+    leading: "最多票",
+    missing: "尚未投票",
+    partial: "你無法讀取所有投票者的儲存庫，因此這些數字並未顯示完整的投票。",
+    note: "Iris 只負責計票。結果本身不決定任何事。",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "您的電腦",

@@ -1,0 +1,2 @@
+DROP TABLE VoteBallot;
+DROP TABLE Vote;

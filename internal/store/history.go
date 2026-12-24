@@ -98,7 +98,10 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 		items = append(items, item)
 		cursor = candidate
 	}
-	return map[string]any{"messages": items, "next": next}, matchError(rows.Err())
+	if err = matchError(rows.Err()); err != nil {
+		return nil, err
+	}
+	return map[string]any{"messages": items, "next": next}, t.markVotes(byMessage(items))
 }
 
 func (t *transaction) readMessageBody(r Request) (map[string]any, error) {
@@ -115,5 +118,9 @@ func (t *transaction) readMessageBody(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return attributedBody(r, "message_id", sender, body, repo, account, username, display, correspondence, connector)
+	out, err := attributedBody(r, "message_id", sender, body, repo, account, username, display, correspondence, connector)
+	if err != nil {
+		return nil, err
+	}
+	return out, t.markVotes(map[string]map[string]any{r.Key: out})
 }

@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "İstemci gizli anahtarı (client secret)",
     done: "Bitti",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Oylama",
+    open: "{{date}} tarihine kadar açık",
+    closed: "Kapandı",
+    voted: "{{voters}} üyeden {{voted}} oy verdi",
+    count: "Oylar: {{number}}",
+    leading: "En çok oy",
+    missing: "Oy vermeyenler",
+    partial: "Tüm oy verenlerin depolarını okuyamadığınız için bu sayılar oylamanın tamamını göstermez.",
+    note: "Iris yalnızca sayar. Sonuç tek başına hiçbir şeye karar vermez.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Bilgisayarlarınız",

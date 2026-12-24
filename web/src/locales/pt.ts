@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Segredo de cliente (client secret)",
     done: "Concluído",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Votação",
+    open: "Aberta até {{date}}",
+    closed: "Encerrada",
+    voted: "{{voted}} de {{voters}} votaram",
+    count: "Votos: {{number}}",
+    leading: "Mais votos",
+    missing: "Não votaram",
+    partial: "Você não pode ler os repositórios de todos os votantes, então estes números não mostram a votação inteira.",
+    note: "O Iris apenas conta. O resultado por si só não decide nada.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Os seus computadores",

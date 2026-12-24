@@ -92,6 +92,7 @@ import { emptyToneThrottle, planTones } from "./toneThrottle";
 import { recordName } from "./recordName";
 import { Isolated, SharedAuthor } from "./SharedAuthor";
 import { consoleLabel, replySubject } from "./consoleText";
+import { VoteResult } from "./VoteResult";
 import "./app.css";
 import "./console.css";
 
@@ -2128,6 +2129,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           onClick={() => void copyMessageLink({ threadId: thread.id, messageId: message.id })}>{t("operator.copyMessageLink")}</button>
                       </header>
                       <MessageBody body={message.body} />
+                      {thread.vote?.vote_id === message.id ? <VoteResult vote={thread.vote} /> : null}
                     </article>
                   ))}
                   {thread.messages.length > 0 && canReply && replyVisible ? <form

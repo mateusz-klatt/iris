@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Leynilykill biðlara (client secret)",
     done: "Lokið",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Atkvæðagreiðsla",
+    open: "Opin til {{date}}",
+    closed: "Lokið",
+    voted: "{{voted}} af {{voters}} hafa kosið",
+    count: "Atkvæði: {{number}}",
+    leading: "Flest atkvæði",
+    missing: "Hafa ekki kosið",
+    partial: "Þú getur ekki lesið hugbúnaðarsöfn allra kjósenda, svo þessar tölur sýna ekki alla atkvæðagreiðsluna.",
+    note: "Iris telur aðeins. Niðurstaðan ein og sér ræður engu.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Tölvurnar þínar",

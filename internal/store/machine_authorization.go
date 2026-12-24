@@ -37,7 +37,7 @@ var memberOperations = map[string]bool{
 	"check": true, "reconcile": true, "reconcile_scoped": true, "touch": true, "touch_files": true,
 	"claim": true, "claim_files": true, "claim_batch": true, "release": true,
 	"delegate_invite": true, "delegate_accept": true, "delegate_release": true,
-	"messages": true, "inbox": true, "inbox_receipt": true, "ack": true, "receipts": true,
+	"messages": true, "vote_open": true, "vote_cast": true, "votes": true, "inbox": true, "inbox_receipt": true, "ack": true, "receipts": true,
 	"read_body": true, "read_message_body": true, "history": true, "thread": true,
 	"events": true, "validate": true, "monitor_cursor": true, "agents": true, "agents_page": true, "claims": true, "agent_presence": true,
 }
@@ -65,7 +65,7 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 		needsHost = shellSession(operation, r)
 		selectsClient, actor = needsHost, r.ExecutionID
 	case "heartbeat", "end", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release",
-		"delegate_invite", "delegate_accept", "delegate_release", "messages", "inbox", "inbox_receipt", "ack",
+		"delegate_invite", "delegate_accept", "delegate_release", "messages", "vote_open", "vote_cast", "votes", "inbox", "inbox_receipt", "ack",
 		"receipts", "read_body", "read_message_body", "history", "thread", "events", "validate", "monitor_cursor", "agents", "agents_page", "claims", "agent_presence":
 		actor = r.ExecutionID
 	default:

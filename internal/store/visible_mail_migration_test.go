@@ -7,11 +7,11 @@ import (
 // removeVisibleMailSchema undoes migration 037. A fixture that rewinds below
 // that version must drop the arrival triggers and the counter before reopening,
 // because the upgrade adds them again. A fixture that never applied 037 must
-// not run this. Migrations 047, 046, 044 and 041 are newer, so they are undone first.
+// not run this. Migrations 048, 047, 046, 044 and 041 are newer, so they are undone first.
 var removeVisibleMailSchema = removeRetryClockSchema + removeConnectorSenderSchema + removeVisibleMailOnly
 
 // removeRetryClockSchema undoes migration 044. It has to: SQLite cannot add a column again. The
-// migrations 047 and 046 are newer, so they are undone first.
+// migrations 048, 047 and 046 are newer, so they are undone first.
 var removeRetryClockSchema = removeDuplicateCopySchema + removeHostTokenOwnerSchema + removeRetryClockOnly
 
 //go:embed testdata/remove-retry-clock.sql
@@ -22,11 +22,17 @@ var removeRetryClockOnly string
 //go:embed testdata/remove-host-token-owner.sql
 var removeHostTokenOwnerSchema string
 
-// removeDuplicateCopySchema undoes the migration that marks a handover's duplicate copies. The view
-// names the column, so it goes back to its earlier text first.
-//
+// removeDuplicateCopySchema undoes the migration that marks a handover's duplicate copies and, before
+// it, the newer one for votes. The view names the column, so it goes back to its earlier text first.
+var removeDuplicateCopySchema = removeVoteSchema + removeDuplicateCopyOnly
+
 //go:embed testdata/remove-duplicate-copy.sql
-var removeDuplicateCopySchema string
+var removeDuplicateCopyOnly string
+
+// removeVoteSchema undoes migration 048.
+//
+//go:embed testdata/remove-votes.sql
+var removeVoteSchema string
 
 // The file also undoes the mail-to-a-person migration, ConsoleRevision's other counter. The
 // historical-driver tests of other packages read it, and need that too.

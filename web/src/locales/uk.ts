@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Секрет клієнта (client secret)",
     done: "Готово",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Голосування",
+    open: "Відкрито до {{date}}",
+    closed: "Закрито",
+    voted: "Проголосували: {{voted}} з {{voters}}",
+    count: "Голоси: {{number}}",
+    leading: "Найбільше голосів",
+    missing: "Не голосували",
+    partial: "Ви не можете читати репозиторії всіх, хто голосує, тому ці числа не показують усього голосування.",
+    note: "Iris лише рахує. Сам результат нічого не вирішує.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Ваші комп’ютери",

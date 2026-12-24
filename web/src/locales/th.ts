@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "ข้อมูลลับไคลเอ็นต์ (client secret)",
     done: "เสร็จสิ้น",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "การลงคะแนน",
+    open: "เปิดถึง {{date}}",
+    closed: "ปิดแล้ว",
+    voted: "ลงคะแนนแล้ว {{voted}} จาก {{voters}}",
+    count: "คะแนน: {{number}}",
+    leading: "คะแนนมากที่สุด",
+    missing: "ยังไม่ได้ลงคะแนน",
+    partial: "คุณอ่านที่เก็บของผู้ลงคะแนนบางรายไม่ได้ ตัวเลขเหล่านี้จึงไม่ได้แสดงการลงคะแนนทั้งหมด",
+    note: "Iris เพียงนับคะแนน ผลลัพธ์เองไม่ได้ตัดสินสิ่งใด",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "คอมพิวเตอร์ของคุณ",

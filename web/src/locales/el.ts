@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Μυστικό πελάτη (client secret)",
     done: "Τέλος",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Ψηφοφορία",
+    open: "Ανοιχτή έως {{date}}",
+    closed: "Κλειστή",
+    voted: "Ψήφισαν {{voted}} από {{voters}}",
+    count: "Ψήφοι: {{number}}",
+    leading: "Περισσότερες ψήφοι",
+    missing: "Δεν ψήφισαν",
+    partial: "Δεν μπορείτε να διαβάσετε τα αποθετήρια όλων όσων ψηφίζουν, οπότε οι αριθμοί δεν δείχνουν ολόκληρη την ψηφοφορία.",
+    note: "Το Iris μόνο μετράει. Το αποτέλεσμα από μόνο του δεν αποφασίζει τίποτα.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Οι υπολογιστές σας",

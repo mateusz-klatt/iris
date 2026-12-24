@@ -113,13 +113,21 @@ type Request struct {
 	ToYou bool `json:"-"`
 	// People are the accounts a console send names (ADR 046). Only the route that carries them
 	// sets it, so no other request can name a person, and no retry hash includes it.
-	People        []string `json:"-"`
-	Subject       string   `json:"subject"`
-	Body          string   `json:"body"`
-	Attempt       int64    `json:"attempt"`
-	Handled       bool     `json:"handled"`
-	RepositoryID  string   `json:"repository_id"`
-	LastMessageID string   `json:"last_message_id,omitempty"`
+	People []string `json:"-"`
+	// VoteID, Options, ClosesInMinutes and Choice belong to votes (ADR 052). Only the retry hashes of
+	// the vote operations include them.
+	VoteID          string   `json:"vote_id,omitempty"`
+	Options         []string `json:"options,omitempty"`
+	ClosesInMinutes int64    `json:"closes_in_minutes,omitempty"`
+	Choice          int      `json:"choice,omitempty"`
+	// VoteState keeps only open or only closed votes in a person's list.
+	VoteState     string `json:"-"`
+	Subject       string `json:"subject"`
+	Body          string `json:"body"`
+	Attempt       int64  `json:"attempt"`
+	Handled       bool   `json:"handled"`
+	RepositoryID  string `json:"repository_id"`
+	LastMessageID string `json:"last_message_id,omitempty"`
 	// ClaimAutoScope is read only by the owner policy operation.
 	ClaimAutoScope string `json:"claim_auto_scope,omitempty"`
 	FromRepository string `json:"from_repository_id,omitempty"`
@@ -1018,7 +1026,7 @@ func (t *transaction) handOver(from execution, to string) error {
 			return err
 		}
 	}
-	return nil
+	return t.handOverVotes(from.AgentID, dst.AgentID)
 }
 
 // settleDuplicate settles a mailbox's copy of a message whose reader has the message in another

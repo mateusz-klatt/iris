@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Slaptasis kliento raktas (client secret)",
     done: "Atlikta",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Balsavimas",
+    open: "Atvira iki {{date}}",
+    closed: "Uždaryta",
+    voted: "Balsavo {{voted}} iš {{voters}}",
+    count: "Balsai: {{number}}",
+    leading: "Daugiausia balsų",
+    missing: "Nebalsavo",
+    partial: "Negalite skaityti visų balsuotojų saugyklų, todėl šie skaičiai nerodo viso balsavimo.",
+    note: "Iris tik skaičiuoja. Rezultatas pats savaime nieko nelemia.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Jūsų kompiuteriai",

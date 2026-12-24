@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "ক্লায়েন্ট সিক্রেট (client secret)",
     done: "সম্পন্ন",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "ভোট",
+    open: "{{date}} পর্যন্ত খোলা",
+    closed: "বন্ধ",
+    voted: "{{voters}} জনের মধ্যে {{voted}} জন ভোট দিয়েছে",
+    count: "ভোট: {{number}}",
+    leading: "সবচেয়ে বেশি ভোট",
+    missing: "ভোট দেয়নি",
+    partial: "আপনি সব ভোটদাতার রিপোজিটরি পড়তে পারেন না, তাই এই সংখ্যাগুলো পুরো ভোট দেখায় না।",
+    note: "Iris শুধু গণনা করে। ফলাফল নিজে থেকে কিছু নির্ধারণ করে না।",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "আপনার কম্পিউটার",

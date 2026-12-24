@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Siri ya mteja (client secret)",
     done: "Nimemaliza",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Kura",
+    open: "Iko wazi hadi {{date}}",
+    closed: "Imefungwa",
+    voted: "{{voted}} kati ya {{voters}} wamepiga kura",
+    count: "Kura: {{number}}",
+    leading: "Kura nyingi zaidi",
+    missing: "Hawajapiga kura",
+    partial: "Huwezi kusoma hazina za wapiga kura wote, kwa hivyo nambari hizi hazionyeshi kura yote.",
+    note: "Iris huhesabu tu. Matokeo peke yake hayaamui chochote.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Kompyuta zako",

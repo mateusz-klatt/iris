@@ -29,6 +29,8 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 	deliveries := set{"SELECT id FROM Delivery WHERE " + byAgent.q + " OR " + byMessage.q + " OR " + byExecution.q,
 		join(byAgent.args, byMessage.args, byExecution.args)}
 
+	votes := set{"SELECT message_id FROM Vote WHERE " + byMessage.q + " OR opener_id IN (" + agents.q + ")", join(byMessage.args, agents.args)}
+
 	var known, active, claims int
 	q, args := "SELECT COUNT(*) FROM ("+agents.q+")", agents.args
 	if repo != "" {
@@ -59,6 +61,8 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 		{"Ack", join2(deliveries.wrap("delivery_id IN (%s)"), executions.wrap("execution_id IN (%s)"))},
 		{"Delivery", deliveries.wrap("id IN (%s)")},
 		{"PersonDelivery", messages.wrap("message_id IN (%s)")},
+		{"VoteBallot", join2(votes.wrap("vote_id IN (%s)"), agents.wrap("agent_id IN (%s)"))},
+		{"Vote", votes.wrap("message_id IN (%s)")},
 		{"Message", messages.wrap("id IN (%s)")},
 		{"Claim", join2(executions.wrap("execution_id IN (%s)"), set{"?<>'' AND repository_id=?", []any{repo, repo}})},
 		{"Waiter", join2(executions.wrap("execution_id IN (%s)"), set{"?<>'' AND repository_id=?", []any{repo, repo}})},

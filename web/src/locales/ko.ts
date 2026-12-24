@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "클라이언트 시크릿(client secret)",
     done: "완료",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "투표",
+    open: "{{date}}까지 진행",
+    closed: "종료됨",
+    voted: "{{voters}} 중 {{voted}} 투표함",
+    count: "득표수: {{number}}",
+    leading: "최다 득표",
+    missing: "투표하지 않음",
+    partial: "모든 투표자의 저장소를 읽을 수 없으므로 이 숫자는 전체 투표를 보여 주지 않습니다.",
+    note: "Iris는 집계만 합니다. 결과만으로는 아무것도 결정되지 않습니다.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "내 컴퓨터",

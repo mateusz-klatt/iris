@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Client-Secret",
     done: "Fertig",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Abstimmung",
+    open: "Offen bis {{date}}",
+    closed: "Geschlossen",
+    voted: "{{voted}} von {{voters}} haben abgestimmt",
+    count: "Stimmen: {{number}}",
+    leading: "Meiste Stimmen",
+    missing: "Nicht abgestimmt",
+    partial: "Du kannst nicht die Repositorys aller Abstimmenden lesen. Diese Zahlen zeigen daher nicht die ganze Abstimmung.",
+    note: "Iris zählt nur. Das Ergebnis allein entscheidet nichts.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Ihre Computer",

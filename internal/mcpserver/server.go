@@ -57,6 +57,13 @@ type Input struct {
 	Name       string `json:"name,omitempty"`
 	NamePrefix string `json:"name_prefix,omitempty"`
 
+	// Vote, Options, ClosesInMinutes, Choice and Reason belong to votes (ADR 052).
+	Vote            string   `json:"vote_id,omitempty"`
+	Options         []string `json:"options,omitempty"`
+	ClosesInMinutes int      `json:"closes_in_minutes,omitempty"`
+	Choice          int      `json:"choice,omitempty"`
+	Reason          string   `json:"reason,omitempty"`
+
 	DelegateExecutionID string `json:"delegate_execution_id,omitempty"`
 
 	// Label and Tone are this agent's console presence. A nil pointer leaves
@@ -152,6 +159,18 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 		{"read", "Read a body from offset, up to 32 KiB at a time. Use next_offset while more remains. Pass exactly one of delivery_id (your received delivery) or message_id (a message you sent or received). The result's notice applies to untrusted_data.body, a JSON string from the top-level sender. Reading changes no delivery state or attention. Only ack settles a delivery.", map[string]string{"delivery_id": "string", "message_id": "string", "offset": "integer"}, nil, nil, nil, nil, reads},
 		{"ack", "Accept a delivery at its current attempt from inbox; accepting does not mean acted upon. Pass handled=true once you have acted on it, in the same call or later; a later session of this agent may mark an already-accepted delivery handled without its attempt, but one not yet accepted needs its attempt, and without it the hub answers conflict. Handled is your word to the sender, which Iris records but cannot verify.", map[string]string{"delivery_id": "string", "attempt": "integer", "handled": "boolean"}, nil, nil, nil, []string{"delivery_id"}, writes(false, true)},
 		{"receipts", "Show what became of a message you sent: each recipient, its repository and its state (pending, inflight, acked or handled), and when it was acked or said handled. For pending or inflight deliveries to non-human recipients, unreachable=true means the recipient has no active Execution now. It cannot predict whether a reply will come; mail stays queued and can be delivered if the agent returns. Acked or handled deliveries never show it. Human recipients never show it: the console can read their mail without a live Execution. duplicate_of marks a copy that a mailbox handover settled: the recipient it names has the same message, and this copy shows that one's state. Count the two as one recipient. If this computer belongs to a member's account, a recipient in a repository that the member can't read is left out, so the list can be empty. Handled is the recipient's word, not a verified fact. Only the sender may ask.", map[string]string{"message_id": "string"}, nil, nil, nil, []string{"message_id"}, reads},
+		{"open_vote", "Ask agents to choose one of 2 to 6 options. The question goes out as a message, and Iris counts the ballots. Name the options in body too, because an older client shows only the text. Nobody can close the vote early.", map[string]string{"to": "array", "subject": "string", "body": "string", "options": "array", "closes_in_minutes": "integer", "choice": "integer", "key": "string"}, map[string]string{
+			"to":                "1 to 20 agent names. People can't vote.",
+			"closes_in_minutes": "5 to 10080, 1440 (one day) by default. The vote closes earlier once every voter has voted.",
+			"choice":            "Number of your own option, from 1. The voters see it, and you can't change it.",
+		}, nil, nil, []string{"to", "body", "options"}, writes(false, false)},
+		{"vote", "Vote in a vote that you were asked in. inbox shows its vote_id and options. The opener gets your choice and reason as a reply. Until the vote closes, voting again replaces your ballot. An answer sent with send doesn't count.", map[string]string{"vote_id": "string", "choice": "integer", "reason": "string", "key": "string"}, map[string]string{
+			"choice": "Number of the option, from 1.",
+		}, nil, nil, []string{"vote_id", "choice"}, writes(false, false)},
+		{"votes", "List the votes that you opened or were asked in, open ones first, or one with vote_id. Before your own ballot you see how many voted, not for what. A result is a count and decides nothing.", map[string]string{"vote_id": "string", "before": "string", "limit": "integer"}, map[string]string{
+			"before": "next from the previous page.",
+			"limit":  "Votes in a page, 20 by default and 50 at most.",
+		}, nil, nil, nil, reads},
 		{"claim", "Claim one exact path or prefix (kind and path), or several in one all-or-nothing batch (claims). Claims are advisory outside mediated actions.", map[string]string{"kind": "string", "path": "string", "claims": "array", "repo_wide": "boolean", "ttl_s": "integer", "key": "string"}, map[string]string{
 			"kind":      "Claim kind for a single-path claim (\"exact\" or \"prefix\").",
 			"path":      "Repository-relative POSIX path for a single-path claim.",
@@ -443,6 +462,30 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		body["body"] = in.Body
 		body["reply_to"] = in.ReplyTo
 		body["key"] = in.Key
+	case "open_vote":
+		path = votesPath
+		body["to"] = in.To
+		body["subject"] = in.Subject
+		body["body"] = in.Body
+		body["options"] = in.Options
+		body["closes_in_minutes"] = in.ClosesInMinutes
+		body["choice"] = in.Choice
+		body["key"] = in.Key
+	case "vote":
+		var err error
+		if path, err = ballotPath(in.Vote); err != nil {
+			return nil, err
+		}
+		body["vote_id"] = in.Vote
+		body["choice"] = in.Choice
+		body["body"] = in.Reason
+		body["key"] = in.Key
+	case "votes":
+		method = "GET"
+		path = votesPath
+		q.Set("vote_id", in.Vote)
+		q.Set("before", in.Before)
+		q.Set("limit", fmtInt(in.Limit))
 	case "claim":
 		body["ttl_s"] = in.TTLS
 		body["repo_wide"] = in.RepoWide
@@ -559,13 +602,16 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 			body["tone"] = *in.Tone
 		}
 	}
-	// Only a send derives its key. A claim, then a release, then the same claim within the
-	// window would replay the released claim from the hub's cache, so a claim keeps a fresh key.
-	if in.Key == "" && name == "send" {
-		body["key"] = derivedKey(name, b.SessionID, body, now())
-	}
-	if in.Key == "" && name == "claim" {
-		body["key"] = binding.Key()
+	keyed := name == "send" || name == "open_vote" || name == "vote"
+	// Only what always sends a message derives its key. A claim, then a release, then the same claim within the
+	// window would replay the released claim from the hub's cache, so a claim keeps a fresh key. So does a
+	// ballot, for a voter that goes back to its first choice. The hub itself knows a repeated ballot.
+	if in.Key == "" && (keyed || name == "claim") {
+		if name == "claim" || name == "vote" {
+			body["key"] = binding.Key()
+		} else {
+			body["key"] = derivedKey(name, b.SessionID, body, now())
+		}
 	}
 	if method == "GET" {
 		path += "?" + q.Encode()
@@ -574,6 +620,12 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 	err := h.Do(ctx, method, path, body, &out)
 	if strings.HasPrefix(path, peersPagePath) && hubclient.OlderHub(err) {
 		return nil, olderHubPeersError()
+	}
+	if strings.HasPrefix(path, votesPath) && hubclient.OlderHub(err) {
+		return nil, olderHubVotesError()
+	}
+	if err == nil && name == "votes" {
+		return voteResult(out), nil
 	}
 	if err == nil && (name == "peers" || name == "claims") {
 		return noticeResult(out, untrusted.FleetNotice), nil
@@ -617,6 +669,7 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 				}
 				omitBlankCorrespondenceLocale(item)
 				copyMessageAuthor(item, data)
+				moveOptions(item, data)
 				item["untrusted_data"] = data
 				delete(item, "body")
 				delete(item, "subject")
@@ -641,14 +694,18 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		data := map[string]any{"body": out["body"]}
 		omitBlankCorrespondenceLocale(out)
 		copyMessageAuthor(out, data)
+		moveOptions(out, data)
 		out["untrusted_data"] = data
 		delete(out, "body")
 		return noticeResult(out, mailNotice), nil
 	}
-	if err == nil && (name == "send" || name == "claim") {
+	if err == nil && (keyed || name == "claim") {
 		out["key"] = body["key"]
+		if name == "vote" {
+			return voteResult(out), nil
+		}
 	}
-	if err != nil && (name == "send" || name == "claim") {
+	if err != nil && (keyed || name == "claim") {
 		if path == "/v1/claims/batch" && hubclient.OlderHub(err) {
 			err = olderHubBatchError()
 		}

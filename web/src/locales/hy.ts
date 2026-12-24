@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Հաճախորդի գաղտնիք (client secret)",
     done: "Պատրաստ է",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Քվեարկություն",
+    open: "Բաց է մինչև {{date}}",
+    closed: "Փակ է",
+    voted: "Քվեարկել է {{voted}}՝ {{voters}}-ից",
+    count: "Ձայներ՝ {{number}}",
+    leading: "Ամենաշատ ձայները",
+    missing: "Չեն քվեարկել",
+    partial: "Դուք չեք կարող կարդալ բոլոր քվեարկողների պահոցները, ուստի այս թվերը ցույց չեն տալիս ամբողջ քվեարկությունը։",
+    note: "Iris-ը միայն հաշվում է։ Արդյունքն ինքնին ոչինչ չի որոշում։",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Ձեր համակարգիչները",

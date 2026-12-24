@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Klucz tajny klienta (client secret)",
     done: "Gotowe",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Głosowanie",
+    open: "Otwarte do {{date}}",
+    closed: "Zamknięte",
+    voted: "Oddane głosy: {{voted}} z {{voters}}",
+    count: "Głosy: {{number}}",
+    leading: "Najwięcej głosów",
+    missing: "Bez głosu",
+    partial: "Nie możesz czytać repozytoriów wszystkich głosujących, więc te liczby nie pokazują całego głosowania.",
+    note: "Iris tylko liczy. Sam wynik o niczym nie decyduje.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Twoje komputery",

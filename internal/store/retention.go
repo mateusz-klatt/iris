@@ -37,6 +37,8 @@ const purgeRetiredAgents = `DELETE FROM Agent WHERE retired_ms IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM Delivery WHERE recipient_agent_id=Agent.id)
  AND NOT EXISTS (SELECT 1 FROM Event WHERE agent_id=Agent.id)
  AND NOT EXISTS (SELECT 1 FROM Operation WHERE principal_agent_id=Agent.id)
+ AND NOT EXISTS (SELECT 1 FROM Vote WHERE opener_id=Agent.id)
+ AND NOT EXISTS (SELECT 1 FROM VoteBallot WHERE agent_id=Agent.id)
  AND NOT EXISTS (SELECT 1 FROM ConsoleOperation o, json_each(o.recipient_ids_json) j
   WHERE o.tombstone=0 AND o.message_id IS NOT NULL AND o.result_json IS NOT NULL AND j.value=Agent.id)`
 

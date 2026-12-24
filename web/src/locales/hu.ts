@@ -400,6 +400,18 @@ const translation = {
     clientSecret: "Ügyféltitok (client secret)",
     done: "Kész",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Szavazás",
+    open: "Nyitva eddig: {{date}}",
+    closed: "Lezárva",
+    voted: "{{voters}} közül {{voted}} szavazott",
+    count: "Szavazatok: {{number}}",
+    leading: "Legtöbb szavazat",
+    missing: "Nem szavaztak",
+    partial: "Nem olvashatod minden szavazó tárolóját, ezért ezek a számok nem a teljes szavazást mutatják.",
+    note: "Az Iris csak számol. Az eredmény önmagában semmit sem dönt el.",
+  },
   ownHosts: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Saját számítógépek",

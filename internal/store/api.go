@@ -68,7 +68,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 		registersShell := shellSession(operation, r)
 		var err error
 		switch operation {
-		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt", "agent_presence":
+		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "vote_open", "vote_cast", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt", "agent_presence":
 			// A shell reconcile that names its session registers it first, and a first
 			// registration has no generation to give.
 			if r.Generation <= 0 && !registersShell {
@@ -150,6 +150,12 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 		case "messages":
 			r.Source = ""
 			out, err = t.send(r)
+		case "vote_open":
+			out, err = t.openVote(r)
+		case "vote_cast":
+			out, err = t.castBallot(r)
+		case "votes":
+			out, err = t.votes(r)
 		case "inbox":
 			out, err = t.inbox(r)
 		case "inbox_receipt":
@@ -577,7 +583,7 @@ func (s *Store) PruneEvents(ctx context.Context, through int64) error {
 
 func isConsoleReadOperation(operation string) bool {
 	switch operation {
-	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_doctor_get", "ui_events", "ui_receipts", "ui_people", "ui_agents", "ui_agent", "ui_claims":
+	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_doctor_get", "ui_events", "ui_receipts", "ui_people", "ui_agents", "ui_agent", "ui_claims", "ui_votes":
 		return true
 	default:
 		return false
@@ -593,7 +599,7 @@ func (s *Store) callRead(ctx context.Context, operation string, r Request) (map[
 			}
 		}
 		switch operation {
-		case "ui_receipts", "ui_message_search", "ui_people", "ui_agents", "ui_agent", "ui_claims":
+		case "ui_receipts", "ui_message_search", "ui_people", "ui_agents", "ui_agent", "ui_claims", "ui_votes":
 			if t.console == nil {
 				return fail("forbidden", "a console account session is required")
 			}
@@ -609,6 +615,8 @@ func (s *Store) callRead(ctx context.Context, operation string, r Request) (map[
 				out, err = t.consoleAgent(r)
 			case "ui_claims":
 				out, err = t.consoleClaims(r)
+			case "ui_votes":
+				out, err = t.consoleVotes(r)
 			default:
 				out, err = t.consoleReceipts(r)
 			}

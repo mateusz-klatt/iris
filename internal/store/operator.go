@@ -939,6 +939,9 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 	for _, m := range messages {
 		byID[m["id"].(string)] = m
 	}
+	if err = t.showVote(out, id, visible, args); err != nil {
+		return nil, err
+	}
 	return out, t.markPeople(byID)
 }
 

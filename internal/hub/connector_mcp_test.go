@@ -152,7 +152,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 			t.Fatal("tool", tool)
 		}
 	}
-	if strings.Join(names, ",") != "agent,agents,claims,fleet,receipts,search,thread,threads,whoami" {
+	if strings.Join(names, ",") != "agent,agents,claims,fleet,receipts,search,thread,threads,votes,whoami" {
 		t.Fatal("tools", names)
 	}
 
@@ -440,6 +440,42 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 	}
 }
 
+// Votes come with every text that an agent chose set apart, and with the numbers beside it.
+func TestConnectorMCPShowsVotes(t *testing.T) {
+	h, file := connectorSetup(t)
+	consoleAccount(t, h, "Person", "operator")
+	agent, voter := connectorSession(t, h, "asking"), connectorSession(t, h, "asked")
+	consoleDB(t, file, "UPDATE Agent SET name='MARK-agent' WHERE id=?", agent["agent"].(map[string]any)["id"])
+	consoleDB(t, file, "UPDATE Agent SET name='MARK-voter' WHERE id=?", voter["agent"].(map[string]any)["id"])
+	asked, err := h.store.Call(t.Context(), "vote_open", store.Request{ExecutionID: agent["execution_id"].(string), Generation: agent["generation"].(int64), Key: "v",
+		To: []string{"MARK-voter"}, Subject: "MARK-question", Body: "b", Options: []string{"MARK-yes", "MARK-no"}, Choice: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	for name, arguments := range map[string]map[string]any{"list": {"state": "open", "limit": 1}, "one": {"vote_id": asked["vote_id"]}} {
+		out, _, _ := mcpTool(t, h, access, "votes", arguments)
+		found := map[string]bool{}
+		if outside := markedOutside(out, false, name, found); len(outside) != 0 || len(found) != 5 {
+			t.Fatalf("%s: outside untrusted_data %v, inside %v", name, outside, found)
+		}
+		vote := out["votes"].([]any)[0].(map[string]any)
+		if vote["vote_id"] != asked["vote_id"] || vote["repository_id"] != agent["repository_id"] || vote["closed"] != false || vote["voters"] != float64(2) ||
+			vote["voted"] != float64(1) || vote["missing"] != float64(1) || vote["opener_choice"] != float64(2) || fmt.Sprint(vote["counts"]) != "[0 1]" {
+			t.Fatal(name, vote)
+		}
+		for _, item := range vote["ballots"].([]any) {
+			ballot := item.(map[string]any)
+			if mine := ballot["untrusted_data"].(map[string]any)["voter"] == "MARK-agent"; mine != (ballot["choice"] == float64(2)) {
+				t.Fatal(name, ballot)
+			}
+		}
+	}
+	if out, _, _ := mcpTool(t, h, access, "votes", map[string]any{"state": "closed"}); len(out["votes"].([]any)) != 0 {
+		t.Fatal("an open vote is listed as closed", out)
+	}
+}
+
 func TestConnectorMCPRestrictedRelevanceIgnoresHiddenMail(t *testing.T) {
 	h, file := connectorSetup(t)
 	person := consoleAccount(t, h, "Person", "member")
@@ -580,7 +616,7 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	// The grant's scopes are checked on each call. A call outside them asks for the scope.
 	consoleDB(t, file, "UPDATE ConnectorGrant SET access_scopes='offline_access'")
 	for name, arguments := range map[string]map[string]any{
-		"whoami": {}, "fleet": {}, "agents": {}, "agent": {"agent_id": "ag_x"}, "claims": {}, "threads": {}, "thread": {"thread_id": "x"}, "receipts": {"message_id": "ms_x"}, "search": {"q": "x"},
+		"whoami": {}, "fleet": {}, "agents": {}, "agent": {"agent_id": "ag_x"}, "claims": {}, "threads": {}, "thread": {"thread_id": "x"}, "receipts": {"message_id": "ms_x"}, "votes": {}, "search": {"q": "x"},
 	} {
 		_, text, result := mcpTool(t, h, access, name, arguments)
 		meta, _ := result["_meta"].(map[string]any)
