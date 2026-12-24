@@ -411,6 +411,16 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 			return nil, err
 		}
 	}
+	// A database that is there without the marker looks like an old hub to iris setup, which then
+	// installs it without enforcement. So a new enforced hub publishes the marker first: a start that
+	// ends anywhere after this line leaves both or only the marker.
+	if _, missing := os.Lstat(abs); requireHostTokens && markerPath != "" && !marker && errors.Is(missing, os.ErrNotExist) {
+		if err = writeHostTokenMarker(markerPath); err != nil {
+			unlockDatabase(lock)
+			return nil, fmt.Errorf("publish host token enforcement marker: %w", err)
+		}
+		marker = true
+	}
 	if err = createDatabaseFile(abs); err != nil {
 		unlockDatabase(lock)
 		return nil, err

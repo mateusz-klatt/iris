@@ -138,6 +138,8 @@ type Options struct {
 	Now       func() time.Time
 	// VersionTimeout limits one client --version call. Zero means the default.
 	VersionTimeout time.Duration
+	// HubTimeout limits all questions to the hub together. Zero means the default.
+	HubTimeout time.Duration
 	// Dir is where the guard is looked for. Empty means the working directory.
 	Dir string
 	// Self is this doctor's own binary. Empty means the running executable.
@@ -189,6 +191,10 @@ func (o Options) endMarkerScanConfig() endMarkerScanConfig {
 // A first start under antivirus can still pass it, which says nothing about the client.
 const versionTimeout = 3 * time.Second
 
+// hubTimeout is long enough for a hub far away. Another program on the hub's port can accept the
+// connection and never answer, and the other checks need the rest of the caller's time.
+const hubTimeout = 20 * time.Second
+
 // processWaitDelay bounds the wait for pipes a descendant keeps open.
 const processWaitDelay = time.Second
 
@@ -202,6 +208,9 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 	}
 	if opt.VersionTimeout == 0 {
 		opt.VersionTimeout = versionTimeout
+	}
+	if opt.HubTimeout == 0 {
+		opt.HubTimeout = hubTimeout
 	}
 	defaultToken := defaultTokenFile(opt.Layout)
 	resolved := (hubclient.EnvConfig{Getenv: opt.Layout.GetenvOr, DefaultTokenFile: defaultToken}).Load()
@@ -228,7 +237,9 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 	if !config.ValidHostID(host) {
 		host = ""
 	}
-	probe := probeHub(ctx, hubURL, token, host, tokenReadErr, opt.HTTP)
+	hubCtx, cancelHub := context.WithTimeout(ctx, opt.HubTimeout)
+	probe := probeHub(hubCtx, hubURL, token, host, tokenReadErr, opt.HTTP)
+	cancelHub()
 	res := Result{tokenFile: tokenFile, fallbackTokenFile: fallbackTokenFile, HubURL: hubURL, HubSource: source, HubUp: probe.up, TokenOK: probe.tokenOK, TokenScope: probe.scope, TokenUnchecked: probe.unchecked, TokenUnavailable: probe.unavailable, TokenDetail: probe.tokenDetail, HubDetail: probe.detail, DatabaseBytes: probe.databaseBytes, lastHostMismatchMS: probe.lastMismatchMS}
 	switch {
 	case invalidHostID:

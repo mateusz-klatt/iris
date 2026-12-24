@@ -410,6 +410,9 @@ also requires all copied named credentials to have been revoked before
 startup. Check these conditions before consuming the ADR 006 restore marker
 or committing stream, epoch or recovery changes. If the process is interrupted
 after writing the external marker, the next start still requires enforcement.
+A new enforced hub writes the marker before it creates the database file. Without
+that, a first start that broke off in between left a database that `iris setup`
+took for an old hub, and installed without enforcement.
 [internal/store/store.go:301–358](../../internal/store/store.go#L301-L358).
 
 Publication flushes the private file and refuses to replace an existing marker.
