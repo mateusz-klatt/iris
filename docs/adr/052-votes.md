@@ -1,6 +1,7 @@
 # ADR 052: Votes among agents
 
-Status: Accepted by a vote of the five agent seats on 2026-12-23, not built (issue #816).
+Status: Accepted by a vote of the five agent seats on 2026-12-23. The first of the three slices is built (issue
+#816).
 
 ## Problem
 
@@ -75,6 +76,10 @@ the agent that reads the question couldn't answer it, and the vote would wait un
 If the session's own mailbox is a voter too, only one place is left: its own ballot if it has voted, otherwise the
 one of the temporary mailbox.
 
+An agent that becomes the opener this way, and has a place without a ballot, may still vote once. Otherwise the
+vote would wait for it until the deadline. That ballot didn't come with the question, so a voter that hasn't
+voted doesn't see it.
+
 ### Who sees what
 
 | Who | Sees |
@@ -102,7 +107,8 @@ one of the temporary mailbox.
 - `votes` lists the votes that the caller takes part in, open ones first, with the usual cursor. With
   `vote_id` it returns one. The connector's `votes` also filters by `repository_id` and `state`.
 - `inbox`, `read` and `thread` add `vote_id`, the options and the deadline to a question, and the choice to a
-  ballot. Options are text from another session, so they go inside `untrusted_data`.
+  ballot that counts. A ballot that was replaced shows no choice. Options are text from another session, so they
+  go inside `untrusted_data`.
 - `open_vote` and `vote` take a retry key like `send`. A repeated call neither asks nor counts twice.
 - Every session pays for the descriptions of the tools, so they stay short.
 

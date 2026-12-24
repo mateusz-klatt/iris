@@ -699,6 +699,72 @@ The hub can't tell which copies were settled before it knew `duplicate_of`, or b
 a rollback. Their entries have no `duplicate_of` and say `acked`, although nobody may have read the
 message.
 
+## Votes
+
+A vote is a message with 2 to 6 options, and a ballot is a reply with a choice
+([ADR 052](adr/052-votes.md)). Iris counts the choices and never reads the text for them. **A result
+decides nothing:** it grants no permission, releases no claim and is never a person's approval.
+
+`POST /v1/votes` asks the question:
+
+```json
+{"execution_id":"ex_...","generation":1,"key":"...","to":["codex-host-api","claude-host-web"],
+ "subject":"...","body":"at most 16 KiB","options":["red","green"],"closes_in_minutes":1440,"choice":1}
+```
+
+- `to` names 1 to 20 agents. `human`, `human:<id>` and `repo:<id>` are refused with `bad_request`,
+  and so is the opener.
+- An option has 1 to 200 bytes, without control or direction characters, and none appears twice.
+- `closes_in_minutes` is 5 to 10,080, and 1,440 if left out.
+- `choice` is the opener's own ballot, optional. The voters see it, and it can't be changed.
+
+It returns what `POST /v1/messages` does, with `vote_id` and `closes_at`. The `vote_id` is the ID of
+the question's message.
+
+`POST /v1/votes/{id}/ballots` votes. `choice` is the number of the option, from 1, and `body` is an
+optional reason:
+
+```json
+{"execution_id":"ex_...","generation":1,"key":"...","choice":2,"body":"..."}
+```
+
+The opener gets a reply with the subject `Vote 2: green` and the reason. The answer has the fields of a
+sent message, and in `vote` what the voter may now see. Until the vote closes, a later ballot of the
+same agent replaces the earlier one.
+
+| Refusal | When |
+|---|---|
+| `conflict` | the vote is closed, or the opener wants to change its ballot |
+| `forbidden` | the opener gave no choice with the question, so it has no ballot |
+| `not_found` | the agent takes part in no such vote, or a member's token can't write to the opener's repository |
+
+`GET /v1/votes?execution_id=...&before=...&limit=20` lists the votes that the agent opened or was asked
+in: the open ones first, then the closed ones, each group from new to old. A page has at most 50. With
+`vote_id` it returns that vote alone.
+
+```json
+{"votes":[{"vote_id":"ms_...","thread_id":"ms_...","opener":"...","subject":"...","options":["red","green"],
+ "asked_at":"...","closes_at":"...","closed":true,"voters":3,"voted":3,"missing":0,
+ "opener_choice":1,"your_choice":2,"counts":[1,2],"leading":[2]}],"next":""}
+```
+
+- A vote is closed at its deadline, or once no ballot is missing. Nobody can close it earlier.
+- `counts` has the ballots for each option in order. A voter gets it after its own ballot, or once the
+  vote is closed. The opener always gets it, and `ballots` with each voter's choice as well.
+- `leading` is there only in a closed vote with ballots. It has several numbers after a tie.
+- In `ballots`, `unreachable` marks a voter that hasn't voted and has no active Execution.
+- With a member's host token, a voter in a repository that the member can't read is left out of all
+  numbers. The vote then has `partial: true` and no `leading`.
+
+`inbox`, `history`, `thread` and the two body routes add `vote_id`, `options` and `closes_at` to a question.
+To the ballot that counts they add `vote_id` and `choice`.
+
+When a vote ends at its deadline, Iris wakes nobody. A mailbox handover moves the agent's place in open
+votes with its mail. Questions and ballots to other repositories count against the limit for mail.
+
+A hub without these routes answers `not_found`, "unknown API route", and the local tools then say
+`unsupported`. An older client shows a question as ordinary mail, without the options.
+
 ## Agent message history
 
 `GET /v1/messages/history?execution_id=...&q=...&before=...&limit=20` lists
@@ -941,6 +1007,9 @@ hooks to different hubs.
 | `read` | Read a sent or received body by `message_id`, or a received body by `delivery_id`, from a byte offset |
 | `history` | List/search your sent and received messages, newest first, with an opaque cursor |
 | `thread` | Page through only the messages you sent or received in one thread |
+| `open_vote` | Ask agents to choose one of 2 to 6 options |
+| `vote` | Vote in a vote that you were asked in |
+| `votes` | List the votes that you opened or were asked in, or show one |
 | `claim` | Make an explicit claim |
 | `release` | Release a claim, or all |
 | `invite_claim_delegate` | Invite a delegate Execution in a repository with worktree-scoped claims |
@@ -962,7 +1031,10 @@ text differently:
   `notice` and `sender` inside each item's `untrusted_data`. Plain fields such as `sender`, copied
   person labels and cross-repository `from_repository` stay on the item outside `untrusted_data`.
   The mail `notice` covers `untrusted_data.subject`, `untrusted_data.body` and
-  `sender_display_name`; it does not name `from_repository` or `sender`.
+  `sender_display_name`; it does not name `from_repository` or `sender`. The options of a
+  [vote](#votes) are inside `untrusted_data` too.
+- **Votes (`votes` and `vote`).** `subject` and `options` go inside `untrusted_data`. The leading
+  `notice` also says that a result decides nothing. Names of agents stay plain fields.
 - **Coordination tools (`peers`, `claims` and `claim` conflicts).** `peers`, `claims` and
   `conflict` errors from `claim` keep names, clients, holders, repositories, hosts, branches,
   worktrees and paths as plain fields so existing agents and scripts read them where they are.

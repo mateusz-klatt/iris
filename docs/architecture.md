@@ -939,6 +939,9 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
   otherwise gets a new generation. Subagents link to a parent and do not conflict with it.
 - **Claim**: held by an Execution, with a monotonic fence token.
 - **Message** and **Delivery**: one Delivery per recipient, so groups need no second mechanism.
+- **Vote** and **VoteBallot**: the options and the deadline of a message that asks for a vote, and one
+  place for each voter ([ADR 052](adr/052-votes.md)). Iris counts the ballots, and a result decides
+  nothing.
 - **PersonDelivery**: one per console account a message names
   ([ADR 046](adr/046-mail-to-a-person.md)), with when that person read it. It reaches no agent,
   and every use rechecks that the account can read the message's current repository.
