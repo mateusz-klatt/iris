@@ -388,6 +388,18 @@ describe("named console", () => {
     expect(await screen.findByLabelText("Username")).toBeVisible();
   });
 
+  it("goes from the account's language back to the browser's when the person signs out", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["pl-PL", "en-US"]);
+    serveAccount("ro", "operator");
+    server.use(http.post("*/v1/ui/logout", () => new HttpResponse(null, { status: 204 })));
+    render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { name: "My messages" });
+    expect(document.documentElement.lang).toBe("en");
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("button", { name: "Zaloguj się" })).toBeVisible();
+    expect(document.documentElement.lang).toBe("pl");
+  });
+
   it("clears data after a protected request returns 401", async () => {
     serveAccount();
     render(<App connect={() => () => {}} />);

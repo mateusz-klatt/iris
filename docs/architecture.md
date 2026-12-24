@@ -1103,6 +1103,9 @@ Changes from the reference schema:
    the aggregate `current_damaged_end_markers` lower bound and an `end_marker_scan_incomplete`
    boolean.
 
+   Doctor's questions to the hub share 20 seconds, so another program that holds the hub's port and
+   never answers doesn't use up the time of the other checks.
+
    Only `iris doctor` (plain, `--bundle`, and the offline phase of `--live`) and `iris setup` call
    `doctor.Run` and reach this scan. Bundle formatting happens after that call. The diagnostic
    upload sends only the resulting redacted report. No MCP tool runs doctor, `iris watch` only
@@ -1789,7 +1792,8 @@ the steps only a human can do, such as Codex's `/hooks` review, and reports `Iri
 the client's step that only a human can do.
 `iris setup --enroll` adds the computer to a hub that already runs
 ([ADR 051](adr/051-account-scoped-host-tokens.md)). It asks for a code from the console, saves the
-host ID and the token that the hub answers, and installs no service.
+host ID and the token that the hub answers, and installs no service. The console's Account page makes
+the code, and lists and removes the person's computers.
 Running `iris service install` (or local `iris setup`) over a running managed service replaces the
 service definition and restarts the hub with the new binary and flags, causing a short
 interruption. On Linux, `install` refuses a unit file without Iris's marker before changing or

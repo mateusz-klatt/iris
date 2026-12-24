@@ -449,8 +449,8 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   const [session, setSession] = useState<AccountSession | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [passwordChanged, setPasswordChanged] = useState(false);
-  // Whether people can add assistants to the hub, as the session that ended had said. An older hub does not say.
-  const [canAddAssistants, setCanAddAssistants] = useState(false);
+  // What people can add to the hub, as the session that ended had said. An older hub does not say.
+  const [canAdd, setCanAdd] = useState({ assistants: false, computers: false });
   // A connector consent link is read once. The page keeps the request in memory and removes
   // it from the address bar, so it is not in history or a copied link (ADR 045).
   const [connectRequest, setConnectRequest] = useState(() => connectRequestFromHash(window.location.hash));
@@ -458,11 +458,11 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
     if (connectRequest !== null) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
   }, [connectRequest]);
   const sessionGeneration = useRef(0);
-  const signedOut = useCallback((changed = false, selfRegister = false) => {
+  const signedOut = useCallback((changed = false, assistants = false, computers = false) => {
     sessionGeneration.current++;
     clearAccountSession();
     setPasswordChanged(changed);
-    setCanAddAssistants(selfRegister);
+    setCanAdd({ assistants, computers });
     clearUiLocale();
     delete document.body.dataset.humanUnread;
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
@@ -495,10 +495,11 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
       setSession((current) => current!.account.id === next.account.id ? next : current);
     }
   }, [currentGeneration]);
-  const selfRegister = session?.connector_self_register;
+  const assistants = session?.connector_self_register;
+  const computers = session?.host_self_register;
   const endSession = useCallback((changed?: boolean) => {
-    if (currentGeneration === sessionGeneration.current) signedOut(changed, selfRegister);
-  }, [selfRegister, currentGeneration, signedOut]);
+    if (currentGeneration === sessionGeneration.current) signedOut(changed, assistants, computers);
+  }, [assistants, computers, currentGeneration, signedOut]);
   if (session !== null && connectRequest !== null) {
     return <Connect request={connectRequest} session={session} onDone={() => setConnectRequest(null)} />;
   }
@@ -508,7 +509,9 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   if (authentication === "login") return <main>{passwordChanged ? <div className="iris-login-notice readonly-notice" role="status">
     <p>{t("account.passSaved")}</p>
     {/* The change ends every connection, but the assistants stay (ADR 050), also one that someone else added. */}
-    {canAddAssistants ? <p>{t("ownAssistants.passChanged", { account: t("accountUi.account") })}</p> : null}
+    {canAdd.assistants ? <p>{t("ownAssistants.passChanged", { account: t("accountUi.account") })}</p> : null}
+    {/* So do the computers (ADR 051). */}
+    {canAdd.computers ? <p>{t("ownHosts.passChanged", { account: t("accountUi.account") })}</p> : null}
   </div> : null}<Login onLogin={setSession} /></main>;
   return <main className="content"><p role={authentication === "loading" ? "status" : "alert"}>{t(authentication === "error" ? "accountUi.sessionError" : authentication === "closed" ? "accountUi.consoleClosed" : "accountUi.sessionLoading")}</p>
     {authentication !== "loading" ? <button type="button" onClick={() => { setAuthentication("loading"); setAttempt((value) => value + 1); }}>{t("accountUi.retry")}</button> : null}</main>;
@@ -552,6 +555,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [mailAlerts, setMailAlerts] = useState<MailAlerts>({ shared: null, personal: null });
   const previousMailAlerts = useRef(mailAlerts);
   const { shared: arrival, personal: toYouArrival } = mailAlerts;
+  // A member's reading does not mark shared mail on the hub, so the page remembers what it showed.
+  const openedByMember = useRef(new Set<string | undefined>());
   // With an older hub, the first overview request that can show mail a mail_to_you frame announced. The
   // unread number cannot say that mail arrived: regaining access to a repository raises it too.
   const toYouFrom = useRef<number | null>(null);
@@ -796,7 +801,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // that shared mail did.
     const unread: NewUnread = news === null
       ? { shared: rise > 0 ? "new" : "old", toYou: announced && newestToYou !== undefined ? "new" : "old", count: rise, clears: false }
-      : newUnread(news, overview, member);
+      : newUnread({ ...news, seen: [...news.seen, ...openedByMember.current] }, overview, member);
     const previous = previousMailAlerts.current;
     const alerts = nextAlerts(previous, overview, unread);
     if (alerts.shared !== previous.shared || alerts.personal !== previous.personal) {
@@ -859,6 +864,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // Only a committed, visible snapshot consumes this opening's authorization.
     // Refresh responses received while hidden may replace it before the tab resumes.
     readRequestedFor.current = null;
+    if (member) {
+      rendered.detail.messages.forEach(({ id }) => openedByMember.current.add(id));
+      const { shared: alert, personal } = previousMailAlerts.current;
+      // One for several messages stays: the page can't tell where the others are.
+      if (alert?.count === 1 && openedByMember.current.has(alert.id)) {
+        previousMailAlerts.current = { shared: null, personal };
+        setMailAlerts(previousMailAlerts.current);
+      }
+    }
     const shared = member ? [] : unreadForOperator(rendered.detail);
     const named = unreadToYou(rendered.detail, rendered.repositoryId);
     if (shared.length === 0 && named.length === 0) {

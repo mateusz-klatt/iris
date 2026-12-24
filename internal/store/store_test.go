@@ -713,6 +713,37 @@ func TestAPositionThatNeedsAResetIsNotSaved(t *testing.T) {
 	}
 }
 
+// A hub before v1.2.0 could save such a position after a restore without mark-restored. It must not
+// outlive the monitor that first starts from it.
+func TestASavedPositionAheadOfTheLogIsReplaced(t *testing.T) {
+	s, _, _ := testStore(t)
+	a, _ := session(t, s, 1)
+	read := func(after int64) map[string]any {
+		t.Helper()
+		r := a
+		r.ConsumerID, r.After = "iris-watch", after
+		return call(t, s, "events", r)
+	}
+	saved := func() int64 {
+		t.Helper()
+		return number(call(t, s, "monitor_cursor", a)["cursor"])
+	}
+	end := number(read(0)["high_water"])
+	read(end)
+	if _, err := s.db.Exec("UPDATE Cursor SET seq=seq+100"); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(saved()); out["reset"] != true || saved() != end+100 {
+		t.Fatalf("the monitor starts at %d and reads %v", saved(), out)
+	}
+	if read(end); saved() != end {
+		t.Fatalf("the next monitor starts at %d, and the log ends at %d", saved(), end)
+	}
+	if read(end - 1); saved() != end {
+		t.Fatalf("a late read moved the position back to %d", saved())
+	}
+}
+
 func TestEventsMarkMailAlreadyFetched(t *testing.T) {
 	s, _, _ := testStore(t)
 	a, _ := session(t, s, 1)

@@ -1494,8 +1494,10 @@ func TestConnectorMCPTokenCheckThatRunsOutOfTimeAsksForARetry(t *testing.T) {
 	access, _, _, _ := connectorAccessToken(t, h, "Person")
 	list := mcpRequest("tools/list", 1, nil)
 	lookup := h.mcpLookup
-	h.mcpLookup = func(context.Context, string, string) (store.ConnectorIdentity, error) {
-		return store.ConnectorIdentity{}, fmt.Errorf("read: %w", context.DeadlineExceeded)
+	// The deadline ends a running query through SQLite, which can name it in its own words.
+	h.mcpLookup = func(ctx context.Context, _, _ string) (store.ConnectorIdentity, error) {
+		<-ctx.Done()
+		return store.ConnectorIdentity{}, errors.New("interrupted (9)")
 	}
 	w := connectorCall(h, "POST", "/mcp", list, mcpHeader(access))
 	if w.Code != http.StatusTooManyRequests || connectorJSON(t, w)["error"] != "temporarily_unavailable" || w.Header().Get("Retry-After") != "1" {

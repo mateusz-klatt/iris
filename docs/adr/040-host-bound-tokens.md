@@ -376,10 +376,9 @@ retain the old bearer lookup so existing owner installations keep working.
 Setup prints the separate owner file option for management commands. Local
 backup, restore-check and mark-restored take their authority from filesystem
 access and need no owner file.
-[cmd/iris/token.go:17–21](../../cmd/iris/token.go#L17-L21),
-[cmd/iris/admin.go:25–29](../../cmd/iris/admin.go#L25-L29),
-[cmd/iris/admin.go:87–111](../../cmd/iris/admin.go#L87-L111),
-[internal/hubclient/config.go:84–129](../../internal/hubclient/config.go#L84-L129).
+[cmd/iris/token.go](../../cmd/iris/token.go),
+[cmd/iris/admin.go](../../cmd/iris/admin.go) (`runAdmin` and the local commands in `adminCommand`),
+[internal/hubclient/config.go](../../internal/hubclient/config.go).
 
 ### Enforcement and restore
 
@@ -410,6 +409,9 @@ also requires all copied named credentials to have been revoked before
 startup. Check these conditions before consuming the ADR 006 restore marker
 or committing stream, epoch or recovery changes. If the process is interrupted
 after writing the external marker, the next start still requires enforcement.
+A new enforced hub writes the marker before it creates the database file. Without
+that, a first start that broke off in between left a database that `iris setup`
+took for an old hub, and installed without enforcement.
 [internal/store/store.go:301–358](../../internal/store/store.go#L301-L358).
 
 Publication flushes the private file and refuses to replace an existing marker.

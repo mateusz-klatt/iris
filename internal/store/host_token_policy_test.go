@@ -352,3 +352,49 @@ func TestHostTokenStartupRollsBackOnPolicySQLFailure(t *testing.T) {
 		t.Fatalf("expected to fault policy read, credential validation and policy persistence; found %d statements", checks)
 	}
 }
+
+// iris setup takes a database without the marker for an old hub and installs it without enforcement.
+// So a first start that breaks off once the database is there must have left the marker.
+func TestANewEnforcedHubPublishesTheMarkerBeforeItsDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	if s, err := openDatabaseWithHostTokens(path, nil, "no such driver", path+hostTokenMarkerSuffix, true); err == nil {
+		_ = s.Close()
+		t.Fatal("the start did not break off")
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("the start broke off before it made the database: %v", err)
+	}
+	s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if !s.HostTokensEnforced() {
+		t.Fatal("the next start, without the flag, does not require host tokens")
+	}
+}
+
+func TestANewEnforcedHubWithoutAMarkerMakesNoDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	want := errors.New("marker storage unavailable")
+	write := writeHostTokenMarkerFile
+	t.Cleanup(func() { writeHostTokenMarkerFile = write })
+	writeHostTokenMarkerFile = func(*os.File, string) (int, error) { return 0, want }
+	if s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, true); !errors.Is(err, want) {
+		if s != nil {
+			_ = s.Close()
+		}
+		t.Fatalf("startup ignored the marker error: %v", err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the failed start left a database: %v", err)
+	}
+	writeHostTokenMarkerFile = write
+	s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, true)
+	if err != nil {
+		t.Fatalf("the failed start kept the database locked: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

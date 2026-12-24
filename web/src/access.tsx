@@ -203,7 +203,7 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
       <label className="iris-access-disabled"><input id="iris-access-disabled" name="disabled" type="checkbox" checked={disabled} disabled={saving || lastOperator || role === "none"}
         onChange={(event) => setDisabled(event.target.checked)} />{t("admin.disabled")}</label>
       {lastOperator ? <p>{t("access.lastOperator")}</p> : null}
-      {role === "operator" ? <p>{t("access.operatorHint")}</p> : null}
+      {role === "operator" ? <p>{t("access.operatorHint")}{account.role === "member" ? <> {t("access.operatorComputers")}</> : null}</p> : null}
       {role === "member" ? <fieldset disabled={saving} className="iris-access-grants"><legend>{t("operator.repositories")}</legend>
         {repositories.length === 0 ? <p>{t("operator.none")}</p> : repositories.map((repository) => <label key={repository.id}>
           <span>{repositoryLabel(repository, t)}</span>
