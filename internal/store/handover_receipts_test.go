@@ -464,3 +464,38 @@ func TestAMembersReceiptsLeaveOutAHiddenMailbox(t *testing.T) {
 	expect(moved, "claude-office-gamma-two: pending, duplicate of <nil>")
 	expect(both, "claude-office-alpha: pending, duplicate of <nil>", "claude-office-alpha-two: pending, duplicate of claude-office-gamma-two", "claude-office-gamma-two: pending, duplicate of <nil>")
 }
+
+// The other way round: the mailbox that gave its mail away is the hidden one, and the copy that stays
+// lies in a repository that the member can read.
+func TestAMembersReceiptsLeaveOutASettledCopyInAHiddenMailbox(t *testing.T) {
+	h := newMemberHub(t)
+	own := h.open(t, "alpha")
+	mailbox := func(project, session, source string) (Request, string) {
+		t.Helper()
+		r := projectCheckout("office", project)
+		r.Cwd, r.Worktree, r.WorktreeID = r.Cwd+"-two", r.Worktree+"-two", r.WorktreeID+"-two"
+		r.SessionID, r.Source, r.ClientPID, r.ClientPIDStartMS = session, source, 4242, 77
+		r.SingleSession, r.SuccessionProof = source == "mcp", source == "mcp"
+		out := call(t, h.s, "sessions", r)
+		return sessionIn(out), agentName(out)
+	}
+	server, gives := mailbox("gamma", "mcp-4242-77", "mcp")
+	hook, keeps := mailbox("alpha", "session-4242", "hook")
+	h.access(t, "member", false, map[string]string{"alpha": "rw", "gamma": "rw"})
+	ask := own
+	ask.Key = machineTestCall(t, h.s, h.home, "messages", sendTo(own, "both", "text", gives, keeps))["message_id"].(string)
+	h.access(t, "member", false, map[string]string{"alpha": "rw"})
+	handOverTo(t, h.s, server, hook)
+	for reader, out := range map[string]map[string]any{
+		"the agent":  machineTestCall(t, h.s, h.home, "receipts", ask),
+		"the person": accountRead(t, h.s, readConsolePrincipal(t, h.s, h.member), "ui_receipts", Request{Key: ask.Key}),
+	} {
+		var got []string
+		for _, r := range out["recipients"].([]map[string]any) {
+			got = append(got, fmt.Sprintf("%v: %v, duplicate of %v", r["recipient"], r["state"], r["duplicate_of"]))
+		}
+		if want := []string{keeps + ": pending, duplicate of <nil>"}; !slices.Equal(got, want) {
+			t.Errorf("%s reads %q, want %q", reader, got, want)
+		}
+	}
+}

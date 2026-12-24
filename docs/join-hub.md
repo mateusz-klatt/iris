@@ -60,7 +60,8 @@ hub's owner:
 - To go back to a hub that Iris installed on this computer, delete the token file, `hub.token`, and run
   `iris setup --hub http://127.0.0.1:7878`, with that hub's address. Setup then gets a new token from it.
   If the file stays, setup keeps the other hub's token, and your own hub rejects it. The computer keeps
-  the host ID that the other hub gave it, unless you add `--host-id`.
+  the host ID that the other hub gave it, unless you add `--host-id`. Deleting the file doesn't end the
+  other hub's token. To end it, remove the computer there, as described below.
 
 If the hub refuses the code, make a new one. If setup failed after it sent the code, your account can
 list a computer that nobody uses: remove it, because it counts against your ten. If the hub says that
