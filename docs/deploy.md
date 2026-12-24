@@ -1072,8 +1072,9 @@ whether you want what follows from the switch:
 - **An operator's computer** works in every repository, like a token from the owner. A member who
   becomes an operator takes their computers along.
 - **A stolen console password** is enough to add a computer. Changing the password later doesn't remove
-  it, so look at the account's computers too: `iris token list` shows them with `owner=<account>`, and
-  `iris token revoke` removes them.
+  it, so look at the account's computers too. The person sees and removes theirs under **Your
+  computers** on the Account page. For the owner, `iris token list` shows them with
+  `owner=<account>`, and `iris token revoke` removes them.
 
 The switch controls new computers only. Without it the existing ones keep working. Creating a code,
 using it and removing a computer are in the console's audit table (`ConsoleAction`), without the code.

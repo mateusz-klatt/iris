@@ -520,7 +520,7 @@ const resources = {
         used: "Last used: {{date}}",
         unused: "Not used yet",
         remove: "Remove",
-        confirm: "Remove {{client}}? Its access to Iris ends at once, together with its sessions and claims. To use it again, add it again.",
+        confirm: "Remove {{client}}? Its agents lose access to Iris at once. To use it again, add it again.",
         keep: "Keep",
         removed: "{{client}} was removed.",
         failed: "Iris could not remove {{client}}. Try again.",

@@ -1,8 +1,7 @@
 # ADR 051: Account-scoped host tokens and self-service computer enrollment
 
 Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #795. Extends
-[ADR 040](040-host-bound-tokens.md). The store, the routes and `iris setup --enroll` are built. The
-console page is not, so for now a code comes only from the route ([Rollout](#rollout)).
+[ADR 040](040-host-bound-tokens.md). All three parts of the [rollout](#rollout) are built.
 
 ## Context
 

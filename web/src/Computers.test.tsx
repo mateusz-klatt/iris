@@ -27,10 +27,7 @@ beforeEach(async () => {
   open = { ...closed, host_self_register: true };
 });
 
-afterEach(() => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 /** Lists, makes and removes as the hub does. Records what each request asked for. */
 function hub(hosts: OwnHost[] = [], enrollments: OwnHostEnrollment[] = [], extra: Partial<IssuedHostCode> = {}) {
@@ -85,9 +82,23 @@ async function send(user: UserEvent, label = "Kitchen laptop") {
   await user.click(form().getByRole("button", { name: "Make a code" }));
 }
 
-/** Lets the card's timer for the next look at the list run out. */
-async function wait() {
-  await act(async () => { await vi.advanceTimersByTimeAsync(codeCheckInterval); });
+/** Holds the card's timers for the next look at the list, and `run` lets them run out. No library that the tests use has a timer with this delay. */
+function holdChecks() {
+  const checks = new Map<number, () => void>();
+  const { setTimeout: set, clearTimeout: clear } = window;
+  let last = -1;
+  vi.spyOn(window, "setTimeout").mockImplementation(((callback: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay !== codeCheckInterval) return set(callback, delay, ...rest);
+    checks.set(last--, callback);
+    return last + 1;
+  }) as typeof window.setTimeout);
+  vi.spyOn(window, "clearTimeout").mockImplementation((id) => { if (!checks.delete(id as number)) clear(id); });
+  const run = () => act(async () => {
+    const due = [...checks.values()];
+    checks.clear();
+    for (const callback of due) callback();
+  });
+  return { checks, run };
 }
 
 it("lists each computer with its dates, its computer ID and the name of its token", async () => {
@@ -113,7 +124,7 @@ it("removes a computer only after the person confirms", async () => {
   const state = hub([laptop, desktop]);
   const { user } = setup();
   await user.click((await row("Work laptop")).getByRole("button", { name: "Remove Work laptop" }));
-  expect(screen.getByRole("group", { name: "Remove Work laptop ht_laptop01? Its access to Iris ends at once, together with its sessions and claims. To use it again, add it again." })).toBeVisible();
+  expect(screen.getByRole("group", { name: "Remove Work laptop ht_laptop01? Its agents lose access to Iris at once. To use it again, add it again." })).toBeVisible();
   expect(state.asked).toEqual([]);
   await user.click(card().getByRole("button", { name: "Remove" }));
   expect(await screen.findByText(/was removed/)).toHaveTextContent("Work laptop was removed.");
@@ -212,28 +223,29 @@ it("takes the space after a name away, which a phone's keyboard leaves there", a
 });
 
 it("says that the computer was added as soon as the hub lists it, and then stops asking", async () => {
+  const { checks, run } = holdChecks();
   const state = hub();
   const { user } = setup();
   await send(user);
   const shown = await panel();
   await card().findByRole("button", { name: "Cancel code Kitchen laptop" });
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  // The card counts from its last answer, so one more answer starts the count on this clock.
-  await user.click(card().getByRole("button", { name: "Cancel code Kitchen laptop" }));
-  await user.click(card().getByRole("button", { name: "Keep" }));
+  // The code is still open, so the card asks again after this answer too.
+  await run();
+  await waitFor(() => expect(checks.size).toBe(1));
+  expect(shown).toHaveTextContent(code);
   within(shown).getByRole("button", { name: "Copy Code" }).focus();
   use(state);
-  await waitFor(() => expect(within(shown).getByText(/was added/)).toHaveTextContent("Kitchen laptop was added."), { timeout: 2 * codeCheckInterval });
+  await run();
+  expect(await within(shown).findByText(/was added/)).toHaveTextContent("Kitchen laptop was added.");
   // The button that had focus went away with the code.
   expect(shown).toHaveFocus();
   expect(shown).not.toHaveTextContent(code);
-  expect(card().getByRole("button", { name: "Remove Kitchen laptop" })).toBeVisible();
-  const { lists } = state;
-  await wait();
-  expect(state.lists).toBe(lists);
-}, 20_000);
+  expect(await card().findByRole("button", { name: "Remove Kitchen laptop" })).toBeVisible();
+  expect(checks.size).toBe(0);
+});
 
 it("says that the code no longer works when the hub has neither it nor the computer, and leaves focus alone", async () => {
+  const { run } = holdChecks();
   const state = hub();
   const { user } = setup();
   await send(user);
@@ -242,10 +254,11 @@ it("says that the code no longer works when the hub has neither it nor the compu
   const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
   elsewhere.focus();
   state.enrollments = [];
-  await waitFor(() => expect(within(shown).getByText(/no longer works/)).toHaveTextContent("The code for Kitchen laptop no longer works. If you still need one, make a new one."), { timeout: 2 * codeCheckInterval });
+  await run();
+  expect(await within(shown).findByText(/no longer works/)).toHaveTextContent("The code for Kitchen laptop no longer works. If you still need one, make a new one.");
   expect(shown).not.toHaveTextContent(code);
   expect(elsewhere).toHaveFocus();
-}, 20_000);
+});
 
 it("closes the panel of a code that the person cancels in the list", async () => {
   hub();
@@ -271,20 +284,23 @@ it("leaves the panel of a code alone when the person removes another computer", 
 });
 
 it("does not take an answer that arrives after the person left", async () => {
-  let answer: (response: Response) => void = () => undefined;
-  server.use(http.get("*/v1/ui/hosts", () => new Promise<Response>((resolve) => { answer = resolve; })));
-  const listed = vi.spyOn(accountApi, "listOwnHosts").mockImplementation(async () => {
-    const response = await new Promise<Response>((resolve) => { answer = resolve; });
-    return await response.json() as accountApi.OwnHosts;
-  });
+  const { checks } = holdChecks();
+  let answer: (hosts: accountApi.OwnHosts) => void = () => undefined;
+  vi.spyOn(accountApi, "listOwnHosts").mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
   const { unmount, onSignedOut } = setup();
   unmount();
-  const asked = listed.mock.calls.length;
-  await act(async () => answer(HttpResponse.json({ hosts: [], enrollments: [kitchen] })));
-  vi.useFakeTimers();
-  await wait();
-  expect(listed).toHaveBeenCalledTimes(asked);
+  await act(async () => answer({ hosts: [], enrollments: [kitchen] }));
+  expect(checks.size).toBe(0);
   expect(onSignedOut).not.toHaveBeenCalled();
+});
+
+it("stops asking when the person leaves while a code is open", async () => {
+  const { checks } = holdChecks();
+  hub([], [kitchen]);
+  const { unmount } = setup();
+  await waitFor(() => expect(checks.size).toBe(1));
+  unmount();
+  expect(checks.size).toBe(0);
 });
 
 it.each([

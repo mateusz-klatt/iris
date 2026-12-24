@@ -11,7 +11,7 @@ import { formatWhen } from "./i18n";
 const codeTexts = "ownHosts.code";
 
 /** How long after an answer the card asks again while a code can be used, in milliseconds. */
-export const codeCheckInterval = 5_000;
+export const codeCheckInterval = 3_000;
 
 function Details({ host }: { host: OwnHost }) {
   const { t, i18n } = useTranslation();
