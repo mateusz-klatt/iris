@@ -118,6 +118,8 @@ it("lists a code that no computer has used as one, with the time until which it 
   setup();
   expect((await card().findByRole("heading", { name: "Kitchen laptop" })).closest("li")).toHaveTextContent(`Not added yet. The code works until ${when(expires)}. he_kitchen0`);
   expect(card().queryByText(/Computer ID/)).toBeNull();
+  // A new password ends the code.
+  expect(card().queryByText(/They keep their access when you change your password/)).toBeNull();
 });
 
 it("removes a computer only after the person confirms", async () => {

@@ -68,8 +68,11 @@ export default function Computers({ session, onSignedOut }: { session: AccountSe
     setIssued((current) => current?.host_id === row.client ? null : current);
   };
 
+  // A new password ends the codes, so the note is about computers only.
+  const note = listed?.hosts.length ? "review" : undefined;
+
   return <AssistantCard session={session} revision={revision} onChanged={onChanged} onSignedOut={onSignedOut}
-    texts="ownHosts" action="remove" done="removed" note="review" hideEmpty={!takesNew} heading={heading} load={load} end={end}>
+    texts="ownHosts" action="remove" done="removed" note={note} hideEmpty={!takesNew} heading={heading} load={load} end={end}>
     {issued !== null ? <ComputerCode issued={issued} state={codeState(issued, listed)} onDone={() => { heading.current!.focus(); setIssued(null); }} />
       : takesNew ? <AddComputer session={session} onIssued={(next) => { setListed(null); setIssued(next); onChanged(); }} onUnsure={onChanged} onSignedOut={onSignedOut} /> : null}
   </AssistantCard>;
