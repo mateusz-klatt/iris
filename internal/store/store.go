@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	_ "embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -606,7 +607,8 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	}
 	// The immutable probe cannot recover a rollback journal. Even a cold
 	// nonempty journal is ambiguous here; require offline recovery of the copy.
-	if journal != nil && journal.Size() != 0 {
+	// The one exception is a new database whose very first write broke off: nothing was committed.
+	if journal != nil && journal.Size() != 0 && !firstWriteBrokeOff(abs) {
 		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
 	}
 	wal, err := startupSidecar(abs + "-wal")
@@ -629,6 +631,29 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	err = checkStartupSchema(ctx, db)
 	_ = db.Close()
 	return err
+}
+
+// firstWriteBrokeOff reports that the rollback journal belongs to the first write of a new database,
+// which SQLite undoes to an empty file when it opens it. The journal's header gives the number of
+// pages before the write, and that write makes only the first page. A larger file has other content,
+// so there the journal stays ambiguous. SQLite fills in the start of the header, its magic number,
+// once the journal is on the disk, and writes to the database only after that. Until then it is zero.
+func firstWriteBrokeOff(abs string) bool {
+	const magic = "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" // https://sqlite.org/fileformat2.html#the_rollback_journal
+	const unsynced = "\x00\x00\x00\x00\x00\x00\x00\x00"
+	const pageSize = 4096
+	var header [28]byte // magic, record count, nonce, pages before the write, sector size, page size
+	info, err := os.Lstat(abs)
+	file, openErr := os.Open(abs + "-journal")
+	if openErr == nil {
+		_, openErr = io.ReadFull(file, header[:])
+		_ = file.Close()
+	}
+	if errors.Join(err, openErr) != nil || binary.BigEndian.Uint32(header[16:]) != 0 || binary.BigEndian.Uint32(header[24:]) != pageSize {
+		return false
+	}
+	start := string(header[:8])
+	return start == magic && info.Size() <= pageSize || start == unsynced && info.Size() == 0
 }
 
 func startupSidecar(path string) (fs.FileInfo, error) {
