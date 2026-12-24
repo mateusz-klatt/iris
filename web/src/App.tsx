@@ -552,6 +552,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [mailAlerts, setMailAlerts] = useState<MailAlerts>({ shared: null, personal: null });
   const previousMailAlerts = useRef(mailAlerts);
   const { shared: arrival, personal: toYouArrival } = mailAlerts;
+  // A member's reading does not mark shared mail on the hub, so the page remembers what it showed.
+  const openedByMember = useRef(new Set<string | undefined>());
   // With an older hub, the first overview request that can show mail a mail_to_you frame announced. The
   // unread number cannot say that mail arrived: regaining access to a repository raises it too.
   const toYouFrom = useRef<number | null>(null);
@@ -796,7 +798,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // that shared mail did.
     const unread: NewUnread = news === null
       ? { shared: rise > 0 ? "new" : "old", toYou: announced && newestToYou !== undefined ? "new" : "old", count: rise, clears: false }
-      : newUnread(news, overview, member);
+      : newUnread({ ...news, seen: [...news.seen, ...openedByMember.current] }, overview, member);
     const previous = previousMailAlerts.current;
     const alerts = nextAlerts(previous, overview, unread);
     if (alerts.shared !== previous.shared || alerts.personal !== previous.personal) {
@@ -859,6 +861,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // Only a committed, visible snapshot consumes this opening's authorization.
     // Refresh responses received while hidden may replace it before the tab resumes.
     readRequestedFor.current = null;
+    if (member) {
+      rendered.detail.messages.forEach(({ id }) => openedByMember.current.add(id));
+      const { shared: alert, personal } = previousMailAlerts.current;
+      // One for several messages stays: the page can't tell where the others are.
+      if (alert?.count === 1 && openedByMember.current.has(alert.id)) {
+        previousMailAlerts.current = { shared: null, personal };
+        setMailAlerts(previousMailAlerts.current);
+      }
+    }
     const shared = member ? [] : unreadForOperator(rendered.detail);
     const named = unreadToYou(rendered.detail, rendered.repositoryId);
     if (shared.length === 0 && named.length === 0) {
