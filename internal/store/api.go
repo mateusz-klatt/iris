@@ -154,8 +154,8 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			out, err = t.openVote(r)
 		case "vote_cast":
 			out, err = t.castBallot(r)
-		case "vote_result":
-			out, err = t.readVote(r)
+		case "votes":
+			out, err = t.votes(r)
 		case "inbox":
 			out, err = t.inbox(r)
 		case "inbox_receipt":

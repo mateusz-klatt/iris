@@ -1,8 +1,10 @@
 package store
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -114,8 +116,10 @@ func noSuchOption(options int) error {
 // vote is one agent's place in a vote.
 type vote struct {
 	id, thread, opener string
-	options            []string
-	closes             int64
+	// openerName and subject are for showing the vote.
+	openerName, subject string
+	options             []string
+	asked, closes       int64
 	// voter is whether this agent has a ballot, and own is its choice, or 0 before it votes.
 	voter bool
 	own   int
@@ -133,11 +137,11 @@ func (t *transaction) voteOf(agent, id string) (vote, error) {
 	visible, args := t.scope.sql("m.repository_id", false)
 	v := vote{id: id}
 	var options string
-	err := t.row(`SELECT m.thread_id,v.opener_id,v.options,v.closes_ms,b.agent_id IS NOT NULL,COALESCE(b.choice,0),
+	err := t.row(`SELECT m.thread_id,m.subject,m.created_ms,v.opener_id,`+mailAgentLabel+`,v.options,v.closes_ms,b.agent_id IS NOT NULL,COALESCE(b.choice,0),
  (SELECT COUNT(*) FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL)
- FROM Vote v JOIN Message m ON m.id=v.message_id LEFT JOIN VoteBallot b ON b.vote_id=v.message_id AND b.agent_id=?
+ FROM Vote v JOIN Message m ON m.id=v.message_id JOIN Agent a ON a.id=v.opener_id LEFT JOIN VoteBallot b ON b.vote_id=v.message_id AND b.agent_id=?
  WHERE v.message_id=? AND (b.agent_id IS NOT NULL OR v.opener_id=?) AND `+visible,
-		append([]any{agent, id, agent}, args...)...).Scan(&v.thread, &v.opener, &options, &v.closes, &v.voter, &v.own, &v.missing)
+		append([]any{agent, id, agent}, args...)...).Scan(&v.thread, &v.subject, &v.asked, &v.opener, &v.openerName, &options, &v.closes, &v.voter, &v.own, &v.missing)
 	if err != nil {
 		return v, missing(err, "you take part in no such vote")
 	}
@@ -200,13 +204,108 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 	return out, t.remember(e, r.Key, "vote_cast", r, out)
 }
 
-// readVote shows one vote to an agent that takes part in it.
-func (t *transaction) readVote(r Request) (map[string]any, error) {
+// voteCursor names the last vote of a page. Closed says in which part of the list it stood.
+type voteCursor struct {
+	Agent  string
+	Closed bool
+	At     int64
+	ID     string
+}
+
+// votes lists the votes in which an agent takes part: the open ones first, and the newest first among
+// the open and among the closed ones. With a vote's id it gives that one. A vote that closes between
+// two pages can appear on both, but none is left out.
+func (t *transaction) votes(r Request) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
 	if err != nil {
 		return nil, err
 	}
-	return t.voteResult(e.AgentID, r.VoteID)
+	if r.VoteID != "" {
+		one, err := t.voteResult(e.AgentID, r.VoteID)
+		return map[string]any{"votes": []map[string]any{one}, "next": ""}, err
+	}
+	visible, args := t.scope.sql("m.repository_id", false)
+	q := `SELECT id,closed,at FROM (SELECT m.id,m.created_ms AS at,
+ v.closes_ms<=? OR NOT EXISTS(SELECT 1 FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL) AS closed
+ FROM Vote v JOIN Message m ON m.id=v.message_id
+ WHERE v.message_id IN (SELECT message_id FROM Vote WHERE opener_id=? UNION SELECT vote_id FROM VoteBallot WHERE agent_id=?) AND ` + visible + `)`
+	args = append([]any{t.s.clock.Now().UnixMilli(), e.AgentID, e.AgentID}, args...)
+	if r.Before != "" {
+		var last voteCursor
+		raw, err := base64.RawURLEncoding.DecodeString(r.Before)
+		if err != nil || json.Unmarshal(raw, &last) != nil || last.Agent != e.AgentID {
+			return nil, fail("bad_request", "invalid cursor: pass next from the previous page")
+		}
+		q += " WHERE closed>? OR (closed=? AND (at<? OR (at=? AND id<?)))"
+		args = append(args, last.Closed, last.Closed, last.At, last.At, last.ID)
+	}
+	limit := boundedLimit(r.Limit, 20, 50)
+	rows, err := t.rows(q+" ORDER BY closed,at DESC,id DESC LIMIT ?", append(args, limit+1)...)
+	if err != nil {
+		return nil, err
+	}
+	var page []voteCursor
+	for rows.Next() {
+		c := voteCursor{Agent: e.AgentID}
+		rows.Scan(&c.ID, &c.Closed, &c.At)
+		page = append(page, c)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	next := ""
+	if len(page) > limit {
+		page = page[:limit]
+		raw, _ := json.Marshal(page[limit-1]) // strings, a number and a bool always encode
+		next = base64.RawURLEncoding.EncodeToString(raw)
+	}
+	list := []map[string]any{}
+	for _, c := range page {
+		one, err := t.voteResult(e.AgentID, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, one)
+	}
+	return map[string]any{"votes": list, "next": next}, nil
+}
+
+// byMessage names the items of a list of mail by their messages' IDs.
+func byMessage(items []map[string]any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, item := range items {
+		out[item["message_id"].(string)] = item
+	}
+	return out
+}
+
+// markVotes adds to messages what makes them a question or a ballot. Whoever may read a ballot's
+// message already knows the choice: it goes only from the voter to the opener. A ballot that a later
+// one replaced has no mark, because it doesn't count. The messages are named by their IDs.
+func (t *transaction) markVotes(messages map[string]map[string]any) error {
+	list, _ := json.Marshal(slices.Collect(maps.Keys(messages))) // strings always encode
+	rows, err := t.rows(`SELECT message_id,message_id,options,closes_ms,0 FROM Vote WHERE message_id IN (SELECT value FROM json_each(?1))
+ UNION ALL SELECT reply_id,vote_id,'',0,choice FROM VoteBallot WHERE reply_id IN (SELECT value FROM json_each(?1))`, string(list))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, vote, options string
+		var closes int64
+		var choice int
+		rows.Scan(&id, &vote, &options, &closes, &choice)
+		m := messages[id]
+		m["vote_id"] = vote
+		if choice != 0 {
+			m["choice"] = choice
+			continue
+		}
+		m["options"], m["closes_at"] = json.RawMessage(options), time.UnixMilli(closes).UTC().Format(time.RFC3339Nano)
+	}
+	return rows.Err()
 }
 
 // voteResult is what the agent may see of a vote in which it takes part. The opener sees each voter's
@@ -255,7 +354,8 @@ func (t *transaction) voteResult(agent, id string) (map[string]any, error) {
 		ballots = append(ballots, ballot)
 	}
 	closed := v.closed(t.s.clock.Now())
-	out := map[string]any{"vote_id": v.id, "options": v.options, "closes_at": time.UnixMilli(v.closes).UTC().Format(time.RFC3339Nano),
+	out := map[string]any{"vote_id": v.id, "thread_id": v.thread, "opener": v.openerName, "subject": v.subject,
+		"asked_at": time.UnixMilli(v.asked).UTC().Format(time.RFC3339Nano), "options": v.options, "closes_at": time.UnixMilli(v.closes).UTC().Format(time.RFC3339Nano),
 		"closed": closed, "voters": len(ballots), "voted": voted, "missing": len(ballots) - voted}
 	if v.own != 0 {
 		out["your_choice"] = v.own

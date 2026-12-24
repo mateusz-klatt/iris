@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +52,16 @@ func ballot(voter Request, key, vote string, choice int) Request {
 func (b *ballotBox) result(t *testing.T, reader Request, vote string) map[string]any {
 	t.Helper()
 	reader.VoteID = vote
-	return call(t, b.s, "vote_result", reader)
+	return onlyVote(t, call(t, b.s, "votes", reader))
+}
+
+func onlyVote(t *testing.T, page map[string]any) map[string]any {
+	t.Helper()
+	list := page["votes"].([]map[string]any)
+	if len(list) != 1 || page["next"] != "" {
+		t.Fatalf("want one vote, got %v", page)
+	}
+	return list[0]
 }
 
 func expectFields(t *testing.T, got map[string]any, want map[string]any) {
@@ -104,7 +115,7 @@ func TestAVoteCountsOneBallotOfEachVoterAndClosesWithTheLast(t *testing.T) {
 	expectFields(t, call(t, b.s, "vote_cast", last)["vote"].(map[string]any),
 		map[string]any{"closed": true, "voted": 3, "missing": 0, "counts": []int{0, 2, 1}, "leading": []int{2}})
 
-	repo := call(t, b.s, "vote_result", ballot(b.opener, "", id, 0))["ballots"].([]map[string]any)
+	repo := b.result(t, b.opener, id)["ballots"].([]map[string]any)
 	choices := map[string]any{}
 	for _, one := range repo {
 		choices[one["voter"].(string)] = one["choice"]
@@ -208,7 +219,7 @@ func TestOnlyAVoterHasABallot(t *testing.T) {
 	id := b.ask(t, b.question("q"))
 	stranger, _ := session(t, b.s, 4)
 	refusedWith(t, b.s, "vote_cast", ballot(stranger, "k", id, 1), "not_found")
-	refusedWith(t, b.s, "vote_result", ballot(stranger, "", id, 0), "not_found")
+	refusedWith(t, b.s, "votes", ballot(stranger, "", id, 0), "not_found")
 	refusedWith(t, b.s, "vote_cast", ballot(b.anna, "k", "ms_unknown", 1), "not_found")
 	refusedWith(t, b.s, "vote_cast", ballot(b.opener, "k", id, 1), "forbidden")
 	for _, choice := range []int{-1, 0, 4} {
@@ -222,7 +233,7 @@ func TestOnlyAVoterHasABallot(t *testing.T) {
 	}
 	refusedWith(t, b.s, "vote_cast", ballot(b.anna, "", id, 1), "bad_request")
 	unknown := Request{ExecutionID: "ex_unknown", Generation: 1}
-	for _, op := range []string{"vote_open", "vote_cast", "vote_result"} {
+	for _, op := range []string{"vote_open", "vote_cast", "votes"} {
 		refusedWith(t, b.s, op, unknown, "lost")
 	}
 	expectFields(t, b.result(t, b.opener, id), map[string]any{"voted": 0})
@@ -306,11 +317,12 @@ func TestAHandoverMovesThePlaceInOpenVotes(t *testing.T) {
 	expectFields(t, call(t, b.s, "vote_cast", ballot(hook, "k", asked, 1))["vote"].(map[string]any), map[string]any{"voters": 3, "voted": 1})
 	expectFields(t, b.result(t, hook, opened), map[string]any{"voters": 2, "opener_choice": 2, "your_choice": 2})
 	call(t, b.s, "vote_cast", ballot(b.anna, "k", opened, 1))
-	if mail := call(t, b.s, "inbox", hook)["deliveries"].([]map[string]any); mail[len(mail)-1]["subject"] != "Vote 1: yes" {
+	mail := call(t, b.s, "inbox", hook)["deliveries"].([]map[string]any)
+	if !slices.ContainsFunc(mail, func(d map[string]any) bool { return d["vote_id"] == opened && d["choice"] == 1 }) {
 		t.Fatalf("the ballot did not reach the opener's new mailbox: %v", mail)
 	}
 	// A closed vote stays where it ended.
-	refusedWith(t, b.s, "vote_result", ballot(hook, "", done, 0), "not_found")
+	refusedWith(t, b.s, "votes", ballot(hook, "", done, 0), "not_found")
 }
 
 // With both mailboxes as voters, one place is left, and a ballot is never lost to an empty place.
@@ -455,15 +467,18 @@ func TestAMembersComputerVotesWithinItsRepositories(t *testing.T) {
 
 	own := machineTestCall(t, h.s, h.home, "vote_open", ask(home, "own", office))["vote_id"].(string)
 	call(t, h.s, "vote_cast", ballot(office, "k", own, 1))
-	expectFields(t, machineTestCall(t, h.s, h.home, "vote_result", ballot(home, "", own, 0)), map[string]any{"closed": true, "leading": []int{1}})
+	expectFields(t, onlyVote(t, machineTestCall(t, h.s, h.home, "votes", ballot(home, "", own, 0))), map[string]any{"closed": true, "leading": []int{1}})
 	// It reads beta and may not write there, and it doesn't know of gamma.
 	refused("vote_open", ask(home, "beta", h.office["beta"]), "not_found")
 	refused("vote_open", ask(home, "gamma", h.office["gamma"]), "not_found")
 	fromBeta := call(t, h.s, "vote_open", ask(h.office["beta"], "from beta", home))["vote_id"].(string)
-	expectFields(t, machineTestCall(t, h.s, h.home, "vote_result", ballot(home, "", fromBeta, 0)), map[string]any{"missing": 1})
+	expectFields(t, onlyVote(t, machineTestCall(t, h.s, h.home, "votes", ballot(home, "", fromBeta, 0))), map[string]any{"missing": 1})
 	refused("vote_cast", ballot(home, "k", fromBeta, 1), "not_found")
 	fromGamma := call(t, h.s, "vote_open", ask(h.office["gamma"], "from gamma", home))["vote_id"].(string)
-	refused("vote_result", ballot(home, "", fromGamma, 0), "not_found")
+	refused("votes", ballot(home, "", fromGamma, 0), "not_found")
+	if list := machineTestCall(t, h.s, h.home, "votes", home)["votes"].([]map[string]any); len(list) != 2 || list[0]["vote_id"] != fromBeta || list[1]["vote_id"] != own {
+		t.Fatalf("the member's computer lists %v", list)
+	}
 
 	// A voter in gamma stays unnamed, and the numbers say that they leave somebody out.
 	mixed := call(t, h.s, "vote_open", ask(office, "mixed", home, h.office["gamma"]))["vote_id"].(string)
@@ -485,4 +500,88 @@ func TestVotesCountAgainstTheCrossRepositoryLimit(t *testing.T) {
 	question.Key = "next"
 	refusedWith(t, s, "vote_open", question, "rate_limited")
 	refusedWith(t, s, "vote_cast", ballot(b, "k", id, 1), "rate_limited")
+}
+
+func TestVotesAreListedOpenOnesFirst(t *testing.T) {
+	b := newBallotBox(t)
+	names := map[string]string{}
+	for i, key := range []string{"old closed", "old open", "new closed", "new open"} {
+		b.clock.advance(time.Second)
+		question := b.question(key)
+		question.To = question.To[:1]
+		id := b.ask(t, question)
+		names[id] = key
+		if i%2 == 0 {
+			call(t, b.s, "vote_cast", ballot(b.anna, key, id, 1))
+		}
+	}
+	list := func(reader Request, limit int) []string {
+		got := []string{}
+		reader.Limit = limit
+		for {
+			page := call(t, b.s, "votes", reader)
+			for _, one := range page["votes"].([]map[string]any) {
+				got = append(got, names[one["vote_id"].(string)])
+			}
+			if reader.Before = page["next"].(string); reader.Before == "" {
+				return got
+			}
+		}
+	}
+	want := []string{"new open", "old open", "new closed", "old closed"}
+	for _, reader := range []Request{b.opener, b.anna} {
+		for _, limit := range []int{0, 1, 2, 3} {
+			if got := list(reader, limit); !slices.Equal(got, want) {
+				t.Fatalf("pages of %d list %q, want %q", limit, got, want)
+			}
+		}
+	}
+	if got := list(b.bert, 0); len(got) != 0 {
+		t.Fatalf("an agent without a part in them sees %q", got)
+	}
+	page := b.anna
+	page.Limit = 1
+	first := call(t, b.s, "votes", page)
+	expectFields(t, first["votes"].([]map[string]any)[0], map[string]any{"subject": "Colour", "opener": b.names[0], "asked_at": b.clock.Now().UTC().Format(time.RFC3339Nano)})
+	for reader, before := range map[*Request]string{&b.anna: "x", &b.bert: first["next"].(string)} {
+		other := *reader
+		other.Before = before
+		refusedWith(t, b.s, "votes", other, "bad_request")
+	}
+}
+
+// Mail shows the options with the question and the choice with the ballot that counts.
+func TestMailShowsWhatBelongsToAVote(t *testing.T) {
+	b := newBallotBox(t)
+	id := b.ask(t, b.question("q"))
+	closes := b.clock.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	question := map[string]any{"vote_id": id, "options": json.RawMessage(`["red","green","blue"]`), "closes_at": closes}
+	mail := call(t, b.s, "inbox", b.anna)["deliveries"].([]map[string]any)
+	expectFields(t, mail[0], question)
+	read := b.anna
+	read.Key = mail[0]["id"].(string)
+	expectFields(t, call(t, b.s, "read_body", read), question)
+	read.Key = id
+	expectFields(t, call(t, b.s, "read_message_body", read), question)
+	for i := range 2 {
+		call(t, b.s, "vote_cast", ballot(b.anna, strconv.Itoa(i), id, i+1))
+	}
+	replaced, counts := map[string]any{}, map[string]any{}
+	for _, m := range call(t, b.s, "inbox", b.opener)["deliveries"].([]map[string]any) {
+		if m["subject"] == "Vote 1: red" {
+			replaced = m
+		} else {
+			counts = m
+		}
+	}
+	expectNone(t, replaced, "vote_id", "choice", "options")
+	expectFields(t, counts, map[string]any{"vote_id": id, "choice": 2})
+	expectNone(t, counts, "options", "closes_at")
+	thread := b.bert
+	thread.Key = id
+	if seen := call(t, b.s, "thread", thread)["messages"].([]map[string]any); len(seen) != 1 {
+		t.Fatalf("a voter reads the other's ballot in the thread: %v", seen)
+	} else {
+		expectFields(t, seen[0], question)
+	}
 }

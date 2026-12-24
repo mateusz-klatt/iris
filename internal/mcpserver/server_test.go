@@ -165,7 +165,7 @@ func TestEveryToolIsListed(t *testing.T) {
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
 	}
-	for _, want := range []string{"whoami", "peers", "send", "inbox", "ack", "receipts", "read", "history", "thread", "claim", "release", "claims", "watch_ticket", "set_agent_presence"} {
+	for _, want := range []string{"whoami", "peers", "send", "inbox", "ack", "receipts", "read", "history", "thread", "open_vote", "vote", "votes", "claim", "release", "claims", "watch_ticket", "set_agent_presence"} {
 		if !strings.Contains(strings.Join(names, ","), want) {
 			t.Fatal(want, names)
 		}
@@ -181,8 +181,8 @@ func TestToolAnnotationsSayWhatEachToolDoesToTheHub(t *testing.T) {
 	}
 	type hint struct{ readOnly, destructive, idempotent bool }
 	want := map[string]hint{
-		"whoami": {readOnly: true}, "peers": {readOnly: true}, "claims": {readOnly: true}, "receipts": {readOnly: true}, "read": {readOnly: true}, "history": {readOnly: true}, "thread": {readOnly: true},
-		"inbox": {}, "send": {}, "claim": {}, "watch_ticket": {},
+		"whoami": {readOnly: true}, "peers": {readOnly: true}, "claims": {readOnly: true}, "receipts": {readOnly: true}, "read": {readOnly: true}, "history": {readOnly: true}, "thread": {readOnly: true}, "votes": {readOnly: true},
+		"inbox": {}, "send": {}, "open_vote": {}, "vote": {}, "claim": {}, "watch_ticket": {},
 		"ack":                     {idempotent: true},
 		"set_agent_presence":      {idempotent: true},
 		"release":                 {destructive: true, idempotent: true},
@@ -250,6 +250,10 @@ func TestToolsReachTheirRoutes(t *testing.T) {
 		{"inbox", nil, "GET", "/v1/inbox?execution_id=ex&receipt=1", "", nil},
 		{"inbox", map[string]any{"limit": 5}, "GET", "/v1/inbox?execution_id=ex&limit=5&receipt=1", "", nil},
 		{"send", map[string]any{"to": []string{"a"}, "body": "b", "key": "k"}, "POST", "/v1/messages", "key", "k"},
+		{"open_vote", map[string]any{"to": []string{"a"}, "body": "b", "options": []string{"x", "y"}, "closes_in_minutes": 9}, "POST", "/v1/votes", "closes_in_minutes", float64(9)},
+		{"vote", map[string]any{"vote_id": "ms/1", "choice": 2, "reason": "r"}, "POST", "/v1/votes/ms%2F1/ballots", "body", "r"},
+		{"votes", nil, "GET", "/v1/votes?before=&execution_id=ex&limit=0&vote_id=", "", nil},
+		{"votes", map[string]any{"vote_id": "ms_1", "before": "c", "limit": 5}, "GET", "/v1/votes?before=c&execution_id=ex&limit=5&vote_id=ms_1", "", nil},
 		{"claim", map[string]any{"kind": "exact", "path": "p", "key": "k", "ttl_s": 9}, "POST", "/v1/claims", "ttl_s", float64(9)},
 		{"release", map[string]any{"fence": 7, "token": "t"}, "POST", "/v1/claims/release", "fence", float64(7)},
 		{"invite_claim_delegate", map[string]any{"delegate_execution_id": "child"}, "POST", "/v1/claims/delegates/invite", "delegate_execution_id", "child"},

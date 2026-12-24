@@ -236,6 +236,9 @@ func (t *transaction) inbox(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = t.markVotes(byMessage(out)); err != nil {
+		return nil, err
+	}
 	// A fetch that asks for a receipt leaves the mail needing attention until the receipt says
 	// the response arrived; one that does not, from a client before ADR 010, quiets it at once.
 	due := sql.NullInt64{}
@@ -378,8 +381,8 @@ func (t *transaction) readBody(r Request, delivery string) (map[string]any, erro
 		return nil, err
 	}
 	visible, args := t.scope.sql("m.repository_id", false)
-	var recipient, sender, body, repo, account, username, display, correspondence, connector string
-	err = t.row(`SELECT d.recipient_agent_id,`+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution x ON x.id=m.sender_execution_id JOIN Agent a ON a.id=x.agent_id WHERE d.id=? AND `+visible, append([]any{delivery}, args...)...).Scan(&recipient, &sender, &body, &repo, &account, &username, &display, &correspondence, &connector)
+	var recipient, message, sender, body, repo, account, username, display, correspondence, connector string
+	err = t.row(`SELECT d.recipient_agent_id,m.id,`+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution x ON x.id=m.sender_execution_id JOIN Agent a ON a.id=x.agent_id WHERE d.id=? AND `+visible, append([]any{delivery}, args...)...).Scan(&recipient, &message, &sender, &body, &repo, &account, &username, &display, &correspondence, &connector)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && recipient != e.AgentID) {
 		return nil, fail("not_found", "unknown delivery")
 	}
@@ -387,7 +390,11 @@ func (t *transaction) readBody(r Request, delivery string) (map[string]any, erro
 		return nil, err
 	}
 	r.Key = delivery
-	return attributedBody(r, "delivery_id", sender, body, repo, account, username, display, correspondence, connector)
+	out, err := attributedBody(r, "delivery_id", sender, body, repo, account, username, display, correspondence, connector)
+	if err != nil {
+		return nil, err
+	}
+	return out, t.markVotes(map[string]map[string]any{message: out})
 }
 
 func bodyPart(r Request, idField, sender, body string) (map[string]any, error) {
