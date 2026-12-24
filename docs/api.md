@@ -1581,6 +1581,10 @@ when it is the newest unread because the new message was read elsewhere first, n
   - If other new mail came with it, that can be for the shared address too. The alert then says that mail
     arrived, without a name or a conversation. That can be one alert too many.
   - Otherwise an alert for another message stays, even if that message was read meanwhile.
+- **Opened by a member:** a member's reading doesn't mark shared mail as read. Once the page has shown them
+  the message, its alert goes from that page and stays away. It then says nothing about older mail
+  that is still unread. An alert for several messages stays, because the page can't tell where the others
+  are. After a reload the page has forgotten this, but then that mail is old and brings no alert.
 - **One message, one alert:** when a shared alert counts one message and its `newest_mail.id` matches
   the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
   when the shared count is higher or the IDs differ. When the personal alert moves on to a newer message,

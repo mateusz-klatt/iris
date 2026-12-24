@@ -242,6 +242,68 @@ describe("an alert whose message was read", () => {
     await waitFor(() => expect(alert()).toBeNull());
   });
 
+  describe("for shared mail that a member opens", () => {
+    beforeEach(() => {
+      signInAsMember();
+      server.use(http.get("*/v1/ui/threads/ms_root", () => HttpResponse.json({
+        id: "ms_root", high_water_message_id: "ms_root",
+        messages: [{ id: "ms_root", sender: "codex-peer", repository_id: "rp_iris", recipients: [{ name: "human", state: "pending" }], subject: "Lunch", body: "At noon?", created_at: "2026-12-23T10:00:00Z" }],
+      })));
+    });
+    const openConversation = async () => {
+      await userEvent.setup().click(within(screen.getByRole("status")).getByRole("button", { name: "Open the conversation" }));
+      expect(await screen.findByRole("heading", { name: "Lunch" })).toBeVisible();
+    };
+
+    it("goes and stays away, although the mail is still unread on the hub", async () => {
+      await open();
+      hub.store("ms_older", "olga", { shared: "unread" });
+      hub.arrive("ms_root", "codex-peer", { shared: "unread" });
+      await refresh();
+      expect(alert()).toContain("codex-peer");
+      await openConversation();
+      await waitFor(() => expect(alert()).toBeNull());
+      await refresh("changed");
+      expect(document.body.dataset.humanUnread).toBe("2");
+      expect(alert()).toBeNull();
+      hub.arrive("ms_next", "anna", { shared: "unread" });
+      await refresh();
+      expect(alert()).toContain("anna");
+    });
+
+    it("leaves the alert for mail to the reader", async () => {
+      await open();
+      hub.arrive("ms_named", "anna", { toYou: "unread" });
+      hub.arrive("ms_root", "codex-peer", { shared: "unread" });
+      await refresh();
+      const buttons = within(screen.getByRole("status")).getAllByRole("button", { name: "Open the conversation" });
+      await userEvent.setup().click(buttons[1]!);
+      expect(await screen.findByRole("heading", { name: "Lunch" })).toBeVisible();
+      await waitFor(() => expect(alert()).toBe("To you: anna wroteOpen the conversation"));
+    });
+
+    it("stays when it counts more messages than the conversation shows", async () => {
+      await open();
+      hub.arrive("ms_other", "anna", { shared: "unread" });
+      hub.arrive("ms_root", "codex-peer", { shared: "unread" });
+      await refresh();
+      const before = alert();
+      await openConversation();
+      await refresh("changed");
+      expect(alert()).toBe(before);
+    });
+
+    it("stays when they open another message", async () => {
+      await open();
+      hub.arrive("ms_other", "anna", { shared: "unread" });
+      await refresh();
+      await openConversation();
+      expect(alert()).toContain("anna");
+      await refresh("changed");
+      expect(alert()).toContain("anna");
+    });
+  });
+
   it("does not come back as shared mail once the reader has read it as their own", async () => {
     signInAsMember();
     await open();
