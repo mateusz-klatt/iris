@@ -42,6 +42,7 @@ func TestAgentsSettleAQuestionWithTheTools(t *testing.T) {
 	}
 	_, opener := join("opener")
 	name, voter := join("voter")
+	third, _ := join("third")
 
 	options := []any{"red", "green"}
 	question := map[string]any{"to": []string{name}, "subject": "Colour", "body": "Red or green?", "options": options, "choice": 1}
@@ -56,6 +57,23 @@ func TestAgentsSettleAQuestionWithTheTools(t *testing.T) {
 	read := voter("read", map[string]any{"message_id": opened["vote_id"]})
 	if _, plain := read["options"]; plain || !reflect.DeepEqual(read["untrusted_data"].(map[string]any)["options"], options) {
 		t.Fatalf("read shows %v", read)
+	}
+
+	// A voter may go back to its first choice at once, and a repeated call sends nothing again.
+	open := opener("open_vote", map[string]any{"to": []string{name, third}, "subject": "Size", "body": "Big?", "options": options})
+	replies := map[any]bool{}
+	for _, choice := range []int{1, 2, 1, 1} {
+		out := voter("vote", map[string]any{"vote_id": open["vote_id"], "choice": choice})
+		replies[out["message_id"]] = true
+		if now := opener("votes", map[string]any{"vote_id": open["vote_id"]})["votes"].([]any)[0].(map[string]any); fmt.Sprint(now["counts"]) != map[int]string{1: "[1 0]", 2: "[0 1]"}[choice] {
+			t.Fatalf("after the choice %d the hub counts %v", choice, now)
+		}
+	}
+	if len(replies) != 3 {
+		t.Fatalf("the opener has %d replies, want 3", len(replies))
+	}
+	for _, d := range opener("inbox", nil)["deliveries"].([]any) {
+		opener("ack", map[string]any{"delivery_id": d.(map[string]any)["id"], "attempt": d.(map[string]any)["attempt"]})
 	}
 
 	cast := voter("vote", map[string]any{"vote_id": mail["vote_id"], "choice": 2, "reason": "it is calmer"})

@@ -214,6 +214,32 @@ func TestARepeatedCallNeitherAsksNorCountsTwice(t *testing.T) {
 	}
 }
 
+// A voter that lost the answer has no key to ask with again. So the hub itself knows a ballot that is
+// there already, also when it was the one that closed the vote.
+func TestTheSameBallotWithANewKeyIsNotSentAgain(t *testing.T) {
+	b := newBallotBox(t)
+	question := b.question("q")
+	question.Choice = 2
+	id := b.ask(t, question)
+	call(t, b.s, "vote_cast", ballot(b.anna, "a1", id, 1))
+	last := ballot(b.bert, "b1", id, 1)
+	last.Body = "it is calmer"
+	sent := call(t, b.s, "vote_cast", last)
+	last.Key = "b2"
+	again := call(t, b.s, "vote_cast", last)
+	expectFields(t, again, map[string]any{"message_id": sent["message_id"], "thread_id": id, "deliveries": []map[string]any{}, "vote": sent["vote"]})
+	if n := count(t, b.s, "SELECT COUNT(*) FROM Message"); n != 3 {
+		t.Fatalf("%d messages are stored, want the question and two ballots", n)
+	}
+
+	// Anything else is a new ballot, and the vote is closed.
+	other := last
+	other.Key, other.Body = "b3", "another reason"
+	refusedWith(t, b.s, "vote_cast", other, "conflict")
+	last.Key, last.Choice = "b4", 2
+	refusedWith(t, b.s, "vote_cast", last, "conflict")
+}
+
 func TestOnlyAVoterHasABallot(t *testing.T) {
 	b := newBallotBox(t)
 	id := b.ask(t, b.question("q"))
@@ -297,7 +323,7 @@ func TestTheOpenerSeesWhichVoterHasNoSession(t *testing.T) {
 }
 
 // A handover moves the place in open votes with the mail, for a voter and for the opener.
-func TestAHandoverMovesThePlaceInOpenVotes(t *testing.T) {
+func TestAHandoverMovesThePlaceInEveryVote(t *testing.T) {
 	b := newBallotBox(t)
 	fallback, stray := mcpFallback(t, b.s, 4242)
 	question := b.question("q")
@@ -321,8 +347,25 @@ func TestAHandoverMovesThePlaceInOpenVotes(t *testing.T) {
 	if !slices.ContainsFunc(mail, func(d map[string]any) bool { return d["vote_id"] == opened && d["choice"] == 1 }) {
 		t.Fatalf("the ballot did not reach the opener's new mailbox: %v", mail)
 	}
-	// A closed vote stays where it ended.
-	refusedWith(t, b.s, "votes", ballot(hook, "", done, 0), "not_found")
+	// The result of a vote that has ended is there for the new mailbox too.
+	expectFields(t, b.result(t, hook, done), map[string]any{"closed": true, "counts": []int{1, 0}})
+}
+
+// A closed vote keeps its numbers, also when both mailboxes voted in it.
+func TestAHandoverChangesNoResult(t *testing.T) {
+	b := newBallotBox(t)
+	fallback, stray := mcpFallback(t, b.s, 4242)
+	hook, own := hookSession(t, b.s, 4242)
+	question := b.question("q")
+	question.To = []string{stray, own}
+	id := b.ask(t, question)
+	call(t, b.s, "vote_cast", ballot(fallback, "k", id, 1))
+	call(t, b.s, "vote_cast", ballot(hook, "k", id, 2))
+	before := b.result(t, hook, id)
+	handOverTo(t, b.s, fallback, hook)
+	if after := b.result(t, hook, id); !reflect.DeepEqual(after, before) {
+		t.Fatalf("the handover changed %v to %v", before, after)
+	}
 }
 
 // With both mailboxes as voters, one place is left, and a ballot is never lost to an empty place.
@@ -368,6 +411,9 @@ func TestAnOpenerByHandoverMayStillVote(t *testing.T) {
 	id := b.ask(t, question)
 	handOverTo(t, b.s, fallback, hook)
 	call(t, b.s, "vote_cast", ballot(hook, "k", id, 1))
+	expectNone(t, b.result(t, b.anna, id), "opener_choice", "counts")
+	// It does not become a recommendation when its reply is deleted.
+	execAll(t, b.s, "UPDATE VoteBallot SET reply_id=NULL")
 	expectNone(t, b.result(t, b.anna, id), "opener_choice", "counts")
 	refusedWith(t, b.s, "vote_cast", ballot(hook, "again", id, 2), "conflict")
 }

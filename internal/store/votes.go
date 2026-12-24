@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -69,7 +70,7 @@ func (t *transaction) openVote(r Request) (map[string]any, error) {
 		}
 	}
 	if r.Choice != 0 {
-		if _, err = t.exec("INSERT INTO VoteBallot(vote_id,agent_id,choice,cast_ms) VALUES(?,?,?,?)", out["message_id"], e.AgentID, r.Choice, now.UnixMilli()); err != nil {
+		if _, err = t.exec("INSERT INTO VoteBallot(vote_id,agent_id,choice) VALUES(?,?,?)", out["message_id"], e.AgentID, r.Choice); err != nil {
 			return nil, err
 		}
 	}
@@ -177,6 +178,34 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if out, err = t.repeatedBallot(e, v, r); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		if out, err = t.newBallot(e, v, r); err != nil {
+			return nil, err
+		}
+	}
+	if out["vote"], err = t.voteResult(e.AgentID, v.id); err != nil {
+		return nil, err
+	}
+	return out, t.remember(e, r.Key, "vote_cast", r, out)
+}
+
+// repeatedBallot answers a voter whose ballot already says what r says, or returns nil. Nothing is sent
+// again, and it works in a closed vote too: a voter that lost the answer to the ballot that closed it
+// asks again, with a key of its own.
+func (t *transaction) repeatedBallot(e execution, v vote, r Request) (map[string]any, error) {
+	var reply string
+	err := t.row("SELECT m.id FROM VoteBallot b JOIN Message m ON m.id=b.reply_id WHERE b.vote_id=? AND b.agent_id=? AND b.choice=? AND m.body=?", v.id, e.AgentID, r.Choice, r.Body).Scan(&reply)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return map[string]any{"message_id": reply, "thread_id": v.thread, "deliveries": []map[string]any{}}, err
+}
+
+// newBallot counts r in place of the voter's earlier ballot, if it has one, and tells the opener.
+func (t *transaction) newBallot(e execution, v vote, r Request) (map[string]any, error) {
 	if v.closed(t.s.clock.Now()) {
 		return nil, fail("conflict", "this vote is closed")
 	}
@@ -198,16 +227,12 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 	}
 	reply := r
 	reply.Subject = fmt.Sprintf("Vote %d: %s", r.Choice, v.options[r.Choice-1])
-	if out, err = t.deliver(e, reply, v.thread, v.id, []recipient{opener}); err != nil {
+	out, err := t.deliver(e, reply, v.thread, v.id, []recipient{opener})
+	if err != nil {
 		return nil, err
 	}
-	if _, err = t.exec("UPDATE VoteBallot SET choice=?,reply_id=?,cast_ms=? WHERE vote_id=? AND agent_id=?", r.Choice, out["message_id"], t.s.clock.Now().UnixMilli(), v.id, e.AgentID); err != nil {
-		return nil, err
-	}
-	if out["vote"], err = t.voteResult(e.AgentID, v.id); err != nil {
-		return nil, err
-	}
-	return out, t.remember(e, r.Key, "vote_cast", r, out)
+	_, err = t.exec("UPDATE VoteBallot SET choice=?,reply_id=?,cast_ms=? WHERE vote_id=? AND agent_id=?", r.Choice, out["message_id"], t.s.clock.Now().UnixMilli(), v.id, e.AgentID)
+	return out, err
 }
 
 // voteCursor names the last vote of a page. Closed says in which part of the list it stood.
@@ -412,7 +437,7 @@ type ballotCount struct {
 // countBallots counts the ballots of the voters that meet the condition on their Agent, a.
 func (t *transaction) countBallots(v vote, visible string, args []any) (ballotCount, error) {
 	out := ballotCount{ballots: []map[string]any{}, counts: make([]int, len(v.options))}
-	rows, err := t.rows(`SELECT a.id,`+mailAgentLabel+`,a.repository_id,COALESCE(b.choice,0),b.reply_id IS NULL,
+	rows, err := t.rows(`SELECT a.id,`+mailAgentLabel+`,a.repository_id,COALESCE(b.choice,0),b.cast_ms IS NULL,
  b.choice IS NULL AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active'),`+visible+`
  FROM VoteBallot b JOIN Agent a ON a.id=b.agent_id WHERE b.vote_id=? ORDER BY a.name`, append(args, v.id)...)
 	if err != nil {
@@ -470,9 +495,10 @@ func (c ballotCount) show(v vote, now time.Time) map[string]any {
 	return out
 }
 
-// handOverVotes moves an agent's place in every open vote, as opener and as voter, to the agent that
-// gets its mail. Otherwise the one that reads the question couldn't answer it. If both are voters,
-// one place is left: to's own ballot if it has voted, otherwise the one of from.
+// handOverVotes moves an agent's place in every vote, as opener and as voter, to the agent that gets
+// its mail. Otherwise the one that reads the question couldn't answer it or look up the result. If both
+// are voters in an open vote, one place is left: to's own ballot if it has voted, otherwise the one of
+// from. In a closed vote both stay, because its numbers don't change any more.
 func (t *transaction) handOverVotes(from, to string) error {
 	// The list is fixed first, because a place that goes can close its vote.
 	open := `SELECT v.message_id FROM Vote v WHERE v.closes_ms>?
@@ -499,10 +525,10 @@ func (t *transaction) handOverVotes(from, to string) error {
 		sql  string
 		args []any
 	}{
-		{"UPDATE Vote SET opener_id=? WHERE opener_id=? AND message_id IN (SELECT value FROM json_each(?))", []any{to, from, string(list)}},
+		{"UPDATE Vote SET opener_id=? WHERE opener_id=?", []any{to, from}},
 		{"DELETE FROM VoteBallot WHERE agent_id=? AND choice IS NULL AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{to, string(list), from}},
 		{"DELETE FROM VoteBallot WHERE agent_id=? AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{from, string(list), to}},
-		{"UPDATE VoteBallot SET agent_id=? WHERE agent_id=? AND " + these, []any{to, from, string(list)}},
+		{"UPDATE VoteBallot SET agent_id=? WHERE agent_id=? AND NOT EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{to, from, to}},
 	} {
 		if _, err = t.exec(q.sql, q.args...); err != nil {
 			return err
