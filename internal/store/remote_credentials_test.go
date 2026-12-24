@@ -76,6 +76,16 @@ func TestStartupCleansRemoteCredentialsAndKeepsCheckoutClaims(t *testing.T) {
 		"quoted with a comment": {`"` + oldPrivateRemote + `" # note`,
 			`literal:"` + oldPrivateRemote + `" # note`, fakeRemoteAuth + `@forge" # note`,
 			"", `forge" # note`},
+		"three slashes": {"https:///" + fakeRemoteAuth + "@forge",
+			"literal:https:///" + fakeRemoteAuth + "@forge", "fake-pass@forge",
+			"", "forge"},
+		// The alias held the mirror's path decoded.
+		"encoded behind a mirror": {"https://mirror.example/https%3A%2F%2Ffake-user%3Afake-pass%40forge",
+			"remote:mirror.example/https://" + fakeRemoteAuth + "@forge", fakeRemoteAuth + "@forge",
+			"", "forge"},
+		"encoded twice behind a mirror": {"https://mirror.example/https%253A%252F%252Ffake-user%253Afake-pass%2540forge",
+			"remote:mirror.example/https%3A%2F%2Ffake-user%3Afake-pass%40forge", fakeRemoteAuth + "@forge",
+			"", "forge"},
 	} {
 		t.Run(name, func(t *testing.T) { cleansStoredRemote(t, old) })
 	}
