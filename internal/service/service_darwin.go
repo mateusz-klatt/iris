@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // logLimit is the size at which Install and Start set the hub log aside. launchd keeps the file
@@ -124,8 +125,30 @@ func (m launchdManager) Install(ctx context.Context) error {
 	// launchd refuses to bootstrap a label it already holds, and would keep the old arguments.
 	// When nothing is loaded this bootout fails, which is the normal first install.
 	_, _ = m.run.Run(ctx, "launchctl", "bootout", m.target())
-	_, err := m.run.Run(ctx, "launchctl", "bootstrap", m.domain(), m.plist)
-	return err
+	return m.bootstrap(ctx)
+}
+
+const (
+	bootstrapPatience = 5 * time.Second
+	bootstrapPause    = 100 * time.Millisecond
+)
+
+// bootstrap loads the job. bootout returns before launchd has finished with the old one, longer when
+// clients are connected to the hub, and bootstrap can then fail with "5: Input/output error" although
+// print no longer finds the job. launchd doesn't tell that from other failures, so each is tried
+// again for a short time.
+func (m launchdManager) bootstrap(ctx context.Context) error {
+	for end := time.Now().Add(bootstrapPatience); ; {
+		_, err := m.run.Run(ctx, "launchctl", "bootstrap", m.domain(), m.plist)
+		if err == nil || !time.Now().Before(end) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(bootstrapPause):
+		}
+	}
 }
 
 func (m launchdManager) Uninstall(ctx context.Context) error {
@@ -185,8 +208,7 @@ func (m launchdManager) Start(ctx context.Context) error {
 	if err := m.prepareLog(); err != nil {
 		return err
 	}
-	_, err := m.run.Run(ctx, "launchctl", "bootstrap", m.domain(), m.plist)
-	return err
+	return m.bootstrap(ctx)
 }
 
 func (m launchdManager) Stop(ctx context.Context) error {
