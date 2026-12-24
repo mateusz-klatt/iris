@@ -135,15 +135,20 @@ func (v vote) closed(now time.Time) bool { return v.missing == 0 || now.UnixMill
 // exist, and neither does one whose question a member's token may not see (ADR 051).
 func (t *transaction) voteOf(agent, id string) (vote, error) {
 	visible, args := t.scope.sql("m.repository_id", false)
+	return t.loadVote(agent, id, "(b.agent_id IS NOT NULL OR v.opener_id=?) AND "+visible, append([]any{agent}, args...))
+}
+
+// loadVote reads the vote id if it meets the condition, with the place that agent has in it.
+func (t *transaction) loadVote(agent, id, condition string, args []any) (vote, error) {
 	v := vote{id: id}
 	var options string
 	err := t.row(`SELECT m.thread_id,m.subject,m.created_ms,v.opener_id,`+mailAgentLabel+`,v.options,v.closes_ms,b.agent_id IS NOT NULL,COALESCE(b.choice,0),
  (SELECT COUNT(*) FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL)
  FROM Vote v JOIN Message m ON m.id=v.message_id JOIN Agent a ON a.id=v.opener_id LEFT JOIN VoteBallot b ON b.vote_id=v.message_id AND b.agent_id=?
- WHERE v.message_id=? AND (b.agent_id IS NOT NULL OR v.opener_id=?) AND `+visible,
-		append([]any{agent, id, agent}, args...)...).Scan(&v.thread, &v.subject, &v.asked, &v.opener, &v.openerName, &options, &v.closes, &v.voter, &v.own, &v.missing)
+ WHERE v.message_id=? AND `+condition,
+		append([]any{agent, id}, args...)...).Scan(&v.thread, &v.subject, &v.asked, &v.opener, &v.openerName, &options, &v.closes, &v.voter, &v.own, &v.missing)
 	if err != nil {
-		return v, missing(err, "you take part in no such vote")
+		return v, missing(err, "unknown vote")
 	}
 	return v, json.Unmarshal([]byte(options), &v.options)
 }
@@ -206,37 +211,73 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 
 // voteCursor names the last vote of a page. Closed says in which part of the list it stood.
 type voteCursor struct {
-	Agent  string
+	// View is whose list it is and how it is filtered.
+	View   string
 	Closed bool
 	At     int64
 	ID     string
 }
 
-// votes lists the votes in which an agent takes part: the open ones first, and the newest first among
-// the open and among the closed ones. With a vote's id it gives that one. A vote that closes between
-// two pages can appear on both, but none is left out.
+// votes lists the votes in which an agent takes part, or gives the one that r names.
 func (t *transaction) votes(r Request) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
 	if err != nil {
 		return nil, err
 	}
+	visible, args := t.scope.sql("m.repository_id", false)
+	return t.votePage(r, e.AgentID, "v.message_id IN (SELECT message_id FROM Vote WHERE opener_id=? UNION SELECT vote_id FROM VoteBallot WHERE agent_id=?) AND "+visible,
+		append([]any{e.AgentID, e.AgentID}, args...), func(id string) (map[string]any, error) { return t.voteResult(e.AgentID, id) })
+}
+
+// consoleVotes lists the votes whose question an account may read, or gives the one that r names. A
+// person sees each voter's choice, but learns of a voter only with access to that one's repository.
+func (t *transaction) consoleVotes(r Request) (map[string]any, error) {
+	if r.VoteState != "" && r.VoteState != "open" && r.VoteState != "closed" {
+		return nil, fail("bad_request", "state must be open or closed")
+	}
+	visible, args := t.visibleIn("m", r.RepositoryID)
+	return t.votePage(r, strings.Join([]string{t.console.ID, r.RepositoryID, r.VoteState}, " "), visible, args, func(id string) (map[string]any, error) {
+		v, err := t.loadVote("", id, visible, args)
+		if err != nil {
+			return nil, err
+		}
+		voters, voterArgs := t.repositoryVisibleSQL("a.repository_id")
+		seen, err := t.countBallots(v, voters, voterArgs)
+		if err != nil {
+			return nil, err
+		}
+		out := seen.show(v, t.s.clock.Now())
+		out["ballots"], out["counts"] = seen.ballots, seen.counts
+		// The question can be readable because of its recipients alone.
+		origin, originArgs := t.repositoryVisibleSQL("m.repository_id")
+		var repo string
+		if err = t.row("SELECT CASE WHEN "+origin+" THEN m.repository_id ELSE '' END FROM Message m WHERE m.id=?", append(originArgs, id)...).Scan(&repo); err != nil {
+			return nil, err
+		}
+		putText(out, "repository_id", repo)
+		return out, nil
+	})
+}
+
+// votePage lists the votes that meet the condition: the open ones first, and the newest first among
+// the open and among the closed ones. A vote that closes between two pages can appear on both, but
+// none is left out. If r names a vote, the page has that one alone.
+func (t *transaction) votePage(r Request, view, condition string, args []any, show func(string) (map[string]any, error)) (map[string]any, error) {
 	if r.VoteID != "" {
-		one, err := t.voteResult(e.AgentID, r.VoteID)
+		one, err := show(r.VoteID)
 		return map[string]any{"votes": []map[string]any{one}, "next": ""}, err
 	}
-	visible, args := t.scope.sql("m.repository_id", false)
 	q := `SELECT id,closed,at FROM (SELECT m.id,m.created_ms AS at,
  v.closes_ms<=? OR NOT EXISTS(SELECT 1 FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL) AS closed
- FROM Vote v JOIN Message m ON m.id=v.message_id
- WHERE v.message_id IN (SELECT message_id FROM Vote WHERE opener_id=? UNION SELECT vote_id FROM VoteBallot WHERE agent_id=?) AND ` + visible + `)`
-	args = append([]any{t.s.clock.Now().UnixMilli(), e.AgentID, e.AgentID}, args...)
+ FROM Vote v JOIN Message m ON m.id=v.message_id WHERE ` + condition + `) WHERE (?='' OR closed=(?='closed'))`
+	args = append(append([]any{t.s.clock.Now().UnixMilli()}, args...), r.VoteState, r.VoteState)
 	if r.Before != "" {
 		var last voteCursor
 		raw, err := base64.RawURLEncoding.DecodeString(r.Before)
-		if err != nil || json.Unmarshal(raw, &last) != nil || last.Agent != e.AgentID {
-			return nil, fail("bad_request", "invalid cursor: pass next from the previous page")
+		if err != nil || json.Unmarshal(raw, &last) != nil || last.View != view {
+			return nil, fail("bad_request", "invalid cursor: pass next from the previous page, with the same filters")
 		}
-		q += " WHERE closed>? OR (closed=? AND (at<? OR (at=? AND id<?)))"
+		q += " AND (closed>? OR (closed=? AND (at<? OR (at=? AND id<?))))"
 		args = append(args, last.Closed, last.Closed, last.At, last.At, last.ID)
 	}
 	limit := boundedLimit(r.Limit, 20, 50)
@@ -246,7 +287,7 @@ func (t *transaction) votes(r Request) (map[string]any, error) {
 	}
 	var page []voteCursor
 	for rows.Next() {
-		c := voteCursor{Agent: e.AgentID}
+		c := voteCursor{View: view}
 		rows.Scan(&c.ID, &c.Closed, &c.At)
 		page = append(page, c)
 	}
@@ -263,7 +304,7 @@ func (t *transaction) votes(r Request) (map[string]any, error) {
 	}
 	list := []map[string]any{}
 	for _, c := range page {
-		one, err := t.voteResult(e.AgentID, c.ID)
+		one, err := show(c.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -312,76 +353,100 @@ func (t *transaction) markVotes(messages map[string]map[string]any) error {
 // choice. A voter sees the numbers for each option only after its own ballot or when the vote is
 // closed, so that the first ballots don't pull the others along. Before that it sees the opener's
 // ballot, which came with the question.
-// A member's token doesn't learn of a voter in a repository that it may not read. The numbers then
-// don't show the whole vote, so partial says so and no option leads.
 func (t *transaction) voteResult(agent, id string) (map[string]any, error) {
 	v, err := t.voteOf(agent, id)
 	if err != nil {
 		return nil, err
 	}
 	visible, args := t.scope.sql("a.repository_id", false)
-	rows, err := t.rows(`SELECT a.id,`+mailAgentLabel+`,a.repository_id,COALESCE(b.choice,0),b.reply_id IS NULL,
- b.choice IS NULL AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active'),`+visible+`
- FROM VoteBallot b JOIN Agent a ON a.id=b.agent_id WHERE b.vote_id=? ORDER BY a.name`, append(args, id)...)
+	seen, err := t.countBallots(v, visible, args)
 	if err != nil {
 		return nil, err
 	}
+	now := t.s.clock.Now()
+	out := seen.show(v, now)
+	if v.own != 0 {
+		out["your_choice"] = v.own
+	}
+	if v.opener == agent {
+		out["ballots"] = seen.ballots
+	}
+	if v.closed(now) || v.own != 0 || v.opener == agent {
+		out["counts"] = seen.counts
+	}
+	return out, nil
+}
+
+// ballotCount is what a reader may know of a vote's ballots.
+type ballotCount struct {
+	ballots []map[string]any
+	counts  []int
+	voted   int
+	// opener is the choice that came with the question, or 0.
+	opener int
+	// partial says that a voter is left out, because the reader may not read its repository.
+	partial bool
+}
+
+// countBallots counts the ballots of the voters that meet the condition on their Agent, a.
+func (t *transaction) countBallots(v vote, visible string, args []any) (ballotCount, error) {
+	out := ballotCount{ballots: []map[string]any{}, counts: make([]int, len(v.options))}
+	rows, err := t.rows(`SELECT a.id,`+mailAgentLabel+`,a.repository_id,COALESCE(b.choice,0),b.reply_id IS NULL,
+ b.choice IS NULL AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active'),`+visible+`
+ FROM VoteBallot b JOIN Agent a ON a.id=b.agent_id WHERE b.vote_id=? ORDER BY a.name`, append(args, v.id)...)
+	if err != nil {
+		return out, err
+	}
 	defer func() { _ = rows.Close() }()
-	counts := make([]int, len(v.options))
-	ballots := []map[string]any{}
-	voted, openerChoice, partial := 0, 0, false
 	for rows.Next() {
 		var voter, name, repo string
 		var choice int
 		var withQuestion, unreachable, seen bool
 		rows.Scan(&voter, &name, &repo, &choice, &withQuestion, &unreachable, &seen)
 		if !seen {
-			partial = true
+			out.partial = true
 			continue
 		}
 		ballot := map[string]any{"voter": name, "repository_id": repo}
 		if choice != 0 {
-			voted++
-			counts[choice-1]++
+			out.voted++
+			out.counts[choice-1]++
 			ballot["choice"] = choice
 		}
 		if unreachable {
 			ballot["unreachable"] = true
 		}
 		if voter == v.opener && withQuestion {
-			openerChoice = choice
+			out.opener = choice
 		}
-		ballots = append(ballots, ballot)
+		out.ballots = append(out.ballots, ballot)
 	}
-	closed := v.closed(t.s.clock.Now())
+	return out, rows.Err()
+}
+
+// show is what every reader of the vote may see. When a voter is left out, the numbers don't show
+// the whole vote, so partial says so and no option leads.
+func (c ballotCount) show(v vote, now time.Time) map[string]any {
+	closed := v.closed(now)
 	out := map[string]any{"vote_id": v.id, "thread_id": v.thread, "opener": v.openerName, "subject": v.subject,
 		"asked_at": time.UnixMilli(v.asked).UTC().Format(time.RFC3339Nano), "options": v.options, "closes_at": time.UnixMilli(v.closes).UTC().Format(time.RFC3339Nano),
-		"closed": closed, "voters": len(ballots), "voted": voted, "missing": len(ballots) - voted}
-	if v.own != 0 {
-		out["your_choice"] = v.own
+		"closed": closed, "voters": len(c.ballots), "voted": c.voted, "missing": len(c.ballots) - c.voted}
+	if c.opener != 0 {
+		out["opener_choice"] = c.opener
 	}
-	if openerChoice != 0 {
-		out["opener_choice"] = openerChoice
-	}
-	if partial {
+	if c.partial {
 		out["partial"] = true
 	}
-	if v.opener == agent {
-		out["ballots"] = ballots
-	}
-	if closed || v.own != 0 || v.opener == agent {
-		out["counts"] = counts
-	}
-	if most := slices.Max(counts); closed && !partial && most > 0 {
+	if most := slices.Max(c.counts); closed && !c.partial && most > 0 {
 		leading := []int{}
-		for i, n := range counts {
+		for i, n := range c.counts {
 			if n == most {
 				leading = append(leading, i+1)
 			}
 		}
 		out["leading"] = leading
 	}
-	return out, rows.Err()
+	return out
 }
 
 // handOverVotes moves an agent's place in every open vote, as opener and as voter, to the agent that

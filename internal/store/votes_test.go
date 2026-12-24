@@ -585,3 +585,80 @@ func TestMailShowsWhatBelongsToAVote(t *testing.T) {
 		expectFields(t, seen[0], question)
 	}
 }
+
+// A person sees the votes whose question they may read, and in them only voters whose repository they
+// may read.
+func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
+	s, a, ao, b, bo := crossRepo(t)
+	c, co := thirdReadRepository(t, s, "third")
+	repoA, repoB := ao["repository_id"].(string), bo["repository_id"].(string)
+	ask := func(from Request, key string, to ...map[string]any) string {
+		question := sendTo(from, key, "Which one?")
+		question.Subject, question.Options = key, []string{"yes", "no"}
+		for _, voter := range to {
+			question.To = append(question.To, agentName(voter))
+		}
+		return call(t, s, "vote_open", question)["vote_id"].(string)
+	}
+	mixed, hidden, inbound := ask(a, "mixed", bo, co), ask(a, "hidden", co), ask(c, "inbound", bo)
+	call(t, s, "vote_cast", ballot(b, "k", mixed, 1))
+	call(t, s, "vote_cast", ballot(c, "k", mixed, 2))
+
+	operator := readConsolePrincipal(t, s, createTestConsoleAccount(t, s, "operator", "operator"))
+	member := createTestConsoleAccount(t, s, "member", "member")
+	giveReadGrant(t, s, member, repoB, "ro")
+	reader := readConsolePrincipal(t, s, member)
+	list := func(p Principal, r Request) []string {
+		t.Helper()
+		var ids []string
+		for {
+			page := accountRead(t, s, p, "ui_votes", r)
+			for _, one := range page["votes"].([]map[string]any) {
+				ids = append(ids, one["vote_id"].(string))
+			}
+			if r.Before = page["next"].(string); r.Before == "" {
+				return ids
+			}
+		}
+	}
+	same := func(got []string, want ...string) {
+		t.Helper()
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	same(list(operator, Request{Limit: 1}), mixed, hidden, inbound)
+	same(list(operator, Request{RepositoryID: repoB}), mixed, inbound)
+	same(list(operator, Request{VoteState: "open", Limit: 1}), hidden, inbound)
+	same(list(operator, Request{VoteState: "closed"}), mixed)
+	same(list(reader, Request{}), mixed, inbound)
+
+	one := func(p Principal, id string) map[string]any {
+		t.Helper()
+		return onlyVote(t, accountRead(t, s, p, "ui_votes", Request{VoteID: id}))
+	}
+	whole := one(operator, mixed)
+	expectFields(t, whole, map[string]any{"repository_id": repoA, "subject": "mixed", "opener": agentName(ao), "closed": true, "voters": 2, "counts": []int{1, 1}, "leading": []int{1, 2}})
+	expectNone(t, whole, "partial", "your_choice")
+	if len(whole["ballots"].([]map[string]any)) != 2 {
+		t.Fatalf("the operator sees %v", whole["ballots"])
+	}
+	part := one(reader, mixed)
+	expectFields(t, part, map[string]any{"partial": true, "closed": true, "voters": 1, "counts": []int{1, 0},
+		"ballots": []map[string]any{{"voter": agentName(bo), "repository_id": repoB, "choice": 1}}})
+	expectNone(t, part, "leading", "repository_id")
+	// A person sees each choice also in an open vote.
+	expectFields(t, one(reader, inbound), map[string]any{"closed": false, "missing": 1, "counts": []int{0, 0}})
+
+	for r, code := range map[*Request]string{
+		{VoteID: hidden}:         "not_found",
+		{VoteState: "undecided"}: "bad_request",
+		{Before: "x"}:            "bad_request",
+		{Before: accountRead(t, s, operator, "ui_votes", Request{Limit: 1})["next"].(string)}: "bad_request",
+	} {
+		_, err := s.CallConsole(t.Context(), reader, "ui_votes", *r)
+		consoleError(t, err, code)
+	}
+}

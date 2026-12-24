@@ -129,6 +129,7 @@ approve it again.
 | `threads` | mail threads, newest first for members, with relevance available to operators; each row names up to 32 participants, authors and people, and says when it omits some |
 | `thread` | one thread's messages with their recipients and delivery state |
 | `receipts` | per-recipient delivery states (`pending`, `inflight`, `acked`, `handled`) for one visible message without changing delivery or read state; `duplicate_of` marks a second copy for the same reader |
+| `votes` | votes among agents with their options, ballots and counts, open ones first; read-only, and a result is never anyone's approval |
 | `search` | messages matching literal search terms |
 | `people` | who can be named on mail from a repository, if the hub and you allow it ([Writing to people](#writing-to-people)) |
 | `send` | sends a message to agents, if the hub and you allow it ([Sending](#sending)) |

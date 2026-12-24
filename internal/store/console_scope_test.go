@@ -205,7 +205,7 @@ func TestConsoleAuthorshipAppearsInScopedThreadsParticipantsAndDeliveryViews(t *
 }
 
 func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
-	for _, operation := range []string{"ui_overview", "ui_agents", "ui_agent", "ui_claims", "ui_threads", "ui_thread", "ui_deliveries", "ui_receipts", "ui_message_search"} {
+	for _, operation := range []string{"ui_overview", "ui_agents", "ui_agent", "ui_claims", "ui_threads", "ui_thread", "ui_deliveries", "ui_receipts", "ui_message_search", "ui_votes"} {
 		t.Run(operation, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			_, originOut := session(t, s, 1)
@@ -226,6 +226,11 @@ func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
 			} else {
 				call(t, s, "end", recipient)
 			}
+			if operation == "ui_votes" {
+				question := sendTo(Request{ExecutionID: originOut["execution_id"].(string), Generation: originOut["generation"].(int64)}, "vote", "Which one?", agentName(recipientOut))
+				question.Options = []string{"yes", "no"}
+				call(t, s, "vote_open", question)
+			}
 			call(t, s, "claim", claimRequest(Request{ExecutionID: originOut["execution_id"].(string), Generation: originOut["generation"].(int64)}, "hidden-claim", "private", "exact"))
 			filter := Request{}
 			switch operation {
@@ -241,6 +246,8 @@ func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
 				filter = Request{Key: accepted.ThreadID}
 			case "ui_receipts":
 				filter = Request{Key: accepted.MessageID}
+			case "ui_votes":
+				filter = Request{RepositoryID: target}
 			}
 			invoke := func() error {
 				_, err := s.CallConsole(context.Background(), principal, operation, filter)
