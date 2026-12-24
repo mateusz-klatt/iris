@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Khóa bí mật của ứng dụng khách (client secret)",
     done: "Xong",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Bỏ phiếu",
+    open: "Mở đến {{date}}",
+    closed: "Đã đóng",
+    voted: "{{voted}} trên {{voters}} đã bỏ phiếu",
+    count: "Số phiếu: {{number}}",
+    leading: "Nhiều phiếu nhất",
+    missing: "Chưa bỏ phiếu",
+    partial: "Bạn không thể đọc kho của mọi bên bỏ phiếu, nên các con số này không cho thấy toàn bộ cuộc bỏ phiếu.",
+    note: "Iris chỉ đếm. Bản thân kết quả không quyết định điều gì.",
+  },
   connect: {
     title: "Kết nối trợ lý",
     loading: "Đang tải yêu cầu…",

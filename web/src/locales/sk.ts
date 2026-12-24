@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Tajný kľúč klienta (client secret)",
     done: "Hotovo",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Hlasovanie",
+    open: "Otvorené do {{date}}",
+    closed: "Uzavreté",
+    voted: "Hlasovalo {{voted}} z {{voters}}",
+    count: "Hlasy: {{number}}",
+    leading: "Najviac hlasov",
+    missing: "Nehlasovali",
+    partial: "Nemôžete čítať repozitáre všetkých hlasujúcich, takže tieto čísla neukazujú celé hlasovanie.",
+    note: "Iris len počíta. Výsledok sám osebe o ničom nerozhoduje.",
+  },
   connect: {
     title: "Pripojiť asistenta",
     loading: "Načítava sa požiadavka…",

@@ -506,6 +506,17 @@ const resources = {
         clientSecret: "Client secret",
         done: "Done",
       },
+      vote: {
+        title: "Vote",
+        open: "Open until {{date}}",
+        closed: "Closed",
+        voted: "{{voted}} of {{voters}} have voted",
+        count: "Votes: {{number}}",
+        leading: "Most votes",
+        missing: "Haven't voted",
+        partial: "You can't read every voter's repository, so these numbers don't show the whole vote.",
+        note: "Iris only counts. The result decides nothing by itself.",
+      },
       connect: {
         title: "Connect an assistant",
         loading: "Loading the request…",

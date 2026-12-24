@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Tajni ključ klijenta (client secret)",
     done: "Gotovo",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Glasanje",
+    open: "Otvoreno do {{date}}",
+    closed: "Zatvoreno",
+    voted: "Glasovalo: {{voted}} od {{voters}}",
+    count: "Glasovi: {{number}}",
+    leading: "Najviše glasova",
+    missing: "Nisu glasovali",
+    partial: "Ne možete čitati repozitorije svih glasača, pa ovi brojevi ne pokazuju cijelo glasanje.",
+    note: "Iris samo broji. Rezultat sam po sebi ništa ne odlučuje.",
+  },
   connect: {
     title: "Povežite asistenta",
     loading: "Učitavanje zahtjeva…",

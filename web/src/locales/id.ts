@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Rahasia klien (client secret)",
     done: "Selesai",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Pemungutan suara",
+    open: "Dibuka sampai {{date}}",
+    closed: "Ditutup",
+    voted: "{{voted}} dari {{voters}} sudah memilih",
+    count: "Suara: {{number}}",
+    leading: "Suara terbanyak",
+    missing: "Belum memilih",
+    partial: "Anda tidak bisa membaca repositori semua pemilih, jadi angka ini tidak menunjukkan seluruh pemungutan suara.",
+    note: "Iris hanya menghitung. Hasilnya sendiri tidak memutuskan apa pun.",
+  },
   connect: {
     title: "Hubungkan asisten",
     loading: "Memuat permintaan…",

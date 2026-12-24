@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "क्लाइंट सीक्रेट (client secret)",
     done: "हो गया",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "मतदान",
+    open: "{{date}} तक खुला",
+    closed: "बंद",
+    voted: "{{voters}} में से {{voted}} ने वोट दिया",
+    count: "वोट: {{number}}",
+    leading: "सबसे ज़्यादा वोट",
+    missing: "वोट नहीं दिया",
+    partial: "आप सभी मतदाताओं की रिपॉज़िटरी नहीं पढ़ सकते, इसलिए ये संख्याएँ पूरा मतदान नहीं दिखातीं।",
+    note: "Iris केवल गिनता है। नतीजा अपने आप कुछ तय नहीं करता।",
+  },
   connect: {
     title: "एक सहायक कनेक्ट करें",
     loading: "अनुरोध लोड हो रहा है…",

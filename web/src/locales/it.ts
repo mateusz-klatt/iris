@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Segreto client (client secret)",
     done: "Fatto",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Votazione",
+    open: "Aperta fino a {{date}}",
+    closed: "Chiusa",
+    voted: "Hanno votato {{voted}} su {{voters}}",
+    count: "Voti: {{number}}",
+    leading: "Più voti",
+    missing: "Non hanno votato",
+    partial: "Non puoi leggere i repository di tutti i votanti, quindi questi numeri non mostrano l'intera votazione.",
+    note: "Iris conta soltanto. Il risultato da solo non decide nulla.",
+  },
   connect: {
     title: "Collega un assistente",
     loading: "Caricamento della richiesta…",

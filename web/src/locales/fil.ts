@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Client secret",
     done: "Tapos na",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Botohan",
+    open: "Bukas hanggang {{date}}",
+    closed: "Sarado na",
+    voted: "{{voted}} sa {{voters}} ang bumoto na",
+    count: "Mga boto: {{number}}",
+    leading: "Pinakamaraming boto",
+    missing: "Hindi pa bumoboto",
+    partial: "Hindi mo mababasa ang repository ng lahat ng botante, kaya hindi ipinapakita ng mga bilang na ito ang buong botohan.",
+    note: "Nagbibilang lang ang Iris. Walang pinagpapasyahan ang resulta nang mag-isa.",
+  },
   connect: {
     title: "Magkonekta ng assistant",
     loading: "Nilo-load ang kahilingan…",

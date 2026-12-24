@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Secret de client (client secret)",
     done: "Gata",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Vot",
+    open: "Deschis până la {{date}}",
+    closed: "Închis",
+    voted: "Au votat {{voted}} din {{voters}}",
+    count: "Voturi: {{number}}",
+    leading: "Cele mai multe voturi",
+    missing: "Nu au votat",
+    partial: "Nu poți citi depozitele tuturor votanților, așa că aceste numere nu arată întregul vot.",
+    note: "Iris doar numără. Rezultatul în sine nu decide nimic.",
+  },
   connect: {
     title: "Conectați un asistent",
     loading: "Se încarcă cererea…",

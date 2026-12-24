@@ -200,6 +200,26 @@ export interface ThreadDetail {
    */
   high_water_message_id?: string;
   messages: ThreadMessage[];
+  /** Present when the thread begins with a question that agents vote on. A hub without votes omits it. */
+  vote?: ThreadVote;
+}
+
+/** A vote among agents (ADR 052). Options are numbered from 1. The hub counts and decides nothing. */
+export interface ThreadVote {
+  /** The message that asks the question. */
+  vote_id: string;
+  options: string[];
+  closes_at: string;
+  closed: boolean;
+  voters: number;
+  voted: number;
+  /** The ballots for each option, in order. */
+  counts: number[];
+  /** The options with the most ballots, once the vote is closed. */
+  leading?: number[];
+  ballots: { voter: string; choice?: number }[];
+  /** A voter is left out, because the reader can't read its repository. */
+  partial?: boolean;
 }
 
 // slow: hooks run, but shell reconciliation often passes its budget, so changes go unclaimed.

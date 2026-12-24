@@ -652,6 +652,13 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 	// A person sees each choice also in an open vote.
 	expectFields(t, one(reader, inbound), map[string]any{"closed": false, "missing": 1, "counts": []int{0, 0}})
 
+	// The thread shows the same vote, and other threads none.
+	if inThread := accountRead(t, s, reader, "ui_thread", Request{Key: mixed})["vote"]; !reflect.DeepEqual(inThread, part) {
+		t.Fatalf("the thread shows %v, want %v", inThread, part)
+	}
+	mail := call(t, s, "messages", sendTo(b, "mail", "no vote", agentName(ao)))["thread_id"].(string)
+	expectNone(t, accountRead(t, s, reader, "ui_thread", Request{Key: mail}), "vote")
+
 	for r, code := range map[*Request]string{
 		{VoteID: hidden}:         "not_found",
 		{VoteState: "undecided"}: "bad_request",

@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Rún cliaint (client secret)",
     done: "Déanta",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Vóta",
+    open: "Oscailte go dtí {{date}}",
+    closed: "Dúnta",
+    voted: "Vótáil {{voted}} as {{voters}}",
+    count: "Vótaí: {{number}}",
+    leading: "An líon is mó vótaí",
+    missing: "Níor vótáil",
+    partial: "Ní féidir leat stórtha na vótálaithe go léir a léamh, mar sin ní thaispeánann na huimhreacha seo an vóta iomlán.",
+    note: "Ní dhéanann Iris ach comhaireamh. Ní shocraíonn an toradh rud ar bith leis féin.",
+  },
   connect: {
     title: "Ceangail cúntóir",
     loading: "An t-iarratas á lódáil…",

@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -237,26 +238,46 @@ func (t *transaction) consoleVotes(r Request) (map[string]any, error) {
 	}
 	visible, args := t.visibleIn("m", r.RepositoryID)
 	return t.votePage(r, strings.Join([]string{t.console.ID, r.RepositoryID, r.VoteState}, " "), visible, args, func(id string) (map[string]any, error) {
-		v, err := t.loadVote("", id, visible, args)
-		if err != nil {
-			return nil, err
-		}
-		voters, voterArgs := t.repositoryVisibleSQL("a.repository_id")
-		seen, err := t.countBallots(v, voters, voterArgs)
-		if err != nil {
-			return nil, err
-		}
-		out := seen.show(v, t.s.clock.Now())
-		out["ballots"], out["counts"] = seen.ballots, seen.counts
-		// The question can be readable because of its recipients alone.
-		origin, originArgs := t.repositoryVisibleSQL("m.repository_id")
-		var repo string
-		if err = t.row("SELECT CASE WHEN "+origin+" THEN m.repository_id ELSE '' END FROM Message m WHERE m.id=?", append(originArgs, id)...).Scan(&repo); err != nil {
-			return nil, err
-		}
-		putText(out, "repository_id", repo)
-		return out, nil
+		return t.consoleVote(id, visible, args)
 	})
+}
+
+// consoleVote is what a person may see of the vote id, whose question must meet the condition.
+func (t *transaction) consoleVote(id, visible string, args []any) (map[string]any, error) {
+	v, err := t.loadVote("", id, visible, args)
+	if err != nil {
+		return nil, err
+	}
+	voters, voterArgs := t.repositoryVisibleSQL("a.repository_id")
+	seen, err := t.countBallots(v, voters, voterArgs)
+	if err != nil {
+		return nil, err
+	}
+	out := seen.show(v, t.s.clock.Now())
+	out["ballots"], out["counts"] = seen.ballots, seen.counts
+	// The question can be readable because of its recipients alone.
+	origin, originArgs := t.repositoryVisibleSQL("m.repository_id")
+	var repo string
+	if err = t.row("SELECT CASE WHEN "+origin+" THEN m.repository_id ELSE '' END FROM Message m WHERE m.id=?", append(originArgs, id)...).Scan(&repo); err != nil {
+		return nil, err
+	}
+	putText(out, "repository_id", repo)
+	return out, nil
+}
+
+// showVote adds to a person's view of a thread the vote that its first message opened, if there is
+// one and they may read the question. A vote always begins a thread, so their IDs are the same.
+func (t *transaction) showVote(thread map[string]any, id, visible string, args []any) error {
+	one, err := t.consoleVote(id, visible, args)
+	var domain *Error
+	if errors.As(err, &domain) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	thread["vote"] = one
+	return nil
 }
 
 // votePage lists the votes that meet the condition: the open ones first, and the newest first among

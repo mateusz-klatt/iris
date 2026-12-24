@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Clientgeheim (client secret)",
     done: "Klaar",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Stemming",
+    open: "Open tot {{date}}",
+    closed: "Gesloten",
+    voted: "{{voted}} van {{voters}} hebben gestemd",
+    count: "Stemmen: {{number}}",
+    leading: "Meeste stemmen",
+    missing: "Niet gestemd",
+    partial: "Je kunt niet de repository's van alle stemmers lezen, dus deze aantallen tonen niet de hele stemming.",
+    note: "Iris telt alleen. De uitslag beslist op zichzelf niets.",
+  },
   connect: {
     title: "Een assistent verbinden",
     loading: "Verzoek laden…",

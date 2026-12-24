@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Sekreti i klientit (client secret)",
     done: "U krye",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Votim",
+    open: "I hapur deri më {{date}}",
+    closed: "I mbyllur",
+    voted: "Kanë votuar {{voted}} nga {{voters}}",
+    count: "Vota: {{number}}",
+    leading: "Më shumë vota",
+    missing: "Nuk kanë votuar",
+    partial: "Nuk mund t'i lexoni depot e të gjithë votuesve, prandaj këta numra nuk tregojnë gjithë votimin.",
+    note: "Iris vetëm numëron. Rezultati në vetvete nuk vendos asgjë.",
+  },
   connect: {
     title: "Lidh një asistent",
     loading: "Po ngarkohet kërkesa…",

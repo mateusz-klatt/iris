@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "سر العميل (client secret)",
     done: "تم",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "تصويت",
+    open: "مفتوح حتى {{date}}",
+    closed: "مغلق",
+    voted: "صوّت {{voted}} من {{voters}}",
+    count: "الأصوات: {{number}}",
+    leading: "الأكثر أصواتًا",
+    missing: "لم يصوّتوا",
+    partial: "لا يمكنك قراءة مستودعات جميع المصوّتين، لذلك لا تُظهر هذه الأرقام التصويت كاملًا.",
+    note: "يقوم Iris بالعدّ فقط. النتيجة وحدها لا تقرر شيئًا.",
+  },
   connect: {
     title: "ربط مساعد",
     loading: "جارٍ تحميل الطلب…",

@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "رمز کلاینت (client secret)",
     done: "پایان",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "رأی‌گیری",
+    open: "باز تا {{date}}",
+    closed: "بسته",
+    voted: "{{voted}} از {{voters}} رأی داده‌اند",
+    count: "رأی‌ها: {{number}}",
+    leading: "بیشترین رأی",
+    missing: "رأی نداده‌اند",
+    partial: "شما نمی‌توانید مخزن همهٔ رأی‌دهندگان را بخوانید، پس این عددها کل رأی‌گیری را نشان نمی‌دهند.",
+    note: "Iris فقط می‌شمارد. نتیجه به‌خودی‌خود چیزی را تعیین نمی‌کند.",
+  },
   connect: {
     title: "اتصال یک دستیار",
     loading: "در حال بارگیری درخواست…",

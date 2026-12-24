@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "客户端密钥（client secret）",
     done: "完成",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "投票",
+    open: "开放至 {{date}}",
+    closed: "已结束",
+    voted: "{{voters}} 个中已有 {{voted}} 个投票",
+    count: "票数：{{number}}",
+    leading: "最多票",
+    missing: "尚未投票",
+    partial: "你无法读取所有投票者的仓库，因此这些数字并未显示完整的投票。",
+    note: "Iris 只负责计票。结果本身不决定任何事。",
+  },
   connect: {
     title: "连接助手",
     loading: "正在加载请求…",

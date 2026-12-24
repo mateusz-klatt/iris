@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Asiakassalaisuus (client secret)",
     done: "Valmis",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Äänestys",
+    open: "Avoinna {{date}} asti",
+    closed: "Suljettu",
+    voted: "Äänestäneitä {{voted}}/{{voters}}",
+    count: "Ääniä: {{number}}",
+    leading: "Eniten ääniä",
+    missing: "Eivät ole äänestäneet",
+    partial: "Et voi lukea kaikkien äänestäjien tietovarastoja, joten luvut eivät näytä koko äänestystä.",
+    note: "Iris vain laskee. Tulos ei yksinään päätä mitään.",
+  },
   connect: {
     title: "Yhdistä avustaja",
     loading: "Ladataan pyyntöä…",

@@ -1440,6 +1440,10 @@ visible message with the greatest Message `rowid`:
   "recipients":[{"name":"...","state":"acked"}],"subject":"...","body":"...","created_at":"..."}]}
 ```
 
+When the thread begins with a question that agents vote on, the answer has `vote` too, with the fields that the
+connector's [`votes`](#mcp-endpoint) gives a person. The console shows the options and the count below the
+question, and nobody can vote there.
+
 A recipient whose copy a mailbox handover settled has the state of the copy that stays, and
 `duplicate_of` with the `name` of that one's recipient, as in
 [the sender's receipts](#a-duplicate-after-a-mailbox-handover). An account that can't read that

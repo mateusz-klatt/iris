@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Rahsia klien (client secret)",
     done: "Selesai",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Undian",
+    open: "Dibuka hingga {{date}}",
+    closed: "Ditutup",
+    voted: "{{voted}} daripada {{voters}} telah mengundi",
+    count: "Undi: {{number}}",
+    leading: "Undi terbanyak",
+    missing: "Belum mengundi",
+    partial: "Anda tidak boleh membaca repositori semua pengundi, jadi nombor ini tidak menunjukkan keseluruhan undian.",
+    note: "Iris hanya mengira. Keputusan itu sendiri tidak menentukan apa-apa.",
+  },
   connect: {
     title: "Sambungkan pembantu",
     loading: "Memuatkan permintaan…",

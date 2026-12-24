@@ -912,7 +912,7 @@ var connectorHubFields = map[string]bool{
 	"threads": true, "messages": true, "results": true, "recipients": true, "match": true, "authors": true, "people": true,
 	"to_you": true, "newest_to_you": true,
 	"account": true, "scopes": true, "truncated": true, "deliveries": true, "queued": true,
-	"votes": true, "ballots": true,
+	"votes": true, "vote": true, "ballots": true,
 	// ids the hub assigns
 	"id": true, "thread_id": true, "message_id": true, "repository_id": true, "sender_id": true, "holder_id": true,
 	"sender_account_id":     true,

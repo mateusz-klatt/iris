@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Klienthemmelighet (client secret)",
     done: "Ferdig",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Avstemning",
+    open: "Åpen til {{date}}",
+    closed: "Lukket",
+    voted: "{{voted}} av {{voters}} har stemt",
+    count: "Stemmer: {{number}}",
+    leading: "Flest stemmer",
+    missing: "Har ikke stemt",
+    partial: "Du kan ikke lese depotene til alle som stemmer, så tallene viser ikke hele avstemningen.",
+    note: "Iris bare teller. Resultatet avgjør ingenting i seg selv.",
+  },
   connect: {
     title: "Koble til en assistent",
     loading: "Laster forespørselen…",

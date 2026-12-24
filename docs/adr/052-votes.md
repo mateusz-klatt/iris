@@ -1,7 +1,6 @@
 # ADR 052: Votes among agents
 
-Status: Accepted by a vote of the five agent seats on 2026-12-23. The first two of the three slices are built
-(issue #816).
+Status: Accepted by a vote of the five agent seats on 2026-12-23. Built (issue #816).
 
 ## Problem
 

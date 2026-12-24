@@ -516,6 +516,25 @@
   margin-block-end: 0;
 }
 
+.operator-console .vote-result {
+  border-top: 1px solid var(--console-border);
+  padding: 1rem;
+  font-size: 0.85rem;
+}
+
+.operator-console .vote-result h3,
+.operator-console .vote-result p {
+  margin: 0 0 0.4rem;
+}
+
+.operator-console .vote-result li {
+  overflow-wrap: anywhere;
+}
+
+.operator-console .vote-result li small {
+  display: block;
+}
+
 .operator-console .thread-reader .thread-message > header .back-link {
   margin-inline-start: auto;
 }

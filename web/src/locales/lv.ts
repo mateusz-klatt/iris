@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "Klienta slepenā atslēga (client secret)",
     done: "Gatavs",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "Balsojums",
+    open: "Atvērts līdz {{date}}",
+    closed: "Slēgts",
+    voted: "Nobalsojuši {{voted}} no {{voters}}",
+    count: "Balsis: {{number}}",
+    leading: "Visvairāk balsu",
+    missing: "Nav balsojuši",
+    partial: "Jūs nevarat lasīt visu balsotāju repozitorijus, tāpēc šie skaitļi nerāda visu balsojumu.",
+    note: "Iris tikai skaita. Rezultāts pats par sevi neko neizlemj.",
+  },
   connect: {
     title: "Savienot asistentu",
     loading: "Ielādē pieprasījumu…",

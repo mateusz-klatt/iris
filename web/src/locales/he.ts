@@ -399,6 +399,18 @@ const translation = {
     clientSecret: "סוד לקוח (client secret)",
     done: "סיום",
   },
+  vote: {
+    // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
+    title: "הצבעה",
+    open: "פתוחה עד {{date}}",
+    closed: "סגורה",
+    voted: "הצביעו {{voted}} מתוך {{voters}}",
+    count: "קולות: {{number}}",
+    leading: "הכי הרבה קולות",
+    missing: "לא הצביעו",
+    partial: "אין לך אפשרות לקרוא את המאגרים של כל המצביעים, ולכן המספרים האלה לא מראים את כל ההצבעה.",
+    note: "Iris רק סופר. התוצאה לבדה אינה מכריעה דבר.",
+  },
   connect: {
     title: "חיבור עוזר",
     loading: "טוען את הבקשה…",
