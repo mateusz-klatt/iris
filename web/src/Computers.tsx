@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ApiError } from "./api";
 import { listOwnHosts, removeOwnHost, type AccountSession, type IssuedHostCode, type OwnHost, type OwnHosts } from "./accountApi";
 import AddComputer from "./AddComputer";
 import AssistantCard, { type AssistantRow } from "./AssistantCard";
@@ -12,6 +13,9 @@ const codeTexts = "ownHosts.code";
 
 /** How long after an answer the card asks again while a code can be used, in milliseconds. */
 export const codeCheckInterval = 3_000;
+
+/** How many of these checks can fail in a row before the card stops: as many as fit into a code's five minutes. */
+export const failedChecksLimit = 100;
 
 function Details({ host }: { host: OwnHost }) {
   const { t, i18n } = useTranslation();
@@ -44,23 +48,34 @@ export default function Computers({ session, onSignedOut }: { session: AccountSe
   const [listed, setListed] = useState<OwnHosts | null>(null);
   // The code is here and nowhere else, so it is gone when the person closes it or leaves.
   const [issued, setIssued] = useState<IssuedHostCode | null>(null);
+  const [failures, setFailures] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const takesNew = session.host_self_register === true;
   const onChanged = useCallback(() => setRevision((value) => value + 1), []);
 
   const load = useCallback(async (signal: AbortSignal) => {
-    const next = await listOwnHosts(signal);
+    let next: OwnHosts;
+    try {
+      next = await listOwnHosts(signal);
+    } catch (error) {
+      // The card says so, and signs out after a 401.
+      if (!signal.aborted && !(error instanceof ApiError && error.status === 401)) setFailures((count) => count + 1);
+      throw error;
+    }
     signal.throwIfAborted();
+    setFailures(0);
     setListed(next);
     return rows(next);
   }, []);
 
-  // A code is used on another computer, or expires. Nothing tells the console, so the card asks.
+  // A code is used on another computer, or expires. Nothing tells the console, so the card asks. A
+  // request that fails is asked again, also the first one after the hub made the code.
+  const open = listed === null ? issued !== null && failures > 0 : listed.enrollments.length > 0;
   useEffect(() => {
-    if (!listed?.enrollments.length) return;
+    if (!open || failures >= failedChecksLimit) return;
     const timer = window.setTimeout(onChanged, codeCheckInterval);
     return () => window.clearTimeout(timer);
-  }, [listed, onChanged]);
+  }, [open, failures, listed, onChanged]);
 
   const end = async (row: AssistantRow) => {
     await removeOwnHost(row.texts === codeTexts ? { enrollment_id: row.id } : { name: row.id });
