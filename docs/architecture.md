@@ -1100,6 +1100,9 @@ Changes from the reference schema:
    the aggregate `current_damaged_end_markers` lower bound and an `end_marker_scan_incomplete`
    boolean.
 
+   Doctor's questions to the hub share 20 seconds, so another program that holds the hub's port and
+   never answers doesn't use up the time of the other checks.
+
    Only `iris doctor` (plain, `--bundle`, and the offline phase of `--live`) and `iris setup` call
    `doctor.Run` and reach this scan. Bundle formatting happens after that call. The diagnostic
    upload sends only the resulting redacted report. No MCP tool runs doctor, `iris watch` only

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	_ "embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -411,6 +412,16 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 			return nil, err
 		}
 	}
+	// A database that is there without the marker looks like an old hub to iris setup, which then
+	// installs it without enforcement. So a new enforced hub publishes the marker first: a start that
+	// ends anywhere after this line leaves both or only the marker.
+	if _, missing := os.Lstat(abs); requireHostTokens && markerPath != "" && !marker && errors.Is(missing, os.ErrNotExist) {
+		if err = writeHostTokenMarker(markerPath); err != nil {
+			unlockDatabase(lock)
+			return nil, fmt.Errorf("publish host token enforcement marker: %w", err)
+		}
+		marker = true
+	}
 	if err = createDatabaseFile(abs); err != nil {
 		unlockDatabase(lock)
 		return nil, err
@@ -594,14 +605,15 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	if err != nil {
 		return err
 	}
-	// The immutable probe cannot recover a rollback journal. Even a cold
-	// nonempty journal is ambiguous here; require offline recovery of the copy.
-	if journal != nil && journal.Size() != 0 {
-		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
-	}
 	wal, err := startupSidecar(abs + "-wal")
 	if err != nil {
 		return err
+	}
+	// The immutable probe cannot recover a rollback journal. Even a cold
+	// nonempty journal is ambiguous here; require offline recovery of the copy.
+	// The one exception is a new database whose very first write broke off: nothing was committed.
+	if journal != nil && journal.Size() != 0 && !firstWriteBrokeOff(abs, wal) {
+		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
 	}
 	dsn := sqlitefile.URI(abs) + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	if wal != nil {
@@ -619,6 +631,36 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	err = checkStartupSchema(ctx, db)
 	_ = db.Close()
 	return err
+}
+
+// firstWriteBrokeOff reports that the rollback journal belongs to the first write of a new database,
+// which SQLite undoes to an empty file when it opens it. The journal's header gives the number of
+// pages before the write, and that write makes only the first page. A larger file has other content,
+// so there the journal stays ambiguous. SQLite fills in the start of the header, its magic number,
+// once the journal is on the disk, and writes to the database only after that. Until then it is zero.
+//
+// A young database keeps everything in its write-ahead log, and a power cut can bring its deleted
+// first journal back. Undoing that write would delete the log, so with one the journal is refused. The
+// first write itself never has a log: WAL mode begins with it.
+func firstWriteBrokeOff(abs string, wal fs.FileInfo) bool {
+	const magic = "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" // https://sqlite.org/fileformat2.html#the_rollback_journal
+	const unsynced = "\x00\x00\x00\x00\x00\x00\x00\x00"
+	const pageSize = 4096
+	if wal != nil && wal.Size() != 0 {
+		return false
+	}
+	var header [28]byte // magic, record count, nonce, pages before the write, sector size, page size
+	info, err := os.Lstat(abs)
+	file, openErr := os.Open(abs + "-journal")
+	if openErr == nil {
+		_, openErr = io.ReadFull(file, header[:])
+		_ = file.Close()
+	}
+	if errors.Join(err, openErr) != nil || binary.BigEndian.Uint32(header[16:]) != 0 || binary.BigEndian.Uint32(header[24:]) != pageSize {
+		return false
+	}
+	start := string(header[:8])
+	return start == magic && info.Size() <= pageSize || start == unsynced && info.Size() == 0
 }
 
 func startupSidecar(path string) (fs.FileInfo, error) {
