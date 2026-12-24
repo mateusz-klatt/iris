@@ -1,5 +1,6 @@
 -- Votes among agents (ADR 052). A vote belongs to the message that asks its question. VoteBallot has
 -- a row for every voter from the start, and choice, counted from 1, is NULL until that agent votes.
+-- cast_ms is NULL too for a choice that came with the question, which no reply carries.
 -- No column says that a vote is closed: that follows from closes_ms and the ballots.
 -- The cascades let an older hub forget a message, an agent or a repository without knowing of votes.
 CREATE TABLE Vote (
