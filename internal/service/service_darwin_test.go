@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 type launchRun struct {
@@ -371,11 +373,69 @@ func TestLaunchdReinstallAppliesNewSettings(t *testing.T) {
 	}
 }
 
-func TestLaunchdInstallReportsAFailedBootstrap(t *testing.T) {
-	m := launchManager(t.TempDir(), &launchRun{fail: "bootstrap"})
-	if err := m.Install(context.Background()); err == nil {
-		t.Fatal("the job did not load")
+// lateLaunch refuses to load the job until launchd has finished with the old one.
+type lateLaunch struct {
+	launchRun
+	free time.Time
+}
+
+func (l *lateLaunch) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if args[0] == "print" {
+		return "", errors.New("exit status 113")
 	}
+	if args[0] == "bootstrap" && time.Now().Before(l.free) {
+		return "", errors.New("exit status 5")
+	}
+	return l.launchRun.Run(ctx, name, args...)
+}
+
+// With a client connected, launchd is not always done with the old job when bootout returns. Setup
+// then reported an error and left the computer without a hub.
+func TestLaunchdLoadsTheJobOnceTheOldOneIsGone(t *testing.T) {
+	for name, load := range map[string]func(launchdManager, context.Context) error{"install": launchdManager.Install, "start": launchdManager.Start} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if err := launchManager(home, &launchRun{}).Install(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				run := &lateLaunch{free: time.Now().Add(4 * time.Second)}
+				if err := load(launchManager(home, run), t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if late := time.Since(run.free); late > time.Second {
+					t.Errorf("the job was loaded %v after it could be", late)
+				}
+			})
+		})
+	}
+}
+
+func TestLaunchdInstallReportsAFailedBootstrap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		run := &launchRun{fail: "bootstrap"}
+		if err := launchManager(t.TempDir(), run).Install(t.Context()); err == nil {
+			t.Fatal("the job did not load")
+		}
+		if waited := time.Since(start); waited > 10*time.Second || len(run.calls) > 100 {
+			t.Errorf("the failure took %v and %d calls", waited, len(run.calls))
+		}
+	})
+}
+
+func TestLaunchdStopsTryingWhenTheCallerGivesUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := launchManager(t.TempDir(), &launchRun{fail: "bootstrap"}).Install(ctx); err == nil {
+			t.Fatal("the job did not load")
+		}
+		if waited := time.Since(start); waited != time.Second {
+			t.Errorf("the caller gave up after a second, and install after %v", waited)
+		}
+	})
 }
 
 func TestLaunchdStopIsANoOpWhenNotLoaded(t *testing.T) {
