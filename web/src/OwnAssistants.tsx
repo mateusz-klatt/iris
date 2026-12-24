@@ -34,7 +34,7 @@ export default function OwnAssistants(props: AssistantCardOwner) {
   const heading = useRef<HTMLHeadingElement>(null);
   const serverURL = session.connector_self_register ? session.connector_mcp_url : undefined;
 
-  return <AssistantCard {...props} texts="ownAssistants" action="remove" done="removed" note="review" hideEmpty={serverURL === undefined} heading={heading} load={load} end={(id) => removeOwnAssistant(id)}>
+  return <AssistantCard {...props} texts="ownAssistants" action="remove" done="removed" note="review" hideEmpty={serverURL === undefined} heading={heading} load={load} end={({ id }) => removeOwnAssistant(id)}>
     {issued !== null ? <AssistantCredentials {...issued} onDone={() => { heading.current!.focus(); setIssued(null); }} />
       : serverURL !== undefined ? <AddAssistant session={session} serverURL={serverURL} onIssued={(next) => { setIssued(next); onChanged(); }} onUnsure={onChanged} onSignedOut={onSignedOut} /> : null}
   </AssistantCard>;

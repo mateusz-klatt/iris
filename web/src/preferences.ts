@@ -4,6 +4,31 @@ export function isSupportedLocale(value: unknown): value is SupportedLocale {
   return supportedLocales.some((locale) => locale === value);
 }
 
+// Browsers name written Norwegian by its two forms. Iris has one translation for both.
+const languageAliases: Readonly<Record<string, string>> = { nb: "no", nn: "no" };
+
+function languageAndScript(tag: string): { language: string; script: string | undefined } {
+  const { language, script } = new Intl.Locale(tag).maximize();
+  return { language: languageAliases[language] ?? language, script };
+}
+
+/** The first of the browser's languages that Iris has. A region counts only for the script it implies. */
+export function browserLocale(languages: readonly string[] = globalThis.navigator.languages): SupportedLocale {
+  for (const tag of languages) {
+    let wanted;
+    try {
+      wanted = languageAndScript(tag);
+    } catch {
+      continue; // not a language tag
+    }
+    const { language, script } = wanted;
+    const sameLanguage = supportedLocales.filter((locale) => languageAndScript(locale).language === language);
+    const match = sameLanguage.find((locale) => languageAndScript(locale).script === script) ?? sameLanguage[0];
+    if (match !== undefined) return match;
+  }
+  return "en";
+}
+
 export const uiLocalePreferenceKey = "iris.uiLocale";
 
 export function clearUiLocale(): void {

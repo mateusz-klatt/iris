@@ -704,21 +704,24 @@ URLs stay as they are, also with an `@`. A remote whose credentials cannot be to
 address, such as one with an unescaped `#` in the password, is treated as absent. The hub applies the same rules
 to older clients' requests, including grouped claims.
 
-Three more kinds of remote are treated as absent:
+Four more kinds of remote are treated as absent:
 
 - An `ext::` address. It is a command, and any of its arguments can be a secret.
-- An address with another URL inside it and an `@` after that URL's `://`. Examples are a mirror's
-  address in front of the real one, a remote helper whose name has a `.`, `+` or `_`, and a comment
-  after the URL in the Git configuration, because Iris reads the whole line.
+- An address with another URL inside it and an `@` after that URL's `://`, also when these characters
+  are percent-encoded. Examples are a mirror's address in front of the real one, a remote helper whose
+  name has a `.`, `+` or `_`, and a comment after the URL in the Git configuration, because Iris
+  reads the whole line. Iris also reads these characters when the `%` is encoded again (`%253A`), but
+  not when a digit is encoded (`%25%33A`).
+- An HTTP or FTP address with three slashes and an `@`, such as `https:///user:password@host/repo.git`.
+  Git skips the third slash and logs in. With another scheme, such as `file:///`, the address stays.
 - `host:repo@old.git`, because it reads like `user:password@host`. Write `git@host:repo@old.git` or
   `ssh://host/repo@old.git`, and it counts.
 
 Iris finds the repository of a checkout without a remote by its folder and its Git directory on that
 host. A second clone is another repository to Iris.
 
-Iris recognises a credential only where an address has one. It does not decode percent-encoding, so a
-credential in an encoded URL inside another address stays, and so does a secret of another form in a
-comment.
+Iris recognises a credential only where an address has one. A secret in another place stays, for example
+in a path, in a query such as `?token=`, or in a comment without a URL.
 
 On startup the hub cleans checkout aliases, recorded worktree remotes, repository
 names and names in cached grouped-claim refusals in one transaction. It removes a shared
@@ -1072,8 +1075,9 @@ whether you want what follows from the switch:
 - **An operator's computer** works in every repository, like a token from the owner. A member who
   becomes an operator takes their computers along.
 - **A stolen console password** is enough to add a computer. Changing the password later doesn't remove
-  it, so look at the account's computers too: `iris token list` shows them with `owner=<account>`, and
-  `iris token revoke` removes them.
+  it, so look at the account's computers too. The person sees and removes theirs under **Your
+  computers** on the Account page. For the owner, `iris token list` shows them with
+  `owner=<account>`, and `iris token revoke` removes them.
 
 The switch controls new computers only. Without it the existing ones keep working. Creating a code,
 using it and removing a computer are in the console's audit table (`ConsoleAction`), without the code.

@@ -175,15 +175,18 @@ func (t *transaction) deliver(e execution, r Request, thread, replyTo string, re
 	return map[string]any{"message_id": message, "thread_id": thread, "deliveries": deliveries}, nil
 }
 
+// firstSenderSQL runs on every send of an agent, so it seeks one row of each table.
+const firstSenderSQL = `SELECT x.id,x.generation FROM Operation o
+ JOIN Message m ON m.id=json_extract(o.result_json,'$.message_id')
+ JOIN Execution x ON x.id=m.sender_execution_id
+ WHERE o.principal_agent_id=? AND o.key=? AND x.session_id=?`
+
 // asFirstSent names the Execution that first sent r, when it was an earlier generation of the same
 // session. A session that lost its lease before a retry has a new Execution, and the saved request
 // names the old one, so the retry would look like a different request. A later session of the same
 // mailbox gets no such help, because it can choose the same key for a message of its own.
 func (t *transaction) asFirstSent(e execution, r Request) (Request, error) {
-	err := t.row(`SELECT x.id,x.generation FROM Operation o
- JOIN Message m ON m.id=json_extract(o.result_json,'$.message_id')
- JOIN Execution x ON x.id=m.sender_execution_id
- WHERE o.principal_agent_id=? AND o.key=? AND x.session_id=?`, e.AgentID, r.Key, e.Session).Scan(&r.ExecutionID, &r.Generation)
+	err := t.row(firstSenderSQL, e.AgentID, r.Key, e.Session).Scan(&r.ExecutionID, &r.Generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil
 	}

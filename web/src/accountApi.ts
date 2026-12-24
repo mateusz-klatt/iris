@@ -23,6 +23,8 @@ export interface AccountSession {
   connector_self_register?: boolean;
   /** The server URL to enter in an assistant. Present when the hub serves connectors. */
   connector_mcp_url?: string;
+  /** Whether people can add their own computers (iris serve --host-self-register). Absent on older hubs. */
+  host_self_register?: boolean;
 }
 
 export class ConsoleClosedError extends ApiError {
@@ -232,6 +234,52 @@ export function addOwnAssistant(input: OwnAssistantInput): Promise<{ client: Own
 /** Removes an assistant the person added, with its connections. */
 export async function removeOwnAssistant(id: string): Promise<void> {
   await accessJson<Record<string, never>>("/v1/ui/connector/clients/remove", "POST", { id });
+}
+
+/** A computer that the person added (ADR 051). */
+export interface OwnHost {
+  /** The name of its token. */
+  name: string;
+  label: string;
+  host_id: string;
+  created_ms: number;
+  last_used_ms: number | null;
+}
+
+/** A code that one computer can still use to be added. */
+export interface OwnHostEnrollment {
+  enrollment_id: string;
+  /** The host ID that the computer gets. */
+  host_id: string;
+  label: string;
+  expires_ms: number;
+}
+
+export interface OwnHosts {
+  hosts: OwnHost[];
+  enrollments: OwnHostEnrollment[];
+}
+
+/** A new code. No other answer of the hub ever holds it. */
+export interface IssuedHostCode extends OwnHostEnrollment {
+  code: string;
+  /** The hub's public address. Absent on a hub that does not know it. */
+  hub_url?: string;
+}
+
+/** Lists the person's computers and open codes, oldest first, even on a hub that takes no new ones. */
+export function listOwnHosts(signal?: AbortSignal): Promise<OwnHosts> {
+  return accessJson("/v1/ui/hosts", "GET", undefined, signal);
+}
+
+/** Makes a code with which one computer can be added. */
+export function addOwnHost(input: { label: string; current_password: string }): Promise<IssuedHostCode> {
+  return accessJson("/v1/ui/hosts/enroll", "POST", input);
+}
+
+/** Removes a computer by its token's name, or cancels a code that no computer has used. */
+export async function removeOwnHost(target: { name: string } | { enrollment_id: string }): Promise<void> {
+  await accessJson<Record<string, never>>("/v1/ui/hosts/revoke", "POST", target);
 }
 
 export async function updateAccess(accountID: string, edit: ConsoleAccessEdit): Promise<ConsoleAccessAccount> {

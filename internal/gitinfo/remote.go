@@ -13,9 +13,13 @@ var (
 	// A name with another character is not read as one: older hubs took it for a host, and what
 	// they stored still matches only if the remote counts as absent.
 	remoteHelpers = regexp.MustCompile(`^(?:[A-Za-z0-9-]+::)+`)
-	remoteScheme  = regexp.MustCompile(`^(?:([A-Za-z][A-Za-z0-9+.-]*):)?//`)
-	localPath     = regexp.MustCompile(`^(?:/|\\\\|[A-Za-z]:[\\/])`)
-	numericPort   = regexp.MustCompile(`^(?:[^:]*|\[[^\]]*\])(?::[0-9]*)?$`)
+	// A URL and an @ behind it, each character as it is or percent-encoded, also when the % is
+	// encoded again. An encoded digit, as in %25%33A, is not read.
+	innerLogin   = regexp.MustCompile(`(?i)(?s)(?::|%(?:25)*3a)(?:/|%(?:25)*2f){2}.*(?:@|%(?:25)*40)`)
+	remoteScheme = regexp.MustCompile(`^(?:([A-Za-z][A-Za-z0-9+.-]*):)?//`)
+	localPath    = regexp.MustCompile(`^(?:/|\\\\|[A-Za-z]:[\\/])`)
+	httpClient   = regexp.MustCompile(`^(?:https?|ftps?)$`)
+	numericPort  = regexp.MustCompile(`^(?:[^:]*|\[[^\]]*\])(?::[0-9]*)?$`)
 )
 
 // StripRemoteCredentials removes the userinfo of a Git remote. SSH keeps its login name, which
@@ -24,9 +28,6 @@ var (
 func StripRemoteCredentials(raw string) string {
 	if remoteCommand.MatchString(raw) {
 		return ""
-	}
-	if !strings.Contains(raw, "@") {
-		return raw
 	}
 	trimmed := strings.TrimSpace(raw)
 	helpers := remoteHelpers.FindString(trimmed)
@@ -48,9 +49,12 @@ func stripAddress(address string) string {
 	}
 	// A URL further on is not the address, and its @ can end a credential. It stands behind a
 	// quote, a mirror's own address or another helper name, or in a comment, which Iris does not
-	// cut off.
-	if _, further, found := strings.Cut(address[len(prefix):], "://"); found && strings.Contains(further, "@") {
+	// cut off. A mirror can have it encoded in its path, and an alias holds that path decoded.
+	if innerLogin.MatchString(address[len(prefix):]) {
 		return ""
+	}
+	if !strings.Contains(address, "@") {
+		return address
 	}
 	if prefix != "" {
 		return stripURL(address, prefix, scheme)
@@ -80,6 +84,11 @@ func stripURL(address, prefix, scheme string) string {
 	}
 	at := strings.LastIndexByte(authority, '@')
 	if at < 0 {
+		// Git's HTTP client skips a third slash, so https:///user:password@host is an address that
+		// works. With another scheme, such as file, this is a path.
+		if authority == "" && httpClient.MatchString(scheme) && strings.Contains(rest, "@") {
+			return ""
+		}
 		// An unescaped delimiter in a password ends the authority early. The @ comes after it.
 		delimiter := strings.IndexAny(rest, "?#")
 		if !numericPort.MatchString(authority) || delimiter >= 0 && strings.Contains(rest[delimiter:], "@") {
