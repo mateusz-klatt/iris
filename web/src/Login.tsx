@@ -5,7 +5,7 @@ import { ApiError } from "./api";
 import { ConsoleClosedError, login, type AccountSession } from "./accountApi";
 import LocalePicker from "./LocalePicker";
 import { loadLocale, type SupportedLocale } from "./i18n";
-import { readUiLocale, writeUiLocale } from "./preferences";
+import { browserLocale, readUiLocale, writeUiLocale } from "./preferences";
 import "./account.css";
 
 export default function Login({ onLogin }: { onLogin: (session: AccountSession) => void }) {
@@ -14,7 +14,7 @@ export default function Login({ onLogin }: { onLogin: (session: AccountSession) 
   const [password, setPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [locale, setLocale] = useState<SupportedLocale>(() => readUiLocale() ?? "en");
+  const [locale, setLocale] = useState<SupportedLocale>(() => readUiLocale() ?? browserLocale());
   const submitting = useRef(false);
 
   useEffect(() => {

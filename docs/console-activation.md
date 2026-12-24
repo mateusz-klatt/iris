@@ -221,7 +221,9 @@ owner-provided UI export provenance recorded in
 [ADR 014's adaptation inventory](adr/014-operator-accounts.md#export-inventory-and-adaptation-boundaries).
 They use Iris account identities, revisions and authorization. A signed-in
 account's UI locale takes precedence over browser preferences; browser
-preferences apply while signed out. Correspondence locale remains stored, with
+preferences apply while signed out. The sign-in page then uses the first of the
+browser's languages that Iris has, or English, until the person picks another
+one there. Signing out forgets that choice. Correspondence locale remains stored, with
 its editor hidden until Iris defines its use. Locale values are data and do not
 request translation or carry instructions. Profile and locale changes preserve
 sessions; password and access changes revoke them.
