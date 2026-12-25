@@ -221,6 +221,20 @@ func TestOnlyANewLocalHubGetsAnOwnerFile(t *testing.T) {
 			usedHub(t)
 			sharedToken(t, filepath.Join(dir, "owner.token"))
 		}, "hub.token", "owner.token", true, false},
+		{"owner file with enforced host-tokens marker", func(t *testing.T, dir, _ string) {
+			usedHub(t)
+			sharedToken(t, filepath.Join(dir, "owner.token"))
+			if err := os.WriteFile(filepath.Join(dir, "host-tokens"), []byte("iris-host-tokens-v1:enforced\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "hub.token", "owner.token", true, true},
+		{"owner file with damaged host-tokens marker", func(t *testing.T, dir, _ string) {
+			usedHub(t)
+			sharedToken(t, filepath.Join(dir, "owner.token"))
+			if err := os.WriteFile(filepath.Join(dir, "host-tokens"), []byte("broken\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "hub.token", "owner.token", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serviceSandbox(t)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/service"
+	"github.com/mateusz-klatt/iris/internal/store"
 )
 
 // hostService is the process boundary for the user service manager.
@@ -302,14 +303,20 @@ func setupServiceSettings(listen, clientTokenFile, database string) (setupServic
 // its hub starts enforced (ADR 040). Only a new hub does: it has no database, and the client has no
 // token for it. If the hub has run before, the client's token can be the only one that opens its
 // database, so the service shares that file. An owner.token that is there is used again. It can be
-// from a first start that failed, so it alone doesn't make the hub an old one.
+// from a first start that failed, so it alone doesn't make the hub an old one. If the host-tokens
+// marker beside it is enforced or unreadable, setup keeps RequireHostTokens true.
 func newServiceOwner(clientTokenFile, database string) (string, bool) {
 	cfg, _ := config.Default() // the caller has just found service.json in the same directory
-	owner := filepath.Join(filepath.Dir(cfg.TokenFile), config.OwnerTokenName)
+	dir := filepath.Dir(cfg.TokenFile)
+	owner := filepath.Join(dir, config.OwnerTokenName)
 	_, err := os.Lstat(first(database, cfg.Database))
 	isNew := errors.Is(err, os.ErrNotExist) && tokenMissing(clientTokenFile) && !sameFile(owner, clientTokenFile)
-	if isNew || cfg.TokenFile == owner {
-		return owner, isNew
+	if isNew {
+		return owner, true
+	}
+	if cfg.TokenFile == owner {
+		enforced, err := store.HostTokenMarkerEnforced(filepath.Join(dir, "host-tokens"))
+		return owner, err != nil || enforced
 	}
 	return clientTokenFile, false
 }
