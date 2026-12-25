@@ -313,6 +313,11 @@ All revocation effects commit in the same store transaction as the account chang
   remote of another repository, in which the member may write, adds that directory of that host to the
   repository. A later request from the directory can then be ambiguous. Other computers are not
   concerned.
+- **All enrollment codes share one rate-limit bucket (`--address-rate`).** Behind a reverse proxy on
+  loopback, `RemoteAddr` is the proxy and forwarded address headers are untrusted, so `POST /v1/enroll`
+  cannot safely partition quotas per client IP. Anyone who can reach the hub can spend that minute's
+  enrollment quota (leaving machine, console and OAuth quotas untouched); a code lives five minutes,
+  and refused attempts are logged once per minute with a suppressed count.
 
 ## Alternatives
 
