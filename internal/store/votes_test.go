@@ -240,6 +240,83 @@ func TestTheSameBallotWithANewKeyIsNotSentAgain(t *testing.T) {
 	refusedWith(t, b.s, "vote_cast", last, "conflict")
 }
 
+func TestARepeatedBallotRetriesAcrossSessionRecoveryAndUpgrades(t *testing.T) {
+	b := newBallotBox(t)
+	id := b.ask(t, b.question("q"))
+
+	first := ballot(b.anna, "a1", id, 1)
+	first.Body = "same reason"
+	sent := call(t, b.s, "vote_cast", first)
+
+	// Session 2 ("anna") loses its lease and re-registers at Generation 2 of the same SessionID ("2").
+	b.clock.advance(20 * time.Minute)
+	gen2, _ := session(t, b.s, 2)
+	if gen2.ExecutionID == b.anna.ExecutionID || gen2.Generation <= b.anna.Generation {
+		t.Fatalf("expected new generation for anna, got %v after %v", gen2, b.anna)
+	}
+
+	// Repeating the same choice and reason under a fresh key hits repeatedBallot (reusing Gen 1's reply),
+	// and retrying that exact request in Gen 2 and after another recovery in Gen 3 returns the cached answer.
+	repeat := ballot(gen2, "a2", id, 1)
+	repeat.Body = "same reason"
+	got2 := call(t, b.s, "vote_cast", repeat)
+	expectFields(t, got2, map[string]any{"message_id": sent["message_id"], "thread_id": id, "deliveries": []map[string]any{}})
+	sameJSON := func(a, b map[string]any) bool {
+		ra, errA := json.Marshal(a)
+		rb, errB := json.Marshal(b)
+		return errA == nil && errB == nil && string(ra) == string(rb)
+	}
+	if retrySameGen := call(t, b.s, "vote_cast", repeat); !sameJSON(retrySameGen, got2) {
+		t.Fatalf("retry in same recovered generation returned %v, want %v", retrySameGen, got2)
+	}
+
+	b.clock.advance(20 * time.Minute)
+	gen3, annaOut := session(t, b.s, 2)
+	retryNextGen := ballot(gen3, "a2", id, 1)
+	retryNextGen.Body = "same reason"
+	if got3 := call(t, b.s, "vote_cast", retryNextGen); !sameJSON(got3, got2) {
+		t.Fatalf("retry in next generation returned %v, want %v", got3, got2)
+	}
+
+	// Reusing the key with different arguments or from a different session of the same agent is refused.
+	diffChoice := retryNextGen
+	diffChoice.Choice = 2
+	refusedWith(t, b.s, "vote_cast", diffChoice, "key_reused")
+
+	call(t, b.s, "end", gen3)
+	newSessOut := call(t, b.s, "sessions", Request{
+		Client: "codex", Host: "host", Cwd: "/repo/w2", Worktree: "/repo/w2",
+		RemoteURL: "https://example.com/team/project.git", RootCommit: "root",
+		SessionID: "2-later-session", Source: "hook",
+	})
+	if agentName(newSessOut) != agentName(annaOut) {
+		t.Fatalf("new session landed on %s, want %s", agentName(newSessOut), agentName(annaOut))
+	}
+	newSess := Request{ExecutionID: newSessOut["execution_id"].(string), Generation: newSessOut["generation"].(int64)}
+	otherSessionSameBallot := ballot(newSess, "a2", id, 1)
+	otherSessionSameBallot.Body = "same reason"
+	refusedWith(t, b.s, "vote_cast", otherSessionSameBallot, "key_reused")
+
+	// A v1.4.0 Operation row stored before upgrading to session-scoped hashes still replays across recovery.
+	annaID := annaOut["agent"].(map[string]any)["id"].(string)
+	v140Hash := hashVoteV140("vote_cast", first)
+	if _, err := b.s.db.Exec("UPDATE Operation SET request_hash=? WHERE principal_agent_id=? AND key='a1'", v140Hash, annaID); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.advance(20 * time.Minute)
+	newSessGen2Out := call(t, b.s, "sessions", Request{
+		Client: "codex", Host: "host", Cwd: "/repo/w2", Worktree: "/repo/w2",
+		RemoteURL: "https://example.com/team/project.git", RootCommit: "root",
+		SessionID: "2", Source: "hook",
+	})
+	gen4 := Request{ExecutionID: newSessGen2Out["execution_id"].(string), Generation: newSessGen2Out["generation"].(int64)}
+	v140Retry := ballot(gen4, "a1", id, 1)
+	v140Retry.Body = "same reason"
+	if replayed := call(t, b.s, "vote_cast", v140Retry); replayed["message_id"] != sent["message_id"] {
+		t.Fatalf("v1.4.0 retry across recovery returned %v, want %v", replayed, sent)
+	}
+}
+
 func TestOnlyAVoterHasABallot(t *testing.T) {
 	b := newBallotBox(t)
 	id := b.ask(t, b.question("q"))
@@ -351,7 +428,7 @@ func TestAHandoverMovesThePlaceInEveryVote(t *testing.T) {
 	expectFields(t, b.result(t, hook, done), map[string]any{"closed": true, "counts": []int{1, 0}})
 }
 
-// A closed vote keeps its numbers, also when both mailboxes voted in it.
+// A closed vote keeps its numbers, also when both mailboxes voted in it or the stray mailbox opened it with a choice.
 func TestAHandoverChangesNoResult(t *testing.T) {
 	b := newBallotBox(t)
 	fallback, stray := mcpFallback(t, b.s, 4242)
@@ -362,10 +439,31 @@ func TestAHandoverChangesNoResult(t *testing.T) {
 	call(t, b.s, "vote_cast", ballot(fallback, "k", id, 1))
 	call(t, b.s, "vote_cast", ballot(hook, "k", id, 2))
 	before := b.result(t, hook, id)
+
+	closedByOpener := sendTo(fallback, "closed-opener", "Which one?", own)
+	closedByOpener.Subject, closedByOpener.Options, closedByOpener.Choice = "Recommendation", []string{"red", "green", "blue"}, 3
+	closedOpenerID := b.ask(t, closedByOpener)
+	call(t, b.s, "vote_cast", ballot(hook, "k-closed", closedOpenerID, 2))
+	beforeOpener := b.result(t, fallback, closedOpenerID)
+
+	openByOpener := sendTo(fallback, "open-opener", "Which one?", own, b.names[1])
+	openByOpener.Subject, openByOpener.Options, openByOpener.Choice = "Open recommendation", []string{"red", "green", "blue"}, 3
+	openOpenerID := b.ask(t, openByOpener)
+	call(t, b.s, "vote_cast", ballot(hook, "k-open", openOpenerID, 2))
+
 	handOverTo(t, b.s, fallback, hook)
 	if after := b.result(t, hook, id); !reflect.DeepEqual(after, before) {
 		t.Fatalf("the handover changed %v to %v", before, after)
 	}
+	afterOpener := b.result(t, hook, closedOpenerID)
+	expectFields(t, beforeOpener, map[string]any{"closed": true, "opener_choice": 3, "counts": []int{0, 1, 1}, "leading": []int{2, 3}})
+	expectFields(t, afterOpener, map[string]any{"closed": true, "opener_choice": 3, "your_choice": 2, "counts": []int{0, 1, 1}, "leading": []int{2, 3}})
+
+	// In an open vote that the stray mailbox opened with an immutable recommendation, handover keeps
+	// that recommendation rather than replacing it with a duplicate voter row's ballot.
+	expectFields(t, b.result(t, hook, openOpenerID), map[string]any{"closed": false, "voters": 2, "voted": 1, "opener_choice": 3, "your_choice": 3, "counts": []int{0, 0, 1}})
+	expectFields(t, b.result(t, b.anna, openOpenerID), map[string]any{"closed": false, "voters": 2, "voted": 1, "opener_choice": 3})
+	refusedWith(t, b.s, "vote_cast", ballot(hook, "k-open-change", openOpenerID, 1), "conflict")
 }
 
 // With both mailboxes as voters, one place is left, and a ballot is never lost to an empty place.

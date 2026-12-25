@@ -458,12 +458,12 @@ func (t *transaction) countBallots(v vote, visible string, args []any) (ballotCo
 			out.voted++
 			out.counts[choice-1]++
 			ballot["choice"] = choice
+			if withQuestion {
+				out.opener = choice
+			}
 		}
 		if unreachable {
 			ballot["unreachable"] = true
-		}
-		if voter == v.opener && withQuestion {
-			out.opener = choice
 		}
 		out.ballots = append(out.ballots, ballot)
 	}
@@ -526,7 +526,7 @@ func (t *transaction) handOverVotes(from, to string) error {
 		args []any
 	}{
 		{"UPDATE Vote SET opener_id=? WHERE opener_id=?", []any{to, from}},
-		{"DELETE FROM VoteBallot WHERE agent_id=? AND choice IS NULL AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{to, string(list), from}},
+		{"DELETE FROM VoteBallot WHERE agent_id=? AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=? AND (VoteBallot.choice IS NULL OR (o.choice IS NOT NULL AND o.cast_ms IS NULL)))", []any{to, string(list), from}},
 		{"DELETE FROM VoteBallot WHERE agent_id=? AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{from, string(list), to}},
 		{"UPDATE VoteBallot SET agent_id=? WHERE agent_id=? AND NOT EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{to, from, to}},
 	} {

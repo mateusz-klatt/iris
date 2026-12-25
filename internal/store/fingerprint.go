@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -135,6 +136,9 @@ func legacyOperationHash(route string, r Request) []byte {
 	if route == "claim_batch" {
 		return hashBatchClaim(batchClaimFingerprintFrom(route, r))
 	}
+	if route == "vote_open" || route == "vote_cast" {
+		return hashVoteV140(route, r)
+	}
 	return hashV0113(route, requestV0113From(r))
 }
 
@@ -171,7 +175,7 @@ func (t *transaction) operationHash(e execution, route string, r Request) ([]byt
 		return hashBatchClaim(prepared), nil
 	}
 	if route == "vote_open" || route == "vote_cast" {
-		return hashVote(route, r), nil
+		return hashVote(cmp.Or(e.Session, e.ID), route, r), nil
 	}
 	prepared := requestV0113From(r)
 	for i := range prepared.Groups {
@@ -189,8 +193,25 @@ func (t *transaction) operationHash(e execution, route string, r Request) ([]byt
 	return hashV0113(route, prepared), nil
 }
 
-// hashVote covers what a call to open a vote or to vote says. No older release has made one.
-func hashVote(route string, r Request) []byte {
+// hashVote covers what a call to open a vote or to vote says within one client session. Keying by
+// session instead of (ExecutionID, Generation) lets a recovered generation retry a repeated ballot
+// whose stored reply message still names the earlier generation, while refusing reuse across sessions.
+func hashVote(session, route string, r Request) []byte {
+	raw, _ := json.Marshal(struct {
+		Route, Session  string
+		To              []string
+		Subject, Body   string
+		VoteID          string
+		Options         []string
+		ClosesInMinutes int64
+		Choice          int
+	}{route, session, r.To, r.Subject, r.Body, r.VoteID, r.Options, r.ClosesInMinutes, r.Choice})
+	sum := sha256.Sum256(raw)
+	return sum[:]
+}
+
+// hashVoteV140 is the digest v1.4.0 stored for vote_open and vote_cast before session-scoped hashing.
+func hashVoteV140(route string, r Request) []byte {
 	raw, _ := json.Marshal(struct {
 		Route, ExecutionID string
 		Generation         int64
