@@ -45,7 +45,11 @@ recorded helpers in the OS account's default Iris directory idempotently.
 
 `iris doctor` prints an `antigravity wake:` line with the recorded choice. When wake is off, the line
 says so and names the command that turns it on, or that Iris uses another directory here than the
-account's default one, where wake does not work. It shows what is configured, not that a helper runs.
+account's default one, where wake does not work. For each running `agy` process recorded in the
+default directory, `iris doctor` also prints an `antigravity wake:` line with its recorded helper
+state — running, requested, stopped, none, unreadable, unrecognized, or `failed` (with how to ask
+the model to run the helper command or restart `agy`). A running helper does not prove idle wake
+delivery.
 
 ## Approval and arming
 

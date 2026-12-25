@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -2163,5 +2164,122 @@ func TestAntigravitySessionStartKeepsStaleConversationsForLiveProcesses(t *testi
 		if _, err := os.Stat(antigravityConvFile(m.dir, id)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("expected stale conversation %q to be pruned, stat err=%v", id, err)
 		}
+	}
+}
+
+func TestInspectAntigravityHelpersReportsOnlyRunningAgyProcesses(t *testing.T) {
+	if states, err := InspectAntigravityHelpers("", nil); err != nil || len(states) != 0 {
+		t.Fatalf("empty configDir = %+v, %v; want nil, nil", states, err)
+	}
+	missingDir := t.TempDir()
+	if states, err := InspectAntigravityHelpers(missingDir, nil); err != nil || len(states) != 0 {
+		t.Fatalf("missing helper dir = %+v, %v; want empty, nil", states, err)
+	}
+
+	obstructed := t.TempDir()
+	if err := os.WriteFile(filepath.Join(obstructed, antigravityHelperDirName), []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectAntigravityHelpers(obstructed, nil); err == nil {
+		t.Fatal("non-directory antigravity-helpers did not report an error")
+	}
+
+	configDir := t.TempDir()
+	helperDir := filepath.Join(configDir, antigravityHelperDirName)
+	if err := os.MkdirAll(helperDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-canonical entries, conv files, lock/temp files, subdirectories, dead processes, and
+	// reused PIDs with stale StartMS must be skipped without error.
+	for _, name := range []string{sessionsLock, ".tmp-1", "conv-deadbeef.json", "01-100.json", "0-100.json", "10-0.json", "10-100.json.bak"} {
+		if err := os.WriteFile(filepath.Join(helperDir, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(helperDir, "subdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	procs := map[int]proc.Snapshot{
+		100: {PID: 100, StartMS: 1000}, // live helper
+		101: {PID: 101, StartMS: 1001}, // dead helper -> stopped
+		102: {PID: 102, StartMS: 1002}, // live helper for old session -> stopped
+		103: {PID: 103, StartMS: 1003}, // live helper with empty current session -> stopped
+		104: {PID: 104, StartMS: 1004}, // arm_requested for current session -> arm_requested
+		105: {PID: 105, StartMS: 1005}, // arm_requested for old session -> none
+		106: {PID: 106, StartMS: 1006}, // failed latch -> failed
+		107: {PID: 107, StartMS: 1007}, // no helper -> none
+		108: {PID: 108, StartMS: 1008}, // invalid JSON -> unreadable
+		109: {PID: 109, StartMS: 1009}, // directory in record's place -> unreadable
+		110: {PID: 110, StartMS: 1010}, // unknown helper status -> unrecognized
+		500: {PID: 500, StartMS: 5000}, // live helper PID for agy 100
+		502: {PID: 502, StartMS: 5002}, // live helper PID for agy 102's previous session
+		503: {PID: 503, StartMS: 5003}, // live helper PID for agy 103
+	}
+	lookup := func(pid int) (proc.Snapshot, bool) {
+		snap, ok := procs[pid]
+		return snap, ok
+	}
+
+	writeRec := func(pid int, startMS int64, st antigravityProcState) {
+		t.Helper()
+		if err := writeAntigravityJSON(helperDir, antigravityProcFile(helperDir, pid, startMS), st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Ended agy process and PID-reused stale record must both be skipped.
+	writeRec(99, 999, antigravityProcState{CurrentSessionID: "conv-dead", Helper: &antigravityHelperRecord{Status: "failed"}})
+	writeRec(100, 999, antigravityProcState{CurrentSessionID: "conv-reused", Helper: &antigravityHelperRecord{Status: "failed"}})
+
+	writeRec(110, 1010, antigravityProcState{CurrentSessionID: "conv-110", Helper: &antigravityHelperRecord{Status: "mystery"}})
+	writeRec(107, 1007, antigravityProcState{CurrentSessionID: "conv-107"})
+	writeRec(106, 1006, antigravityProcState{CurrentSessionID: "conv-106", Helper: &antigravityHelperRecord{Status: "failed"}})
+	writeRec(105, 1005, antigravityProcState{CurrentSessionID: "conv-105-new", Helper: &antigravityHelperRecord{Status: "arm_requested", SessionID: "conv-105-old"}})
+	writeRec(104, 1004, antigravityProcState{CurrentSessionID: "conv-104", Helper: &antigravityHelperRecord{Status: "arm_requested", SessionID: "conv-104"}})
+	writeRec(103, 1003, antigravityProcState{Helper: &antigravityHelperRecord{Status: "live", PID: 503, StartMS: 5003}})
+	writeRec(102, 1002, antigravityProcState{CurrentSessionID: "conv-102-new", Helper: &antigravityHelperRecord{Status: "live", PID: 502, StartMS: 5002, SessionID: "conv-102-old"}})
+	writeRec(101, 1001, antigravityProcState{CurrentSessionID: "conv-101", Helper: &antigravityHelperRecord{Status: "live", PID: 501, StartMS: 5001, SessionID: "conv-101"}})
+	writeRec(100, 1000, antigravityProcState{CurrentSessionID: "conv-100", Helper: &antigravityHelperRecord{Status: "live", PID: 500, StartMS: 5000, SessionID: "conv-100", AttemptID: "PRIVATE"}})
+	if err := os.WriteFile(antigravityProcFile(helperDir, 108, 1008), []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(antigravityProcFile(helperDir, 109, 1009), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := InspectAntigravityHelpers(configDir, lookup)
+	if err != nil {
+		t.Fatalf("InspectAntigravityHelpers error: %v", err)
+	}
+	want := []AntigravityHelperState{
+		{AgyPID: 100, Status: "live", HelperPID: 500},
+		{AgyPID: 101, Status: "stopped"},
+		{AgyPID: 102, Status: "stopped"},
+		{AgyPID: 103, Status: "stopped"},
+		{AgyPID: 104, Status: "arm_requested"},
+		{AgyPID: 105, Status: "none"},
+		{AgyPID: 106, Status: "failed"},
+		{AgyPID: 107, Status: "none"},
+		{AgyPID: 108, Status: "unreadable"},
+		{AgyPID: 109, Status: "unreadable"},
+		{AgyPID: 110, Status: "unrecognized"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("InspectAntigravityHelpers =\n%+v\nwant:\n%+v", got, want)
+	}
+
+	// Default nil lookup uses lookupAntigravityProc.
+	origLookup := lookupAntigravityProc
+	t.Cleanup(func() { lookupAntigravityProc = origLookup })
+	lookupAntigravityProc = func(pid int) (proc.Snapshot, bool) {
+		if pid == 106 {
+			return proc.Snapshot{PID: 106, StartMS: 1006}, true
+		}
+		return proc.Snapshot{}, false
+	}
+	gotDefault, err := InspectAntigravityHelpers(configDir, nil)
+	if err != nil || !slices.Equal(gotDefault, []AntigravityHelperState{{AgyPID: 106, Status: "failed"}}) {
+		t.Fatalf("default lookup = %+v, %v", gotDefault, err)
 	}
 }

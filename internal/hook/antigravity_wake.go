@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -80,6 +81,14 @@ type AntigravityHelperOwner struct {
 	HelperStartMS int64
 	SessionID     string
 	AttemptID     string
+}
+
+// AntigravityHelperState is the read-only wake helper status recorded for one running agy process.
+// Untrusted fields such as session or attempt IDs are omitted so diagnostics cannot echo them.
+type AntigravityHelperState struct {
+	AgyPID    int
+	Status    string // "live", "stopped", "arm_requested", "failed", "none", "unreadable", "unrecognized"
+	HelperPID int    // set only when Status == "live"
 }
 
 // AntigravityConvState tracks idle state and transcript metadata for one Antigravity conversation.
@@ -318,15 +327,99 @@ func liveAntigravityConvFiles(dir string, mono func() time.Time, deadline time.T
 	return live
 }
 
+func parseAntigravityProcFileName(name string) (pid int, startMS int64, ok bool) {
+	if _, err := fmt.Sscanf(name, "%d-%d.json", &pid, &startMS); err != nil ||
+		pid <= 0 || startMS <= 0 || fmt.Sprintf("%d-%d.json", pid, startMS) != name {
+		return 0, 0, false
+	}
+	return pid, startMS, true
+}
+
 func antigravityProcFileAlive(path string) bool {
-	var pid int
-	var startMS int64
-	if _, err := fmt.Sscanf(filepath.Base(path), "%d-%d.json", &pid, &startMS); err != nil ||
-		pid <= 0 || startMS <= 0 || antigravityProcFile(filepath.Dir(path), pid, startMS) != path {
+	pid, startMS, ok := parseAntigravityProcFileName(filepath.Base(path))
+	if !ok {
 		return false
 	}
 	snap, ok := lookupAntigravityProc(pid)
 	return ok && snap.StartMS == startMS
+}
+
+func readAntigravityHelperDir(dir string) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		// On Windows, ReadDir on a regular file wraps ERROR_PATH_NOT_FOUND, which matches
+		// os.ErrNotExist; Lstat distinguishes a missing directory from a non-directory entry.
+		if errors.Is(err, os.ErrNotExist) {
+			if _, statErr := os.Lstat(dir); errors.Is(statErr, os.ErrNotExist) {
+				return nil, nil
+			}
+		}
+		return nil, err
+	}
+	return entries, nil
+}
+
+func classifyAntigravityHelper(pid int, st antigravityProcState, readable bool, lookup func(int) (proc.Snapshot, bool)) AntigravityHelperState {
+	if !readable {
+		return AntigravityHelperState{AgyPID: pid, Status: "unreadable"}
+	}
+	if st.Helper == nil {
+		return AntigravityHelperState{AgyPID: pid, Status: "none"}
+	}
+	switch st.Helper.Status {
+	case "live":
+		if st.CurrentSessionID != "" && st.Helper.SessionID == st.CurrentSessionID && helperAlive(st.Helper, lookup) {
+			return AntigravityHelperState{AgyPID: pid, Status: "live", HelperPID: st.Helper.PID}
+		}
+		return AntigravityHelperState{AgyPID: pid, Status: "stopped"}
+	case "arm_requested":
+		if st.CurrentSessionID != "" && st.Helper.SessionID == st.CurrentSessionID {
+			return AntigravityHelperState{AgyPID: pid, Status: "arm_requested"}
+		}
+		return AntigravityHelperState{AgyPID: pid, Status: "none"}
+	case "failed":
+		return AntigravityHelperState{AgyPID: pid, Status: "failed"}
+	default:
+		return AntigravityHelperState{AgyPID: pid, Status: "unrecognized"}
+	}
+}
+
+// InspectAntigravityHelpers inspects recorded Antigravity wake helper state under configDir for
+// currently running agy processes, sorted by AgyPID. Ended agy records are skipped. It is
+// read-only and never acquires the helper lock.
+func InspectAntigravityHelpers(configDir string, lookup func(int) (proc.Snapshot, bool)) ([]AntigravityHelperState, error) {
+	if configDir == "" {
+		return nil, nil
+	}
+	if lookup == nil {
+		lookup = lookupAntigravityProc
+	}
+	dir := filepath.Join(configDir, antigravityHelperDirName)
+	entries, err := readAntigravityHelperDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []AntigravityHelperState
+	for _, e := range entries {
+		pid, startMS, ok := parseAntigravityProcFileName(e.Name())
+		if !ok {
+			continue
+		}
+		snap, alive := lookup(pid)
+		if !alive || snap.StartMS != startMS {
+			continue
+		}
+		var st antigravityProcState
+		var readable bool
+		if e.Type().IsRegular() {
+			st, readable = readAntigravityProcFile(filepath.Join(dir, e.Name()))
+		}
+		out = append(out, classifyAntigravityHelper(pid, st, readable, lookup))
+	}
+	slices.SortFunc(out, func(a, b AntigravityHelperState) int {
+		return cmp.Compare(a.AgyPID, b.AgyPID)
+	})
+	return out, nil
 }
 
 func helperAlive(h *antigravityHelperRecord, lookup func(int) (proc.Snapshot, bool)) bool {
@@ -489,15 +582,8 @@ func StopAntigravityWakeHelpers(configDir string) error {
 		return nil
 	}
 	m := antigravityHelpersMemory(configDir)
-	entries, err := os.ReadDir(m.dir)
+	entries, err := readAntigravityHelperDir(m.dir)
 	if err != nil {
-		// On Windows, ReadDir on a regular file wraps ERROR_PATH_NOT_FOUND, which matches
-		// os.ErrNotExist; Lstat distinguishes a missing directory from a non-directory entry.
-		if errors.Is(err, os.ErrNotExist) {
-			if _, statErr := os.Lstat(m.dir); errors.Is(statErr, os.ErrNotExist) {
-				return nil
-			}
-		}
 		return err
 	}
 	type candidate struct {
