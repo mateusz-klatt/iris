@@ -1,6 +1,7 @@
 package binding
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -467,4 +468,200 @@ func TestOptedFallbackRecoversOnResolveCallBeforeFirstMaintain(t *testing.T) {
 	if _, _, err := r2.ResolveCall(t.Context(), "", "", ""); !IsCode(err, "lost") || r2.own || !r2.Lost() {
 		t.Fatalf("ended fallback ResolveCall = err %v, own=%t lost=%t, want lost", err, r2.own, r2.Lost())
 	}
+}
+
+// Passing an explicit execution handle while an MCP fallback is active (for example, once the
+// session's hook registers on the same process before Maintain runs adopt) must preserve the
+// fallback for handover rather than orphaning its mail or handing the hook back to the fallback.
+func TestAnExplicitHandleBeforeAdoptStillHandsOverTheFallback(t *testing.T) {
+	t.Run("current opted hub", func(t *testing.T) {
+		hub := newLiveHub(t)
+		sessions, prefix, _ := bindingEvidenceFilesFor(t, "antigravity")
+		r := tickResolver(hub.client(), "antigravity", map[string]string{}, proc.Ancestor{PID: 42, StartMS: 77, Name: "agy"})
+		r.CWD = t.TempDir()
+		r.Evidence = sessions
+		r.SuccessionEnabled = func(context.Context) bool { return true }
+		r.ParentAlive = func() bool { return true }
+		mine, err := r.Resolve(t.Context(), "")
+		if err != nil || !r.own || mine.HookSeen || !mine.Classified || mine.SessionID != "mcp-42-77" {
+			t.Fatalf("expected an opted antigravity fallback: %+v, own=%t, %v", mine, r.own, err)
+		}
+
+		sender, err := hub.s.Call(t.Context(), "sessions", store.Request{Client: "codex", Host: "host", SessionID: "sender-explicit", Cwd: r.CWD})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hub.s.Call(t.Context(), "messages", store.Request{
+			ExecutionID: sender["execution_id"].(string), Generation: 1, Key: "explicit-mail",
+			To: []string{mine.Agent.Name}, Subject: "explicit-mail", Body: "before adopt",
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Register the session's hook Execution on the same process (making Rung 3 ambiguous)
+		// and a separate sibling Execution on another PID.
+		hookOut, err := hub.s.Call(t.Context(), "sessions_outside", store.Request{
+			Client: r.Client, Host: r.Host, Cwd: r.CWD, SessionID: "native", Source: "hook",
+			ClientPID: 42, ClientPIDStartMS: 77, SingleSession: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hookID := hookOut["execution_id"].(string)
+		exact, err := sessionproof.EncodeRecord(sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 1, ExecutionID: hookID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeBindingEvidence(t, prefix, "1\n")
+		writeBindingEvidence(t, prefix+".execution", string(exact))
+
+		otherOut, err := hub.s.Call(t.Context(), "sessions", store.Request{
+			Client: r.Client, Host: r.Host, SessionID: "other-explicit", Cwd: r.CWD,
+			Source: "hook", ClientPID: 999, ClientPIDStartMS: 77,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherID := otherOut["execution_id"].(string)
+		otherSnap, err := sessions.InspectEvidence(r.Client, "other-explicit", time.Time{}, true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherExact, err := sessionproof.EncodeRecord(sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 1, ExecutionID: otherID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeBindingEvidence(t, otherSnap.BasePath, "1\n")
+		writeBindingEvidence(t, otherSnap.BasePath+".execution", string(otherExact))
+
+		// Explicit handle selects hookID via Rung 4 and RenewExplicit puts hookID in heartbeat mode.
+		explicitBound, _, err := r.ResolveCall(t.Context(), hookID, "", "")
+		if err != nil || explicitBound.ExecutionID != hookID || explicitBound.Rung != 4 {
+			t.Fatalf("explicit ResolveCall(hookID) = %+v, %v", explicitBound, err)
+		}
+		if _, err := r.RenewExplicit(t.Context(), explicitBound); err != nil {
+			t.Fatalf("RenewExplicit(hookID): %v", err)
+		}
+		if r.own || r.fallback.ExecutionID != mine.ExecutionID {
+			t.Fatalf("after explicit hookID: own=%t fallback=%+v, want own=false fallback=%s", r.own, r.fallback, mine.ExecutionID)
+		}
+
+		// Re-selecting the fallback itself restores r.own, and selecting another handle preserves mine.
+		if back, _, err := r.ResolveCall(t.Context(), mine.ExecutionID, "", ""); err != nil || back.ExecutionID != mine.ExecutionID || !r.own || r.fallback.ExecutionID != "" {
+			t.Fatalf("re-selecting fallback = %+v, err=%v, own=%t fallback=%+v", back, err, r.own, r.fallback)
+		}
+		if _, _, err := r.ResolveCall(t.Context(), hookID, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := r.ResolveCall(t.Context(), otherID, "", ""); err != nil || r.fallback.ExecutionID != mine.ExecutionID {
+			t.Fatalf("second explicit handle overwrote fallback: err=%v fallback=%+v", err, r.fallback)
+		}
+
+		// adopt still hands over the original fallback mine to hookID, delivering its mail and ending mine.
+		r.adopt(t.Context())
+		if r.own || r.fallback.ExecutionID != "" || r.pending != nil || r.bound.ExecutionID != hookID || r.bound.Rung != 3 {
+			t.Fatalf("after adopt: own=%t fallback=%+v pending=%+v bound=%+v", r.own, r.fallback, r.pending, r.bound)
+		}
+		inboxOut, err := hub.s.Call(t.Context(), "inbox", store.Request{ExecutionID: hookID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deliveries := inboxOut["deliveries"].([]map[string]any); len(deliveries) != 1 || deliveries[0]["subject"] != "explicit-mail" {
+			t.Fatalf("hook inbox after handover = %+v, want explicit-mail", deliveries)
+		}
+		if _, err := hub.s.Call(t.Context(), "validate", store.Request{ExecutionID: mine.ExecutionID, Generation: 1}); err == nil {
+			t.Fatal("fallback remained active after handover")
+		}
+	})
+
+	t.Run("legacy unclassified hub does not reverse handover", func(t *testing.T) {
+		var handovers []string
+		h := &tickHub{reply: func(req *http.Request, body map[string]any) (int, any) {
+			switch {
+			case req.URL.Path == "/v1/bind":
+				if ex, _ := body["execution"].(string); ex != "" {
+					return found(ex, 1, "real")
+				}
+				if body["exclude"] == "ex_f" {
+					return found("ex_hook", 1, "real")
+				}
+				return refused("ambiguous")
+			case strings.HasSuffix(req.URL.Path, "/end"):
+				handovers = append(handovers, req.URL.Path+"->"+body["hand_over"].(string))
+				return leaseGranted()
+			default:
+				return leaseGranted()
+			}
+		}}
+		r := tickResolver(h.client(), "claude", map[string]string{}, proc.Ancestor{PID: 42, StartMS: 77})
+		r.bound, r.own = Bound{ExecutionID: "ex_f", Generation: 1, Rung: 3, SessionID: "mcp-42-77"}, true
+
+		b, err := r.Resolve(t.Context(), "ex_hook")
+		if err != nil || b.ExecutionID != "ex_hook" || b.Rung != 4 {
+			t.Fatalf("Resolve(ex_hook) = %+v, %v", b, err)
+		}
+		if _, err := r.RenewExplicit(t.Context(), b); err != nil {
+			t.Fatalf("RenewExplicit: %v", err)
+		}
+		r.adopt(t.Context())
+		if len(handovers) != 1 || handovers[0] != "/v1/executions/ex_f/end->ex_hook" || r.bound.ExecutionID != "ex_hook" || r.own || r.fallback.ExecutionID != "" || r.pending != nil {
+			t.Fatalf("legacy handover = %v, bound=%+v own=%t fallback=%+v pending=%+v", handovers, r.bound, r.own, r.fallback, r.pending)
+		}
+	})
+}
+
+// While a displaced fallback waits for the session's hook Execution to register, Maintain keeps
+// renewing the fallback's lease until handover or confirmed loss, and lookupHeld waits for adopt.
+func TestADisplacedFallbackIsRenewedUntilHandoverOrLoss(t *testing.T) {
+	fallbackLost := false
+	h := &tickHub{reply: func(req *http.Request, body map[string]any) (int, any) {
+		switch {
+		case req.URL.Path == "/v1/bind":
+			if ex, _ := body["execution"].(string); ex != "" {
+				return found(ex, 1, "other")
+			}
+			return refused("unbound")
+		case req.URL.Path == "/v1/executions/ex_f/heartbeat" && fallbackLost:
+			return refused("lost")
+		default:
+			return leaseGranted()
+		}
+	}}
+	r := tickResolver(h.client(), "claude", map[string]string{}, proc.Ancestor{PID: 42, StartMS: 77})
+	r.bound, r.own = Bound{ExecutionID: "ex_f", Generation: 1, Rung: 3, SessionID: "mcp-42-77"}, true
+
+	if _, err := r.Resolve(t.Context(), "ex_other"); err != nil {
+		t.Fatal(err)
+	}
+	// If ex_other drops before ex_f is lost, lookupHeld still leaves binding to adopt while r.fallback is live.
+	r.dropHeld(Bound{ExecutionID: "ex_other", Generation: 1})
+	if r.bound.ExecutionID != "" || r.fallback.ExecutionID != "ex_f" {
+		t.Fatalf("after dropping ex_other: bound=%+v fallback=%+v", r.bound, r.fallback)
+	}
+	ticks := 0
+	r.Maintain(t.Context(), "shim", time.Millisecond, func() bool { ticks++; return ticks <= 1 }, func() {})
+	if r.fallback.ExecutionID != "ex_f" {
+		t.Fatalf("tick 1 lost fallback: %+v", r.fallback)
+	}
+
+	// Once ex_f itself answers lost on heartbeat, dropHeld clears r.fallback so adopt stops polling.
+	fallbackLost = true
+	ticks = 0
+	r.Maintain(t.Context(), "shim", time.Millisecond, func() bool { ticks++; return ticks <= 2 }, func() {})
+	if r.fallback.ExecutionID != "" {
+		t.Fatalf("lost fallback was not cleared: %+v", r.fallback)
+	}
+	h.expect(t,
+		"bind client_pid=42 client_pid_start_ms=77",
+		"bind execution=ex_other client_pid=42 client_pid_start_ms=77",
+		"bind client_pid=42 client_pid_start_ms=77 exclude=ex_f",
+		"beat ex_f 1 shim",
+		"bind client_pid=42 client_pid_start_ms=77 exclude=ex_f",
+		"beat ex_f 1 shim",
+		"bind client_pid=42 client_pid_start_ms=77",
+	)
 }
