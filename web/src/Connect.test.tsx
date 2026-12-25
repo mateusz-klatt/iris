@@ -494,3 +494,111 @@ it("says connectors are off and asks the hub nothing when they are", async () =>
   expect(await screen.findByRole("navigation", { name: "Primary navigation" })).toBeVisible();
   expect(asked).not.toHaveBeenCalled();
 });
+
+it("offers ADR 053 unticked console scopes to an operator and omits unticked flags from the request", async () => {
+  const user = userEvent.setup();
+  const decisions: { body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({
+    ...consent,
+    scopes: ["iris.read", "iris.mark_read", "iris.operate", "iris.access", "offline_access"],
+  })));
+  render(<App connect={() => () => {}} />);
+  const markRead = await screen.findByRole("checkbox", { name: "Mark messages as read" });
+  const operate = screen.getByRole("checkbox", { name: "Read host doctor reports, release agent claims and edit agent labels" });
+  const access = screen.getByRole("checkbox", { name: "View console accounts and change other accounts’ roles and repository access" });
+  expect(markRead).not.toBeChecked();
+  expect(operate).not.toBeChecked();
+  expect(access).not.toBeChecked();
+  expect(markRead).toHaveAccessibleDescription("Messages marked as read cannot be marked unread.");
+  expect(operate).toHaveAccessibleDescription("Operator only. Released claims cannot be restored automatically; the agent must claim the path again.");
+  expect(access).toHaveAccessibleDescription("Operator only. The assistant cannot change your own account’s access, and changing another account signs it out immediately.");
+  const notice = screen.getByRole("status");
+  expect(notice).toHaveTextContent(unticked);
+
+  await user.click(markRead);
+  expect(notice).toHaveTextContent(unticked);
+  await user.click(operate);
+  expect(notice).toHaveTextContent(unticked);
+  await user.click(access);
+  expect(notice).toBeEmptyDOMElement();
+
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions.map((d) => d.body)).toEqual([{
+    request,
+    allow_send: false,
+    allow_mark_read: true,
+    allow_operate: true,
+    allow_access: true,
+  }]);
+});
+
+it("omits ADR 053 allow flags when an operator leaves those boxes unticked", async () => {
+  const user = userEvent.setup();
+  const decisions: { body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({
+    ...consent,
+    scopes: ["iris.read", "iris.mark_read", "iris.operate", "iris.access", "offline_access"],
+  })));
+  render(<App connect={() => () => {}} />);
+  await screen.findByRole("checkbox", { name: "Mark messages as read" });
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false }]);
+});
+
+it("hides operator-only ADR 053 scopes from a member while keeping iris.mark_read selectable", async () => {
+  const user = userEvent.setup();
+  const decisions: { body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(
+    http.get("*/v1/ui/session", () => HttpResponse.json({
+      ...operatorSession,
+      account: { ...operatorSession.account, role: "member" },
+    })),
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({
+      ...consent,
+      scopes: ["iris.read", "iris.mark_read", "iris.operate", "iris.access", "offline_access"],
+    })),
+  );
+  render(<App connect={() => () => {}} />);
+  const markRead = await screen.findByRole("checkbox", { name: "Mark messages as read" });
+  expect(markRead).not.toBeChecked();
+  expect(screen.queryByRole("checkbox", { name: /doctor reports/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /console accounts/ })).toBeNull();
+  expect(screen.queryByText("iris.operate")).toBeNull();
+  expect(screen.queryByText("iris.access")).toBeNull();
+  const notice = screen.getByRole("status");
+  expect(notice).toHaveTextContent(unticked);
+
+  await user.click(markRead);
+  expect(notice).toBeEmptyDOMElement();
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false, allow_mark_read: true }]);
+});
+
+it("shows no unticked warning to a member when only hidden operator-only scopes were requested", async () => {
+  const user = userEvent.setup();
+  const decisions: { body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(
+    http.get("*/v1/ui/session", () => HttpResponse.json({
+      ...operatorSession,
+      account: { ...operatorSession.account, role: "member" },
+    })),
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({
+      ...consent,
+      scopes: ["iris.read", "iris.operate", "iris.access", "offline_access"],
+    })),
+  );
+  render(<App connect={() => () => {}} />);
+  await screen.findByRole("button", { name: "Approve" });
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false }]);
+});

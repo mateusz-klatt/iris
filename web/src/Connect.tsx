@@ -16,6 +16,8 @@ const scopeKeys: Record<string, string> = {
   offline_access: "connect.scopeOffline",
 };
 
+const checkboxScopes = new Set(["iris.send", "iris.people", "iris.mark_read", "iris.operate", "iris.access"]);
+
 type Loaded =
   | { kind: "loading" }
   | { kind: "ready"; consent: ConnectorConsent; repositories: Repository[] }
@@ -79,7 +81,11 @@ export default function Connect({ request, session, onDone }: { request: string;
   const [decisionFailed, setDecisionFailed] = useState(false);
   const [allowSend, setAllowSend] = useState(false);
   const [allowPeople, setAllowPeople] = useState(false);
+  const [allowMarkRead, setAllowMarkRead] = useState(false);
+  const [allowOperate, setAllowOperate] = useState(false);
+  const [allowAccess, setAllowAccess] = useState(false);
   const [badCallback, setBadCallback] = useState(false);
+  const isOperator = session.account.role === "operator";
 
   useEffect(() => {
     void loadLocale(isSupportedLocale(session.account.ui_locale) ? session.account.ui_locale : "en");
@@ -101,7 +107,13 @@ export default function Connect({ request, session, onDone }: { request: string;
     setDeciding(true);
     setDecisionFailed(false);
     try {
-      const callback = await decideConnectorRequest(request, approve, allowSend, allowSend && allowPeople);
+      const callback = await decideConnectorRequest(request, approve, {
+        allowSend,
+        allowPeople: allowSend && allowPeople,
+        allowMarkRead,
+        allowOperate: isOperator && allowOperate,
+        allowAccess: isOperator && allowAccess,
+      });
       try {
         const target = new URL(callback);
         const registered = new URL(redirectURI);
@@ -121,8 +133,13 @@ export default function Connect({ request, session, onDone }: { request: string;
     }
   };
 
-  /** Whether a box on the page is empty. People need both ticks, as in decide. */
-  const unticked = (scopes: string[]) => (scopes.includes("iris.send") && !allowSend) || (scopes.includes("iris.people") && !(allowSend && allowPeople));
+  /** Whether a box shown on the page is empty. People need both ticks, as in decide. */
+  const unticked = (scopes: string[]) =>
+    (scopes.includes("iris.send") && !allowSend) ||
+    (scopes.includes("iris.people") && !(allowSend && allowPeople)) ||
+    (scopes.includes("iris.mark_read") && !allowMarkRead) ||
+    (isOperator && scopes.includes("iris.operate") && !allowOperate) ||
+    (isOperator && scopes.includes("iris.access") && !allowAccess);
 
   const { display_name: displayName, username } = session.account;
   const host = loaded.kind === "ready" ? callbackHost(loaded.consent.redirect_uri) : null;
@@ -145,7 +162,7 @@ export default function Connect({ request, session, onDone }: { request: string;
         {/* Approving would use up the request, and the browser could not take the answer back. */}
         {host === null ? <p id="iris-connect-unusable" role="alert">{session.connector_self_register ? t("connect.unusableCallbackSelf", { account: t("accountUi.account") }) : t("connect.unusableCallback")}</p> : null}
         <h2>{t("connect.scopesTitle")}</h2>
-        <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send" && scope !== "iris.people").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
+        <ul>{loaded.consent.scopes.filter((scope) => !checkboxScopes.has(scope)).map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
         {loaded.consent.scopes.includes("offline_access") ? null : <p>{t("connect.shortLived")}</p>}
         {/* Sending acts in the person's name, so it is their separate, unticked choice. */}
         {loaded.consent.scopes.includes("iris.send") ? <>
@@ -159,6 +176,24 @@ export default function Connect({ request, session, onDone }: { request: string;
             <input type="checkbox" aria-describedby="iris-connect-people-note" checked={allowSend && allowPeople} disabled={deciding || !allowSend} onChange={(event) => setAllowPeople(event.target.checked)} /> <span>{t("connect.scopePeople")}</span>
           </label>
           <p id="iris-connect-people-note">{t("connect.peopleNote")}</p>
+        </> : null}
+        {loaded.consent.scopes.includes("iris.mark_read") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" aria-describedby="iris-connect-mark-read-note" checked={allowMarkRead} disabled={deciding} onChange={(event) => setAllowMarkRead(event.target.checked)} /> <span>{t("connect.scopeMarkRead")}</span>
+          </label>
+          <p id="iris-connect-mark-read-note">{t("connect.markReadNote")}</p>
+        </> : null}
+        {isOperator && loaded.consent.scopes.includes("iris.operate") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" aria-describedby="iris-connect-operate-note" checked={allowOperate} disabled={deciding} onChange={(event) => setAllowOperate(event.target.checked)} /> <span>{t("connect.scopeOperate")}</span>
+          </label>
+          <p id="iris-connect-operate-note">{t("connect.operateNote")}</p>
+        </> : null}
+        {isOperator && loaded.consent.scopes.includes("iris.access") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" aria-describedby="iris-connect-access-note" checked={allowAccess} disabled={deciding} onChange={(event) => setAllowAccess(event.target.checked)} /> <span>{t("connect.scopeAccess")}</span>
+          </label>
+          <p id="iris-connect-access-note">{t("connect.accessNote")}</p>
         </> : null}
         {/* What the assistant gets. The account's own rw would look like leave to send. */}
         <RepositoryList title={t("connect.repositoriesTitle")} repositories={loaded.repositories} all={loaded.repositories} />
