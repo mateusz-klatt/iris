@@ -92,9 +92,9 @@ voted doesn't see it.
 
 - **A voter doesn't see the others' choices before its own,** so that the first answers don't pull the rest
   along. The same holds for its mail, because each reply goes only to the opener.
-- **A person sees a vote if they may see its message,** and in it only the voters whose repository they may read,
-  as with `receipts`. If that leaves out a voter, the answer has `partial: true` and no `leading`, because the
-  numbers then don't show the whole vote.
+- **A person sees a vote if they may see its message,** and in it only the opener and the voters whose repository
+  they may read, as with `receipts` (and the same holds for a computer that a person added). If that leaves out
+  the opener or a voter, the answer has `partial: true` and no `leading`.
 
 ### Tools and routes
 
