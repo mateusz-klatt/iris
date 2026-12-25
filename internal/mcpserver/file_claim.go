@@ -65,9 +65,8 @@ func placeCheckout(b binding.Bound, raw string, places map[string]gitinfo.Repo) 
 			Message: "the session's worktree " + b.Worktree + " is not a directory on this host, so the claim cannot be placed in its checkout; end and restart the session from its checkout",
 		}
 	}
-	abs := filepath.Join(b.Worktree, filepath.FromSlash(clean))
 	own := gitinfo.Repo{Worktree: b.Worktree}
-	place := gitinfo.Place(filepath.Dir(abs), own, gitinfo.Find, places)
+	place := placeTarget(own, clean, places)
 	if place.Worktree == own.Worktree {
 		return gitinfo.Repo{}, "", false, nil
 	}

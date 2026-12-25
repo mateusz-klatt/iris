@@ -513,3 +513,30 @@ func TestVerbatimRootPrefixesOnlyANameThatWin32WouldStrip(t *testing.T) {
 		}
 	}
 }
+
+func TestVerbatimDirPreservesTrailingDotsAndSpacesWithoutWin32Normalization(t *testing.T) {
+	for _, tc := range []struct {
+		dir  string
+		want string
+		ok   bool
+	}{
+		{`C:\outer\sub.`, `\\?\C:\outer\sub.`, true},
+		{`c:\outer\sub.\deep`, `\\?\C:\outer\sub.\deep`, true},
+		{`C:\outer\child `, `\\?\C:\outer\child `, true},
+		{`C:\outer\sub`, "", false},
+		{`\\?\C:\outer \sub.`, `\\?\C:\outer \sub.`, true},
+		{`\\?\C:\outer\sub`, "", false},
+		{`\\server\share\outer\sub.`, `\\?\UNC\server\share\outer\sub.`, true},
+		{`//server/share/outer/child `, `\\?\UNC\server\share\outer\child `, true},
+		{`\\server\share\outer\sub`, "", false},
+		{`\\.\C:\outer\sub.`, "", false},
+		{`//?/C:/outer/sub.`, "", false},
+		{"/outer/sub.", "", false},
+		{`relative\sub.`, "", false},
+	} {
+		got, ok := VerbatimDir(tc.dir)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("VerbatimDir(%q) = (%q, %v), want (%q, %v)", tc.dir, got, ok, tc.want, tc.ok)
+		}
+	}
+}

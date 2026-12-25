@@ -620,11 +620,15 @@ func stricter(a, b string) string {
 
 // sameWorktree is whether two worktree paths spell one directory. A path with a drive letter, a
 // network path and one with the \\?\ prefix are Windows ones: their separators, a trailing separator
-// and their case are folded, as Windows reads them. A dot or a space at the end of a name stays,
-// because such a root names another directory than its sibling without it. A POSIX path loses only a
-// trailing slash, and keeps its case and any backslash, which there is a character of a name.
+// and their case are folded, as Windows reads them. A POSIX path loses only a trailing slash, and
+// keeps its case and any backslash, which there is a character of a name, so it never matches a
+// Windows one. A verbatim \\?\ path stays distinct from a non-verbatim //?/ path, and a dot or a
+// space at the end of a name stays, because such a root names another directory than its sibling.
 func sameWorktree(a, b string) bool {
 	if windowsDisplay(a) || windowsDisplay(b) {
+		if windowsDisplay(a) != windowsDisplay(b) || isVerbatimDisplay(a) != isVerbatimDisplay(b) {
+			return false
+		}
 		fold := func(p string) string { return strings.TrimRight(strings.ReplaceAll(p, "\\", "/"), "/") }
 		return strings.EqualFold(fold(a), fold(b))
 	}
@@ -632,13 +636,22 @@ func sameWorktree(a, b string) bool {
 }
 
 // checkoutPath is an explicit claim's path inside its checkout: the part of p, which is relative to
-// the session's repository, below the checkout's place there (ADR 033). In a Windows checkout the
-// names first lose the dots and spaces that Windows strips, by the rule that the hook's paths and
-// the checkout's place already follow, so that both name one file alike. A prefix claim names a
+// the session's repository, below the checkout's place there (ADR 033). A literal prefix match is
+// stripped first so a verbatim Windows nested checkout whose prefix ends in a single dot (such as
+// "sub." below \\?\C:\outer \) keeps its prefix intact while names inside it still fold by Win32
+// rules. Otherwise, on a Windows checkout, Win32 dot/space aliases on the prefix itself (such as
+// "frontend./src./x.ts" for "frontend") are folded before matching. A prefix claim names a
 // directory, so its last name loses only what Windows strips from a name with more after it.
 func checkoutPath(p, kind, prefix, worktree string) (string, bool) {
-	if windowsDisplay(worktree) {
-		p = strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), kind == "prefix"), "/")
+	if rest, ok := strings.CutPrefix(p, prefix+"/"); ok {
+		if windowsDisplay(worktree) {
+			rest = strings.Join(gitinfo.WindowsNames(strings.Split(rest, "/"), kind == "prefix"), "/")
+		}
+		return rest, true
 	}
+	if !windowsDisplay(worktree) {
+		return "", false
+	}
+	p = strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), kind == "prefix"), "/")
 	return strings.CutPrefix(p, prefix+"/")
 }

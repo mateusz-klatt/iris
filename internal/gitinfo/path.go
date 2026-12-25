@@ -525,6 +525,40 @@ func verbatimRoot(dir string) string {
 	return formatWindowsDir(wp, wp.parts)
 }
 
+// VerbatimDir returns dir with the Win32 verbatim \\?\ prefix when dir is an
+// absolute Windows drive or UNC path containing a component that ends in a dot
+// or space, preserving those endings instead of applying Win32 normalization.
+// It returns false for POSIX paths, relative paths, and Windows paths with no
+// trailing dot or space.
+func VerbatimDir(dir string) (string, bool) {
+	if strings.HasPrefix(dir, `\\?\`) {
+		if hasTrailingDotOrSpace(strings.Split(dir[4:], `\`)) {
+			return dir, true
+		}
+		return "", false
+	}
+	if len(dir) >= 3 && isDriveLetter(dir[0]) && dir[1] == ':' && isSlash(dir[2]) {
+		parts := clean(strings.Split(strings.ReplaceAll(dir[3:], "/", `\`), `\`), true)
+		if !hasTrailingDotOrSpace(parts) {
+			return "", false
+		}
+		return `\\?\` + strings.ToUpper(dir[:1]) + `:\` + strings.Join(parts, `\`), true
+	}
+	if len(dir) >= 2 && isSlash(dir[0]) && isSlash(dir[1]) {
+		norm := strings.ReplaceAll(dir, "/", `\`)
+		server, share, tail, err := parseUNC(norm[2:])
+		if err != nil || server == "?" {
+			return "", false
+		}
+		parts := clean(strings.Split(tail, `\`), true)
+		if !hasTrailingDotOrSpace(parts) {
+			return "", false
+		}
+		return `\\?\UNC\` + server + `\` + share + `\` + strings.Join(parts, `\`), true
+	}
+	return "", false
+}
+
 func hasTrailingDotOrSpace(parts []string) bool {
 	for _, seg := range parts {
 		if strings.TrimRight(seg, ". ") != seg {
