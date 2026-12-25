@@ -3,6 +3,7 @@ package doctor
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hook"
@@ -17,6 +18,27 @@ const wakeRecovery = "Resume a live session so its exact queued prompt hook can 
 const antigravityWakeRecovery = "Continue that agy conversation so a hook can scan its transcript. If the notification never reached it, the guard stays. Remove the exact guard file only after that conversation is permanently closed and its wake helper has stopped; removing a live guard can admit a duplicate notification."
 const neutralWakeRecovery = "Remove the exact guard file only after the session that owns it is permanently closed and its helper or MCP child has stopped; removing a live guard can admit a duplicate wake."
 const wakeLimits = "Configured idle wake allows one automatic wake per attention identity, with one shared retry after a known queue failure. Retained legacy attempts count toward that same allowance. Outstanding queue guards have no expiry. Existing doctor --live Codex exec probes do not prove idle wake delivery."
+
+// antigravityPreference is what Antigravity's wake marker says. A computer on which wake was
+// switched off looks like one on which it works until a message arrives, so doctor names the state
+// and the command that changes it.
+func antigravityPreference(layout integrate.Layout, configDir string) string {
+	const on = "; the first idle turn of an interactive session asks the model to start the helper, current arming and delivery are unverified"
+	switch preference, inDefaultDir, err := integrate.AntigravityWakePreference(layout, configDir); {
+	case err != nil:
+		return "preference unreadable, so wake is off"
+	case !inDefaultDir:
+		return "off, because Iris uses another configuration directory here than the account's default one, and wake works only with that one"
+	case preference == "":
+		return "no preference recorded, so wake is off; `iris integrate antigravity` turns it on"
+	case preference == "off":
+		return "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` turns it on"
+	case preference == "default", preference == "on":
+		return "preference " + preference + on
+	default:
+		return "preference unrecognized, so wake is off; `iris integrate antigravity --wake` or `--no-wake` rewrites it"
+	}
+}
 
 func wakeReport(layout integrate.Layout, tokenFile string, now time.Time) []string {
 	configured, enabled, err := wakeConfiguration(layout)
@@ -34,6 +56,9 @@ func wakeReport(layout integrate.Layout, tokenFile string, now time.Time) []stri
 	lines := []string{"codex wake: " + tier}
 	guards, inspectErr := inspectWakes(tokenFile)
 	for _, client := range []string{"codex", "antigravity"} {
+		if client == "antigravity" {
+			lines = append(lines, "antigravity wake: "+antigravityPreference(layout, filepath.Dir(tokenFile)))
+		}
 		for _, guard := range guards {
 			if guard.Client == client {
 				lines = append(lines, wakeGuardLine(guard, now))
