@@ -182,6 +182,9 @@ func (t *transaction) changeConsoleAccess(target string, revision int64, role st
 }
 
 func (s *Store) ListConsoleAccounts(ctx context.Context, p Principal) ([]ConsoleAccessAccount, error) {
+	if p.Kind != ConsolePrincipal {
+		return nil, fail("forbidden", "a console account session is required")
+	}
 	accounts := []ConsoleAccessAccount{}
 	err := s.readTransact(ctx, func(t *transaction) error {
 		if err := t.authorize(p, "ui_accounts", Request{}); err != nil {

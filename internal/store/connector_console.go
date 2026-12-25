@@ -167,13 +167,15 @@ func (t *transaction) consoleAccounts(r Request) (map[string]any, error) {
 }
 
 // consoleAccess runs ChangeConsoleAccess through Store.Call for the connector's set_account_access
-// tool (ADR 053). An omitted grants slice is refused so only an explicit [] removes every grant.
+// tool (ADR 053). Both disabled and grants must be present explicitly.
 func (t *transaction) consoleAccess(r Request) (map[string]any, error) {
+	if r.ConnectorAccountDisabled == nil {
+		return nil, fail("bad_request", "disabled is required")
+	}
 	if r.ConnectorGrants == nil {
 		return nil, fail("bad_request", "grants are required")
 	}
-	disabled := r.ConnectorAccountDisabled != nil && *r.ConnectorAccountDisabled
-	account, err := t.changeConsoleAccess(r.ConnectorAccountID, r.ConnectorEditRevision, r.ConnectorAccountRole, disabled, r.ConnectorGrants)
+	account, err := t.changeConsoleAccess(r.ConnectorAccountID, r.ConnectorEditRevision, r.ConnectorAccountRole, *r.ConnectorAccountDisabled, r.ConnectorGrants)
 	if err != nil {
 		return nil, err
 	}

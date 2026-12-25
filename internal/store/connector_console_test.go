@@ -422,6 +422,15 @@ func TestConnectorAccountsAndSetAccountAccess(t *testing.T) {
 	expectError(t, s, "ui_accounts", Request{}, "forbidden")
 	expectError(t, s, "ui_access", Request{}, "forbidden")
 
+	// OAuth grant listing/revocation and unpaged browser ListConsoleAccounts stay browser-session-only,
+	// even for an operator connector holding iris.access (ADR 053).
+	_, err := s.ListConnectorGrants(t.Context(), opP, member.ID)
+	consoleError(t, err, "forbidden")
+	err = s.RevokeConnectorGrant(t.Context(), opP, "cg_any")
+	consoleError(t, err, "forbidden")
+	_, err = s.ListConsoleAccounts(t.Context(), opP)
+	consoleError(t, err, "forbidden")
+
 	disabledAcc, err := s.CreateConsoleAccount(t.Context(), ConsoleAccountInput{
 		Username: "disabled-user", PasswordHash: consoleTestHash, Role: "none", Disabled: true, DisplayName: "Disabled User",
 	})
@@ -494,10 +503,17 @@ func TestConnectorAccountsAndSetAccountAccess(t *testing.T) {
 		consoleError(t, err, "bad_request")
 	}
 
-	// ui_access: refuses omitted grants, self-modification, unknown target, invalid role, stale revision,
-	// non-existent repository, and last-enabled-operator demotion without charging quota!
+	// ui_access: refuses omitted disabled, omitted grants, self-modification, unknown target, invalid role,
+	// stale revision, non-existent repository, and last-enabled-operator demotion without charging quota!
 	_, err = s.CallAuthorized(t.Context(), opP, "ui_access", Request{
-		ConnectorAccountID: member.ID, ConnectorEditRevision: member.EditRevision, ConnectorAccountRole: "member",
+		ConnectorAccountID: member.ID, ConnectorEditRevision: member.EditRevision,
+		ConnectorAccountRole: "member", ConnectorGrants: []ConsoleGrant{},
+	})
+	consoleError(t, err, "bad_request")
+
+	_, err = s.CallAuthorized(t.Context(), opP, "ui_access", Request{
+		ConnectorAccountID: member.ID, ConnectorEditRevision: member.EditRevision,
+		ConnectorAccountRole: "member", ConnectorAccountDisabled: &fVal,
 	})
 	consoleError(t, err, "bad_request")
 
@@ -509,25 +525,26 @@ func TestConnectorAccountsAndSetAccountAccess(t *testing.T) {
 
 	_, err = s.CallAuthorized(t.Context(), opP, "ui_access", Request{
 		ConnectorAccountID: "ca_missing", ConnectorEditRevision: 1,
-		ConnectorAccountRole: "member", ConnectorGrants: []ConsoleGrant{},
+		ConnectorAccountRole: "member", ConnectorAccountDisabled: &fVal, ConnectorGrants: []ConsoleGrant{},
 	})
 	consoleError(t, err, "not_found")
 
 	_, err = s.CallAuthorized(t.Context(), opP, "ui_access", Request{
 		ConnectorAccountID: member.ID, ConnectorEditRevision: member.EditRevision,
-		ConnectorAccountRole: "bogus", ConnectorGrants: []ConsoleGrant{},
+		ConnectorAccountRole: "bogus", ConnectorAccountDisabled: &fVal, ConnectorGrants: []ConsoleGrant{},
 	})
 	consoleError(t, err, "bad_request")
 
 	_, err = s.CallAuthorized(t.Context(), opP, "ui_access", Request{
 		ConnectorAccountID: member.ID, ConnectorEditRevision: member.EditRevision + 99,
-		ConnectorAccountRole: "member", ConnectorGrants: []ConsoleGrant{},
+		ConnectorAccountRole: "member", ConnectorAccountDisabled: &fVal, ConnectorGrants: []ConsoleGrant{},
 	})
 	consoleError(t, err, "conflict")
 
 	_, err = s.CallAuthorized(t.Context(), opP, "ui_access", Request{
 		ConnectorAccountID: member.ID, ConnectorEditRevision: member.EditRevision,
-		ConnectorAccountRole: "member", ConnectorGrants: []ConsoleGrant{{RepositoryID: "rp_forgotten", Mode: "ro"}},
+		ConnectorAccountRole: "member", ConnectorAccountDisabled: &fVal,
+		ConnectorGrants: []ConsoleGrant{{RepositoryID: "rp_forgotten", Mode: "ro"}},
 	})
 	consoleError(t, err, "conflict")
 

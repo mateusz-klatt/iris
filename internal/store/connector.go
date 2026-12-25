@@ -1421,8 +1421,12 @@ func (t *transaction) authorizeConnector(p Principal, operation string, r Reques
 	return t.authorizeConsoleAccount(a.account, operation, r)
 }
 
-// ListConnectorGrants is an operator's view of one account's grants that can still act.
+// ListConnectorGrants is a console operator's view of one account's grants that can still act.
+// A connector never inspects or revokes OAuth grants (ADR 053).
 func (s *Store) ListConnectorGrants(ctx context.Context, p Principal, accountID string) ([]ConnectorGrant, error) {
+	if p.Kind != ConsolePrincipal {
+		return nil, fail("forbidden", "a console account session is required")
+	}
 	return s.connectorGrants(ctx, func(t *transaction) (string, error) {
 		return accountID, t.authorize(p, "ui_accounts", Request{})
 	})
@@ -1465,8 +1469,11 @@ func (s *Store) connectorGrants(ctx context.Context, whose func(*transaction) (s
 	return grants, nil
 }
 
-// RevokeConnectorGrant lets an operator revoke one grant.
+// RevokeConnectorGrant lets a console operator revoke one grant.
 func (s *Store) RevokeConnectorGrant(ctx context.Context, p Principal, grantID string) error {
+	if p.Kind != ConsolePrincipal {
+		return fail("forbidden", "a console account session is required")
+	}
 	return s.transact(ctx, func(t *transaction) error {
 		if err := t.authorize(p, "ui_access", Request{}); err != nil {
 			return err
