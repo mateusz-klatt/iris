@@ -616,7 +616,9 @@ func TestAMembersComputerVotesWithinItsRepositories(t *testing.T) {
 	refused("vote_open", ask(home, "beta", h.office["beta"]), "not_found")
 	refused("vote_open", ask(home, "gamma", h.office["gamma"]), "not_found")
 	fromBeta := call(t, h.s, "vote_open", ask(h.office["beta"], "from beta", home))["vote_id"].(string)
-	expectFields(t, onlyVote(t, machineTestCall(t, h.s, h.home, "votes", ballot(home, "", fromBeta, 0))), map[string]any{"missing": 1})
+	seenFromBeta := onlyVote(t, machineTestCall(t, h.s, h.home, "votes", ballot(home, "", fromBeta, 0)))
+	expectFields(t, seenFromBeta, map[string]any{"opener": name(h.office["beta"]), "missing": 1})
+	expectNone(t, seenFromBeta, "partial")
 	refused("vote_cast", ballot(home, "k", fromBeta, 1), "not_found")
 	fromGamma := call(t, h.s, "vote_open", ask(h.office["gamma"], "from gamma", home))["vote_id"].(string)
 	refused("votes", ballot(home, "", fromGamma, 0), "not_found")
@@ -790,13 +792,13 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 		t.Fatalf("the operator sees %v", whole["ballots"])
 	}
 	part := one(reader, mixed)
-	expectFields(t, part, map[string]any{"partial": true, "closed": true, "voters": 1, "counts": []int{1, 0},
+	expectFields(t, part, map[string]any{"opener": agentName(ao), "partial": true, "closed": true, "voters": 1, "counts": []int{1, 0},
 		"ballots": []map[string]any{{"voter": agentName(bo), "repository_id": repoB, "choice": 1}}})
-	expectNone(t, part, "leading", "repository_id", "opener")
-	// A person sees each choice also in an open vote, without an opener from another repository.
+	expectNone(t, part, "leading", "repository_id")
+	// A person sees each choice also in an open vote, and an opener that still sent the question stays named.
 	inboundSeen := one(reader, inbound)
-	expectFields(t, inboundSeen, map[string]any{"closed": false, "partial": true, "missing": 1, "counts": []int{0, 0}})
-	expectNone(t, inboundSeen, "opener")
+	expectFields(t, inboundSeen, map[string]any{"opener": agentName(co), "closed": false, "missing": 1, "counts": []int{0, 0}})
+	expectNone(t, inboundSeen, "partial")
 
 	// The thread shows the same vote, and other threads none.
 	if inThread := accountRead(t, s, reader, "ui_thread", Request{Key: mixed})["vote"]; !reflect.DeepEqual(inThread, part) {
@@ -817,7 +819,8 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 }
 
 // When a handover moves a vote's opener to a repository that a reader cannot read, the vote omits
-// the opener's name and marks the result partial for agents, the console and a connector.
+// the opener's name without marking a complete voter count partial, across agents, the console and
+// a connector.
 func TestAnUnreadableOpenerAfterHandoverStaysHiddenAcrossReaders(t *testing.T) {
 	h := newMemberHub(t)
 	home := h.open(t, "alpha")
@@ -886,9 +889,18 @@ func TestAnUnreadableOpenerAfterHandoverStaysHiddenAcrossReaders(t *testing.T) {
 	}
 	connectorReader := ConnectorPrincipalFor(tokens.AccessToken, connectorTestResource)
 
-	checkHidden := func(label string, got map[string]any) {
+	checkCompleteWithoutOpener := func(label string, got map[string]any) {
 		t.Helper()
-		expectFields(t, got, map[string]any{"closed": true, "partial": true, "voters": 1, "voted": 1, "counts": []int{1, 0}})
+		expectFields(t, got, map[string]any{"closed": true, "voters": 1, "voted": 1, "counts": []int{1, 0}, "leading": []int{1}})
+		expectNone(t, got, "opener", "opener_choice", "partial")
+		raw, _ := json.Marshal(got)
+		if strings.Contains(string(raw), gammaName) {
+			t.Fatalf("%s leaked %q in %s", label, gammaName, raw)
+		}
+	}
+	checkPartialWithHiddenOpenerBallot := func(label string, got map[string]any) {
+		t.Helper()
+		expectFields(t, got, map[string]any{"closed": true, "partial": true, "voters": 1, "voted": 0, "counts": []int{0, 0}})
 		expectNone(t, got, "opener", "opener_choice", "leading")
 		raw, _ := json.Marshal(got)
 		if strings.Contains(string(raw), gammaName) {
@@ -898,13 +910,11 @@ func TestAnUnreadableOpenerAfterHandoverStaysHiddenAcrossReaders(t *testing.T) {
 
 	// 1. Agent reader via member's host token.
 	for _, id := range []string{withoutChoice, withChoice} {
-		// On withChoice, home had not voted before deadline, so voted is 0 and counts are [0, 0].
 		got := onlyVote(t, machineTestCall(t, h.s, h.home, "votes", ballot(home, "", id, 0)))
 		if id == withoutChoice {
-			checkHidden("agent "+id, got)
+			checkCompleteWithoutOpener("agent "+id, got)
 		} else {
-			expectFields(t, got, map[string]any{"closed": true, "partial": true, "voters": 1, "voted": 0, "counts": []int{0, 0}})
-			expectNone(t, got, "opener", "opener_choice", "leading")
+			checkPartialWithHiddenOpenerBallot("agent "+id, got)
 		}
 	}
 
@@ -924,10 +934,9 @@ func TestAnUnreadableOpenerAfterHandoverStaysHiddenAcrossReaders(t *testing.T) {
 		for _, id := range []string{withoutChoice, withChoice} {
 			got := onlyVote(t, readOp(kind, "ui_votes", Request{VoteID: id}))
 			if id == withoutChoice {
-				checkHidden(kind+" votes "+id, got)
+				checkCompleteWithoutOpener(kind+" votes "+id, got)
 			} else {
-				expectFields(t, got, map[string]any{"closed": true, "partial": true, "voters": 1, "voted": 0, "counts": []int{0, 0}})
-				expectNone(t, got, "opener", "opener_choice", "leading")
+				checkPartialWithHiddenOpenerBallot(kind+" votes "+id, got)
 			}
 			threadOut := readOp(kind, "ui_thread", Request{Key: id})
 			if !reflect.DeepEqual(threadOut["vote"], got) {

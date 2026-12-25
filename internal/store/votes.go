@@ -158,14 +158,15 @@ func (t *transaction) voteOf(agent, id string) (vote, error) {
 }
 
 // loadVote reads the vote id if it meets the condition, with the place that agent has in it. The
-// opener's name is read only when openerVisible lets the reader see that agent's repository.
+// opener's name is read when openerVisible lets the reader see that agent's repository, or when the
+// opener is still the agent that sent the question.
 func (t *transaction) loadVote(agent, id, openerVisible string, openerArgs []any, condition string, args []any) (vote, error) {
 	v := vote{id: id}
 	var options string
 	queryArgs := append(append([]any{}, openerArgs...), agent, id)
-	err := t.row(`SELECT m.thread_id,m.subject,m.created_ms,v.opener_id,CASE WHEN `+openerVisible+` THEN `+mailAgentLabel+` ELSE '' END,v.options,v.closes_ms,b.agent_id IS NOT NULL,COALESCE(b.choice,0),
+	err := t.row(`SELECT m.thread_id,m.subject,m.created_ms,v.opener_id,CASE WHEN v.opener_id=x.agent_id OR `+openerVisible+` THEN `+mailAgentLabel+` ELSE '' END,v.options,v.closes_ms,b.agent_id IS NOT NULL,COALESCE(b.choice,0),
  (SELECT COUNT(*) FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL)
- FROM Vote v JOIN Message m ON m.id=v.message_id JOIN Agent a ON a.id=v.opener_id LEFT JOIN VoteBallot b ON b.vote_id=v.message_id AND b.agent_id=?
+ FROM Vote v JOIN Message m ON m.id=v.message_id JOIN Execution x ON x.id=m.sender_execution_id JOIN Agent a ON a.id=v.opener_id LEFT JOIN VoteBallot b ON b.vote_id=v.message_id AND b.agent_id=?
  WHERE v.message_id=? AND `+condition,
 		append(queryArgs, args...)...).Scan(&v.thread, &v.subject, &v.asked, &v.opener, &v.openerName, &options, &v.closes, &v.voter, &v.own, &v.missing)
 	if err != nil {
@@ -456,13 +457,13 @@ type ballotCount struct {
 	voted   int
 	// opener is the choice that came with the question, or 0.
 	opener int
-	// partial says that the opener or a voter is left out, because the reader may not read its repository.
+	// partial says that a voter is left out, because the reader may not read its repository.
 	partial bool
 }
 
 // countBallots counts the ballots of the voters that meet the condition on their Agent, a.
 func (t *transaction) countBallots(v vote, visible string, args []any) (ballotCount, error) {
-	out := ballotCount{partial: v.openerName == "", ballots: []map[string]any{}, counts: make([]int, len(v.options))}
+	out := ballotCount{ballots: []map[string]any{}, counts: make([]int, len(v.options))}
 	rows, err := t.rows(`SELECT a.id,`+mailAgentLabel+`,a.repository_id,COALESCE(b.choice,0),b.cast_ms IS NULL,
  b.choice IS NULL AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active'),`+visible+`
  FROM VoteBallot b JOIN Agent a ON a.id=b.agent_id WHERE b.vote_id=? ORDER BY a.name`, append(args, v.id)...)
@@ -496,8 +497,8 @@ func (t *transaction) countBallots(v vote, visible string, args []any) (ballotCo
 	return out, rows.Err()
 }
 
-// show is what every reader of the vote may see. When the opener or a voter is left out, partial
-// says so and no option leads.
+// show is what every reader of the vote may see. When a voter is left out, the numbers don't show
+// the whole vote, so partial says so and no option leads.
 func (c ballotCount) show(v vote, now time.Time) map[string]any {
 	closed := v.closed(now)
 	out := map[string]any{"vote_id": v.id, "thread_id": v.thread, "subject": v.subject,
