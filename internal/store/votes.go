@@ -497,8 +497,9 @@ func (c ballotCount) show(v vote, now time.Time) map[string]any {
 
 // handOverVotes moves an agent's place in every vote, as opener and as voter, to the agent that gets
 // its mail. Otherwise the one that reads the question couldn't answer it or look up the result. If both
-// are voters in an open vote, one place is left: to's own ballot if it has voted, otherwise the one of
-// from. In a closed vote both stay, because its numbers don't change any more.
+// are voters in an open vote, one place is left: if from opened the vote with a choice, that choice
+// stays, because the voters have seen it; otherwise to's own ballot stays if it has voted, and otherwise
+// the one of from. In a closed vote both stay, because its numbers don't change any more.
 func (t *transaction) handOverVotes(from, to string) error {
 	// The list is fixed first, because a place that goes can close its vote.
 	open := `SELECT v.message_id FROM Vote v WHERE v.closes_ms>?

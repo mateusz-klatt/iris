@@ -72,8 +72,10 @@ An MCP server that starts before its session is known gets a temporary mailbox. 
 there, the unread mail moves to it. The place in every vote moves with it, as opener and as voter. Otherwise
 the agent that reads the question couldn't answer it, and the vote would wait until its deadline.
 
-If the session's own mailbox is a voter in an open vote too, only one place is left: its own ballot if it has voted,
-otherwise the one of the temporary mailbox. In a closed vote both ballots stay, so the result doesn't change.
+If the session's own mailbox is a voter in an open vote too, only one place is left: if the temporary mailbox
+opened the vote with a choice, that choice stays, because the voters have seen it; otherwise the session's own
+ballot stays if it has voted, and otherwise the one of the temporary mailbox. In a closed vote both ballots stay,
+so the result doesn't change.
 
 An agent that becomes the opener this way, and has a place without a ballot, may still vote once. Otherwise the
 vote would wait for it until the deadline. That ballot didn't come with the question, so a voter that hasn't
