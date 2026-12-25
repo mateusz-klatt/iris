@@ -320,20 +320,28 @@ func shownIDs(r Request) (string, error) {
 	return string(ids), nil
 }
 
-// readToYou marks read the person's own mail among the messages their console showed, in one
-// thread and repository view. It names each message, because no position in a thread says what
-// was shown: a merge can put mail before it that was not. A named person adds no repository to
-// a message, so the view that marks it is the message's own repository or none. An ID that is
-// not the person's to mark changes nothing, and is not pointed out. Nothing else marks this
-// mail: not reading it, not readThread and not a connector.
+// readToYou marks read the person's own mail among the messages their console or connector named,
+// in one thread and repository view. It names each message, because no position in a thread says
+// what was shown: a merge can put mail before it that was not. A named person adds no repository
+// to a message, so the view that marks it is the message's own repository or none. An ID that is
+// not the person's to mark changes nothing, and is not pointed out. Reading a thread and readThread
+// leave this mail unread; a connector needs iris.mark_read (ADR 053).
 func (t *transaction) readToYou(r Request) (map[string]any, error) {
 	ids, err := shownIDs(r)
 	if err != nil {
 		return nil, err
 	}
+	if err = t.chargeConnectorWrite("mark-read", connectorMarkReadLimit); err != nil {
+		return nil, err
+	}
 	result, err := t.exec(readToYouSQL, t.s.clock.Now().UnixMilli(), t.console.ID, ids, r.Key, r.RepositoryID)
 	if err != nil {
 		return nil, err
+	}
+	if t.connector != nil {
+		if err = t.consoleAction(t.console.ID, t.console.ID, "ui_read_to_you"); err != nil {
+			return nil, err
+		}
 	}
 	n, _ := result.RowsAffected() // modernc's sqlite always reports it
 	return map[string]any{"read": n}, nil

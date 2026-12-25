@@ -74,11 +74,16 @@ type Request struct {
 	AgentState  string `json:"-"`
 
 	// Connector selectors are supplied by the MCP transport after parsing its tool input.
-	ConnectorIdentityOnly bool   `json:"-"`
-	ConnectorThreadOffset int    `json:"-"`
-	ConnectorAgentID      string `json:"-"`
-	ConnectorPathPrefix   string `json:"-"`
-	ConnectorClaimOrigin  string `json:"-"`
+	ConnectorIdentityOnly    bool           `json:"-"`
+	ConnectorThreadOffset    int            `json:"-"`
+	ConnectorAgentID         string         `json:"-"`
+	ConnectorPathPrefix      string         `json:"-"`
+	ConnectorClaimOrigin     string         `json:"-"`
+	ConnectorAccountID       string         `json:"-"`
+	ConnectorAccountRole     string         `json:"-"`
+	ConnectorAccountDisabled *bool          `json:"-"`
+	ConnectorEditRevision    int64          `json:"-"`
+	ConnectorGrants          []ConsoleGrant `json:"-"`
 
 	// ProcessBound asks the hub to avoid heartbeat recovery and check process
 	// supersession during positive-generation shim registration for non-Codex executions.

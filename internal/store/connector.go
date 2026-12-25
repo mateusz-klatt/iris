@@ -47,10 +47,13 @@ const (
 	// MaxConnectorOriginBytes bounds both the configured public URL and its normalized origin.
 	MaxConnectorOriginBytes = 1024
 
-	ConnectorScopeRead    = "iris.read"
-	ConnectorScopeSend    = "iris.send"
-	ConnectorScopePeople  = "iris.people"
-	ConnectorScopeOffline = "offline_access"
+	ConnectorScopeRead     = "iris.read"
+	ConnectorScopeSend     = "iris.send"
+	ConnectorScopePeople   = "iris.people"
+	ConnectorScopeMarkRead = "iris.mark_read"
+	ConnectorScopeOperate  = "iris.operate"
+	ConnectorScopeAccess   = "iris.access"
+	ConnectorScopeOffline  = "offline_access"
 
 	ConnectorSecretBasic = "client_secret_basic"
 	ConnectorSecretPost  = "client_secret_post"
@@ -66,7 +69,15 @@ const (
 )
 
 // connectorScopes is every scope a connector can hold, in the order a grant lists them.
-var connectorScopes = []string{ConnectorScopeRead, ConnectorScopeSend, ConnectorScopePeople, ConnectorScopeOffline}
+var connectorScopes = []string{
+	ConnectorScopeRead,
+	ConnectorScopeSend,
+	ConnectorScopePeople,
+	ConnectorScopeMarkRead,
+	ConnectorScopeOperate,
+	ConnectorScopeAccess,
+	ConnectorScopeOffline,
+}
 
 var (
 	pkceChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -312,7 +323,7 @@ func connectorScopeSet(raw string) (string, error) {
 	seen := map[string]bool{}
 	for _, scope := range strings.Split(raw, " ") {
 		if !slices.Contains(connectorScopes, scope) {
-			return "", fail("invalid_scope", "scope may name only iris.read, iris.send, iris.people and offline_access")
+			return "", fail("invalid_scope", "scope may name only iris.read, iris.send, iris.people, iris.mark_read, iris.operate, iris.access and offline_access")
 		}
 		seen[scope] = true
 	}
@@ -339,6 +350,15 @@ func (s *Store) EnableConnectorSend() { s.connectorSend = true }
 // EnableConnectorSend.
 func (s *Store) EnableConnectorPeople() { s.connectorPeople = true }
 
+// EnableConnectorMarkRead lets connectors hold and use iris.mark_read (ADR 053). Call before serving.
+func (s *Store) EnableConnectorMarkRead() { s.connectorMarkRead = true }
+
+// EnableConnectorOperate lets operator connectors hold and use iris.operate (ADR 053). Call before serving.
+func (s *Store) EnableConnectorOperate() { s.connectorOperate = true }
+
+// EnableConnectorAccess lets operator connectors hold and use iris.access (ADR 053). Call before serving.
+func (s *Store) EnableConnectorAccess() { s.connectorAccess = true }
+
 // connectorScopesNow is what is left of a grant's scopes on a hub that may not allow them all.
 func (s *Store) connectorScopesNow(scopes string) string {
 	var without []string
@@ -347,6 +367,15 @@ func (s *Store) connectorScopesNow(scopes string) string {
 	}
 	if !s.connectorPeople {
 		without = append(without, ConnectorScopePeople)
+	}
+	if !s.connectorMarkRead {
+		without = append(without, ConnectorScopeMarkRead)
+	}
+	if !s.connectorOperate {
+		without = append(without, ConnectorScopeOperate)
+	}
+	if !s.connectorAccess {
+		without = append(without, ConnectorScopeAccess)
 	}
 	return scopesWithout(scopes, without)
 }
@@ -995,7 +1024,11 @@ func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p P
 		if !approve {
 			return t.consoleAction(account.ID, account.ID, "connector_deny")
 		}
-		scopes := scopesWithout(r.Scopes, without)
+		omit := without
+		if account.Role != "operator" {
+			omit = append(slices.Clone(without), ConnectorScopeOperate, ConnectorScopeAccess)
+		}
+		scopes := scopesWithout(r.Scopes, omit)
 		grant := id("cg_")
 		if _, err = t.execQuiet("INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms) VALUES(?,?,?,?,?,?)",
 			grant, client.ID, account.ID, scopes, r.Resource, now); err != nil {
@@ -1357,12 +1390,18 @@ func (s *Store) AuthenticateConnectorToken(ctx context.Context, token, resource 
 // connectorOperation is the console operation matrix a connector's scopes allow.
 func connectorOperation(scopes, operation string) bool {
 	switch operation {
-	case "ui_overview", "ui_threads", "ui_thread", "ui_message_search", "ui_receipts", "ui_agents", "ui_agent", "ui_claims", "ui_votes":
+	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_receipts", "ui_agents", "ui_agent", "ui_claims", "ui_votes":
 		return scopeHas(scopes, ConnectorScopeRead)
 	case "ui_messages":
 		return scopeHas(scopes, ConnectorScopeSend)
 	case "ui_mail", "ui_people":
 		return scopeHas(scopes, ConnectorScopePeople)
+	case "ui_read_to_you", "ui_read":
+		return scopeHas(scopes, ConnectorScopeMarkRead)
+	case "ui_doctor_get", "ui_revoke", "ui_presence":
+		return scopeHas(scopes, ConnectorScopeOperate)
+	case "ui_accounts", "ui_access":
+		return scopeHas(scopes, ConnectorScopeAccess)
 	}
 	return false
 }

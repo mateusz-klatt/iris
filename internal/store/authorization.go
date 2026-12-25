@@ -109,7 +109,11 @@ func (t *transaction) consoleReadRepository(repo string) error {
 }
 
 func (t *transaction) consoleAction(actor, target, operation string) error {
-	_, err := t.exec(`INSERT INTO ConsoleAction(actor_account_id,target_account_id,action,outcome,created_ms) VALUES(?,NULLIF(?,''),?,'accepted',?)`, actor, target, operation, t.s.clock.Now().UnixMilli())
+	connector := ""
+	if t.connector != nil {
+		connector = t.connector.clientName
+	}
+	_, err := t.exec(`INSERT INTO ConsoleAction(actor_account_id,target_account_id,action,outcome,created_ms,actor_connector) VALUES(?,NULLIF(?,''),?,'accepted',?,NULLIF(?,''))`, actor, target, operation, t.s.clock.Now().UnixMilli(), connector)
 	return err
 }
 
@@ -139,33 +143,42 @@ func (s *Store) ChangeConsoleAccess(ctx context.Context, p Principal, target str
 		if err := t.authorize(p, "ui_access", Request{}); err != nil {
 			return err
 		}
-		if err := validateConsoleAccess(role, grants); err != nil {
-			return err
-		}
-		before, err := t.consoleAccount("id", target)
-		if err != nil {
-			return err
-		}
-		if before.Role == "operator" && !before.Disabled && (role != "operator" || disabled) {
-			var operators int
-			if err = t.row("SELECT COUNT(*) FROM ConsoleAccount WHERE role='operator' AND disabled=0").Scan(&operators); err != nil {
-				return err
-			}
-			if operators <= 1 {
-				return fail("conflict", "the last enabled operator must remain enabled")
-			}
-		}
-		updated, err := t.replaceConsoleAccess(target, revision, role, disabled, grants)
-		if err != nil {
-			return err
-		}
-		account, err = t.consoleAccessProjection(updated)
-		if err != nil {
-			return err
-		}
-		return t.consoleAction(t.console.ID, target, "access")
+		var err error
+		account, err = t.changeConsoleAccess(target, revision, role, disabled, grants)
+		return err
 	})
 	return account, err
+}
+
+func (t *transaction) changeConsoleAccess(target string, revision int64, role string, disabled bool, grants []ConsoleGrant) (ConsoleAccessAccount, error) {
+	if t.connector != nil && target == t.console.ID {
+		return ConsoleAccessAccount{}, fail("forbidden", "use the console to change your own account's access")
+	}
+	if err := validateConsoleAccess(role, grants); err != nil {
+		return ConsoleAccessAccount{}, err
+	}
+	before, err := t.consoleAccount("id", target)
+	if err != nil {
+		return ConsoleAccessAccount{}, err
+	}
+	if before.Role == "operator" && !before.Disabled && (role != "operator" || disabled) {
+		var operators int
+		if err = t.row("SELECT COUNT(*) FROM ConsoleAccount WHERE role='operator' AND disabled=0").Scan(&operators); err != nil {
+			return ConsoleAccessAccount{}, err
+		}
+		if operators <= 1 {
+			return ConsoleAccessAccount{}, fail("conflict", "the last enabled operator must remain enabled")
+		}
+	}
+	updated, err := t.replaceConsoleAccess(target, revision, role, disabled, grants)
+	if err != nil {
+		return ConsoleAccessAccount{}, err
+	}
+	account, err := t.consoleAccessProjection(updated)
+	if err != nil {
+		return ConsoleAccessAccount{}, err
+	}
+	return account, t.consoleAction(t.console.ID, target, "access")
 }
 
 func (s *Store) ListConsoleAccounts(ctx context.Context, p Principal) ([]ConsoleAccessAccount, error) {

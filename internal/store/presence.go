@@ -68,6 +68,11 @@ func (t *transaction) applyPresence(id string, label, tone *string, rejectHuman 
 			return err
 		}
 	}
+	if rejectHuman {
+		if err = t.chargeConnectorWrite("operate", connectorOperateLimit); err != nil {
+			return err
+		}
+	}
 	if nextLabel == currentLabel && nextTone == currentTone {
 		return nil
 	}
@@ -91,6 +96,9 @@ func (t *transaction) setOwnPresence(r Request) (map[string]any, error) {
 // setConsolePresence lets an operator replace any non-human Agent's label and
 // tone. Authorization has already required an operator.
 func (t *transaction) setConsolePresence(r Request) (map[string]any, error) {
+	if r.Label == nil && r.Tone == nil {
+		return nil, fail("bad_request", "provide label or tone")
+	}
 	if err := t.applyPresence(r.Agent, r.Label, r.Tone, true); err != nil {
 		return nil, err
 	}

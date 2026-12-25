@@ -62,7 +62,7 @@ func (t *transaction) consoleAgent(r Request) (map[string]any, error) {
 		claimWhere += " AND c.repository_id=?"
 		claimArgs = append(claimArgs, r.RepositoryID)
 	}
-	claimQ := `SELECT c.repository_id,c.kind,c.path,c.origin,c.expires_ms,COALESCE(c.worktree_key,''),COALESCE(c.worktree_path,''),COALESCE(c.branch,''),COALESCE(e.host_id,''),r.auto_claim_scope` +
+	claimQ := `SELECT c.fence,c.repository_id,c.kind,c.path,c.origin,c.expires_ms,COALESCE(c.worktree_key,''),COALESCE(c.worktree_path,''),COALESCE(c.branch,''),COALESCE(e.host_id,''),r.auto_claim_scope` +
 		` FROM Claim c JOIN Execution e ON e.id=c.execution_id JOIN Repository r ON r.id=c.repository_id` +
 		` WHERE ` + claimWhere + ` ORDER BY c.fence ASC LIMIT ?`
 
@@ -74,14 +74,16 @@ func (t *transaction) consoleAgent(r Request) (map[string]any, error) {
 
 	claims := []map[string]any{}
 	truncated := false
+	showFence := !t.hideClaimFence()
 	for rows.Next() {
 		if len(claims) == connectorAgentClaimsLimit {
 			truncated = true
 			break
 		}
+		var fence int64
 		var claimRepo, kind, claimPath, origin, worktreeKey, worktreePath, claimBranch, claimHost, repoScope string
 		var expiry sql.NullInt64
-		rows.Scan(&claimRepo, &kind, &claimPath, &origin, &expiry, &worktreeKey, &worktreePath, &claimBranch, &claimHost, &repoScope)
+		rows.Scan(&fence, &claimRepo, &kind, &claimPath, &origin, &expiry, &worktreeKey, &worktreePath, &claimBranch, &claimHost, &repoScope)
 		if worktreePath == ambiguousWorktree {
 			worktreePath = ""
 		}
@@ -89,7 +91,7 @@ func (t *transaction) consoleAgent(r Request) (map[string]any, error) {
 		if repoScope == "worktree" && origin == "auto" && worktreeKey != "" {
 			effectiveScope = "worktree"
 		}
-		claims = append(claims, map[string]any{
+		claim := map[string]any{
 			"repository_id":   claimRepo,
 			"path":            claimPath,
 			"kind":            kind,
@@ -99,7 +101,11 @@ func (t *transaction) consoleAgent(r Request) (map[string]any, error) {
 			"worktree_path":   worktreePath,
 			"branch":          claimBranch,
 			"host":            claimHost,
-		})
+		}
+		if showFence {
+			claim["fence"] = fence
+		}
+		claims = append(claims, claim)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
