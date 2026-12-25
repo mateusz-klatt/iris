@@ -12,7 +12,7 @@ import "./account.css";
 interface AccountProps {
   session: AccountSession;
   onSession: (session: AccountSession) => void;
-  onSignedOut: (passwordChanged?: boolean) => void;
+  onSignedOut: (passwordChanged?: boolean, kept?: { assistants?: boolean; computers?: boolean }) => void;
 }
 
 export default function Account({ session, onSession, onSignedOut }: AccountProps) {
@@ -34,6 +34,8 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
   const [confirmation, setConfirmation] = useState("");
   const [passwordStatus, setPasswordStatus] = useState("");
   const [passwordSaving, setPasswordSaving] = useState(false);
+  const [hasOwnAssistants, setHasOwnAssistants] = useState(false);
+  const [hasOwnComputers, setHasOwnComputers] = useState(false);
 
   const saveProfile = async (locale: string, edit: "display" | "interface" | "correspondence" = "display", correspondenceLocale = account.correspondence_locale) => {
     const requestedName = edit === "display" ? displayName : account.display_name;
@@ -101,7 +103,7 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
       setCurrentPassword("");
       setNewPassword("");
       setConfirmation("");
-      onSignedOut(true);
+      onSignedOut(true, { assistants: hasOwnAssistants, computers: hasOwnComputers });
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) {
         try {
@@ -181,8 +183,8 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
           <p className="form-status" role="status">{passwordStatus === "" ? "" : t(passwordStatus)}</p>
         </form>
       </section>
-      <Assistants session={session} onSignedOut={onSignedOut} />
-      <Computers session={session} onSignedOut={onSignedOut} />
+      <Assistants session={session} onSignedOut={onSignedOut} onHasOwn={setHasOwnAssistants} />
+      <Computers session={session} onSignedOut={onSignedOut} onHasOwn={setHasOwnComputers} />
     </div>
   </section>;
 }
