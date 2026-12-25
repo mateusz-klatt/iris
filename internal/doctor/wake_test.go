@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/integrate"
+	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/wake"
 )
 
@@ -416,5 +418,150 @@ func TestDoctorWakeReportsDeletedAntigravityExecutableWithRestartAdvice(t *testi
 	}
 	if strings.Contains(text, "Unrecognized wake failure") {
 		t.Fatalf("deleted-exe failure fell back to unrecognized:\n%s", text)
+	}
+}
+
+func TestDoctorReportsRunningAntigravityHelperStatusAndRecovery(t *testing.T) {
+	origInspect := inspectAntigravityHelpers
+	t.Cleanup(func() { inspectAntigravityHelpers = origInspect })
+
+	layout := doctorLayout(t)
+	dir, err := layout.IrisConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook.AntigravityWakePath(dir), []byte("default\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pinned := dir
+	layout.PinnedConfigDir = func() (string, error) { return pinned, nil }
+	token := filepath.Join(dir, "hub.token")
+
+	var inspectedDir string
+	inspectAntigravityHelpers = func(configDir string, _ func(int) (proc.Snapshot, bool)) ([]hook.AntigravityHelperState, error) {
+		inspectedDir = configDir
+		return []hook.AntigravityHelperState{
+			{AgyPID: 101, Status: "live", HelperPID: 201},
+			{AgyPID: 102, Status: "stopped"},
+			{AgyPID: 103, Status: "arm_requested"},
+			{AgyPID: 104, Status: "failed"},
+			{AgyPID: 105, Status: "none"},
+			{AgyPID: 106, Status: "unreadable"},
+			{AgyPID: 107, Status: "unrecognized"},
+		}, nil
+	}
+
+	got := wakeReport(layout, token, time.Now())
+	if inspectedDir != dir {
+		t.Fatalf("inspected helper dir = %q, want %q", inspectedDir, dir)
+	}
+	var agyLines []string
+	for _, line := range got {
+		if text, ok := strings.CutPrefix(line, "antigravity wake: "); ok {
+			agyLines = append(agyLines, text)
+		}
+	}
+	wantPrefixes := []string{
+		"preference default; ",
+		"agy pid 101: helper pid 201 running; delivery is unverified",
+		"agy pid 102: helper not running for the current session; the next idle turn of an interactive session asks again if wake is on",
+		"agy pid 103: helper requested, not started yet",
+		"agy pid 104: helper failed or was refused, so Iris will not ask again in this agy process; ask the model to run `iris watch --client antigravity --wake`, or restart agy",
+		"agy pid 105: no helper running",
+		"agy pid 106: helper record unreadable; restart agy if wake stays unavailable",
+		"agy pid 107: helper record unrecognized; restart agy if wake stays unavailable",
+	}
+	if len(agyLines) != len(wantPrefixes) {
+		t.Fatalf("antigravity wake lines (%d) = %v", len(agyLines), agyLines)
+	}
+	for i, want := range wantPrefixes {
+		if !strings.HasPrefix(agyLines[i], want) {
+			t.Fatalf("line %d = %q, want prefix %q", i, agyLines[i], want)
+		}
+	}
+
+	// Unreadable helper directory reports a fixed message without leaking OS errors.
+	inspectAntigravityHelpers = func(string, func(int) (proc.Snapshot, bool)) ([]hook.AntigravityHelperState, error) {
+		return nil, errors.New("PRIVATE_DIR_ERROR")
+	}
+	errText := strings.Join(wakeReport(layout, token, time.Now()), "\n")
+	if !strings.Contains(errText, "antigravity wake: helper records unreadable") || strings.Contains(errText, "PRIVATE_DIR_ERROR") {
+		t.Fatalf("unreadable helper dir output:\n%s", errText)
+	}
+
+	// Non-default config directory skips helper inspection altogether.
+	called := false
+	inspectAntigravityHelpers = func(string, func(int) (proc.Snapshot, bool)) ([]hook.AntigravityHelperState, error) {
+		called = true
+		return []hook.AntigravityHelperState{{AgyPID: 999, Status: "failed"}}, nil
+	}
+	pinned = filepath.Join(layout.Home, "elsewhere")
+	otherText := strings.Join(wakeReport(layout, token, time.Now()), "\n")
+	if called || strings.Contains(otherText, "agy pid 999") {
+		t.Fatalf("non-default directory inspected helpers: called=%v\n%s", called, otherText)
+	}
+}
+
+func TestDoctorReadsOnDiskAntigravityHelperRecordWithoutLeakingSecretsOrChangingHubReport(t *testing.T) {
+	selfPID := os.Getpid()
+	selfSnap, ok := proc.Lookup(selfPID)
+	if !ok {
+		t.Fatal("proc.Lookup(os.Getpid()) failed")
+	}
+	layout := doctorLayout(t)
+	dir, err := layout.IrisConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	helperDir := filepath.Join(dir, "antigravity-helpers")
+	if err := os.MkdirAll(helperDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	token := filepath.Join(dir, "hub.token")
+	if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook.AntigravityWakePath(dir), []byte("on\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record := `{"current_session_id":"PRIVATE_SESSION","helper":{"status":"failed","session_id":"PRIVATE_SESSION","attempt_id":"PRIVATE_ATTEMPT"}}`
+	recordPath := filepath.Join(helperDir, fmt.Sprintf("%d-%d.json", selfPID, selfSnap.StartMS))
+	if err := os.WriteFile(recordPath, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layout.PinnedConfigDir = func() (string, error) { return dir, nil }
+
+	var stored []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == tokenScopePath {
+			writeBoundScope(w)
+			return
+		}
+		if r.URL.Path == "/v1/ui/doctor" {
+			stored, _ = io.ReadAll(r.Body)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	res, err := Run(context.Background(), Options{Layout: layout, HubURL: srv.URL, TokenFile: token, HTTP: srv.Client()})
+	if err != nil || !res.Stored {
+		t.Fatalf("doctor did not store its report: %+v, %v", res, err)
+	}
+	formatted := res.Format()
+	want := fmt.Sprintf("antigravity wake: agy pid %d: helper failed or was refused", selfPID)
+	if !strings.Contains(formatted, want) {
+		t.Fatalf("formatted output lacks failed helper line %q:\n%s", want, formatted)
+	}
+	for _, secret := range []string{"PRIVATE_SESSION", "PRIVATE_ATTEMPT"} {
+		if strings.Contains(formatted, secret) || bytes.Contains(stored, []byte(secret)) {
+			t.Fatalf("helper diagnostic leaked %q", secret)
+		}
+	}
+	if bytes.Contains(stored, []byte("helper failed")) || bytes.Contains(stored, []byte(fmt.Sprintf("agy pid %d", selfPID))) {
+		t.Fatalf("local helper diagnostic entered stored hub report: %s", stored)
 	}
 }

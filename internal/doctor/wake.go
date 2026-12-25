@@ -13,6 +13,7 @@ import (
 
 var wakeConfiguration = integrate.CodexWake
 var inspectWakes = wake.Inspect
+var inspectAntigravityHelpers = hook.InspectAntigravityHelpers
 
 const wakeRecovery = "Resume a live session so its exact queued prompt hook can consume its guard. Remove the exact guard file only after permanently closing that session and stopping its MCP child; removing a live guard can admit duplicate queue entries."
 const antigravityWakeRecovery = "Continue that agy conversation so a hook can scan its transcript. If the notification never reached it, the guard stays. Remove the exact guard file only after that conversation is permanently closed and its wake helper has stopped; removing a live guard can admit a duplicate notification."
@@ -22,21 +23,52 @@ const wakeLimits = "Configured idle wake allows one automatic wake per attention
 // antigravityPreference is what Antigravity's wake marker says. A computer on which wake was
 // switched off looks like one on which it works until a message arrives, so doctor names the state
 // and the command that changes it.
-func antigravityPreference(layout integrate.Layout, configDir string) string {
-	const on = "; the first idle turn of an interactive session asks the model to start the helper, current arming and delivery are unverified"
+func antigravityPreference(layout integrate.Layout, configDir string) (string, bool) {
+	const on = "; the first idle turn of an interactive session asks the model to start the helper; delivery is unverified"
 	switch preference, inDefaultDir, err := integrate.AntigravityWakePreference(layout, configDir); {
 	case err != nil:
-		return "preference unreadable, so wake is off"
+		return "preference unreadable, so wake is off", inDefaultDir
 	case !inDefaultDir:
-		return "off, because Iris uses another configuration directory here than the account's default one, and wake works only with that one"
+		return "off, because Iris uses another configuration directory here than the account's default one, and wake works only with that one", false
 	case preference == "":
-		return "no preference recorded, so wake is off; `iris integrate antigravity` turns it on"
+		return "no preference recorded, so wake is off; `iris integrate antigravity` turns it on", true
 	case preference == "off":
-		return "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` turns it on"
+		return "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` turns it on", true
 	case preference == "default", preference == "on":
-		return "preference " + preference + on
+		return "preference " + preference + on, true
 	default:
-		return "preference unrecognized, so wake is off; `iris integrate antigravity --wake` or `--no-wake` rewrites it"
+		return "preference unrecognized, so wake is off; `iris integrate antigravity --wake` or `--no-wake` rewrites it", true
+	}
+}
+
+func antigravityHelperLines(configDir string) []string {
+	helpers, err := inspectAntigravityHelpers(configDir, nil)
+	if err != nil {
+		return []string{"antigravity wake: helper records unreadable"}
+	}
+	lines := make([]string, 0, len(helpers))
+	for _, h := range helpers {
+		lines = append(lines, "antigravity wake: "+antigravityHelperLine(h))
+	}
+	return lines
+}
+
+func antigravityHelperLine(h hook.AntigravityHelperState) string {
+	switch h.Status {
+	case "live":
+		return fmt.Sprintf("agy pid %d: helper pid %d running; delivery is unverified", h.AgyPID, h.HelperPID)
+	case "stopped":
+		return fmt.Sprintf("agy pid %d: helper not running for the current session; the next idle turn of an interactive session asks again if wake is on", h.AgyPID)
+	case "arm_requested":
+		return fmt.Sprintf("agy pid %d: helper requested, not started yet", h.AgyPID)
+	case "failed":
+		return fmt.Sprintf("agy pid %d: helper failed or was refused, so Iris will not ask again in this agy process; ask the model to run `iris watch --client antigravity --wake`, or restart agy", h.AgyPID)
+	case "none":
+		return fmt.Sprintf("agy pid %d: no helper running", h.AgyPID)
+	case "unreadable":
+		return fmt.Sprintf("agy pid %d: helper record unreadable; restart agy if wake stays unavailable", h.AgyPID)
+	default:
+		return fmt.Sprintf("agy pid %d: helper record unrecognized; restart agy if wake stays unavailable", h.AgyPID)
 	}
 }
 
@@ -57,7 +89,12 @@ func wakeReport(layout integrate.Layout, tokenFile string, now time.Time) []stri
 	guards, inspectErr := inspectWakes(tokenFile)
 	for _, client := range []string{"codex", "antigravity"} {
 		if client == "antigravity" {
-			lines = append(lines, "antigravity wake: "+antigravityPreference(layout, filepath.Dir(tokenFile)))
+			configDir := filepath.Dir(tokenFile)
+			pref, inDefaultDir := antigravityPreference(layout, configDir)
+			lines = append(lines, "antigravity wake: "+pref)
+			if inDefaultDir {
+				lines = append(lines, antigravityHelperLines(configDir)...)
+			}
 		}
 		for _, guard := range guards {
 			if guard.Client == client {
