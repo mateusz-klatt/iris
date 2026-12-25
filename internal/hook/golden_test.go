@@ -275,7 +275,11 @@ const (
 	agyBuiltinsSession   = "0d71505d-f318-4bd4-bfc9-192d96c2df0c"
 	agyManageTaskSession = "27398647-5f0f-454c-aee3-6a95c55d2f1a"
 	// Captured from Antigravity 1.5.21 on Linux/WSL on 2026-12-01.
-	agyScheduleSession    = "f3179931-f803-4ebe-b5b6-400627d40c81"
+	agyScheduleSession = "f3179931-f803-4ebe-b5b6-400627d40c81"
+	// Captured from Antigravity 1.6.4 on Linux/WSL on 2026-12-25: same-conversation executionNum 0
+	// (continuationActive: false) and executionNum 1 (continuationActive: true) after a background
+	// wait_for_attention call completed inside the Stop-continued turn (#924).
+	agyMCPWakeSession     = "21f3aaea-c98d-45f8-94ec-8b6eb57f8dd2"
 	cursorSession         = "<SESSION_OR_TOOL_ID>"
 	cursorPluginSession   = "00000000-0000-4000-8000-000000000001"
 	cursorPluginRoot      = "/home/user/tmp/cursor-cap/proj"
@@ -328,7 +332,9 @@ var fixtureWant = map[string]decoded{
 	"antigravity/pre_tool_use_update_steps_done.json":  {kind: KindPreTool, session: agyBuiltinsSession, cwd: proj, tool: "update_steps", class: ClassOther, call: "8"},
 	"antigravity/session_start.json":                   {kind: KindSessionStart, session: agySession, cwd: proj},
 	"antigravity/stop.json":                            {kind: KindStop, session: agySession, cwd: proj},
+	"antigravity/stop_1.6.4.json":                      {kind: KindStop, session: agyMCPWakeSession, cwd: agyWakeProj},
 	"antigravity/stop_continuation.json":               {kind: KindStop, session: agyWakeSession, cwd: agyWakeProj},
+	"antigravity/stop_continuation_1.6.4.json":         {kind: KindStop, session: agyMCPWakeSession, cwd: agyWakeProj},
 	// The same Stop of agy 1.5.8 under -p, a prompt piped in, and -i in a terminal (ADR 031).
 	"antigravity/stop_interactive.json": {kind: KindStop, session: "67c3ad56-e149-4fbb-aaf9-90195aaa42e5", cwd: proj},
 	"antigravity/stop_piped.json":       {kind: KindStop, session: "f3172ef0-c7f6-4f31-9901-fec18a1237d5", cwd: proj},

@@ -691,12 +691,14 @@ already recorded.
   `wait_for_attention` call recorded for the current conversation, `Stop` asks once for
   `wait_for_attention`. If `wait_for_attention` returns immediately inside that prolonged turn
   because attention was already pending, claiming the wake marks the waiter `woken` so the
-  subsequent `Stop` (`executionNum > 0`, `!continuationActive`) asks once more to re-arm the
-  background wait (errors or non-wake exits clear the waiter instead of marking `woken`, so they do
-  not loop). If the model ignores an ask, `Stop` latches `not_waiting` for that conversation and
-  stops asking until the model calls `wait_for_attention` or starts a new conversation. `iris
-  doctor` reports `preference mcp` and each running `agy` process's waiting state (including when no
-  tool is waiting).
+  subsequent `Stop` (which on `agy 1.6.4` arrives with `executionNum > 0` and `continuationActive:
+  true`, captured in `stop_continuation_1.6.4.json`) asks once more to re-arm the background wait
+  (errors or non-wake exits clear the waiter instead of marking `woken`, and a failed `conv-*.json`
+  replace while consuming `woken` suppresses the ask and fails open per D3, so neither can loop).
+  If the model ignores an ask, `Stop` latches `not_waiting` for that conversation and stops asking
+  until the model calls `wait_for_attention` or starts a new conversation. `iris doctor` reports
+  `preference mcp` and each running `agy` process's waiting state (including when no tool is
+  waiting).
 
 ### What each mechanism cannot do
 
