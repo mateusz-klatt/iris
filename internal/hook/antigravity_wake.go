@@ -711,7 +711,7 @@ func quoteAntigravityIrisPath(p, goos string) (string, bool) {
 
 func antigravityWakeReason(quotedIris string) string {
 	cmd := quotedIris + " watch --client antigravity --wake"
-	return "Iris wake helper request (this asks once; it cannot force execution): call `run_command` synchronously (`IsDaemon: false`, `WaitMsBeforeAsync: 5000`, and `BypassSandbox: true` when `BypassSandbox` is available) with `CommandLine` set to `" + cmd + "`, then stop without adding extra text."
+	return "Iris wake helper request (this asks once; it cannot force execution): call `run_command` synchronously (`IsDaemon: false`, `WaitMsBeforeAsync: 5000`, and `BypassSandbox: true` when `BypassSandbox` is available) with `CommandLine` set to `" + cmd + "`, then reply with one short closing sentence."
 }
 
 func isIrisBinaryName(p string) bool {

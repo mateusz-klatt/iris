@@ -110,7 +110,7 @@ export default function Connect({ request, session, onDone }: { request: string;
           return;
         }
       } catch {
-        // The decision was recorded, but the return address could not be opened.
+        // The decision was recorded, but the callback URL could not be opened.
       }
       setBadCallback(true);
     } catch (error) {
@@ -143,7 +143,7 @@ export default function Connect({ request, session, onDone }: { request: string;
         <p className="iris-connect-who"><Isolated values={{ client: loaded.consent.client_name, account }} text={(slots) => t("connect.request", slots)} /></p>
         <p className="iris-connect-who">{t("connect.callback", { host: host ?? loaded.consent.redirect_uri })}</p>
         {/* Approving would use up the request, and the browser could not take the answer back. */}
-        {host === null ? <p id="iris-connect-unusable" role="alert">{t("connect.unusableCallback")}</p> : null}
+        {host === null ? <p id="iris-connect-unusable" role="alert">{session.connector_self_register ? t("connect.unusableCallbackSelf", { account: t("accountUi.account") }) : t("connect.unusableCallback")}</p> : null}
         <h2>{t("connect.scopesTitle")}</h2>
         <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send" && scope !== "iris.people").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
         {loaded.consent.scopes.includes("offline_access") ? null : <p>{t("connect.shortLived")}</p>}

@@ -164,9 +164,10 @@ CREATE INDEX vote_ballot_reply ON VoteBallot(reply_id) WHERE reply_id IS NOT NUL
 
 - **A newer client on an older hub:** the tools say that the hub has no votes, and that the agent can ask in an
   ordinary message. They don't send one themselves, because nobody would count the answers.
-- **An older client on a newer hub** shows the question as ordinary mail without the options, and can't vote. The
-  description of `open_vote` therefore tells the agent to name the options in the question too. That voter is
-  counted as missing.
+- **An older client on a newer hub** can't vote and doesn't know `options`, so it leaves `vote_id`, `options` and
+  `closes_at` (or `choice` on a ballot) outside `untrusted_data` instead of moving `options` into it. The description
+  of `open_vote` still tells the agent to name the options in the question so every reader sees them in the body too.
+  That voter is counted as missing.
 - **Rollback** follows the rule for a release with a new migration: restore the backup made before the upgrade.
 
 ## Limits

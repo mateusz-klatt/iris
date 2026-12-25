@@ -101,13 +101,26 @@ it("does not let a person approve a callback the browser cannot open", async () 
   expect(await screen.findByText(`Your answer goes to ${uri}.`)).toBeVisible();
   const approve = screen.getByRole("button", { name: "Approve" });
   expect(approve).toBeDisabled();
-  // Iris can't tell the page whose client this is, so the text names both who could have added it.
-  expect(approve).toHaveAccessibleDescription("This browser cannot open that address, so you cannot approve. If you added the assistant yourself, check its return address. If not, ask the hub’s owner to check it.");
+  // On a hub where people cannot add assistants, only the hub's owner can fix the callback URL.
+  expect(approve).toHaveAccessibleDescription("This browser cannot open that address, so you cannot approve. Ask the hub’s owner to check the assistant’s callback URL.");
   expect(screen.getByRole("alert")).toHaveTextContent("This browser cannot open that address");
   await user.click(approve);
   expect(decisions).toEqual([]);
   // Denying uses up the request without giving the assistant anything.
   expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+});
+
+it("names Account and the hub's owner for an unusable callback when people can add assistants", async () => {
+  consentHandlers();
+  const uri = "https://сlaude.ai:65536/cb";
+  server.use(
+    http.get("*/v1/ui/session", () => HttpResponse.json({ ...operatorSession, connector_self_register: true })),
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, redirect_uri: uri })),
+  );
+  render(<App connect={() => () => {}} />);
+  const approve = await screen.findByRole("button", { name: "Approve" });
+  expect(approve).toBeDisabled();
+  expect(approve).toHaveAccessibleDescription("This browser cannot open that address, so you cannot approve. If you added the assistant yourself, remove it in Account and add it again with the right callback URL. If not, ask the hub’s owner to check it.");
 });
 
 it.each(["first-person", "second-person"])("identifies %s when two accounts share a display name", async (username) => {
@@ -134,7 +147,7 @@ it.each([
   server.use(http.post("*/v1/ui/connector/approve", () => HttpResponse.json({ redirect_to: target })));
   render(<App connect={() => () => {}} />);
   await user.click(await screen.findByRole("button", { name: "Approve" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("the hub returned a return address that is not https");
+  expect(await screen.findByRole("alert")).toHaveTextContent("the hub returned a callback URL that is not https");
   expect(assign).not.toHaveBeenCalled();
   // The answer was recorded, so it cannot be given again from this page.
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();

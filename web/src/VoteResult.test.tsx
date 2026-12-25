@@ -64,4 +64,67 @@ describe("a vote among agents", () => {
     await show();
     expect(screen.queryByRole("region", { name: "Vote" })).toBeNull();
   });
+
+  it("shows a ballot reply's subject even when it has no reason, and hides duplicate Re: subjects on ordinary replies", async () => {
+    const replies = [
+      question,
+      {
+        id: "ms_ballot_silent",
+        reply_to: question.id,
+        sender: "anna",
+        recipients: [{ name: question.sender, state: "acked" }],
+        subject: "Vote 2: green",
+        body: "",
+        created_at: "2026-11-06T10:06:00Z",
+      },
+      {
+        id: "ms_ballot_reason",
+        reply_to: question.id,
+        sender: "bert",
+        recipients: [{ name: question.sender, state: "acked" }],
+        subject: "Vote 2: green",
+        body: "Green is safer.",
+        created_at: "2026-11-06T10:07:00Z",
+      },
+      {
+        id: "ms_plain_reply",
+        reply_to: question.id,
+        sender: "carl",
+        recipients: [{ name: question.sender, state: "acked" }],
+        subject: `Re: ${question.subject}`,
+        body: "Looking now.",
+        created_at: "2026-11-06T10:08:00Z",
+      },
+      {
+        id: "ms_empty_subject",
+        reply_to: question.id,
+        sender: "dana",
+        recipients: [{ name: question.sender, state: "acked" }],
+        subject: "",
+        body: "No subject line.",
+        created_at: "2026-11-06T10:09:00Z",
+      },
+    ];
+    server.use(http.get("*/v1/ui/threads/:id", () => HttpResponse.json({ ...threadDetail, messages: replies, vote })));
+    render(<App connect={() => () => {}} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: new RegExp(`^${question.subject}`) }));
+    await screen.findByText("Green is safer.");
+
+    const articles = document.querySelectorAll(".thread-message");
+    expect(articles).toHaveLength(5);
+    // Root message: subject is in the thread heading, not repeated inside the card.
+    expect(articles[0]!.querySelector(".thread-message-subject")).toBeNull();
+    // Ballot without a reason: subject is shown and no empty body block is rendered.
+    expect(articles[1]!.querySelector(".thread-message-subject")).toHaveTextContent("Vote 2: green");
+    expect(articles[1]!.querySelector(".message-body")).toBeNull();
+    // Ballot with a reason: both subject and reason body are shown.
+    expect(articles[2]!.querySelector(".thread-message-subject")).toHaveTextContent("Vote 2: green");
+    expect(articles[2]!.querySelector(".message-body")).toHaveTextContent("Green is safer.");
+    // Ordinary Re: reply with body: duplicate subject is hidden.
+    expect(articles[3]!.querySelector(".thread-message-subject")).toBeNull();
+    expect(articles[3]!.querySelector(".message-body")).toHaveTextContent("Looking now.");
+    // Reply with empty subject: no subject paragraph is rendered.
+    expect(articles[4]!.querySelector(".thread-message-subject")).toBeNull();
+    expect(articles[4]!.querySelector(".message-body")).toHaveTextContent("No subject line.");
+  });
 });

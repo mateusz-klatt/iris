@@ -635,23 +635,29 @@ func sameWorktree(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
+// normalizeExplicitPath folds Win32 trailing dots and spaces on an explicit claim's path in a
+// Windows checkout, matching the paths edit hooks report (gitinfo.WindowsNames). A prefix claim
+// names a directory, so its last name loses only what Windows strips from a name with more after
+// it. An empty repo-wide prefix and POSIX checkouts stay as given.
+func normalizeExplicitPath(p, kind, worktree string) string {
+	if p == "" || !windowsDisplay(worktree) {
+		return p
+	}
+	return strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), kind == "prefix"), "/")
+}
+
 // checkoutPath is an explicit claim's path inside its checkout: the part of p, which is relative to
 // the session's repository, below the checkout's place there (ADR 033). A literal prefix match is
 // stripped first so a verbatim Windows nested checkout whose prefix ends in a single dot (such as
 // "sub." below \\?\C:\outer \) keeps its prefix intact while names inside it still fold by Win32
 // rules. Otherwise, on a Windows checkout, Win32 dot/space aliases on the prefix itself (such as
-// "frontend./src./x.ts" for "frontend") are folded before matching. A prefix claim names a
-// directory, so its last name loses only what Windows strips from a name with more after it.
+// "frontend./src./x.ts" for "frontend") are folded before matching.
 func checkoutPath(p, kind, prefix, worktree string) (string, bool) {
 	if rest, ok := strings.CutPrefix(p, prefix+"/"); ok {
-		if windowsDisplay(worktree) {
-			rest = strings.Join(gitinfo.WindowsNames(strings.Split(rest, "/"), kind == "prefix"), "/")
-		}
-		return rest, true
+		return normalizeExplicitPath(rest, kind, worktree), true
 	}
 	if !windowsDisplay(worktree) {
 		return "", false
 	}
-	p = strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), kind == "prefix"), "/")
-	return strings.CutPrefix(p, prefix+"/")
+	return strings.CutPrefix(normalizeExplicitPath(p, kind, worktree), prefix+"/")
 }
