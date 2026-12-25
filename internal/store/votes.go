@@ -46,7 +46,7 @@ func (t *transaction) openVote(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	if found {
-		return out, t.replayDeliveries(out)
+		return out, t.replayDeliveries(out, "unknown vote")
 	}
 	voters, err := t.recipients(e, r.To)
 	if err != nil {
@@ -136,14 +136,14 @@ type vote struct {
 // handed over is closed too, so nothing has to run when that happens or at the deadline.
 func (v vote) closed(now time.Time) bool { return v.missing == 0 || now.UnixMilli() >= v.closes }
 
-// replayDeliveries refuses a saved vote answer that delivered to a repository where a member's
+// replayDeliveries refuses a saved mail or vote answer that delivered to a repository where a member's
 // token may no longer write (ADR 051).
-func (t *transaction) replayDeliveries(out map[string]any) error {
+func (t *transaction) replayDeliveries(out map[string]any, gone string) error {
 	deliveries, _ := out["deliveries"].([]any)
 	for _, raw := range deliveries {
 		d, _ := raw.(map[string]any)
 		if repo, _ := d["repository_id"].(string); t.scope != nil && !t.scope[repo] {
-			return fail("not_found", "unknown vote")
+			return fail("not_found", gone)
 		}
 	}
 	return nil
@@ -195,7 +195,7 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	if found {
-		if err = t.replayDeliveries(out); err != nil {
+		if err = t.replayDeliveries(out, "unknown vote"); err != nil {
 			return nil, err
 		}
 		out["vote"], err = t.voteResult(e.AgentID, r.VoteID)
@@ -464,9 +464,10 @@ type ballotCount struct {
 // countBallots counts the ballots of the voters that meet the condition on their Agent, a.
 func (t *transaction) countBallots(v vote, visible string, args []any) (ballotCount, error) {
 	out := ballotCount{ballots: []map[string]any{}, counts: make([]int, len(v.options))}
+	queryArgs := append(append(t.connectorLiveArgs(), args...), v.id)
 	rows, err := t.rows(`SELECT a.id,`+mailAgentLabel+`,a.repository_id,COALESCE(b.choice,0),b.cast_ms IS NULL,
- b.choice IS NULL AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active'),`+visible+`
- FROM VoteBallot b JOIN Agent a ON a.id=b.agent_id WHERE b.vote_id=? ORDER BY a.name`, append(args, v.id)...)
+ b.choice IS NULL AND NOT EXISTS(SELECT 1 FROM Execution e WHERE e.agent_id=a.id AND `+connectorLiveSQL+`),`+visible+`
+ FROM VoteBallot b JOIN Agent a ON a.id=b.agent_id WHERE b.vote_id=? ORDER BY a.name`, queryArgs...)
 	if err != nil {
 		return out, err
 	}

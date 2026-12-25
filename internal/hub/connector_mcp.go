@@ -988,7 +988,7 @@ func shortenAgentClaims(out map[string]any) bool {
 // with the stdio server's notice, so a client that keeps only a prefix still sees it.
 func (h *Hub) connectorResult(operation string, out map[string]any) *mcp.CallToolResult {
 	notice := untrusted.MailNotice
-	if operation == "ui_votes" {
+	if _, hasVote := out["vote"]; operation == "ui_votes" || hasVote {
 		notice = untrusted.VoteNotice
 	}
 	text := connectorBuffer{limit: connectorToolTextLimit}

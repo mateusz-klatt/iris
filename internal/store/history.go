@@ -72,9 +72,13 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 		return nil, matchError(err)
 	}
 	defer func() { _ = rows.Close() }()
-	items := []map[string]any{}
-	size := len(`{"messages":[],"next":""}`)
-	next := ""
+	type historyEntry struct {
+		item map[string]any
+		at   int64
+		id   string
+	}
+	var candidates []historyEntry
+	byID := map[string]map[string]any{}
 	for rows.Next() {
 		var id, thread, sender, subject, body, repo, repoName, account, username, display, correspondence, connector string
 		var created int64
@@ -85,9 +89,24 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 		if sender == "human" {
 			item["reply_address"] = "human:" + repo
 		}
-		raw, _ := json.Marshal(item)
+		candidates = append(candidates, historyEntry{item: item, at: created, id: id})
+		byID[id] = item
+	}
+	err = matchError(rows.Err())
+	_ = rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err = t.markVotes(byID); err != nil {
+		return nil, err
+	}
+	items := []map[string]any{}
+	size := len(`{"messages":[],"next":""}`)
+	next := ""
+	for _, c := range candidates {
+		raw, _ := json.Marshal(c.item)
 		candidate := cursor
-		candidate.At, candidate.ID = created, id
+		candidate.At, candidate.ID = c.at, c.id
 		cursorRaw, _ := json.Marshal(candidate)
 		if len(items) == limit || (len(items) > 0 && size+len(raw)+1+base64.RawURLEncoding.EncodedLen(len(cursorRaw)) > inboxBudget) {
 			raw, _ = json.Marshal(cursor)
@@ -95,13 +114,10 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 			break
 		}
 		size += len(raw) + 1
-		items = append(items, item)
+		items = append(items, c.item)
 		cursor = candidate
 	}
-	if err = matchError(rows.Err()); err != nil {
-		return nil, err
-	}
-	return map[string]any{"messages": items, "next": next}, t.markVotes(byMessage(items))
+	return map[string]any{"messages": items, "next": next}, nil
 }
 
 func (t *transaction) readMessageBody(r Request) (map[string]any, error) {
