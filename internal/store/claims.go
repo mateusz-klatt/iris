@@ -565,6 +565,8 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 			return nil, fail("bad_request", "the path does not lie in its checkout")
 		}
 		p = rest
+	} else {
+		p = normalizeExplicitPath(p, r.Kind, e.Worktree)
 	}
 	key := pathKey(p, policy)
 	cs, err := t.claimRows(repo)
