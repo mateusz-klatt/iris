@@ -700,3 +700,81 @@ func TestAPrefixClaimInAWindowsCheckoutKeepsItsDirectorysName(t *testing.T) {
 		}
 	}
 }
+
+// Own-repository explicit claims on Windows (single and batch) fold Win32 trailing dots and spaces
+// just as nested-checkout claims and edit hooks do, so two sessions cannot hold the same NTFS file
+// under different spellings (#864, point 43). Repo-wide prefixes and POSIX checkouts stay verbatim.
+func TestAnOwnRepoExplicitClaimOnWindowsFoldsWin32NamesAndConflictsWithEdits(t *testing.T) {
+	s, _, _ := testStore(t)
+	startWin := func(session, worktree string) Request {
+		out := call(t, s, "sessions", Request{
+			Client: "codex", Host: "host", SessionID: session,
+			Cwd: worktree, Worktree: worktree, RemoteURL: superRemote, RootCommit: "snapper-root", Source: "hook",
+		})
+		return Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64)}
+	}
+	holder := startWin("holder", `C:\snapper`)
+	editor := startWin("editor", `C:\snapper-wt2`)
+
+	for _, c := range []struct{ kind, claimed, stored, edited string }{
+		{"exact", "a.go.", "a.go", "a.go"},
+		{"exact", "a.go ", "a.go", "a.go"},
+		{"exact", "dir./a.go. ", "dir/a.go", "dir/a.go"},
+		{"exact", "src /y.go.", "src /y.go", "src /y.go"},
+		{"prefix", "doc.", "doc", "doc/x.go"},
+		{"prefix", "src ", "src ", "src /x.go"},
+		{"prefix", "lib..", "lib..", "lib../x.go"},
+	} {
+		single := claimRequest(holder, "own-single-"+c.kind+"-"+c.claimed, c.claimed, c.kind)
+		batch := batchRequest(holder, "own-batch-"+c.kind+"-"+c.claimed, []ClaimSpec{{Kind: c.kind, Path: c.claimed}})
+		for route, req := range map[string]Request{"claim": single, "claim_batch": batch} {
+			call(t, s, route, req)
+			conflicts := call(t, s, "touch", Request{
+				ExecutionID: editor.ExecutionID, Generation: editor.Generation,
+				ToolCallID: route + "-" + c.claimed, Paths: []string{c.edited},
+			})["conflicts"].([]map[string]any)
+			if len(conflicts) != 1 || conflicts[0]["claimed_path"] != c.stored {
+				t.Errorf("%s(%s %q), then touch(%q): conflicts = %v, want one with claimed_path %q", route, c.kind, c.claimed, c.edited, conflicts, c.stored)
+			}
+			call(t, s, "release", Request{ExecutionID: holder.ExecutionID, Generation: holder.Generation, All: true})
+		}
+
+		// Reverse direction: editor holds automatic claim, holder's explicit claim with trailing dot/space conflicts.
+		call(t, s, "touch", Request{
+			ExecutionID: editor.ExecutionID, Generation: editor.Generation,
+			ToolCallID: "rev-" + c.kind + "-" + c.claimed, Paths: []string{c.edited},
+		})
+		expectError(t, s, "claim", claimRequest(holder, "rev-single-"+c.kind+"-"+c.claimed, c.claimed, c.kind), "conflict")
+		expectError(t, s, "claim_batch", batchRequest(holder, "rev-batch-"+c.kind+"-"+c.claimed, []ClaimSpec{{Kind: c.kind, Path: c.claimed}}), "conflict")
+		call(t, s, "release", Request{ExecutionID: editor.ExecutionID, Generation: editor.Generation, All: true})
+	}
+
+	// Duplicate Win32 spellings in one own-repo batch deduplicate to a single claim.
+	batchOut := call(t, s, "claim_batch", batchRequest(holder, "dedup-win", []ClaimSpec{
+		{Kind: "exact", Path: "dir./dup.go."},
+		{Kind: "exact", Path: "dir/dup.go"},
+	}))
+	granted := batchOut["claims"].([]map[string]any)
+	if len(granted) != 1 || granted[0]["path"] != "dir/dup.go" {
+		t.Fatalf("batch duplicate Win32 spellings = %v, want single dir/dup.go", granted)
+	}
+	call(t, s, "release", Request{ExecutionID: holder.ExecutionID, Generation: holder.Generation, All: true})
+
+	// Repo-wide empty prefix stays empty on Windows.
+	wideReq := claimRequest(holder, "win-wide", ".", "prefix")
+	wideReq.RepoWide = true
+	wideFence := call(t, s, "claim", wideReq)["fence"]
+	var widePath string
+	if err := s.db.QueryRow("SELECT path FROM Claim WHERE fence=?", wideFence).Scan(&widePath); err != nil || widePath != "" {
+		t.Fatalf("Windows repo-wide prefix stored as %q, want empty, err=%v", widePath, err)
+	}
+	call(t, s, "release", Request{ExecutionID: holder.ExecutionID, Generation: holder.Generation, All: true})
+
+	// POSIX own-repository explicit claims keep trailing dots and spaces verbatim.
+	posix, _ := register(t, s, "posix-own", "/src/snapper", superRemote, "snapper-root")
+	posixFence := call(t, s, "claim", claimRequest(posix, "posix-dot", "a.go.", "exact"))["fence"]
+	var posixPath string
+	if err := s.db.QueryRow("SELECT path FROM Claim WHERE fence=?", posixFence).Scan(&posixPath); err != nil || posixPath != "a.go." {
+		t.Fatalf("POSIX own-repo claim folded to %q, want a.go., err=%v", posixPath, err)
+	}
+}

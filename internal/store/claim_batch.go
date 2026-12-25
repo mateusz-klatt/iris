@@ -118,6 +118,8 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 				return fail("bad_request", "the path does not lie in its checkout")
 			}
 			p = rest
+		} else {
+			p = normalizeExplicitPath(p, spec.Kind, worktree)
 		}
 		br, err := loadRepo(repo)
 		if err != nil {
@@ -138,7 +140,7 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 
 	ownLoc := e.location()
 	for _, spec := range r.Claims {
-		if err := addItem(e.Repo, ownLoc, "", "", spec); err != nil {
+		if err := addItem(e.Repo, ownLoc, "", e.Worktree, spec); err != nil {
 			return nil, err
 		}
 	}
