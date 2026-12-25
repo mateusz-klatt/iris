@@ -23,6 +23,8 @@ import (
 // AntigravityWaitTool is the Antigravity-only read-only MCP tool that waits for new Iris attention.
 const AntigravityWaitTool = hook.AntigravityWaitTool
 
+var claimAntigravityWaitWake = hook.ClaimAntigravityWaitWake
+
 const (
 	defaultAntigravityWaitTimeout  = 4 * time.Hour
 	defaultAntigravityWaitRecovery = 150 * time.Second
@@ -247,7 +249,6 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 	if duplicate {
 		return waitDuplicateResult(), nil
 	}
-	convID := owner.SessionID
 
 	var (
 		currentExec string
@@ -309,7 +310,7 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 			currentExec, stream, cursor = b.ExecutionID, "", 0
 		}
 
-		read, err := w.readAttention(runCtx, resolver.Hub, b, cursor, stream)
+		msg, wake, retryPending, err := w.pollAttention(runCtx, resolver.Hub, b, owner, anc, hasAnc, &stream, &cursor)
 		if err != nil {
 			if stop, stopErr := handleTransient(err); stop {
 				return nil, stopErr
@@ -319,15 +320,12 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 			}
 			continue
 		}
-		stream, cursor = read.Stream, read.HighWater
-		if !w.sessionSuperseded(convID, anc, hasAnc) {
-			if msg, wake := w.checkAttention(owner, b.ExecutionID, read); wake {
-				return map[string]any{"attention": true, "message": msg}, nil
-			}
+		if wake {
+			return map[string]any{"attention": true, "message": msg}, nil
 		}
 
 		openedAt := w.cfg.Now()
-		res, done, err := w.watchStream(runCtx, resolver, b, owner, anc, hasAnc, &stream, &cursor)
+		res, done, err := w.watchStream(runCtx, resolver, b, owner, anc, hasAnc, &stream, &cursor, retryPending)
 		if done {
 			return res, nil
 		}
@@ -367,17 +365,39 @@ func (w *antigravityWaiter) readAttention(ctx context.Context, hub *hubclient.Cl
 	return out, nil
 }
 
-func (w *antigravityWaiter) checkAttention(owner hook.AntigravityWaiterOwner, execID string, read waitAttentionRead) (string, bool) {
+func (w *antigravityWaiter) pollAttention(
+	ctx context.Context,
+	hub *hubclient.Client,
+	b binding.Bound,
+	owner hook.AntigravityWaiterOwner,
+	anc proc.Ancestor,
+	hasAnc bool,
+	stream *string,
+	cursor *int64,
+) (msg string, wake, retry bool, err error) {
+	read, err := w.readAttention(ctx, hub, b, *cursor, *stream)
+	if err != nil {
+		return "", false, false, err
+	}
+	*stream, *cursor = read.Stream, read.HighWater
+	if w.sessionSuperseded(owner.SessionID, anc, hasAnc) {
+		return "", false, false, nil
+	}
+	msg, wake, retry = w.checkAttention(owner, b.ExecutionID, read)
+	return msg, wake, retry, nil
+}
+
+func (w *antigravityWaiter) checkAttention(owner hook.AntigravityWaiterOwner, execID string, read waitAttentionRead) (msg string, wake, retry bool) {
 	id := read.Attention.Identity
 	if !id.Known || !id.Pending || read.Stream == "" || read.HighWater < 0 || id.Stream != read.Stream || id.Cursor <= 0 || id.Cursor > read.HighWater {
-		return "", false
+		return "", false, false
 	}
 	convID := owner.SessionID
 	if w.cfg.Sessions != nil && convID != "" {
 		if told, err := w.cfg.Sessions.Told("antigravity", convID); err == nil &&
 			told.Identity.Pending && told.Identity.Stream == id.Stream &&
 			told.Identity.Cursor <= read.HighWater && id.Cursor <= told.Identity.Cursor {
-			return "", false
+			return "", false, false
 		}
 	}
 	key := cmp.Or(convID, execID)
@@ -386,18 +406,21 @@ func (w *antigravityWaiter) checkAttention(owner hook.AntigravityWaiterOwner, ex
 	alreadyWoken := prev.Pending && prev.Stream == id.Stream && prev.Cursor <= read.HighWater && id.Cursor <= prev.Cursor
 	w.mu.Unlock()
 	if alreadyWoken {
-		return "", false
+		return "", false, false
 	}
 	if w.cfg.ConfigDir != "" && convID != "" && owner.WaitID != "" {
-		claimed, err := hook.ClaimAntigravityWaitWake(w.cfg.ConfigDir, owner, id.Stream, id.Cursor, read.HighWater, w.cfg.Lookup)
-		if err != nil || !claimed {
-			return "", false
+		claimed, err := claimAntigravityWaitWake(w.cfg.ConfigDir, owner, id.Stream, id.Cursor, read.HighWater, w.cfg.Lookup)
+		if err != nil {
+			return "", false, true
+		}
+		if !claimed {
+			return "", false, false
 		}
 	}
 	w.mu.Lock()
 	w.lastWoken[key] = id
 	w.mu.Unlock()
-	return attentionMessage(read.Attention), true
+	return attentionMessage(read.Attention), true, false
 }
 
 func attentionMessage(att hubclient.Attention) string {
@@ -467,6 +490,7 @@ func (w *antigravityWaiter) watchStream(
 	hasAnc bool,
 	stream *string,
 	cursor *int64,
+	retryPending bool,
 ) (any, bool, error) {
 	conn, err := dialWaitWS(ctx, resolver.Hub, b, *cursor, *stream)
 	if err != nil {
@@ -517,20 +541,28 @@ func (w *antigravityWaiter) watchStream(
 			if resolver.Lost() || resolver.Rebound(b) {
 				return nil, false, nil
 			}
+			if retryPending {
+				msg, wake, retry, aerr := w.pollAttention(ctx, resolver.Hub, b, owner, anc, hasAnc, stream, cursor)
+				if aerr != nil {
+					return nil, false, aerr
+				}
+				if wake {
+					return map[string]any{"attention": true, "message": msg}, true, nil
+				}
+				retryPending = retry
+			}
 		case f := <-frames:
 			if f.Kind != "inbox_changed" && f.Kind != "claim_available" && f.Kind != "reset" {
 				continue
 			}
-			read, aerr := w.readAttention(ctx, resolver.Hub, b, *cursor, *stream)
+			msg, wake, retry, aerr := w.pollAttention(ctx, resolver.Hub, b, owner, anc, hasAnc, stream, cursor)
 			if aerr != nil {
 				return nil, false, aerr
 			}
-			*stream, *cursor = read.Stream, read.HighWater
-			if !w.sessionSuperseded(owner.SessionID, anc, hasAnc) {
-				if msg, wake := w.checkAttention(owner, b.ExecutionID, read); wake {
-					return map[string]any{"attention": true, "message": msg}, true, nil
-				}
+			if wake {
+				return map[string]any{"attention": true, "message": msg}, true, nil
 			}
+			retryPending = retry
 			if f.Kind == "reset" {
 				return nil, false, nil
 			}

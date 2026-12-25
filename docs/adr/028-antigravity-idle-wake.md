@@ -682,17 +682,21 @@ already recorded.
 - **`wait_for_attention` (Antigravity-only, read-only):** exposed by `iris mcp` only when
   `--client antigravity --mcp-wake` is set. Uses its own long wait timeout (4 hours instead of the
   10-second RPC deadline of ordinary MCP tools), follows the session's attention stream without
-  consuming the `iris-watch` cursor, and reconnects across short hub restarts (within the 120 s
+  consuming the `iris-watch` cursor, and reconnects across short hub restarts (within the 150 s
   recovery window / transient hub outages) without waking the model. Returns only a fixed
   content-free notice that new mail or a freed claim is waiting (never subject, body, or sender).
 - **Mutual exclusion and single `Stop` re-arm:** while `antigravity-wake` is `mcp`, `Stop` never
   requests the detached helper and any existing helper stops at its next check. When an interactive
   session reaches an idle `Stop` (`executionNum == 0`, `!continuationActive`) with no live
   `wait_for_attention` call recorded for the current conversation, `Stop` asks once for
-  `wait_for_attention`. If the model ignores the ask, `Stop` latches `not_waiting` for that
-  conversation and stops asking until the model calls `wait_for_attention` or starts a new
-  conversation. `iris doctor` reports `preference mcp` and each running `agy` process's waiting
-  state (including when no tool is waiting).
+  `wait_for_attention`. If `wait_for_attention` returns immediately inside that prolonged turn
+  because attention was already pending, claiming the wake marks the waiter `woken` so the
+  subsequent `Stop` (`executionNum > 0`, `!continuationActive`) asks once more to re-arm the
+  background wait (errors or non-wake exits clear the waiter instead of marking `woken`, so they do
+  not loop). If the model ignores an ask, `Stop` latches `not_waiting` for that conversation and
+  stops asking until the model calls `wait_for_attention` or starts a new conversation. `iris
+  doctor` reports `preference mcp` and each running `agy` process's waiting state (including when no
+  tool is waiting).
 
 ### What each mechanism cannot do
 

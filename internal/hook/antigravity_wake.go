@@ -435,6 +435,8 @@ func classifyAntigravityWaiter(dir string, st antigravityProcState, lookup func(
 			return "not_waiting", 0
 		}
 		return "none", 0
+	case "woken":
+		return "none", 0
 	default:
 		return "unrecognized", 0
 	}
@@ -751,16 +753,15 @@ func ClaimAntigravityWaitWake(configDir string, owner AntigravityWaiterOwner, st
 	}
 	conv.LastWokenStream = stream
 	conv.LastWokenCursor = cursor
-	if sameWaiterOwner(conv.Waiter, owner) {
-		conv.Waiter = nil
-	}
+	wokenRec := &antigravityWaiterRecord{Status: "woken", SessionID: owner.SessionID}
+	conv.Waiter = wokenRec
 	if err := writeAntigravityJSON(m.dir, convPath, conv); err != nil {
 		return false, err
 	}
 	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
 		st := readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
 		if sameWaiterOwner(st.Waiter, owner) {
-			st.Waiter = nil
+			st.Waiter = wokenRec
 			_ = writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st)
 		}
 	}
@@ -1207,13 +1208,15 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 				} else {
 					waitingForSession := (procState.Waiter != nil && procState.Waiter.SessionID == ev.SessionID && waiterAlive(procState.Waiter, lookupAntigravityProc)) ||
 						(convState.Waiter != nil && convState.Waiter.SessionID == ev.SessionID && waiterAlive(convState.Waiter, lookupAntigravityProc))
+					wokenForSession := (procState.Waiter != nil && procState.Waiter.Status == "woken" && procState.Waiter.SessionID == ev.SessionID) ||
+						(convState.Waiter != nil && convState.Waiter.Status == "woken" && convState.Waiter.SessionID == ev.SessionID)
 					switch {
 					case waitingForSession:
 					case procState.Waiter != nil && procState.Waiter.Status == "not_waiting" && procState.Waiter.SessionID == ev.SessionID:
 					case procState.Waiter != nil && procState.Waiter.Status == "ask_requested" && procState.Waiter.SessionID == ev.SessionID:
 						procState.Waiter = &antigravityWaiterRecord{Status: "not_waiting", SessionID: ev.SessionID}
 						procDirty = true
-					case ev.AgyStop.ExecutionNum == 0 && !ev.AgyStop.ContinuationActive:
+					case (ev.AgyStop.ExecutionNum == 0 || wokenForSession) && !ev.AgyStop.ContinuationActive:
 						if ok, why := interactive(anc, agyMode); !ok {
 							note(wakeNotAsked + why)
 						} else {
@@ -1252,6 +1255,9 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 				askContinue = false
 				persistErr = err
 			}
+		}
+		if askContinue && convState.Waiter != nil && convState.Waiter.Status == "woken" && convState.Waiter.SessionID == ev.SessionID {
+			convState.Waiter = nil
 		}
 		if convDirty {
 			if err := writeAntigravityHookJSONDeadline(m.dir, convPath, convState, writeDeadline, m.monoClock()); err != nil && persistErr == nil {

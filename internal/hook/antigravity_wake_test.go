@@ -2343,9 +2343,14 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 		206: {PID: 206, StartMS: 2006},
 		207: {PID: 207, StartMS: 2007},
 		208: {PID: 208, StartMS: 2008},
+		209: {PID: 209, StartMS: 2009},
+		210: {PID: 210, StartMS: 2010},
+		211: {PID: 211, StartMS: 2011},
 		300: {PID: 300, StartMS: 3000},
 		301: {PID: 301, StartMS: 3001},
 		302: {PID: 302, StartMS: 3002},
+		310: {PID: 310, StartMS: 3010},
+		311: {PID: 311, StartMS: 3011},
 	}
 	origLookup := lookupAntigravityProc
 	t.Cleanup(func() { lookupAntigravityProc = origLookup })
@@ -2472,6 +2477,8 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	writeRec(207, 2007, antigravityProcState{CurrentSessionID: "conv-207", Waiter: &antigravityWaiterRecord{Status: "mystery"}})
 	// 208: zero-PID waiting record -> none (covers waiterAlive PID<=0 guard)
 	writeRec(208, 2008, antigravityProcState{CurrentSessionID: "conv-208", Waiter: &antigravityWaiterRecord{Status: "waiting", SessionID: "conv-208"}})
+	// 209: woken record (after in-turn immediate wake) -> none (not unrecognized)
+	writeRec(209, 2009, antigravityProcState{CurrentSessionID: "conv-209", Waiter: &antigravityWaiterRecord{Status: "woken", SessionID: "conv-209"}})
 
 	gotStates, err := InspectAntigravityHelpers(configDir, lookupAntigravityProc)
 	if err != nil {
@@ -2487,6 +2494,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 		{AgyPID: 206, Status: "none", WaiterStatus: "none"},
 		{AgyPID: 207, Status: "none", WaiterStatus: "unrecognized"},
 		{AgyPID: 208, Status: "none", WaiterStatus: "none"},
+		{AgyPID: 209, Status: "none", WaiterStatus: "none"},
 	}
 	if !slices.Equal(gotStates, wantWaiters) {
 		t.Fatalf("InspectAntigravityHelpers waiter states =\n%+v\nwant:\n%+v", gotStates, wantWaiters)
@@ -2555,5 +2563,52 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	// Subsequent idle Stop stays quiet once latched not_waiting.
 	if out := runStop(202, 2002, "conv-202", 0); string(out.Stdout) != "{}\n" {
 		t.Fatalf("latched Stop output = %q, want {}", out.Stdout)
+	}
+
+	// Mail already waiting at first Stop (executionNum 0): Stop asks -> model calls wait_for_attention
+	// -> immediate wake marks waiter "woken" (preserved by defer ClearAntigravityWaiter) -> model
+	// handles the mail and reaches Stop at executionNum 1 -> Stop asks again to re-arm the wait.
+	askFirst := runStop(210, 2010, "conv-210", 0)
+	if !strings.Contains(string(askFirst.Stdout), `"decision":"continue"`) || !strings.Contains(string(askFirst.Stdout), AntigravityWaitTool) {
+		t.Fatalf("first Stop on conv-210 = %q", askFirst.Stdout)
+	}
+	owner210 := AntigravityWaiterOwner{AgyPID: 210, AgyStartMS: 2010, MCPPID: 310, MCPStartMS: 3010, SessionID: "conv-210", WaitID: "w210"}
+	if already, err := PublishAntigravityWaiter(configDir, owner210, lookupAntigravityProc); err != nil || already {
+		t.Fatalf("PublishAntigravityWaiter conv-210 = %v, %v", already, err)
+	}
+	if claimed, err := ClaimAntigravityWaitWake(configDir, owner210, "st-210", 3, 3, lookupAntigravityProc); err != nil || !claimed {
+		t.Fatalf("ClaimAntigravityWaitWake conv-210 = %v, %v", claimed, err)
+	}
+	// defer ClearAntigravityWaiter after immediate wake must preserve the "woken" marker.
+	if err := ClearAntigravityWaiter(configDir, owner210); err != nil {
+		t.Fatalf("ClearAntigravityWaiter conv-210 = %v", err)
+	}
+	askRearm := runStop(210, 2010, "conv-210", 1)
+	if !strings.Contains(string(askRearm.Stdout), `"decision":"continue"`) || !strings.Contains(string(askRearm.Stdout), AntigravityWaitTool) {
+		t.Fatalf("Stop at executionNum=1 after immediate wake = %q, want re-arm continue", askRearm.Stdout)
+	}
+	if conv210, ok := ReadAntigravityConvState(configDir, "conv-210"); !ok || conv210.Waiter != nil {
+		t.Fatalf("conv-210 woken marker should clear on re-arm ask: %+v, %v", conv210, ok)
+	}
+	// If the model ignores the re-arm ask, executionNum 2 latches not_waiting instead of looping.
+	if out := runStop(210, 2010, "conv-210", 2); string(out.Stdout) != "{}\n" {
+		t.Fatalf("ignored re-arm Stop = %q, want {}", out.Stdout)
+	}
+	if st210 := readAntigravityProcState(helperDir, 210, 2010); st210.Waiter == nil || st210.Waiter.Status != "not_waiting" {
+		t.Fatalf("expected not_waiting latch after ignored re-arm, got %+v", st210.Waiter)
+	}
+
+	// Non-wake exit (e.g. error/timeout) clears Waiter to nil instead of "woken", so executionNum 1
+	// does NOT re-ask and cannot loop on a broken MCP call.
+	_ = runStop(211, 2011, "conv-211", 0)
+	owner211 := AntigravityWaiterOwner{AgyPID: 211, AgyStartMS: 2011, MCPPID: 311, MCPStartMS: 3011, SessionID: "conv-211", WaitID: "w211"}
+	if _, err := PublishAntigravityWaiter(configDir, owner211, lookupAntigravityProc); err != nil {
+		t.Fatalf("PublishAntigravityWaiter conv-211 = %v", err)
+	}
+	if err := ClearAntigravityWaiter(configDir, owner211); err != nil {
+		t.Fatalf("ClearAntigravityWaiter conv-211 = %v", err)
+	}
+	if out := runStop(211, 2011, "conv-211", 1); string(out.Stdout) != "{}\n" {
+		t.Fatalf("Stop at executionNum=1 after non-wake exit = %q, want {}", out.Stdout)
 	}
 }

@@ -846,7 +846,7 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	wClaim := newAntigravityWaiter(AntigravityWaitConfig{ConfigDir: claimDir, Lookup: otherLookup})
-	if _, ok := wClaim.checkAttention(
+	if _, ok, retry := wClaim.checkAttention(
 		hook.AntigravityWaiterOwner{MCPPID: 888, MCPStartMS: 8880, SessionID: "conv-c", WaitID: "mine"},
 		"ex",
 		waitAttentionRead{
@@ -854,7 +854,166 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 			HighWater: 5,
 			Attention: hubclient.Attention{Unread: 1, Identity: hubclient.Identity{Known: true, Pending: true, Stream: "st", Cursor: 5}},
 		},
-	); ok {
-		t.Fatal("checkAttention succeeded despite another live waiter owning the conversation")
+	); ok || retry {
+		t.Fatalf("checkAttention = ok:%v retry:%v; want false, false when another live waiter owns conv", ok, retry)
+	}
+}
+
+func TestAntigravityWaitRetriesAfterClaimErrorWithoutNewFrame(t *testing.T) {
+	cfgDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(cfgDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snaps := map[int]proc.Snapshot{
+		410: {PID: 410, StartMS: 4100},
+		510: {PID: 510, StartMS: 5100},
+	}
+	lookup := func(pid int) (proc.Snapshot, bool) { s, ok := snaps[pid]; return s, ok }
+
+	// 1. Mail arrives over WS; first ClaimAntigravityWaitWake fails (busy lock).
+	// No second WS frame is sent. The next tick hits a transient /v1/events 503, reconnects,
+	// or retries on tick when the lock clears, and still wakes the session.
+	var (
+		mu             sync.Mutex
+		unread         = 0
+		cursor         = int64(1)
+		failNextEvents = false
+		wsConnected    = make(chan struct{}, 4)
+		frameCh        = make(chan string, 2)
+		framesSent     atomic.Int32
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-retry","generation":1,"repository_id":"rp-1"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-retry","generation":1}`))
+		case "/v1/events":
+			mu.Lock()
+			fEv := failNextEvents
+			failNextEvents = false
+			u, cur := unread, cursor
+			mu.Unlock()
+			if fEv {
+				http.Error(w, "transient", http.StatusServiceUnavailable)
+				return
+			}
+			var id any
+			if u > 0 {
+				id = map[string]any{"stream": "st-retry", "cursor": cur}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-retry",
+				"high_water": cur,
+				"attention": map[string]any{
+					"unread":     u,
+					"available":  0,
+					"high_water": cur,
+					"identity":   id,
+				},
+			})
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			select {
+			case wsConnected <- struct{}{}:
+			default:
+			}
+			for {
+				select {
+				case <-req.Context().Done():
+					return
+				case frame := <-frameCh:
+					framesSent.Add(1)
+					if err := c.Write(req.Context(), websocket.MessageText, []byte(frame)); err != nil {
+						return
+					}
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	origClaim := claimAntigravityWaitWake
+	t.Cleanup(func() { claimAntigravityWaitWake = origClaim })
+
+	// Subcase A: WS frame arrives, claim fails twice (keeping retryPending across a tick),
+	// then succeeds on tick #2 with zero additional WS frames.
+	var claimCalls atomic.Int32
+	claimAntigravityWaitWake = func(configDir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		if claimCalls.Add(1) <= 2 {
+			return false, os.ErrDeadlineExceeded
+		}
+		return origClaim(configDir, owner, stream, cur, hw, l)
+	}
+
+	cfg := AntigravityWaitConfig{
+		ConfigDir:     cfgDir,
+		Ancestor:      func() (proc.Ancestor, error) { return proc.Ancestor{PID: 410, StartMS: 4100, Name: "agy"}, nil },
+		Timeout:       5 * time.Second,
+		CheckInterval: 20 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    10 * time.Millisecond,
+		SelfPID:       func() int { return 510 },
+		Lookup:        lookup,
+	}
+	session := connectWithOptions(t, testResolver(srv.URL, srv.Client()), WithAntigravityWait(cfg))
+	done := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		res, err := waitCall(t.Context(), session, map[string]any{}, "conv-retry-ws")
+		if err != nil {
+			t.Errorf("waitCall error: %v", err)
+			return
+		}
+		done <- res
+	}()
+
+	<-wsConnected
+	mu.Lock()
+	unread, cursor = 1, 7
+	mu.Unlock()
+	frameCh <- `{"stream":"st-retry","cursor":7,"kind":"inbox_changed"}`
+
+	select {
+	case res := <-done:
+		got := decodeToolJSON(t, res)
+		if got["attention"] != true {
+			t.Fatalf("expected wake after transient claim error, got %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiter slept past transient claim error instead of retrying on tick")
+	}
+	if framesSent.Load() != 1 {
+		t.Fatalf("framesSent = %d, want 1 (retry must not depend on a second WS frame)", framesSent.Load())
+	}
+	if claimCalls.Load() != 3 {
+		t.Fatalf("claimCalls = %d, want 3 (2 errors + 1 successful retry)", claimCalls.Load())
+	}
+
+	// Subcase B: Initial pollAttention hits a claim error, then the first tick's /v1/events
+	// read fails (returning aerr to reconnect cleanly), and on reconnect the claim succeeds.
+	mu.Lock()
+	unread, cursor = 1, 11
+	failNextEvents = false
+	mu.Unlock()
+	claimCalls.Store(0)
+	claimAntigravityWaitWake = func(configDir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		if claimCalls.Add(1) == 1 {
+			mu.Lock()
+			failNextEvents = true
+			mu.Unlock()
+			return false, os.ErrDeadlineExceeded
+		}
+		return origClaim(configDir, owner, stream, cur, hw, l)
+	}
+	res, err := waitCall(t.Context(), session, map[string]any{}, "conv-retry-init")
+	if err != nil || res.IsError {
+		t.Fatalf("initial-poll retry wait = %+v, %v", res, err)
+	}
+	if got := decodeToolJSON(t, res); got["attention"] != true {
+		t.Fatalf("expected wake after initial-poll claim error + tick read error, got %+v", got)
 	}
 }
