@@ -458,12 +458,12 @@ func (t *transaction) countBallots(v vote, visible string, args []any) (ballotCo
 			out.voted++
 			out.counts[choice-1]++
 			ballot["choice"] = choice
+			if withQuestion {
+				out.opener = choice
+			}
 		}
 		if unreachable {
 			ballot["unreachable"] = true
-		}
-		if voter == v.opener && withQuestion {
-			out.opener = choice
 		}
 		out.ballots = append(out.ballots, ballot)
 	}
@@ -497,8 +497,9 @@ func (c ballotCount) show(v vote, now time.Time) map[string]any {
 
 // handOverVotes moves an agent's place in every vote, as opener and as voter, to the agent that gets
 // its mail. Otherwise the one that reads the question couldn't answer it or look up the result. If both
-// are voters in an open vote, one place is left: to's own ballot if it has voted, otherwise the one of
-// from. In a closed vote both stay, because its numbers don't change any more.
+// are voters in an open vote, one place is left: if from opened the vote with a choice, that choice
+// stays, because the voters have seen it; otherwise to's own ballot stays if it has voted, and otherwise
+// the one of from. In a closed vote both stay, because its numbers don't change any more.
 func (t *transaction) handOverVotes(from, to string) error {
 	// The list is fixed first, because a place that goes can close its vote.
 	open := `SELECT v.message_id FROM Vote v WHERE v.closes_ms>?
@@ -526,7 +527,7 @@ func (t *transaction) handOverVotes(from, to string) error {
 		args []any
 	}{
 		{"UPDATE Vote SET opener_id=? WHERE opener_id=?", []any{to, from}},
-		{"DELETE FROM VoteBallot WHERE agent_id=? AND choice IS NULL AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{to, string(list), from}},
+		{"DELETE FROM VoteBallot WHERE agent_id=? AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=? AND (VoteBallot.choice IS NULL OR (o.choice IS NOT NULL AND o.cast_ms IS NULL)))", []any{to, string(list), from}},
 		{"DELETE FROM VoteBallot WHERE agent_id=? AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{from, string(list), to}},
 		{"UPDATE VoteBallot SET agent_id=? WHERE agent_id=? AND NOT EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{to, from, to}},
 	} {
