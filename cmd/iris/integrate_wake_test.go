@@ -542,6 +542,7 @@ func TestIntegrateAntigravityMCPWakeFlagsAndHelperTeardown(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
 	t.Setenv("IRIS_STATE_DIR", filepath.Join(dir, "state"))
 	t.Setenv("IRIS_TOKEN_FILE", "")
+	t.Setenv("PATH", t.TempDir())
 	cfg, err := integrate.Layout{}.IrisConfigDir()
 	if err != nil {
 		t.Fatal(err)
@@ -570,7 +571,8 @@ func TestIntegrateAntigravityMCPWakeFlagsAndHelperTeardown(t *testing.T) {
 		}
 	}
 
-	// Switching from --wake to --mcp-wake stops running detached helpers and writes "mcp".
+	// Switching from --wake to --mcp-wake stops running detached helpers, writes "mcp", and
+	// reminds the operator to restart already-open agy sessions.
 	capture(t, func() {
 		if code := runIntegrate([]string{"antigravity", "--wake"}); code != 0 {
 			t.Fatalf("--wake failed: %d", code)
@@ -586,10 +588,80 @@ func TestIntegrateAntigravityMCPWakeFlagsAndHelperTeardown(t *testing.T) {
 		}
 	})
 	_ = child.Wait()
-	if !strings.Contains(out, "integrated antigravity") || errText != "" {
+	if !strings.Contains(out, "integrated antigravity") ||
+		!strings.Contains(out, "restart already-open agy sessions") ||
+		!strings.Contains(out, hook.AntigravityWaitTool) ||
+		!strings.Contains(out, "1.6.4+") ||
+		errText != "" {
 		t.Fatalf("stdout=%q stderr=%q", out, errText)
 	}
 	if hook.VerifyAntigravityHelper(cfg, owner, nil) || !hook.AntigravityMCPWakeEnabled(cfg) {
 		t.Fatal("--mcp-wake did not stop detached helper or write mcp marker")
+	}
+}
+
+func TestIntegrateAntigravityMCPWakeWarnsOnlyForOlderAgyVersions(t *testing.T) {
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if _, err := integrate.PlaceFake(binDir, "agy"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("APPDATA", filepath.Join(dir, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
+	t.Setenv("IRIS_STATE_DIR", filepath.Join(dir, "state"))
+	t.Setenv("IRIS_TOKEN_FILE", "")
+	t.Setenv("PATH", binDir)
+	t.Setenv("IRIS_FAKE_REQUIRE_CLOSED_STDIN", "1")
+	cfg, err := integrate.Layout{}.IrisConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origLayout := integrateLayout
+	t.Cleanup(func() { integrateLayout = origLayout })
+	integrateLayout = func() integrate.Layout {
+		return integrate.Layout{PinnedConfigDir: func() (string, error) { return cfg, nil }}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		stdout   string
+		exitCode string
+		wantWarn string
+	}{
+		{name: "older patch", stdout: "1.6.3", wantWarn: "installed agy (1.6.3) is older than 1.6.4"},
+		{name: "older minor multiline", stdout: "agy 1.5.14\nextra line", wantWarn: "installed agy (1.5.14) is older than 1.6.4"},
+		{name: "older major", stdout: "0.9.9", wantWarn: "installed agy (0.9.9) is older than 1.6.4"},
+		{name: "exact minimum", stdout: "1.6.4"},
+		{name: "newer minor", stdout: "1.7.0"},
+		{name: "newer major", stdout: "2.0.0"},
+		{name: "unparseable", stdout: "dev-build"},
+		{name: "overflow", stdout: "99999999999999999999999.0.0"},
+		{name: "probe error", stdout: "1.5.0", exitCode: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("IRIS_FAKE_STDOUT", tc.stdout)
+			t.Setenv("IRIS_FAKE_EXIT", tc.exitCode)
+			out, errText := capture(t, func() {
+				if code := runIntegrate([]string{"antigravity", "--mcp-wake"}); code != 0 {
+					t.Fatalf("--mcp-wake exit %d, want 0", code)
+				}
+			})
+			if !strings.Contains(out, "integrated antigravity") || !strings.Contains(out, "restart already-open agy sessions") {
+				t.Fatalf("stdout = %q", out)
+			}
+			if tc.wantWarn == "" {
+				if errText != "" {
+					t.Fatalf("unexpected stderr = %q", errText)
+				}
+				return
+			}
+			if !strings.Contains(errText, tc.wantWarn) ||
+				!strings.Contains(errText, hook.AntigravityWaitTool) ||
+				!strings.Contains(errText, "--wake") {
+				t.Fatalf("stderr = %q, want %q", errText, tc.wantWarn)
+			}
+		})
 	}
 }

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +18,69 @@ import (
 	"github.com/mateusz-klatt/iris/internal/integrate"
 )
 
-var integrateLayout = func() integrate.Layout { return integrate.Layout{} }
+var (
+	integrateLayout              = func() integrate.Layout { return integrate.Layout{} }
+	antigravityMCPWakeMinVersion = [3]uint64{1, 6, 4}
+	antigravityVersionPattern    = regexp.MustCompile(`\b([0-9]+)\.([0-9]+)\.([0-9]+)\b`)
+)
+
+const antigravityVersionTimeout = 2 * time.Second
+
+func probeAntigravityVersion() (string, error) {
+	bin, err := exec.LookPath("agy")
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), antigravityVersionTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "--version")
+	cmd.Stdin = strings.NewReader("")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(line), nil
+}
+
+func parseSemver(text string) ([3]uint64, bool) {
+	var v [3]uint64
+	parts := antigravityVersionPattern.FindStringSubmatch(text)
+	if len(parts) != 4 {
+		return v, false
+	}
+	for i := range v {
+		n, err := strconv.ParseUint(parts[i+1], 10, 64)
+		if err != nil {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
+func versionOlderThan(got, min [3]uint64) bool {
+	for i := range got {
+		if got[i] != min[i] {
+			return got[i] < min[i]
+		}
+	}
+	return false
+}
+
+func antigravityMCPWakeVersionWarning() string {
+	raw, err := probeAntigravityVersion()
+	if err != nil {
+		return ""
+	}
+	ver, ok := parseSemver(raw)
+	if !ok || !versionOlderThan(ver, antigravityMCPWakeMinVersion) {
+		return ""
+	}
+	return fmt.Sprintf("installed agy (%d.%d.%d) is older than 1.6.4; older versions lack per-tool background MCP waiting and may block turns on %s (upgrade agy or switch back with `iris integrate antigravity --wake`)",
+		ver[0], ver[1], ver[2], hook.AntigravityWaitTool)
+}
 
 func stopAntigravityHelpers(layout integrate.Layout) error {
 	dirs, err := integrate.AntigravityConfigDirs(layout)
@@ -140,6 +206,12 @@ func runIntegrate(args []string) int {
 		fmt.Printf("integrated %s\n", name)
 		if step := humanStep(c, layout); step != "" {
 			fmt.Printf("%s: %s\n", name, step)
+		}
+		if *mcpWake {
+			fmt.Printf("antigravity: any running detached wake helpers were stopped; restart already-open agy sessions (for example, agy -c) to load %s (requires agy 1.6.4+)\n", hook.AntigravityWaitTool)
+			if msg := antigravityMCPWakeVersionWarning(); msg != "" {
+				fmt.Fprintf(os.Stderr, "antigravity: warning: %s\n", msg)
+			}
 		}
 	}
 	if integrated {
