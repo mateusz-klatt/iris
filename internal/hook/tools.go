@@ -42,6 +42,14 @@ func classifyTool(client Client, name string, mcp bool) (ToolClass, bool) {
 		case "update_steps", "search_web", "schedule":
 			return ClassOther, false
 		}
+		// Antigravity 1.6.4 exposes eager MCP tools as mcp_<server>_<tool>
+		// (testdata/antigravity/pre_tool_use_mcp_iris_wait_for_attention.json).
+		// mcp__* was already matched above, so rest never begins with "_".
+		if rest, ok := strings.CutPrefix(low, "mcp_"); ok {
+			if _, tool, ok := strings.Cut(rest, "_"); ok && tool != "" {
+				return ClassMCP, false
+			}
+		}
 	}
 	if client == ClientKimi {
 		switch low {

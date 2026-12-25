@@ -45,11 +45,12 @@ func TestBuiltinToolsAreKnown(t *testing.T) {
 			"Monitor":          ClassShell,
 		},
 		ClientAntigravity: {
-			"read_file":     ClassRead,
-			"update_steps":  ClassOther,
-			"search_web":    ClassOther,
-			"schedule":      ClassOther,
-			"call_mcp_tool": ClassMCP,
+			"read_file":                   ClassRead,
+			"update_steps":                ClassOther,
+			"search_web":                  ClassOther,
+			"schedule":                    ClassOther,
+			"call_mcp_tool":               ClassMCP,
+			"mcp_iris_wait_for_attention": ClassMCP,
 		},
 		ClientKimi: {
 			"TodoList": ClassOther,
@@ -161,6 +162,7 @@ func TestAntigravityAndKimiBuiltinsAllowWithoutObservation(t *testing.T) {
 		{ClientAntigravity, "pre_tool_use_search_web", "post_tool_use_search_web"},
 		{ClientAntigravity, "pre_tool_use_schedule", "post_tool_use_schedule"},
 		{ClientAntigravity, "pre_tool_use_call_mcp_tool", "post_tool_use_call_mcp_tool"},
+		{ClientAntigravity, "pre_tool_use_mcp_iris_wait_for_attention", "post_tool_use_mcp_iris_wait_for_attention"},
 		{ClientKimi, "pre_tool_use_todolist_reading", "posttooluse_todolist_reading"},
 		{ClientKimi, "pre_tool_use_todolist_fetching", "posttooluse_todolist_fetching"},
 		{ClientKimi, "pre_tool_use_todolist_done", "posttooluse_todolist_done"},
@@ -335,6 +337,14 @@ func TestGrokIncompleteDispatchNamesStayUnknown(t *testing.T) {
 	}
 }
 
+func TestAntigravityIncompleteMCPNamesStayUnknown(t *testing.T) {
+	for _, name := range []string{"mcp_", "mcp_iris", "mcp_iris_"} {
+		if class, unknown := classifyTool(ClientAntigravity, name, false); class != ClassOther || !unknown {
+			t.Errorf("%s: class %q, unknown %v; want other and unknown", name, class, unknown)
+		}
+	}
+}
+
 func TestTargetDirectoryIsScopedToGrokListDir(t *testing.T) {
 	for _, tc := range []struct {
 		client Client
@@ -485,6 +495,7 @@ func TestCapturedToolNamesStayUnknownForOtherClients(t *testing.T) {
 		{"search_web", []Client{ClientAntigravity}},
 		{"schedule", []Client{ClientAntigravity}},
 		{"call_mcp_tool", []Client{ClientAntigravity}},
+		{"mcp_iris_wait_for_attention", []Client{ClientAntigravity}},
 		{"TodoList", []Client{ClientKimi}},
 		{"FetchURL", []Client{ClientKimi}},
 		{"list_dir", []Client{ClientGrok}},

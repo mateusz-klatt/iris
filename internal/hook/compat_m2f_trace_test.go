@@ -80,7 +80,7 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 157, 99)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 159, 99)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
@@ -663,34 +663,36 @@ var replayV0115UnknownTools = map[string]string{
 	"codex/PreToolUse-request_user_input_async-0.174.0.json":  "request_user_input_async",
 	"codex/PostToolUse-request_user_input_async-0.174.0.json": "request_user_input_async",
 
-	"antigravity/pre_tool_use_call_mcp_tool.json":      "call_mcp_tool",
-	"antigravity/post_tool_use_call_mcp_tool.json":     "call_mcp_tool",
-	"antigravity/pre_tool_use_read_file.json":          "read_file",
-	"antigravity/post_tool_use_read_file.json":         "read_file",
-	"antigravity/pre_tool_use_schedule.json":           "schedule",
-	"antigravity/post_tool_use_schedule.json":          "schedule",
-	"antigravity/pre_tool_use_search_web.json":         "search_web",
-	"antigravity/post_tool_use_search_web.json":        "search_web",
-	"antigravity/pre_tool_use_update_steps.json":       "update_steps",
-	"antigravity/post_tool_use_update_steps.json":      "update_steps",
-	"antigravity/pre_tool_use_update_steps_done.json":  "update_steps",
-	"antigravity/post_tool_use_update_steps_done.json": "update_steps",
-	"grok/PreToolUse-iris__send.json":                  "iris__send",
-	"grok/PostToolUse-iris__send.json":                 "iris__send",
-	"grok/PreToolUse-list_dir.json":                    "list_dir",
-	"grok/PostToolUse-list_dir.json":                   "list_dir",
-	"grok/PreToolUse-read_file.json":                   "read_file",
-	"grok/PostToolUse-read_file.json":                  "read_file",
-	"grok/PreToolUse-search_tool.json":                 "search_tool",
-	"grok/PostToolUse-search_tool.json":                "search_tool",
-	"kimi/pre_tool_use_fetchurl.json":                  "FetchURL",
-	"kimi/posttooluse_fetchurl.json":                   "FetchURL",
-	"kimi/pre_tool_use_todolist_done.json":             "TodoList",
-	"kimi/posttooluse_todolist_done.json":              "TodoList",
-	"kimi/pre_tool_use_todolist_fetching.json":         "TodoList",
-	"kimi/posttooluse_todolist_fetching.json":          "TodoList",
-	"kimi/pre_tool_use_todolist_reading.json":          "TodoList",
-	"kimi/posttooluse_todolist_reading.json":           "TodoList",
+	"antigravity/pre_tool_use_call_mcp_tool.json":                "call_mcp_tool",
+	"antigravity/post_tool_use_call_mcp_tool.json":               "call_mcp_tool",
+	"antigravity/pre_tool_use_mcp_iris_wait_for_attention.json":  "mcp_iris_wait_for_attention",
+	"antigravity/post_tool_use_mcp_iris_wait_for_attention.json": "mcp_iris_wait_for_attention",
+	"antigravity/pre_tool_use_read_file.json":                    "read_file",
+	"antigravity/post_tool_use_read_file.json":                   "read_file",
+	"antigravity/pre_tool_use_schedule.json":                     "schedule",
+	"antigravity/post_tool_use_schedule.json":                    "schedule",
+	"antigravity/pre_tool_use_search_web.json":                   "search_web",
+	"antigravity/post_tool_use_search_web.json":                  "search_web",
+	"antigravity/pre_tool_use_update_steps.json":                 "update_steps",
+	"antigravity/post_tool_use_update_steps.json":                "update_steps",
+	"antigravity/pre_tool_use_update_steps_done.json":            "update_steps",
+	"antigravity/post_tool_use_update_steps_done.json":           "update_steps",
+	"grok/PreToolUse-iris__send.json":                            "iris__send",
+	"grok/PostToolUse-iris__send.json":                           "iris__send",
+	"grok/PreToolUse-list_dir.json":                              "list_dir",
+	"grok/PostToolUse-list_dir.json":                             "list_dir",
+	"grok/PreToolUse-read_file.json":                             "read_file",
+	"grok/PostToolUse-read_file.json":                            "read_file",
+	"grok/PreToolUse-search_tool.json":                           "search_tool",
+	"grok/PostToolUse-search_tool.json":                          "search_tool",
+	"kimi/pre_tool_use_fetchurl.json":                            "FetchURL",
+	"kimi/posttooluse_fetchurl.json":                             "FetchURL",
+	"kimi/pre_tool_use_todolist_done.json":                       "TodoList",
+	"kimi/posttooluse_todolist_done.json":                        "TodoList",
+	"kimi/pre_tool_use_todolist_fetching.json":                   "TodoList",
+	"kimi/posttooluse_todolist_fetching.json":                    "TodoList",
+	"kimi/pre_tool_use_todolist_reading.json":                    "TodoList",
+	"kimi/posttooluse_todolist_reading.json":                     "TodoList",
 }
 
 func assertReplayRoutes(t *testing.T, requests []compatExchange, routes []string) {
