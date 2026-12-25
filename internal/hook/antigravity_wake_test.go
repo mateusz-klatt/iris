@@ -785,7 +785,10 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		logAfter:  never,
 		lockClock: stands,
 	}).Run()
-	if !strings.Contains(string(stopOut.Stdout), `"decision":"continue"`) || !strings.Contains(string(stopOut.Stdout), `\"C:\\Program Files\\Iris\\iris.exe\" watch --client antigravity --wake`) {
+	if !strings.Contains(string(stopOut.Stdout), `"decision":"continue"`) ||
+		!strings.Contains(string(stopOut.Stdout), `\"C:\\Program Files\\Iris\\iris.exe\" watch --client antigravity --wake`) ||
+		!strings.Contains(string(stopOut.Stdout), "then reply with one short closing sentence.") ||
+		strings.Contains(string(stopOut.Stdout), "without adding extra text") {
 		t.Fatalf("Stop continue = %s", stopOut.Stdout)
 	}
 	if cs, _ := ReadAntigravityConvState(configDir, "conv-1"); cs.Idle {
