@@ -144,6 +144,60 @@ describe("named account lifecycle in the console", () => {
     expect(status.queryAllByText(computersStay)).toHaveLength(computers ? 1 : 0);
   });
 
+  it("warns about existing computers and assistants after a password change even when self-register is off", async () => {
+    Object.assign(installSession(), { connectors: true, connector_self_register: false, host_self_register: false });
+    server.use(
+      http.get("*/v1/ui/connector/clients", () => HttpResponse.json({
+        clients: [{
+          client_id: "cc_claude01234", name: "Claude", auth_method: "client_secret_post",
+          redirect_uris: ["https://claude.ai/api/mcp/auth_callback"], created_ms: Date.UTC(2026, 11, 20, 9, 30), grants: 1,
+        }],
+      })),
+      http.get("*/v1/ui/hosts", () => HttpResponse.json({
+        hosts: [{ name: "ht_laptop0123456", label: "Work laptop", host_id: "h_laptop01", created_ms: Date.UTC(2026, 11, 20, 9, 30), last_used_ms: null }],
+        enrollments: [],
+      })),
+      http.post("*/v1/ui/password", () => HttpResponse.json({ login_required: true })),
+    );
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByRole("heading", { name: "Messages" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Iris person" }));
+    expect(await screen.findByRole("heading", { name: "Work laptop" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Claude" })).toBeVisible();
+    for (const field of ["Current password", "New password", "Confirm new password"]) {
+      fireEvent.change(screen.getAllByLabelText(field)[0]!, { target: { value: "a synthetic password" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByLabelText("Username")).toBeVisible();
+    const status = within(screen.getByRole("status"));
+    expect(status.getByText("Password changed. Sign in again.")).toBeVisible();
+    expect(status.getByText(assistantsStay)).toBeVisible();
+    expect(status.getByText(computersStay)).toBeVisible();
+  });
+
+  it("does not warn about computers after a password change when only an unused enrollment code exists and self-register is off", async () => {
+    Object.assign(installSession(), { connectors: true, connector_self_register: false, host_self_register: false });
+    server.use(
+      http.get("*/v1/ui/hosts", () => HttpResponse.json({
+        hosts: [],
+        enrollments: [{ enrollment_id: "he_kitchen01234", host_id: "h_kitchen1", label: "Kitchen laptop", expires_ms: Date.UTC(2026, 11, 24, 12, 5) }],
+      })),
+      http.post("*/v1/ui/password", () => HttpResponse.json({ login_required: true })),
+    );
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByRole("heading", { name: "Messages" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Iris person" }));
+    expect(await screen.findByRole("heading", { name: "Kitchen laptop" })).toBeVisible();
+    for (const field of ["Current password", "New password", "Confirm new password"]) {
+      fireEvent.change(screen.getAllByLabelText(field)[0]!, { target: { value: "a synthetic password" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByLabelText("Username")).toBeVisible();
+    const status = within(screen.getByRole("status"));
+    expect(status.getByText("Password changed. Sign in again.")).toBeVisible();
+    expect(status.queryByText(computersStay)).toBeNull();
+  });
+
   it("does not speak of a password change after a plain sign-out", async () => {
     Object.assign(installSession(), { connectors: true, connector_self_register: true });
     server.use(http.post("*/v1/ui/logout", () => new HttpResponse(null, { status: 204 })));

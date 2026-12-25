@@ -77,6 +77,9 @@ type Hub struct {
 	connectorMu              sync.Mutex
 	connectorRefusalLogUntil time.Time
 	connectorRefusalsDropped int
+	enrollLogMu              sync.Mutex
+	enrollRefusalLogUntil    time.Time
+	enrollRefusalsDropped    int
 	mcpEndpoint              http.Handler
 	mcpDeadline              time.Duration
 	mcpAuthWait              time.Duration
@@ -240,6 +243,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if retry > 0 {
+		if enroll {
+			h.logEnrollRefusal(r, "rate_limited")
+		}
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		refuse(w, rateLimitedError())
 		return

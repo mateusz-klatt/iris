@@ -502,15 +502,16 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 		return nil, err
 	}
 	if found {
-		var n int
 		// Recovery rotates the numeric fence; merge preserves it and its epoch.
 		// The stream changes only at a start, which also raises the epoch, so a
 		// live current-epoch fence also proves that its saved token belongs to
-		// this boot.
-		if err = t.row("SELECT COUNT(*) FROM Claim WHERE fence=? AND execution_id=? AND boot_epoch=? AND revoked_ms IS NULL", out["fence"], e.ID, t.s.epoch).Scan(&n); err != nil {
+		// this boot. Recheck write scope on the claim's repository before
+		// answering lost, because a checkout's worktree ID can move after access ends.
+		live, err := t.explicitFenceLive(e, out["fence"], "")
+		if err != nil {
 			return nil, err
 		}
-		if n == 0 {
+		if !live {
 			return nil, fail("lost", "cached claim is no longer live")
 		}
 		return out, nil
@@ -565,6 +566,8 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 			return nil, fail("bad_request", "the path does not lie in its checkout")
 		}
 		p = rest
+	} else {
+		p = normalizeExplicitPath(p, r.Kind, e.Worktree)
 	}
 	key := pathKey(p, policy)
 	cs, err := t.claimRows(repo)

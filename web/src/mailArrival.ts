@@ -6,10 +6,12 @@ import { isNotificationSoundName, toneNameForAgent } from "./notificationSound";
 /** What the next overview is compared with. */
 export interface HeardMail {
   last: Overview;
-  /** The messages that the overview before that one named. */
+  /** The messages that the overview before that one named, or from the highest count before a stale dip. */
   before: (string | undefined)[];
   /** The listed messages that arrived while the page was open and that the reader has not read as their own. */
   arrivals: string[];
+  /** Highest visible_mail count seen so far, so repeated answers from an older state keep prior knowledge. */
+  high?: number;
 }
 
 /** What arrived between two overviews. */
@@ -17,6 +19,8 @@ export interface MailNews {
   last: Overview;
   /** What the hub's count rose by. Below 0 after an answer that comes late, or from a restored hub. */
   rise: number;
+  /** Whether the overview's count is still below the highest visible_mail seen so far. */
+  older: boolean;
   /** The listed messages that are new, newest first. */
   fresh: RecentMail[];
   /** Whether more arrived than the overview lists. */
@@ -42,19 +46,22 @@ function namedMail({ recent_mail: recent = [], newest_mail: shared, newest_to_yo
  */
 export function hearMail(heard: HeardMail | null, overview: Overview): [HeardMail, MailNews | null] {
   const { recent_mail: recent = [], visible_mail: count } = overview;
-  const before = heard === null ? [] : namedMail(heard.last);
   if (heard === null || heard.last.visible_mail === undefined || count === undefined) {
-    return [{ last: overview, before, arrivals: [] }, null];
+    return [{ last: overview, before: heard === null ? [] : namedMail(heard.last), arrivals: [], high: count }, null];
   }
   const rise = count - heard.last.visible_mail;
-  const known = new Set([...before, ...heard.before]);
+  const high = Math.max(heard.high!, count);
+  const older = count < high;
+  const lastNamed = namedMail(heard.last);
+  const before = older && heard.last.visible_mail < high ? heard.before : lastNamed;
+  const known = new Set([...lastNamed, ...heard.before]);
   const fresh = recent.slice(0, Math.max(0, rise)).filter(({ id }) => !known.has(id));
-  // An answer that comes late does not list the newest of them.
-  const arrivals = rise < 0 ? heard.arrivals : recent
-    .filter((mail) => fresh.includes(mail) || heard.arrivals.includes(mail.id))
-    .map(({ id }) => id);
+  // Answers from an older state of the hub do not list the newest arrivals.
+  const arrivals = older
+    ? [...fresh.map(({ id }) => id), ...heard.arrivals]
+    : recent.filter((mail) => fresh.includes(mail) || heard.arrivals.includes(mail.id)).map(({ id }) => id);
   const seen = recent.filter((mail) => mail.to_you?.read_at).map(({ id }) => id);
-  return [{ last: overview, before, arrivals }, { last: heard.last, rise, fresh, more: rise > recent.length, known, arrivals, seen }];
+  return [{ last: overview, before, arrivals, high }, { last: heard.last, rise, older, fresh, more: rise > recent.length, known, arrivals, seen }];
 }
 
 /**
@@ -79,7 +86,7 @@ export interface NewUnread {
  * Whether the newest unread message of each kind is new. Another tab can read the message that has
  * just arrived first, and an old one is then the newest unread.
  */
-export function newUnread({ last, rise, fresh, more, known, arrivals, seen }: MailNews, overview: Overview, member: boolean): NewUnread {
+export function newUnread({ last, rise, older, fresh, more, known, arrivals, seen }: MailNews, overview: Overview, member: boolean): NewUnread {
   // A repository that a member has just got can show old unread mail.
   const granted = member && overview.repositories.some(({ id }) => last.repositories.every((repository) => repository.id !== id));
   const judge = (id: string | undefined, unread: number, unreadBefore: number): Novelty => {
@@ -111,7 +118,7 @@ export function newUnread({ last, rise, fresh, more, known, arrivals, seen }: Ma
     shared: judge(overview.newest_mail?.id, overview.human_unread, last.human_unread),
     toYou: judge(overview.newest_to_you?.id, overview.unread_to_you!, last.unread_to_you!),
     count: Math.max(1, Math.min(overview.human_unread - last.human_unread, more ? rise : fresh.length)),
-    clears: rise >= 0,
+    clears: !older,
   };
 }
 

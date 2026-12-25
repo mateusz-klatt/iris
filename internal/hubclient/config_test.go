@@ -733,6 +733,54 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	}
 }
 
+func TestUpdateConfigAndHoldsLockAcrossFollowUpWrite(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "client.json")
+	tokenPath := filepath.Join(dir, "hub.token")
+
+	inFirst := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondEntered := make(chan struct{})
+	secondDone := make(chan error, 1)
+
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- UpdateConfigAnd(cfgPath, FileConfig{Hub: "https://hub.example", TokenFile: tokenPath, HostID: "h_1"}, func() error {
+			close(inFirst)
+			<-releaseFirst
+			return os.WriteFile(tokenPath, []byte("tok-1\n"), 0o600)
+		})
+	}()
+	<-inFirst
+
+	go func() {
+		secondDone <- UpdateConfigAnd(cfgPath, FileConfig{Hub: "https://hub.example", TokenFile: tokenPath, HostID: "h_2"}, func() error {
+			close(secondEntered)
+			return os.WriteFile(tokenPath, []byte("tok-2\n"), 0o600)
+		})
+	}()
+
+	select {
+	case <-secondEntered:
+		t.Fatal("second UpdateConfigAnd entered follow-up while first still held the lock")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(releaseFirst)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first UpdateConfigAnd: %v", err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatalf("second UpdateConfigAnd: %v", err)
+	}
+	resolved := (EnvConfig{DefaultTokenFile: tokenPath, Getenv: func(string) string { return "" }}).Load()
+	host, hostErr := resolved.EffectiveHost(nil)
+	tok, err := resolved.Token()
+	if err != nil || hostErr != nil || host != "h_2" || tok != "tok-2" {
+		t.Fatalf("final pair = (%q, %q, %v, %v), want (h_2, tok-2, nil, nil)", host, tok, hostErr, err)
+	}
+}
+
 // reloadSuccession is what a long-lived process does with the profile it resolved at start: read
 // session_succession again from that client.json within the default budget. The profile is
 // resolved here as if client.json were absent, so a FIFO or stalled reader is met only by the

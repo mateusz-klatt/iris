@@ -1032,3 +1032,94 @@ func TestVoteRetriesRecheckRepositoryAccess(t *testing.T) {
 	expectFields(t, afterRevoke, map[string]any{"closed": true, "partial": true, "voters": 1, "counts": []int{1, 0}})
 	expectNone(t, afterRevoke, "leading")
 }
+
+// Retrying send rechecks current write access on recipient repositories and read visibility on any
+// reply_to message before replaying a saved result (#864, point 52).
+func TestSendRetriesRecheckRepositoryAccess(t *testing.T) {
+	h := newMemberHub(t)
+	home := h.open(t, "alpha")
+	agentOf := func(r Request) string {
+		var out string
+		if err := h.s.db.QueryRow("SELECT a.name FROM Agent a JOIN Execution x ON x.agent_id=a.id WHERE x.id=?", r.ExecutionID).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	refused := func(r Request) {
+		t.Helper()
+		_, err := h.s.CallAuthorized(t.Context(), h.home, "messages", r)
+		machineTestError(t, err, "not_found", "")
+	}
+	revoke := func(project string) {
+		t.Helper()
+		if _, err := h.s.db.Exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=?", h.member.ID, h.repos[project]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Direct send to gamma: retry succeeds while rw holds, fails on downgrade to ro or revocation.
+	grantNamed(t, h.s, h.member, h.repos["gamma"], "rw")
+	toGamma := sendTo(home, "mail-gamma", "hello gamma", agentOf(h.office["gamma"]))
+	sentID := machineTestCall(t, h.s, h.home, "messages", toGamma)["message_id"].(string)
+	if retryID := machineTestCall(t, h.s, h.home, "messages", toGamma)["message_id"].(string); retryID != sentID {
+		t.Fatalf("send retry while rw returned %s, want %s", retryID, sentID)
+	}
+	grantNamed(t, h.s, h.member, h.repos["gamma"], "ro")
+	refused(toGamma)
+	revoke("gamma")
+	refused(toGamma)
+
+	// 2. Reply to a message from gamma addressed to alpha (which stays rw): retry succeeds while
+	// gamma is ro, and fails once gamma access is revoked.
+	fromGamma := call(t, h.s, "messages", sendTo(h.office["gamma"], "origin-gamma", "question", agentOf(home)))["message_id"].(string)
+	grantNamed(t, h.s, h.member, h.repos["gamma"], "ro")
+	replyToAlpha := sendTo(home, "reply-via-gamma", "forwarding thread", agentOf(h.office["alpha"]))
+	replyToAlpha.ReplyTo = fromGamma
+	replyID := machineTestCall(t, h.s, h.home, "messages", replyToAlpha)["message_id"].(string)
+	if retryReply := machineTestCall(t, h.s, h.home, "messages", replyToAlpha)["message_id"].(string); retryReply != replyID {
+		t.Fatalf("reply retry while ro on reply_to returned %s, want %s", retryReply, replyID)
+	}
+	revoke("gamma")
+	refused(replyToAlpha)
+}
+
+// Read-only vote views (ui_votes and ui_thread) evaluate voter liveness against stored lease
+// deadlines so an expired voter session is reported unreachable even on an idle hub (#864, point 50).
+func TestReadOnlyVoteViewsReportExpiredVotersUnreachable(t *testing.T) {
+	s, clock, _ := testStore(t)
+	operator := readConsolePrincipal(t, s, createTestConsoleAccount(t, s, "operator", "operator"))
+	opener, _ := session(t, s, 1)
+	voter, voterOut := session(t, s, 2)
+	voterName := agentName(voterOut)
+	voterLease := time.Duration(voterOut["lease_ms"].(int64)) * time.Millisecond
+
+	ask := sendTo(opener, "idle-lease", "Still there?", voterName)
+	ask.Subject, ask.Options = "Idle lease check", []string{"yes", "no"}
+	voteID := call(t, s, "vote_open", ask)["vote_id"].(string)
+
+	ballotOf := func(v map[string]any) map[string]any {
+		t.Helper()
+		for _, b := range v["ballots"].([]map[string]any) {
+			if b["voter"] == voterName {
+				return b
+			}
+		}
+		t.Fatalf("voter %s missing from %v", voterName, v["ballots"])
+		return nil
+	}
+
+	// While the voter's lease is fresh, read-only views report it reachable (no unreachable flag).
+	before := ballotOf(onlyVote(t, accountRead(t, s, operator, "ui_votes", Request{VoteID: voteID})))
+	expectNone(t, before, "unreachable")
+
+	// Advance past the voter's lease without running any write transaction (Execution.state stays 'active').
+	clock.advance(voterLease + time.Second)
+	var state string
+	if err := s.db.QueryRow("SELECT state FROM Execution WHERE id=?", voter.ExecutionID).Scan(&state); err != nil || state != "active" {
+		t.Fatalf("Execution state=%q err=%v, want un-swept active row", state, err)
+	}
+	afterVotes := ballotOf(onlyVote(t, accountRead(t, s, operator, "ui_votes", Request{VoteID: voteID})))
+	expectFields(t, afterVotes, map[string]any{"unreachable": true})
+	afterThread := ballotOf(accountRead(t, s, operator, "ui_thread", Request{Key: voteID})["vote"].(map[string]any))
+	expectFields(t, afterThread, map[string]any{"unreachable": true})
+}

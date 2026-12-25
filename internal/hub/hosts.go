@@ -2,6 +2,7 @@ package hub
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -71,10 +72,34 @@ func (h *Hub) hostAdd(w http.ResponseWriter, r *http.Request, p store.Principal)
 	}{enrollment, code, h.hubURL()})
 }
 
+// logEnrollRefusal logs at most one refused computer-enrollment line per minute, carrying how
+// many refusals were suppressed since the previous line so an unauthenticated flood stays visible
+// to the operator without filling the log (#864, point 19). It logs fixed reason tokens only,
+// never the submitted code or body.
+func (h *Hub) logEnrollRefusal(r *http.Request, reason string) {
+	h.enrollLogMu.Lock()
+	now := h.now()
+	if now.Before(h.enrollRefusalLogUntil) {
+		h.enrollRefusalsDropped++
+		h.enrollLogMu.Unlock()
+		return
+	}
+	h.enrollRefusalLogUntil = now.Add(time.Minute)
+	suppressed := h.enrollRefusalsDropped
+	h.enrollRefusalsDropped = 0
+	h.enrollLogMu.Unlock()
+	if suppressed == 0 {
+		h.logger().Printf("host enrollment refused: peer=%q reason=%q", r.RemoteAddr, reason)
+		return
+	}
+	h.logger().Printf("host enrollment refused: peer=%q reason=%q suppressed=%d", r.RemoteAddr, reason, suppressed)
+}
+
 // hostEnroll gives a computer its host ID and its token for a code. A browser has no part in it, so
 // a console session is refused.
 func (h *Hub) hostEnroll(w http.ResponseWriter, r *http.Request) {
 	if len(r.CookiesNamed(consoleCookieName)) != 0 {
+		h.logEnrollRefusal(r, "console_cookie")
 		writeError(w, &store.Error{Code: "forbidden", Message: "a console session cannot use an enrollment code"})
 		return
 	}
@@ -82,11 +107,13 @@ func (h *Hub) hostEnroll(w http.ResponseWriter, r *http.Request) {
 		Code string `json:"code"`
 	}
 	if !decodeTokenInput(r, &input) {
+		h.logEnrollRefusal(r, "bad_request")
 		writeError(w, &store.Error{Code: "bad_request", Message: "invalid JSON request"})
 		return
 	}
 	hostID, token, err := h.store.RedeemHostEnrollment(r.Context(), input.Code)
 	if err != nil {
+		h.logEnrollRefusal(r, "enrollment_code")
 		writeError(w, err)
 		return
 	}

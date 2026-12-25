@@ -631,14 +631,19 @@ func sameWorktree(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
-// checkoutPath is an explicit claim's path inside its checkout: the part of p, which is relative to
-// the session's repository, below the checkout's place there (ADR 033). In a Windows checkout the
-// names first lose the dots and spaces that Windows strips, by the rule that the hook's paths and
-// the checkout's place already follow, so that both name one file alike. A prefix claim names a
-// directory, so its last name loses only what Windows strips from a name with more after it.
-func checkoutPath(p, kind, prefix, worktree string) (string, bool) {
-	if windowsDisplay(worktree) {
-		p = strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), kind == "prefix"), "/")
+// normalizeExplicitPath folds Win32 trailing dots and spaces on an explicit claim's path in a
+// Windows checkout, matching the paths edit hooks report (gitinfo.WindowsNames). A prefix claim
+// names a directory, so its last name loses only what Windows strips from a name with more after
+// it. An empty repo-wide prefix and POSIX checkouts stay as given.
+func normalizeExplicitPath(p, kind, worktree string) string {
+	if p == "" || !windowsDisplay(worktree) {
+		return p
 	}
-	return strings.CutPrefix(p, prefix+"/")
+	return strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), kind == "prefix"), "/")
+}
+
+// checkoutPath is an explicit claim's path inside its checkout: the part of p, which is relative to
+// the session's repository, below the checkout's place there (ADR 033).
+func checkoutPath(p, kind, prefix, worktree string) (string, bool) {
+	return strings.CutPrefix(normalizeExplicitPath(p, kind, worktree), prefix+"/")
 }

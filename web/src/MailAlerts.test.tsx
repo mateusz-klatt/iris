@@ -437,6 +437,46 @@ describe("an alert whose message was read", () => {
     expect(alert()).toBe("codex-peer wroteOpen the conversation");
     expect(play).toHaveBeenCalledTimes(1);
   });
+
+  it("stays through two consecutive answers from an older state without repeating the alert or tone, while still announcing new mail", async () => {
+    const play = listen();
+    hub.store("ms_old", "otto", { shared: "unread" });
+    await open();
+    const older = { ...hub.overview() };
+    hub.arrive("ms_first", "codex-peer", { shared: "unread" });
+    hub.arrive("ms_new", "claude-host", { shared: "unread" });
+    await refresh();
+    expect(alert()).toBe("claude-host wrote, 2 newOpen the conversation");
+    expect(play).toHaveBeenCalledTimes(1);
+
+    // Two answers in a row from the older state keep the alert and prior knowledge (#864, point 23).
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({ ...older, claims: hub.overview().claims }), { once: true }),
+      http.get("*/v1/ui/overview", () => HttpResponse.json({ ...older, claims: hub.overview().claims }), { once: true }),
+    );
+    await refresh();
+    expect(alert()).toBe("claude-host wrote, 2 newOpen the conversation");
+    await refresh();
+    expect(alert()).toBe("claude-host wrote, 2 newOpen the conversation");
+
+    // Returning to the current state does not repeat the alert or play a second tone.
+    passToneGaps();
+    await refresh();
+    expect(alert()).toBe("claude-host wrote, 2 newOpen the conversation");
+    expect(play).toHaveBeenCalledTimes(1);
+
+    // Even if a genuine new message arrives while visible_mail is below the previous high (e.g.
+    // after restore or forget), it is still announced immediately.
+    const dipped = new CountingHub();
+    dipped.store("ms_old", "otto", { shared: "unread" });
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...dipped.overview(), claims: hub.overview().claims }), { once: true }));
+    await refresh();
+    dipped.arrive("ms_after_dip", "anna", { shared: "unread" });
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...dipped.overview(), claims: hub.overview().claims }), { once: true }));
+    await refresh();
+    expect(alert()).toBe("anna wroteOpen the conversation");
+    expect(play).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("more new messages than an overview lists", () => {

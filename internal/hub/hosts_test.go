@@ -551,3 +551,46 @@ func TestCodesHaveTheirOwnQuota(t *testing.T) {
 		}
 	}
 }
+
+// Refused enrollment requests write at most one sampled log line per minute with a suppressed
+// count, and never log the submitted code (#864, point 19).
+func TestRefusedEnrollmentCodesAreLoggedAndSampled(t *testing.T) {
+	h, _ := computerHub(t)
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	now := time.Date(2026, 12, 25, 6, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	h.Limits.AddressPerMinute = 3
+
+	const badGuess = "synthetic-wrong-enroll-code"
+	if w := sendCode(h, badGuess); w.Code != http.StatusUnauthorized {
+		t.Fatalf("first bad code status = %d, want 401", w.Code)
+	}
+	// Additional refusals within the same minute are counted, not logged line-by-line.
+	if w := connectorCall(h, "POST", enrollPath, "{", nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("malformed enroll status = %d, want 400", w.Code)
+	}
+	if w := sendCode(h, badGuess); w.Code != http.StatusUnauthorized {
+		t.Fatalf("second bad code status = %d, want 401", w.Code)
+	}
+	if w := sendCode(h, badGuess); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("fourth enroll request status = %d, want 429", w.Code)
+	}
+	firstWindow := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(firstWindow) != 1 || !strings.Contains(firstWindow[0], `host enrollment refused: peer="127.0.0.1:1234" reason="enrollment_code"`) || strings.Contains(firstWindow[0], "suppressed=") {
+		t.Fatalf("first window logs = %q", logs.String())
+	}
+
+	// Once the minute passes, the next refusal emits one line carrying the 3 suppressed refusals.
+	now = now.Add(time.Minute)
+	if w := connectorCall(h, "POST", enrollPath, `{"code":"`+badGuess+`"}`, nil, &http.Cookie{Name: consoleCookieName, Value: "x"}); w.Code != http.StatusForbidden {
+		t.Fatalf("cookie refusal status = %d, want 403", w.Code)
+	}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], `host enrollment refused: peer="127.0.0.1:1234" reason="console_cookie" suppressed=3`) {
+		t.Fatalf("sampled logs = %q", logs.String())
+	}
+	if strings.Contains(logs.String(), badGuess) {
+		t.Fatalf("enrollment log leaked submitted code: %q", logs.String())
+	}
+}

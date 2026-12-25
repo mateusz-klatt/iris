@@ -243,6 +243,57 @@ func TestSharedReadFinishesACommitThatItsClientNoLongerWaitsFor(t *testing.T) {
 	}
 }
 
+// A caller that cancels just as SQLite commits a revocation must still evict in-memory connector
+// admission and wake waiting streams (#864, point 54).
+func TestRevocationFinishesACommitThatItsCallerCancels(t *testing.T) {
+	s, _, file := testStore(t)
+	account := createTestConsoleAccount(t, s, "member", "member")
+	consoleReader := issueTestSession(t, s, account, 1)
+	client, secret, err := s.AddConnectorClient(t.Context(), "Claude", []string{connectorTestRedirect}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, challenge := pkcePair(1)
+	authReq, err := s.RequestConnectorAuthorization(t.Context(), connectorTestResource, ConnectorAuthorization{
+		ClientID: client.ID, RedirectURI: connectorTestRedirect, CodeChallenge: challenge,
+		CodeChallengeMethod: "S256", State: "s1", Scope: ConnectorScopeRead, Resource: connectorTestResource,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := s.ApproveConnectorRequest(t.Context(), connectorTestResource, consoleReader, authReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, _ := pkcePair(1)
+	tokens, err := s.ExchangeConnectorCode(t.Context(), connectorTestResource,
+		ConnectorClientAuth{ID: client.ID, Secret: secret, Method: ConnectorSecretBasic},
+		ConnectorExchange{Code: approved.Code, CodeVerifier: verifier, RedirectURI: connectorTestRedirect, Resource: connectorTestResource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ConnectorTokenCandidate(tokens.AccessToken, connectorTestResource) == "" {
+		t.Fatal("expected connector token in admission cache before disable")
+	}
+
+	fault := installFaultDriver(t, s, file)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	fault.onCommit = cancel
+	wake := s.Changes()
+	if _, err := s.ReplaceConsoleAccess(ctx, account.ID, account.EditRevision, "member", true, nil); err != nil {
+		t.Fatalf("ReplaceConsoleAccess cancelled at COMMIT returned %v, want nil", err)
+	}
+	select {
+	case <-wake:
+	default:
+		t.Fatal("the committed revocation left waiting streams asleep")
+	}
+	if got := s.ConnectorTokenCandidate(tokens.AccessToken, connectorTestResource); got != "" {
+		t.Fatalf("revoked connector token remained in admission cache as %q", got)
+	}
+}
+
 func TestSharedReadMeetsAMergeBetweenBatches(t *testing.T) {
 	for _, wholeHub := range []bool{true, false} {
 		t.Run(fmt.Sprintf("whole hub %t", wholeHub), func(t *testing.T) {

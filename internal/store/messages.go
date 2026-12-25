@@ -53,8 +53,11 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	out, found, err := t.cached(e, r.Key, "message", first)
-	if err != nil || found {
-		return out, err
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return out, t.replaySend(e, r, out)
 	}
 	if len(r.To) == 0 || len(r.To) > 100 {
 		return nil, fail("bad_request", "provide 1 to 100 recipients")
@@ -70,20 +73,8 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 	}
 	thread, replyTo := "", r.ReplyTo
 	if r.ReplyTo != "" {
-		// A reply follows its thread across repositories, but only someone who wrote or
-		// received the message may reply to it. The operator oversees a repository, so it
-		// may reply to any message visible there.
-		eligible := `(m.sender_execution_id IN (SELECT id FROM Execution WHERE agent_id=?) OR EXISTS (SELECT 1 FROM Delivery d WHERE d.message_id=m.id AND d.recipient_agent_id=?))`
-		args := []any{r.ReplyTo, e.AgentID, e.AgentID}
-		if r.Source == "operator" {
-			var more []any
-			eligible, more = visibleIn("m", e.Repo)
-			args = append([]any{r.ReplyTo}, more...)
-		}
-		visible, more := t.scope.sql("m.repository_id", false)
-		args = append(args, more...)
-		if err = t.row(`SELECT m.thread_id FROM Message m WHERE m.id=? AND `+eligible+` AND `+visible, args...).Scan(&thread); err != nil {
-			return nil, missing(err, "you can reply only to a message you sent or received")
+		if thread, err = t.replyThread(e, r); err != nil {
+			return nil, err
 		}
 		// Every recipient here is an agent or the shared address.
 		private, err := t.peopleOnly(r.ReplyTo)
@@ -99,6 +90,37 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	return out, t.remember(e, r.Key, "message", r, out)
+}
+
+func (t *transaction) replaySend(e execution, r Request, out map[string]any) error {
+	if err := t.replayDeliveries(out, "unknown recipient"); err != nil {
+		return err
+	}
+	if t.scope != nil && r.ReplyTo != "" {
+		_, err := t.replyThread(e, r)
+		return err
+	}
+	return nil
+}
+
+// replyThread returns the thread of r.ReplyTo when e may reply to it. A reply follows its thread
+// across repositories, and only someone who wrote or received the message may reply to it; the
+// operator oversees a repository, so it may reply to any message visible there.
+func (t *transaction) replyThread(e execution, r Request) (string, error) {
+	eligible := `(m.sender_execution_id IN (SELECT id FROM Execution WHERE agent_id=?) OR EXISTS (SELECT 1 FROM Delivery d WHERE d.message_id=m.id AND d.recipient_agent_id=?))`
+	args := []any{r.ReplyTo, e.AgentID, e.AgentID}
+	if r.Source == "operator" {
+		var more []any
+		eligible, more = visibleIn("m", e.Repo)
+		args = append([]any{r.ReplyTo}, more...)
+	}
+	visible, more := t.scope.sql("m.repository_id", false)
+	args = append(args, more...)
+	var thread string
+	if err := t.row(`SELECT m.thread_id FROM Message m WHERE m.id=? AND `+eligible+` AND `+visible, args...).Scan(&thread); err != nil {
+		return "", missing(err, "you can reply only to a message you sent or received")
+	}
+	return thread, nil
 }
 
 // mailFits refuses a message that is too large to store.
@@ -213,10 +235,7 @@ func (t *transaction) inbox(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []map[string]any{}
-	// size counts the page as encoded: the envelope, then each delivery and its comma. A
-	// delivery that would pass the budget waits for the next page, unless the page is empty.
-	size := len(`{"deliveries":[],"more":false}`)
+	candidates := []map[string]any{}
 	for rows.Next() {
 		var delivery, sender, subject, body, message, thread, fromRepo, fromName, account, username, display, correspondence, connector string
 		var attempt, created int64
@@ -227,20 +246,29 @@ func (t *transaction) inbox(r Request) (map[string]any, error) {
 		if sender == "human" {
 			item["reply_address"] = "human:" + fromRepo
 		}
-		raw, _ := json.Marshal(item) // strings, numbers and a bool always encode
-		if len(out) > 0 && size+len(raw)+1 > inboxBudget {
-			break
-		}
-		size += len(raw) + 1
-		out = append(out, item)
+		candidates = append(candidates, item)
 	}
 	err = rows.Err()
 	_ = rows.Close()
 	if err != nil {
 		return nil, err
 	}
-	if err = t.markVotes(byMessage(out)); err != nil {
+	if err = t.markVotes(byMessage(candidates)); err != nil {
 		return nil, err
+	}
+	out := []map[string]any{}
+	// size counts the page as encoded: the envelope, then each delivery and its comma. Vote
+	// fields are already attached so large option lists count toward the budget before any
+	// delivery attempt is updated. A delivery that would pass the budget waits for the next
+	// page, unless the page is empty.
+	size := len(`{"deliveries":[],"more":false}`)
+	for _, item := range candidates {
+		raw, _ := json.Marshal(item) // strings, numbers and a bool always encode
+		if len(out) > 0 && size+len(raw)+1 > inboxBudget {
+			break
+		}
+		size += len(raw) + 1
+		out = append(out, item)
 	}
 	// A fetch that asks for a receipt leaves the mail needing attention until the receipt says
 	// the response arrived; one that does not, from a client before ADR 010, quiets it at once.

@@ -87,13 +87,14 @@ func enrollComputer(out io.Writer, code, configFile string, update hubclient.Fil
 		return errors.New("the hub did not answer with a host ID and a token, so nothing changed here\n" + afterALostAnswer(again))
 	}
 	update.HostID = answer.HostID
-	// The settings go first. The other way round, a client that starts in between would send the new
-	// token to the hub that the old settings name. One that runs already does so until it restarts,
-	// because it keeps the address and reads the token each time. So the plan asks to stop them.
-	err := hubclient.UpdateConfig(configFile, update)
-	if err == nil {
-		err = config.SaveToken(update.TokenFile, answer.Token)
-	}
+	// The settings go first, under the configuration lock together with the token write so two
+	// concurrent enrollments cannot leave the host ID of one with the token of the other (#864,
+	// point 21). The other way round, a client that starts in between would send the new token to
+	// the hub that the old settings name. One that runs already does so until it restarts, because
+	// it keeps the address and reads the token each time. So the plan asks to stop them.
+	err := hubclient.UpdateConfigAnd(configFile, update, func() error {
+		return config.SaveToken(update.TokenFile, answer.Token)
+	})
 	if err != nil {
 		return fmt.Errorf("the hub added this computer, but its token could not be saved: %w\nRemove the computer on your Account page, and run %s with a new code", err, again)
 	}

@@ -477,6 +477,28 @@ func TestConnectorMCPShowsVotes(t *testing.T) {
 	if out, _, _ := mcpTool(t, h, access, "votes", map[string]any{"state": "closed"}); len(out["votes"].([]any)) != 0 {
 		t.Fatal("an open vote is listed as closed", out)
 	}
+
+	// Reading a thread that carries a vote leads with VoteNotice (#864, point 50), while an
+	// ordinary mail thread keeps MailNotice.
+	voteThread, _, _ := mcpTool(t, h, access, "thread", map[string]any{"thread_id": asked["thread_id"]})
+	if voteThread["notice"] != untrusted.VoteNotice {
+		t.Fatalf("vote thread notice %q, want %q", voteThread["notice"], untrusted.VoteNotice)
+	}
+	foundThread := map[string]bool{}
+	if outside := markedOutside(voteThread, false, "vote-thread", foundThread); len(outside) != 0 || !foundThread["MARK-yes"] {
+		t.Fatalf("vote thread outside untrusted_data %v, inside %v", outside, foundThread)
+	}
+	plainSent, err := h.store.Call(t.Context(), "messages", store.Request{
+		ExecutionID: agent["execution_id"].(string), Generation: agent["generation"].(int64),
+		Key: "plain-mail", To: []string{"MARK-voter"}, Subject: "plain", Body: "hello",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainThread, _, _ := mcpTool(t, h, access, "thread", map[string]any{"thread_id": plainSent["thread_id"]})
+	if plainThread["notice"] != untrusted.MailNotice {
+		t.Fatalf("plain thread notice %q, want %q", plainThread["notice"], untrusted.MailNotice)
+	}
 }
 
 func TestConnectorMCPRestrictedRelevanceIgnoresHiddenMail(t *testing.T) {

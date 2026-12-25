@@ -836,10 +836,6 @@ func (s *Store) SetLeaseExpiryObserver(observe func(LeaseExpiry)) {
 }
 
 func (s *Store) transact(ctx context.Context, f func(*transaction) error) error {
-	return s.transactWithCommitContext(ctx, ctx, f)
-}
-
-func (s *Store) transactWithCommitContext(ctx, commitCtx context.Context, f func(*transaction) error) error {
 	observer, hasObserver := ctx.Value(lockObserverKey{}).(lockObserver)
 	var requested, acquired time.Time
 	if hasObserver {
@@ -888,7 +884,10 @@ func (s *Store) transactWithCommitContext(ctx, commitCtx context.Context, f func
 	if err = f(tx); err != nil {
 		return err
 	}
-	if _, err = c.ExecContext(commitCtx, "COMMIT"); err != nil {
+	// The driver can report cancellation after executing COMMIT. Once ready to commit, get a
+	// definite result so post-commit state (connector admission, cursors and stream wakes) stays
+	// aligned with SQLite (#864, point 54).
+	if _, err = c.ExecContext(context.WithoutCancel(ctx), "COMMIT"); err != nil {
 		return err
 	}
 	s.applyConnectorAccess(tx.connectorAccessChanges)
