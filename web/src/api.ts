@@ -171,6 +171,8 @@ export interface ThreadRecipient {
   state: string;
   /** Current console label. Omitted when empty or not visible to this account. */
   label?: string;
+  /** Recipient holding the copy that stays when a mailbox handover settled this one. */
+  duplicate_of?: string;
 }
 
 export interface ThreadMessage extends MessageAuthor {

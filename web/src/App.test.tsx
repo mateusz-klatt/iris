@@ -1817,6 +1817,33 @@ describe("Iris operator console", () => {
     expect(await screen.findByLabelText("Username")).toBeVisible();
   }, 20000);
 
+  it("marks a handed-over duplicate recipient with the reader holding its copy and isolates the name", async () => {
+    const user = userEvent.setup();
+    const reader = "claude-host-2" + String.fromCodePoint(0x202e);
+    server.use(
+      http.get("*/v1/ui/threads/:id", () =>
+        HttpResponse.json({
+          ...threadDetail,
+          messages: [
+            {
+              ...threadDetail.messages[0],
+              recipients: [
+                { name: "claude-host", state: "pending", duplicate_of: reader },
+                { name: reader, state: "pending" },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    await showSession();
+    await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
+    const detail = await screen.findByRole("article", { name: "Rollout check" });
+    const toLine = detail.querySelector("article.thread-message header small")!;
+    expect(toLine).toHaveTextContent(`To: claude-host (Pending, same reader as ${reader}), ${reader} (Pending)`);
+    expect(toLine.querySelector("bdi")?.textContent).toBe(reader);
+  });
+
   it("leaves a claim in place when revocation fails and signs out when it is refused", async () => {
     const user = userEvent.setup();
     server.use(http.post("*/v1/ui/claims/:fence/revoke", () => new HttpResponse(null, { status: 500 })));
