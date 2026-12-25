@@ -158,8 +158,10 @@ explicit insertion-order watermark (`D16`).
   messages inserted after `last_message_id` stay unread even if their wall-clock timestamps sort
   earlier. When `message_ids` is supplied, only those visible messages at or below the watermark
   are acknowledged. Work runs in batches of 200 deliveries (`readThread`), releasing the writer
-  lock between batches. Agent deliveries (`client <> 'human'`) and personal `PersonDelivery` rows
-  are untouched. Marks cannot be undone.
+  lock and re-running `t.authorize` in every batch, while charging the grant's `iris.mark_read`
+  minute window once on the first batch (after thread and watermark validation succeeds). Agent
+  deliveries (`client <> 'human'`) and personal `PersonDelivery` rows are untouched. Marks cannot
+  be undone.
 - **Output:** `{"read": <count>}`. Repeating the same call returns `{"read": 0}`.
 
 #### 4. `doctor` (`ui_doctor_get`, `iris.operate`, operator only)
@@ -170,13 +172,16 @@ posture (`hostTokenDiagnostics`).
 - **Arguments:** optional `host` (1 to 256 bytes, exact host match to inspect one computer).
 - **Rules and `untrusted_data`:** requires `operator` role. Host reports are uploaded by machine
   bearers (`PUT /v1/ui/doctor`) and carry hostnames, client versions, statuses and diagnostic
-  counts chosen by the reporting host. `connectorHubFields` marks `hosts` and `host_tokens` (with
-  its hub-computed fields `host_token_mode`, `active_legacy_tokens`, `last_legacy_machine_use_ms`,
-  `last_observed_mismatch_ms` and `last_denied_mismatch_ms`) as hub structure, while leaving every
-  field inside each element of `hosts` unwhitelisted so `envelope` isolates the entire uploaded
-  host report inside `hosts[i].untrusted_data`. No token, digest or secret is ever read or
-  returned. If the encoded result exceeds `connectorToolTextLimit`, the hub halves `hosts` and
-  sets `truncated: true`.
+  counts chosen by the reporting host. Because `envelope` uses a single global
+  `connectorHubFields` map (which already whitelists keys such as `id`, `state`, `role`, `count`,
+  `at` and `truncated`), relying on `envelope` to walk `hosts` would leak any host-injected key
+  that collides with a global hub field name. Instead, the `doctor` connector projection wraps
+  each `hosts[i]` report map wholesale as `{"untrusted_data": <report with notice>}` before
+  returning, while keeping `hosts` and `host_tokens` (with its hub-computed fields
+  `host_token_mode`, `active_legacy_tokens`, `last_legacy_machine_use_ms`,
+  `last_observed_mismatch_ms` and `last_denied_mismatch_ms`) structured at the top level. No
+  token, digest or secret is ever read or returned. If the encoded result exceeds
+  `connectorToolTextLimit`, the hub halves `hosts` and sets `truncated: true`.
 
 #### 5. `revoke_claim` (`ui_revoke`, `iris.operate`, operator only) and operator claim fences
 
@@ -186,10 +191,11 @@ repository.
 - **Fence visibility (amends ADR 045):** ADR 045 omitted global `fence` counters from every
   connector response because a `member` can infer claim volume in hidden repositories from gaps
   between fences. An `operator` has no hidden repositories (`repositoryVisibleSQL` is `1=1`).
-  When the live account is `operator` **and** the resolved token holds `iris.operate`, `fleet`,
-  `agent` and `claims` include `fence` on each live claim so the assistant can target
-  `revoke_claim`. For every `member` call — and for `operator` grants without `iris.operate` —
-  `fence` remains omitted, and `claims` keeps its encrypted cursor in all cases.
+  When the live account is `operator` **and** the resolved token holds `iris.operate`, `fleet`
+  (`operator.go`), `agent` (`connector_agent.go`) and `claims` (`connector_claims.go`) include
+  `fence` on each live claim so the assistant can target `revoke_claim`. For every `member`
+  call — and for `operator` grants without `iris.operate` — `fence` remains omitted, and `claims`
+  keeps its encrypted cursor in all cases.
 - **Arguments:** required `fence` (integer, `minimum: 1`).
 - **Idempotency:** requires `operator` role. An unknown `fence` returns `not_found`. When
   `Claim.revoked_ms` is `NULL`, the store sets `revoked_ms`, emits `claim_released`, wakes
@@ -208,8 +214,9 @@ Sets or clears a non-human agent's console `label` and `tone` ([ADR 044](044-age
   redirect which agent is relabeled), optional `label` (at most 160 bytes; trimmed, at most 40
   Unicode characters of single-line plain text without control or format characters; `""` clears,
   omitted leaves unchanged), optional `tone` (at most 32 bytes; one of the `internal/tone` palette
-  names, or `""` to clear, omitted leaves unchanged). Providing neither `label` nor `tone` is
-  `bad_request`.
+  names, or `""` to clear, omitted leaves unchanged). Because `applyPresence` accepts two `nil`
+  pointers as a no-op, the connector handler (and `setConsolePresence` guard) explicitly refuses
+  `label == nil && tone == nil` with `bad_request`.
 - **Output:** `{"saved": true}`, without echoing `label` or `tone` back. Unchanged values execute
   no `UPDATE` on `Agent`.
 
@@ -264,7 +271,8 @@ under optimistic concurrency (`ChangeConsoleAccess`).
   two-concurrent-calls per-grant gate and `send`'s 10 messages/minute limit, accepted connector
   writes are bounded per grant by one-minute windows in the store (`windowRoom` / `chargeWindow`),
   checked after authorization and argument validation so refused calls cost nothing:
-  - `iris.mark_read` (`mark_read_to_me`, `mark_read`): 30 calls a minute per grant;
+  - `iris.mark_read` (`mark_read_to_me`, `mark_read`): 30 calls a minute per grant (charged once
+    on the first batch of `readThread`, not once per 200-delivery batch);
   - `iris.operate` writes (`revoke_claim`, `set_presence`): 20 calls a minute per grant (`doctor`
     is a read and uses only the read concurrency and token limits);
   - `iris.access` writes (`set_account_access`): 10 calls a minute per grant (`accounts` is a
