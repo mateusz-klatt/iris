@@ -2351,6 +2351,9 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 		211: {PID: 211, StartMS: 2011},
 		212: {PID: 212, StartMS: 2012},
 		213: {PID: 213, StartMS: 2013},
+		214: {PID: 214, StartMS: 2014},
+		215: {PID: 215, StartMS: 2015},
+		216: {PID: 216, StartMS: 2016},
 		300: {PID: 300, StartMS: 3000},
 		301: {PID: 301, StartMS: 3001},
 		302: {PID: 302, StartMS: 3002},
@@ -2358,6 +2361,8 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 		311: {PID: 311, StartMS: 3011},
 		312: {PID: 312, StartMS: 3012},
 		313: {PID: 313, StartMS: 3013},
+		314: {PID: 314, StartMS: 3014},
+		316: {PID: 316, StartMS: 3016},
 	}
 	origLookup := lookupAntigravityProc
 	t.Cleanup(func() { lookupAntigravityProc = origLookup })
@@ -2673,5 +2678,128 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	}
 	if st213 := readAntigravityProcState(helperDir, 213, 2013); st213.Waiter == nil || st213.Waiter.Status != "not_waiting" {
 		t.Fatalf("expected not_waiting latch on conv-213 after ignored re-arm, got %+v", st213.Waiter)
+	}
+
+	runRawStop := func(pid int, startMS int64, stdin io.Reader) Output {
+		t.Helper()
+		return (Runner{
+			ClientName: "antigravity",
+			EventName:  "Stop",
+			Stdin:      stdin,
+			Getenv:     getenv,
+			Ancestor: func() (proc.Ancestor, error) {
+				return proc.Ancestor{PID: pid, StartMS: startMS, Name: "agy"}, nil
+			},
+			after:     never,
+			logAfter:  never,
+			lockClock: stands,
+		}).Run()
+	}
+
+	// Real agy 1.6.4 capture (#924): executionNum 0 (continuationActive: false) asks -> background
+	// wait_for_attention wakes immediately inside that Stop-continued turn -> second Stop arrives
+	// with executionNum 1 and continuationActive: true -> Stop re-arms once, and an ignored re-arm
+	// latches not_waiting with no third ask.
+	rawStop0, err := os.ReadFile(filepath.Join("testdata", "antigravity", "stop_1.6.4.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawStop1, err := os.ReadFile(filepath.Join("testdata", "antigravity", "stop_continuation_1.6.4.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const capturedConv = "21f3aaea-c98d-45f8-94ec-8b6eb57f8dd2"
+	ask164First := runRawStop(214, 2014, strings.NewReader(string(rawStop0)))
+	if !strings.Contains(string(ask164First.Stdout), `"decision":"continue"`) || !strings.Contains(string(ask164First.Stdout), AntigravityWaitTool) {
+		t.Fatalf("first 1.6.4 Stop = %q", ask164First.Stdout)
+	}
+	owner214 := AntigravityWaiterOwner{AgyPID: 214, AgyStartMS: 2014, MCPPID: 314, MCPStartMS: 3014, SessionID: capturedConv, WaitID: "w214"}
+	if already, err := PublishAntigravityWaiter(configDir, owner214, lookupAntigravityProc); err != nil || already {
+		t.Fatalf("PublishAntigravityWaiter 214 = %v, %v", already, err)
+	}
+	if claimed, err := ClaimAntigravityWaitWake(configDir, owner214, "st-214", 5, 5, lookupAntigravityProc); err != nil || !claimed {
+		t.Fatalf("ClaimAntigravityWaitWake 214 = %v, %v", claimed, err)
+	}
+	if err := ClearAntigravityWaiter(configDir, owner214); err != nil {
+		t.Fatalf("ClearAntigravityWaiter 214 = %v", err)
+	}
+	ask164Second := runRawStop(214, 2014, strings.NewReader(string(rawStop1)))
+	if !strings.Contains(string(ask164Second.Stdout), `"decision":"continue"`) || !strings.Contains(string(ask164Second.Stdout), AntigravityWaitTool) {
+		t.Fatalf("second 1.6.4 Stop (continuationActive=true after wake) = %q, want re-arm continue", ask164Second.Stdout)
+	}
+	if conv214, ok := ReadAntigravityConvState(configDir, capturedConv); !ok || conv214.Waiter != nil {
+		t.Fatalf("captured conv woken marker should clear on re-arm ask: %+v, %v", conv214, ok)
+	}
+	// Ignored re-arm with continuationActive: true latches not_waiting and never asks a third time.
+	if out := runRawStop(214, 2014, agyJSON(t, map[string]any{
+		"conversationId":     capturedConv,
+		"fullyIdle":          true,
+		"terminationReason":  "NO_TOOL_CALL",
+		"executionNum":       2,
+		"continuationActive": true,
+	})); string(out.Stdout) != "{}\n" {
+		t.Fatalf("ignored 1.6.4 re-arm Stop = %q, want {}", out.Stdout)
+	}
+	if st214 := readAntigravityProcState(helperDir, 214, 2014); st214.Waiter == nil || st214.Waiter.Status != "not_waiting" {
+		t.Fatalf("expected not_waiting latch on 214 after ignored re-arm, got %+v", st214.Waiter)
+	}
+	if out := runRawStop(214, 2014, strings.NewReader(string(rawStop0))); string(out.Stdout) != "{}\n" {
+		t.Fatalf("latched 1.6.4 Stop = %q, want {}", out.Stdout)
+	}
+
+	// executionNum 0 with continuationActive: true and no woken marker must NOT ask.
+	if out := runRawStop(215, 2015, agyJSON(t, map[string]any{
+		"conversationId":     "conv-215",
+		"fullyIdle":          true,
+		"terminationReason":  "NO_TOOL_CALL",
+		"executionNum":       0,
+		"continuationActive": true,
+	})); string(out.Stdout) != "{}\n" {
+		t.Fatalf("executionNum=0 continuationActive=true without woken = %q, want {}", out.Stdout)
+	}
+
+	// If replacing conv-*.json fails while consuming "woken" (after procState wrote ask_requested),
+	// Stop must suppress askContinue (fail open per D3) so a persistent conv write error never loops.
+	if out := runStop(216, 2016, "conv-216", 0); !strings.Contains(string(out.Stdout), `"decision":"continue"`) {
+		t.Fatalf("first Stop on conv-216 = %q", out.Stdout)
+	}
+	owner216 := AntigravityWaiterOwner{AgyPID: 216, AgyStartMS: 2016, MCPPID: 316, MCPStartMS: 3016, SessionID: "conv-216", WaitID: "w216"}
+	if already, err := PublishAntigravityWaiter(configDir, owner216, lookupAntigravityProc); err != nil || already {
+		t.Fatalf("PublishAntigravityWaiter conv-216 = %v, %v", already, err)
+	}
+	if claimed, err := ClaimAntigravityWaitWake(configDir, owner216, "st-216", 6, 6, lookupAntigravityProc); err != nil || !claimed {
+		t.Fatalf("ClaimAntigravityWaitWake conv-216 = %v, %v", claimed, err)
+	}
+	if err := ClearAntigravityWaiter(configDir, owner216); err != nil {
+		t.Fatalf("ClearAntigravityWaiter conv-216 = %v", err)
+	}
+	origRename := renameAntigravityStateFile
+	renameAntigravityStateFile = func(src, dst string) error {
+		if strings.HasPrefix(filepath.Base(dst), "conv-") {
+			return errors.New("conv write failure")
+		}
+		return os.Rename(src, dst)
+	}
+	stop216 := func() io.Reader {
+		return agyJSON(t, map[string]any{
+			"conversationId":     "conv-216",
+			"fullyIdle":          true,
+			"terminationReason":  "NO_TOOL_CALL",
+			"executionNum":       1,
+			"continuationActive": true,
+		})
+	}
+	if out := runRawStop(216, 2016, stop216()); string(out.Stdout) != "{}\n" {
+		renameAntigravityStateFile = origRename
+		t.Fatalf("first failing-conv Stop on conv-216 = %q, want {}", out.Stdout)
+	}
+	if out := runRawStop(216, 2016, stop216()); string(out.Stdout) != "{}\n" {
+		renameAntigravityStateFile = origRename
+		t.Fatalf("second failing-conv Stop on conv-216 = %q, want {}", out.Stdout)
+	}
+	renameAntigravityStateFile = origRename
+	failuresRaw, err := os.ReadFile(filepath.Join(configDir, "hook-failures.log"))
+	if err != nil || strings.Count(string(failuresRaw), `"event":"Stop","stage":"antigravity"`) != 2 {
+		t.Fatalf("expected 2 Stop failures recorded in hook-failures.log, got %q (err=%v)", failuresRaw, err)
 	}
 }

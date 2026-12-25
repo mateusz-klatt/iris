@@ -1220,7 +1220,7 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 					case !wokenForSession && procState.Waiter != nil && procState.Waiter.Status == "ask_requested" && procState.Waiter.SessionID == ev.SessionID:
 						procState.Waiter = &antigravityWaiterRecord{Status: "not_waiting", SessionID: ev.SessionID}
 						procDirty = true
-					case (ev.AgyStop.ExecutionNum == 0 || wokenForSession) && !ev.AgyStop.ContinuationActive:
+					case (ev.AgyStop.ExecutionNum == 0 && !ev.AgyStop.ContinuationActive) || wokenForSession:
 						if ok, why := interactive(anc, agyMode); !ok {
 							note(wakeNotAsked + why)
 						} else {
@@ -1260,12 +1260,18 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 				persistErr = err
 			}
 		}
-		if askContinue && convState.Waiter != nil && convState.Waiter.Status == "woken" && convState.Waiter.SessionID == ev.SessionID {
+		wokenConsumed := askContinue && convState.Waiter != nil && convState.Waiter.Status == "woken" && convState.Waiter.SessionID == ev.SessionID
+		if wokenConsumed {
 			convState.Waiter = nil
 		}
 		if convDirty {
-			if err := writeAntigravityHookJSONDeadline(m.dir, convPath, convState, writeDeadline, m.monoClock()); err != nil && persistErr == nil {
-				persistErr = err
+			if err := writeAntigravityHookJSONDeadline(m.dir, convPath, convState, writeDeadline, m.monoClock()); err != nil {
+				if wokenConsumed {
+					askContinue = false
+				}
+				if persistErr == nil {
+					persistErr = err
+				}
 			}
 		}
 		if len(stale) > 0 {
