@@ -119,3 +119,16 @@ func TestABallotNeedsItsVote(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestVoteResultIgnoresNonObjectEntries(t *testing.T) {
+	f := &fakeHub{status: 200, reply: `{"votes":[null,"bad",{"vote_id":"ms_1","subject":"Pick","options":["a","b"]}],"vote":null}`}
+	out, failed := use(t, connect(t, f), "votes", nil)
+	if failed || out["notice"] != voteNotice {
+		t.Fatalf("votes: failed=%v out=%v", failed, out)
+	}
+	entry := out["votes"].([]any)[2].(map[string]any)
+	want := map[string]any{"subject": "Pick", "options": []any{"a", "b"}}
+	if !reflect.DeepEqual(entry["untrusted_data"], want) || entry["subject"] != nil || entry["options"] != nil {
+		t.Fatalf("valid entry not wrapped: %v", entry)
+	}
+}

@@ -987,11 +987,15 @@ func shortenAgentClaims(out map[string]any) bool {
 // connectorResult is a tool's answer. A result that carries data from agents or people leads
 // with the stdio server's notice, so a client that keeps only a prefix still sees it.
 func (h *Hub) connectorResult(operation string, out map[string]any) *mcp.CallToolResult {
+	notice := untrusted.MailNotice
+	if operation == "ui_votes" {
+		notice = untrusted.VoteNotice
+	}
 	text := connectorBuffer{limit: connectorToolTextLimit}
 	err := jsonv2.MarshalWrite(&text, struct {
 		Notice string         `json:"notice"`
 		Data   map[string]any `json:",embed"`
-	}{untrusted.MailNotice, out}, jsonv2.Deterministic(true), jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
+	}{notice, out}, jsonv2.Deterministic(true), jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 	raw := text.Bytes()
 	// This compact JSON has already escaped control, HTML and JavaScript
 	// characters. The wire text adds quotes and escapes quotes and backslashes.
