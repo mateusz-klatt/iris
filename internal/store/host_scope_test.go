@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -288,6 +289,52 @@ func TestAMembersRepeatedCallShowsNothingOfALostRepository(t *testing.T) {
 	if out := call(t, h.s, "touch_files", saved[1]); out["action"] != "deny" {
 		t.Fatalf("the saved refusal is gone: %v", out)
 	}
+}
+
+// A repeated explicit claim or batch claim with a checkout returns forbidden rather than lost once
+// the member loses write access to the claimed repository, even when the checkout's worktree ID
+// later leads to the member's own repository (#864, point 25).
+func TestAMembersRepeatedExplicitClaimRefusesALostRepository(t *testing.T) {
+	h := newMemberHub(t)
+	h.grant(t, "beta", "rw")
+	own := h.open(t, "alpha")
+	h.open(t, "beta")
+
+	betaCheckout := projectGroup("beta")
+	betaCheckout.CommonDir = ""
+	betaCheckout.Prefix = "beta"
+
+	single := claimRequest(own, "explicit-beta", "beta/one.go", "exact")
+	single.Checkout = &betaCheckout
+	singleOut := machineTestCall(t, h.s, h.home, "claim_files", single)
+
+	batchGroup := betaCheckout
+	batchGroup.Claims = []ClaimSpec{{Kind: "exact", Path: "beta/two.go"}}
+	batch := batchRequest(own, "batch-alpha-beta", []ClaimSpec{{Kind: "exact", Path: "own.go"}}, batchGroup)
+	batchOut := machineTestCall(t, h.s, h.home, "claim_batch", batch)
+	ownFence := number(batchOut["claims"].([]map[string]any)[0]["fence"])
+
+	// Release alpha's own claim in the batch first, then revoke beta access, then move beta's
+	// worktree ID to alpha's path so requireGroups passes on replay.
+	machineTestCall(t, h.s, h.home, "release", Request{ExecutionID: own.ExecutionID, Generation: own.Generation, Fence: ownFence})
+	h.access(t, "member", false, map[string]string{"alpha": "rw"})
+	h.forgetRoot(t, "alpha")
+	renamed := ClaimGroup{Worktree: "/src/alpha", WorktreeID: betaCheckout.WorktreeID, Paths: []string{"a.go"}}
+	machineTestCall(t, h.s, h.home, "touch_files", filesTouch(own, "move-1", renamed))
+	renamed.RemoteURL, renamed.RootCommit = betaCheckout.RemoteURL, betaCheckout.RootCommit
+	machineTestCall(t, h.s, h.home, "touch_files", filesTouch(own, "move-2", renamed))
+
+	// Both single claim_files and mixed alpha+beta claim_batch answer forbidden, not lost.
+	h.refuses(t, "claim_files", single)
+	h.refuses(t, "claim_batch", batch)
+
+	// Even if beta's Claim row is removed (e.g. after forget), claim_batch checks its saved
+	// repository_id and still refuses the member with forbidden, while an unscoped caller gets lost.
+	betaBatchFence := number(batchOut["claims"].([]map[string]any)[1]["fence"])
+	execAll(t, h.s, "DELETE FROM Claim WHERE fence IN ("+fmt.Sprint(number(singleOut["fence"]))+","+fmt.Sprint(betaBatchFence)+")")
+	h.refuses(t, "claim_batch", batch)
+	expectError(t, h.s, "claim_batch", batch, "lost")
+	expectError(t, h.s, "claim_files", single, "lost")
 }
 
 // Whatever names a session is refused once the member may not write to its repository.
