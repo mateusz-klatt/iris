@@ -1428,6 +1428,13 @@ func retryHeartbeat(err error) bool {
 	return !errors.As(err, &status) || status.Code != http.StatusUnauthorized
 }
 
+func (r *Resolver) unsettledFallbackHeld() Bound {
+	if r.pending != nil && !r.wasLostHeld(r.pending.from.ExecutionID) {
+		return r.pending.from
+	}
+	return r.fallback
+}
+
 // lookupHeld is a shim's tick looking for its session's current Execution while the process
 // holds none, with mu held (ADR 027). A shim binds on a tool call, so without this one that
 // had no call yet, or lost its generation and got no call after, renewed nothing while the
@@ -1440,13 +1447,6 @@ func retryHeartbeat(err error) bool {
 // decides the process's mode; Codex and a process in id mode are left to their calls. A
 // failed lookup changes nothing, so a confirmed loss stays confirmed until a bind succeeds.
 // It reports whether its bind replaced a generation a heartbeat had found lost.
-func (r *Resolver) unsettledFallbackHeld() Bound {
-	if r.pending != nil && !r.wasLostHeld(r.pending.from.ExecutionID) {
-		return r.pending.from
-	}
-	return r.fallback
-}
-
 func (r *Resolver) lookupHeld(ctx context.Context) bool {
 	if m := r.decided.Load(); r.Client == "codex" || (m != nil && m.mode != legacy) {
 		return false

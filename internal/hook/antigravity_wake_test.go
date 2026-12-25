@@ -2349,11 +2349,15 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 		209: {PID: 209, StartMS: 2009},
 		210: {PID: 210, StartMS: 2010},
 		211: {PID: 211, StartMS: 2011},
+		212: {PID: 212, StartMS: 2012},
+		213: {PID: 213, StartMS: 2013},
 		300: {PID: 300, StartMS: 3000},
 		301: {PID: 301, StartMS: 3001},
 		302: {PID: 302, StartMS: 3002},
 		310: {PID: 310, StartMS: 3010},
 		311: {PID: 311, StartMS: 3011},
+		312: {PID: 312, StartMS: 3012},
+		313: {PID: 313, StartMS: 3013},
 	}
 	origLookup := lookupAntigravityProc
 	t.Cleanup(func() { lookupAntigravityProc = origLookup })
@@ -2613,5 +2617,61 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	}
 	if out := runStop(211, 2011, "conv-211", 1); string(out.Stdout) != "{}\n" {
 		t.Fatalf("Stop at executionNum=1 after non-wake exit = %q, want {}", out.Stdout)
+	}
+
+	// Under `agy --server`, hooks write ask_requested to the TUI proc file while the daemon MCP
+	// process (AgyPID == 0) publishes waiting only to conv-*.json. When Stop observes the live
+	// conv waiter, it clears stale procState.Waiter so a later daemon exit does not falsely latch
+	// not_waiting.
+	askSrv := runStop(212, 2012, "conv-212", 0)
+	if !strings.Contains(string(askSrv.Stdout), `"decision":"continue"`) || !strings.Contains(string(askSrv.Stdout), AntigravityWaitTool) {
+		t.Fatalf("first Stop on conv-212 = %q", askSrv.Stdout)
+	}
+	owner212 := AntigravityWaiterOwner{MCPPID: 312, MCPStartMS: 3012, SessionID: "conv-212", WaitID: "w212"}
+	if already, err := PublishAntigravityWaiter(configDir, owner212, lookupAntigravityProc); err != nil || already {
+		t.Fatalf("PublishAntigravityWaiter conv-212 = %v, %v", already, err)
+	}
+	if out := runStop(212, 2012, "conv-212", 1); string(out.Stdout) != "{}\n" {
+		t.Fatalf("ARMED Stop on conv-212 = %q, want {}", out.Stdout)
+	}
+	if st212 := readAntigravityProcState(helperDir, 212, 2012); st212.Waiter != nil {
+		t.Fatalf("expected stale procState.Waiter cleared while conv waiter is live, got %+v", st212.Waiter)
+	}
+	if err := ClearAntigravityWaiter(configDir, owner212); err != nil {
+		t.Fatalf("ClearAntigravityWaiter conv-212 = %v", err)
+	}
+	// After the daemon waiter later exits, the next idle turn (executionNum 0) asks cleanly instead
+	// of latching not_waiting from the old ask_requested record.
+	askSrvAgain := runStop(212, 2012, "conv-212", 0)
+	if !strings.Contains(string(askSrvAgain.Stdout), `"decision":"continue"`) || !strings.Contains(string(askSrvAgain.Stdout), AntigravityWaitTool) {
+		t.Fatalf("post-exit Stop on conv-212 = %q, want fresh continue ask", askSrvAgain.Stdout)
+	}
+
+	// Under `agy --server`, an immediate in-turn wake marks conv-*.json "woken" while the TUI
+	// proc file still holds ask_requested. Stop at executionNum 1 must re-arm instead of latching
+	// not_waiting, and a subsequent ignored ask still latches not_waiting.
+	askSrvImm := runStop(213, 2013, "conv-213", 0)
+	if !strings.Contains(string(askSrvImm.Stdout), `"decision":"continue"`) {
+		t.Fatalf("first Stop on conv-213 = %q", askSrvImm.Stdout)
+	}
+	owner213 := AntigravityWaiterOwner{MCPPID: 313, MCPStartMS: 3013, SessionID: "conv-213", WaitID: "w213"}
+	if already, err := PublishAntigravityWaiter(configDir, owner213, lookupAntigravityProc); err != nil || already {
+		t.Fatalf("PublishAntigravityWaiter conv-213 = %v, %v", already, err)
+	}
+	if claimed, err := ClaimAntigravityWaitWake(configDir, owner213, "st-213", 4, 4, lookupAntigravityProc); err != nil || !claimed {
+		t.Fatalf("ClaimAntigravityWaitWake conv-213 = %v, %v", claimed, err)
+	}
+	if err := ClearAntigravityWaiter(configDir, owner213); err != nil {
+		t.Fatalf("ClearAntigravityWaiter conv-213 = %v", err)
+	}
+	askSrvRearm := runStop(213, 2013, "conv-213", 1)
+	if !strings.Contains(string(askSrvRearm.Stdout), `"decision":"continue"`) || !strings.Contains(string(askSrvRearm.Stdout), AntigravityWaitTool) {
+		t.Fatalf("Stop at executionNum=1 after --server immediate wake = %q, want re-arm continue", askSrvRearm.Stdout)
+	}
+	if out := runStop(213, 2013, "conv-213", 2); string(out.Stdout) != "{}\n" {
+		t.Fatalf("ignored re-arm Stop on conv-213 = %q, want {}", out.Stdout)
+	}
+	if st213 := readAntigravityProcState(helperDir, 213, 2013); st213.Waiter == nil || st213.Waiter.Status != "not_waiting" {
+		t.Fatalf("expected not_waiting latch on conv-213 after ignored re-arm, got %+v", st213.Waiter)
 	}
 }

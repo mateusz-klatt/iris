@@ -1212,8 +1212,12 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 						(convState.Waiter != nil && convState.Waiter.Status == "woken" && convState.Waiter.SessionID == ev.SessionID)
 					switch {
 					case waitingForSession:
+						if procState.Waiter != nil && procState.Waiter.Status != "waiting" && procState.Waiter.SessionID == ev.SessionID {
+							procState.Waiter = nil
+							procDirty = true
+						}
 					case procState.Waiter != nil && procState.Waiter.Status == "not_waiting" && procState.Waiter.SessionID == ev.SessionID:
-					case procState.Waiter != nil && procState.Waiter.Status == "ask_requested" && procState.Waiter.SessionID == ev.SessionID:
+					case !wokenForSession && procState.Waiter != nil && procState.Waiter.Status == "ask_requested" && procState.Waiter.SessionID == ev.SessionID:
 						procState.Waiter = &antigravityWaiterRecord{Status: "not_waiting", SessionID: ev.SessionID}
 						procDirty = true
 					case (ev.AgyStop.ExecutionNum == 0 || wokenForSession) && !ev.AgyStop.ContinuationActive:
