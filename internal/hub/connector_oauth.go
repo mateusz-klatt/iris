@@ -351,6 +351,10 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 			refuse("server_error", "the authorization request could not be checked")
 			return
 		}
+		if domain.Code == "invalid_client" || domain.Code == "invalid_redirect_uri" {
+			oauthError(w, http.StatusBadRequest, domain.Code, domain.Message)
+			return
+		}
 		refuse(domain.Code, domain.Message)
 		return
 	}
