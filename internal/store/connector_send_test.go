@@ -180,7 +180,9 @@ func TestConnectorSendQueriesSeekOnlyTheRecordsTheyNeed(t *testing.T) {
 		sql, plan string
 		args      []any
 	}{
-		{connectorRetrySQL, "SEARCH ConsoleOperation USING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key>? AND key<?)", []any{"", "", "", "", 0}},
+		{connectorRetrySQL, "SEARCH ConsoleOperation USING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key>? AND key<?)", []any{"", "", "", "", 0, "", "", "", "", "", ""}},
+		{connectorRetrySQL, "SEARCH ConsoleOperation EXISTS USING COVERING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key=?)", []any{"", "", "", "", 0, "", "", "", "", "", ""}},
+		{connectorRetrySQL, "SEARCH ConsoleOperation USING COVERING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key>? AND key<?)", []any{"", "", "", "", 0, "", "", "", "", "", ""}},
 		// The account comes first, so no other account's records are in the range.
 		{connectorRecentSQL, "SEARCH ConsoleOperation USING INDEX console_operation_connector_retry (account_id=? AND retry_ms>?)", []any{"", 0, ""}},
 	} {
@@ -565,5 +567,47 @@ func TestConnectorSendFailsWhenItsRetryRecordCannotBeRead(t *testing.T) {
 	}
 	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 0 {
 		t.Fatal("messages", n)
+	}
+}
+
+func TestConnectorSendStepsPastExpiredKeyAfterClockStepBack(t *testing.T) {
+	// 1. Crash after >10m of non-connector activity with wall clock stepped back < T:
+	// RetryClock advances via Operation.retry_ms while ConnectorRequestExpiry.floor_ms stays at T.
+	// Sending the same words immediately after restart (Tick == restart tick, so now == T) must send
+	// a new message instead of replaying the >10m-old ConsoleOperation row at T.
+	r := newRepeater(t)
+	first := r.connectorSend(t, "daily")
+	r.clock.advance(connectorSendWindow + time.Millisecond)
+	r.agentSend(t, "advances RetryClock without updating ConnectorRequestExpiry.floor_ms")
+	r.jump(-time.Hour)
+	r.crash(t)
+	second := r.connectorSend(t, "daily")
+	if second == first {
+		t.Fatalf("same words >10m later replayed expired message %s after crash and clock step-back", first)
+	}
+	if retrySecond := r.connectorSend(t, "daily"); retrySecond != second {
+		t.Fatalf("immediate retry of new send returned %s, want %s", retrySecond, second)
+	}
+	// Because stepping past T also updated ConnectorRequestExpiry.floor_ms to T+1, a second >10m +
+	// crash + step-back cycle also sends a distinct third message.
+	r.clock.advance(connectorSendWindow + time.Millisecond)
+	r.agentSend(t, "advances RetryClock a second time")
+	r.jump(-time.Hour)
+	r.crash(t)
+	if third := r.connectorSend(t, "daily"); third == first || third == second {
+		t.Fatalf("third send after second crash collided: got %s (first=%s second=%s)", third, first, second)
+	}
+
+	// 2. Pre-v0.15.0 tombstoned key ahead of the clock at exact millisecond now == T:
+	// once >10m of RetryClock have passed, reaching T must send a new message rather than 404.
+	r2 := newRepeater(t)
+	grant := r2.grant(t)
+	aheadAt := r2.clock.Now().Add(15 * time.Minute).UnixMilli()
+	req := r2.fingerprint("ahead-tombstone")
+	r2.plant(t, oldConnectorKey(grant, req[:], fmt.Sprintf("%020d", aheadAt)), req[:])
+	r2.crash(t)
+	r2.clock.advance(15 * time.Minute)
+	if sent := r2.connectorSend(t, "ahead-tombstone"); sent == "" {
+		t.Fatal("expected new message at ahead tombstoned timestamp")
 	}
 }

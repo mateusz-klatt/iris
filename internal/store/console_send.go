@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,9 +32,21 @@ const (
 	// connectorRetrySQL finds the newest first call of one request, among those recent enough to be
 	// retried. Records dated at the same start have the same age, and the greatest key decides. The
 	// age comes first because a hub before v0.15.0 could store a key ahead of the clock that it
-	// later resumed from: as the greatest key, it would hide the records stored after it.
-	connectorRetrySQL = `SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? AND key GLOB ? AND retry_ms>=?
- ORDER BY retry_ms DESC,key DESC LIMIT 1`
+	// later resumed from: as the greatest key, it would hide the records stored after it. When no
+	// record is recent enough, the second branch checks whether the candidate key at now is already
+	// occupied by an expired retained record (for example after a crash and wall-clock step-back)
+	// and, if so, returns the greatest retained int64-range key so connectorSendKey steps past it.
+	connectorRetrySQL = `SELECT key, 1 FROM (
+ SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? AND key GLOB ? AND retry_ms>=?
+ ORDER BY retry_ms DESC,key DESC LIMIT 1
+)
+UNION ALL
+SELECT key, 0 FROM (
+ SELECT key FROM ConsoleOperation WHERE EXISTS(SELECT 1 FROM ConsoleOperation WHERE account_id=? AND key=?)
+ AND account_id=? AND key>=? AND key<=? AND key GLOB ?
+ ORDER BY key DESC LIMIT 1
+)
+LIMIT 1`
 	// connectorRecentSQL reads an account's connector records from after a time. It names the
 	// namespace as the index of migration 044 does, which serves no other spelling.
 	connectorRecentSQL = `SELECT key,request_hash FROM ConsoleOperation INDEXED BY console_operation_connector_retry
@@ -51,15 +65,28 @@ func connectorRequestDigest(grant string, request []byte) string {
 }
 
 // connectorSendKey is the retry key of a connector's send: the one a first call within
-// connectorSendWindow was stored under, or else a new one at now, the connector clock.
+// connectorSendWindow was stored under, or else a new one at now (or one past any expired retained
+// key that still occupies now after a clock step-back).
 func (t *transaction) connectorSendKey(request [32]byte, now int64) (string, error) {
 	mine := connectorKeyPrefix + connectorRequestDigest(t.connector.grant, request[:]) + ":"
+	candidate := fmt.Sprintf("%s%020d", mine, now)
+	maxKey := fmt.Sprintf("%s%020d", mine, math.MaxInt64-1)
 	var key string
-	err := t.row(connectorRetrySQL, t.console.ID, mine, mine+";", connectorKeyGlob, t.retryNow()-connectorSendWindow.Milliseconds()).Scan(&key)
+	var recent bool
+	err := t.row(connectorRetrySQL,
+		t.console.ID, mine, mine+";", connectorKeyGlob, t.retryNow()-connectorSendWindow.Milliseconds(),
+		t.console.ID, candidate, t.console.ID, candidate, maxKey, connectorKeyGlob,
+	).Scan(&key, &recent)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Sprintf("%s%020d", mine, now), nil
+		return candidate, nil
 	}
-	return key, err
+	if err != nil || recent {
+		return key, err
+	}
+	last, _ := strconv.ParseInt(key[len(mine):], 10, 64)
+	next := last + 1
+	_, err = t.execQuiet("UPDATE ConnectorRequestExpiry SET floor_ms=? WHERE id=1 AND floor_ms<?", next, next)
+	return fmt.Sprintf("%s%020d", mine, next), err
 }
 
 // connectorSent is how many messages the grant sent in the last minute of the retry clock. It
