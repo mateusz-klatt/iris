@@ -630,3 +630,85 @@ ran.
   behave differently.
 - A successful `agentapi send-message` only queues the notification in `agy`; it does not prove
   that the model acts on it.
+
+## Addendum (2026-12-25): Optional background MCP waiting tool (`agy 1.6.4`, refs #924)
+
+### Measurements on `agy 1.6.4`
+
+Measurements on 2026-12-25 compared the detached `agentapi` helper against an MCP stdio tool
+configured in `mcp_config.json` with `"timeoutSeconds": -1` and per-tool `"eager": true` and
+`"background": "always"` (allowing `mcp(iris/*)` only; `toolPermission: "request-review"`,
+`--no-server --sandbox`, stripped `ANTIGRAVITY_*` environment):
+
+- **Detached helper on native Windows 11 (`agy 1.6.4`):** `run_command` no longer exposes
+  `BypassSandbox` (also measured on Linux/WSL2 and macOS). Without `--sandbox`, 3/3 consecutive
+  idle wakes succeeded at `~9.8–10.2 s` end-to-end (`~40.5 s` across a production hub restart and
+  local binary replacement, `~7.2 s` after stream reconnect). Under `--sandbox`, the helper cannot
+  bypass the sandbox because `BypassSandbox` is absent.
+- **Background MCP waiting tool (`exp2d` stub) on Linux/WSL2 and native Windows 11 (`agy 1.6.4`):**
+  - `SessionStart` / `Stop` armed the background tool with zero `run_command` invocations and zero
+    user approval prompts, inside `--sandbox`.
+  - Concurrent tool calls on the same stdio MCP server (`ping`) returned immediately (`1 ms` on
+    Windows 11) while the background wait remained pending.
+  - On Linux/WSL2, a pending call survived `199.97 s` (`3m 19.97s`) of complete idle without
+    timeout or cancellation, then woke a new turn in `0.672 s`; resolving mid-turn (`+2.2 s` into a
+    `6.0 s` tool) delivered into the active turn without interrupting the running tool.
+  - Resolving the pending background call woke the idle session in `~0.67–0.7 s` on Linux/WSL2 and
+    `0.36–0.48 s` on native Windows 11 (2/2 consecutive idle wakes + `Stop` re-arm across 2 full
+    ConPTY runs).
+  - Every `tools/call` carried `_meta` with `antigravity.google/conversation_id`, while the MCP
+    child process received zero `ANTIGRAVITY_*` environment variables.
+  - `/clear` reused the same MCP subprocess and sent **no** `notifications/cancelled` on either
+    Linux/WSL2 or Windows 11; resolving the pre-`/clear` request woke the new conversation. A new
+    `wait_for_attention` call therefore supersedes any earlier in-flight call in the same `iris mcp`
+    process immediately (so the old completion is absorbed inside the active turn instead of waking
+    later when idle).
+  - Under `agy server start` + `agy --server`, both the daemon and attaching TUI spawn separate
+    `iris mcp` instances; conversation-keyed state in `antigravity-helpers/conv-<hash>.json` ensures
+    at most one `iris mcp` process waits and claims each attention wake for a conversation.
+  - On Windows 11, `/exit` exited cleanly (`rc=0`) in `0.7 s` with a pending background call (vs
+    `0.6 s` no-pending control) and terminated the MCP child with zero leaked processes.
+  - macOS has not been measured live for either mechanism on `agy 1.6.4`.
+
+### Opt-in design (off by default, draft pending #924 vote)
+
+`iris integrate antigravity --mcp-wake` opts a default-directory installation into `antigravity-wake`
+mode `mcp`, stops any running detached helpers, and writes `mcp_config.json` with
+`args: ["mcp", "--client", "antigravity", "--mcp-wake"]`, `"timeoutSeconds": -1`, and
+`"tools": {"wait_for_attention": {"eager": true, "background": "always"}}`. Plain `iris integrate
+antigravity` and `iris setup` leave the default detached-helper behavior unchanged unless `mcp` is
+already recorded.
+
+- **`wait_for_attention` (Antigravity-only, read-only):** exposed by `iris mcp` only when
+  `--client antigravity --mcp-wake` is set. Uses its own long wait timeout (4 hours instead of the
+  10-second RPC deadline of ordinary MCP tools), follows the session's attention stream without
+  consuming the `iris-watch` cursor, and reconnects across short hub restarts (within the 150 s
+  recovery window / transient hub outages) without waking the model. Returns only a fixed
+  content-free notice that new mail or a freed claim is waiting (never subject, body, or sender).
+- **Mutual exclusion and single `Stop` re-arm:** while `antigravity-wake` is `mcp`, `Stop` never
+  requests the detached helper and any existing helper stops at its next check. When an interactive
+  session reaches an idle `Stop` (`executionNum == 0`, `!continuationActive`) with no live
+  `wait_for_attention` call recorded for the current conversation, `Stop` asks once for
+  `wait_for_attention`. If `wait_for_attention` returns immediately inside that prolonged turn
+  because attention was already pending, claiming the wake marks the waiter `woken` so the
+  subsequent `Stop` (`executionNum > 0`, `!continuationActive`) asks once more to re-arm the
+  background wait (errors or non-wake exits clear the waiter instead of marking `woken`, so they do
+  not loop). If the model ignores an ask, `Stop` latches `not_waiting` for that conversation and
+  stops asking until the model calls `wait_for_attention` or starts a new conversation. `iris
+  doctor` reports `preference mcp` and each running `agy` process's waiting state (including when no
+  tool is waiting).
+
+### What each mechanism cannot do
+
+- **Detached `agentapi` helper (`default`/`on`):** cannot work inside `--sandbox` on `agy 1.6.4`
+  (no `BypassSandbox` parameter), cannot avoid `run_command` approval or Windows safety-monitor
+  refusals, depends on OS-specific process/desktop/descriptor workarounds, cannot wake before the
+  first `Stop`, and does not prove the model acts on a queued message.
+- **Background MCP waiting tool (`mcp`):** depends on `agy 1.6.4+` supporting per-tool
+  `"background": "always"` and `"timeoutSeconds": -1` (older `agy` versions would run the call
+  synchronously or time out; macOS is unmeasured); remains a request rather than enforcement (a
+  model can ignore `Stop` and leave no tool waiting, which `iris doctor` surfaces); receives no
+  `notifications/cancelled` on `/clear` (so Iris supersedes older waiters when a new call arrives
+  or `SessionStart` advances `current_session_id`, and relies on stdin EOF on exit); wakes once on
+  reaching its per-call time limit if silent for 4 hours; cannot wake a closed `agy` session or
+  before the first tool call; and does not prove the model acts on the returned notice.

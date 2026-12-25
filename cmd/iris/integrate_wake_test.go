@@ -533,3 +533,63 @@ func TestIntegrateCursorWakeDefaultsOnAndKeepsAnExplicitOff(t *testing.T) {
 		t.Fatal("cursor hooks do not run stop")
 	}
 }
+
+func TestIntegrateAntigravityMCPWakeFlagsAndHelperTeardown(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("APPDATA", filepath.Join(dir, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
+	t.Setenv("IRIS_STATE_DIR", filepath.Join(dir, "state"))
+	t.Setenv("IRIS_TOKEN_FILE", "")
+	cfg, err := integrate.Layout{}.IrisConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origLayout := integrateLayout
+	t.Cleanup(func() { integrateLayout = origLayout })
+	integrateLayout = func() integrate.Layout {
+		return integrate.Layout{PinnedConfigDir: func() (string, error) { return cfg, nil }}
+	}
+
+	// Flag validation.
+	for _, bad := range [][]string{
+		{"antigravity", "--mcp-wake", "--wake"},
+		{"antigravity", "--mcp-wake", "--no-wake"},
+		{"--all", "--mcp-wake"},
+		{"antigravity", "--remove", "--mcp-wake"},
+		{"codex", "--mcp-wake"},
+	} {
+		_, errText := capture(t, func() {
+			if code := runIntegrate(bad); code != 2 {
+				t.Fatalf("%v: exit %d, want 2", bad, code)
+			}
+		})
+		if !strings.Contains(errText, "--mcp-wake") {
+			t.Fatalf("%v stderr = %q", bad, errText)
+		}
+	}
+
+	// Switching from --wake to --mcp-wake stops running detached helpers and writes "mcp".
+	capture(t, func() {
+		if code := runIntegrate([]string{"antigravity", "--wake"}); code != 0 {
+			t.Fatalf("--wake failed: %d", code)
+		}
+	})
+	child, owner := startCmdTestAgyHelper(t, cfg)
+	if !hook.VerifyAntigravityHelper(cfg, owner, nil) {
+		t.Fatal("helper did not verify before --mcp-wake switch")
+	}
+	out, errText := capture(t, func() {
+		if code := runIntegrate([]string{"antigravity", "--mcp-wake"}); code != 0 {
+			t.Fatalf("--mcp-wake failed: %d", code)
+		}
+	})
+	_ = child.Wait()
+	if !strings.Contains(out, "integrated antigravity") || errText != "" {
+		t.Fatalf("stdout=%q stderr=%q", out, errText)
+	}
+	if hook.VerifyAntigravityHelper(cfg, owner, nil) || !hook.AntigravityMCPWakeEnabled(cfg) {
+		t.Fatal("--mcp-wake did not stop detached helper or write mcp marker")
+	}
+}

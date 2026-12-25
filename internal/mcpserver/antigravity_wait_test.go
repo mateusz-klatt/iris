@@ -1,0 +1,1019 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/mateusz-klatt/iris/internal/binding"
+	"github.com/mateusz-klatt/iris/internal/hook"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func connectWithOptions(t *testing.T, resolver *binding.Resolver, opts ...Option) *mcp.ClientSession {
+	t.Helper()
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+	server := New(resolver, opts...)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = server.Run(ctx, serverSide)
+	}()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "antigravity-client", Version: "1.6.4"}, nil).Connect(ctx, clientSide, nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = session.Close()
+		<-done
+	})
+	return session
+}
+
+func waitCall(ctx context.Context, session *mcp.ClientSession, args map[string]any, convID string) (*mcp.CallToolResult, error) {
+	req := &mcp.CallToolParams{Name: AntigravityWaitTool, Arguments: args}
+	if convID != "" {
+		req.Meta = mcp.Meta{"antigravity.google/conversation_id": convID}
+	}
+	return session.CallTool(ctx, req)
+}
+
+func decodeToolJSON(t *testing.T, res *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	if len(res.Content) == 0 {
+		t.Fatal("empty tool content")
+	}
+	tc, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("unexpected content type %T", res.Content[0])
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(tc.Text), &out); err != nil {
+		t.Fatalf("decode %q: %v", tc.Text, err)
+	}
+	return out
+}
+
+func testResolver(url string, httpClient *http.Client) *binding.Resolver {
+	r := binding.New(&hubclient.Client{Config: config{url: url}, HTTP: httpClient}, "antigravity")
+	r.Getenv = func(string) string { return "" }
+	r.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{PID: 400, StartMS: 4000, Name: "agy"}, nil }
+	return r
+}
+
+func TestAntigravityWaitToolOnlyExposedWhenConfiguredAndValidatesArgs(t *testing.T) {
+	// Default server does not expose wait_for_attention.
+	defaultSession := connect(t, &fakeHub{})
+	tools, err := defaultSession.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == AntigravityWaitTool {
+			t.Fatalf("default MCP server unexpectedly exposed %s", AntigravityWaitTool)
+		}
+	}
+
+	// Configured server exposes read-only wait_for_attention and rejects invalid args.
+	srv := httptest.NewServer(&fakeHub{})
+	defer srv.Close()
+	r := testResolver(srv.URL, srv.Client())
+	session := connectWithOptions(t, r, WithAntigravityWait(AntigravityWaitConfig{}))
+	tools, err = session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tool := range tools.Tools {
+		if tool.Name == AntigravityWaitTool {
+			found = true
+			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
+				t.Fatalf("unexpected annotations: %+v", tool.Annotations)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("%s not registered", AntigravityWaitTool)
+	}
+	// Invalid argument JSON (schema rejects non-string execution, or call handler rejects invalid JSON).
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: AntigravityWaitTool, Arguments: json.RawMessage(`{"execution":123}`)})
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("invalid arguments were accepted: res=%+v err=%v", res, err)
+	}
+}
+
+func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(configDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokenFile := filepath.Join(configDir, "hub.token")
+	sessions := hook.NewSessions(tokenFile)
+
+	var (
+		mu       sync.Mutex
+		unread   = 1
+		avail    = 0
+		cursor   = int64(5)
+		highW    = int64(5)
+		streamID = "st-1"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-1","generation":1,"repository_id":"rp-1"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-1","generation":1}`))
+		case "/v1/events":
+			mu.Lock()
+			resp := map[string]any{
+				"stream":     streamID,
+				"high_water": highW,
+				"attention": map[string]any{
+					"unread":     unread,
+					"available":  avail,
+					"high_water": highW,
+					"identity":   map[string]any{"stream": streamID, "cursor": cursor},
+				},
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(resp)
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			<-req.Context().Done()
+		}
+	}))
+	defer srv.Close()
+
+	procs := map[int]proc.Snapshot{
+		400: {PID: 400, StartMS: 4000},
+		500: {PID: 500, StartMS: 5000},
+	}
+	r := testResolver(srv.URL, srv.Client())
+	cfg := AntigravityWaitConfig{
+		ConfigDir:     configDir,
+		Ancestor:      r.Ancestor,
+		Sessions:      sessions,
+		Timeout:       5 * time.Second,
+		CheckInterval: 20 * time.Millisecond,
+		BackoffBase:   10 * time.Millisecond,
+		BackoffMax:    40 * time.Millisecond,
+		SelfPID:       func() int { return 500 },
+		Lookup:        func(pid int) (proc.Snapshot, bool) { s, ok := procs[pid]; return s, ok },
+	}
+	session := connectWithOptions(t, r, WithAntigravityWait(cfg))
+
+	// 1. Unread mail wakes immediately with content-free message.
+	res, err := waitCall(t.Context(), session, map[string]any{}, "conv-1")
+	if err != nil || res.IsError {
+		t.Fatalf("first wait = %+v, %v", res, err)
+	}
+	got := decodeToolJSON(t, res)
+	if got["attention"] != true || got["message"] != "Iris: new mail is waiting. Use the inbox tool." {
+		t.Fatalf("unexpected unread result: %+v", got)
+	}
+
+	// 2. Newer freed claim wakes with claim-only message.
+	mu.Lock()
+	unread, avail, cursor, highW = 0, 1, 6, 6
+	mu.Unlock()
+	res, err = waitCall(t.Context(), session, map[string]any{}, "conv-1")
+	if err != nil || res.IsError {
+		t.Fatalf("claim wait = %+v, %v", res, err)
+	}
+	got = decodeToolJSON(t, res)
+	if got["attention"] != true || got["message"] != "Iris: a freed claim is waiting. Use the claims tool." {
+		t.Fatalf("unexpected claim result: %+v", got)
+	}
+
+	// 3. Both unread mail and freed claim wake with combined content-free message.
+	mu.Lock()
+	unread, avail, cursor, highW = 2, 1, 7, 7
+	mu.Unlock()
+	res, err = waitCall(t.Context(), session, map[string]any{}, "conv-1")
+	if err != nil || res.IsError {
+		t.Fatalf("both wait = %+v, %v", res, err)
+	}
+	got = decodeToolJSON(t, res)
+	if got["attention"] != true || got["message"] != "Iris: new mail and a freed claim are waiting. Use the inbox and claims tools." {
+		t.Fatalf("unexpected combined result: %+v", got)
+	}
+
+	// 4. Calling again without acking the same identity does NOT spin; it waits until timeout.
+	// Use a dedicated waiter instance so the initial wake runs with a generous timeout and the
+	// second call exercises the in-memory alreadyWoken guard with a short timeout.
+	spinWaiter := newAntigravityWaiter(cfg)
+	out, err := spinWaiter.Wait(t.Context(), testResolver(srv.URL, srv.Client()), "", mcp.Meta{"antigravity.google/conversation_id": "conv-spin"})
+	if err != nil || out.(map[string]any)["attention"] != true {
+		t.Fatalf("initial anti-spin wake = %+v, %v", out, err)
+	}
+	spinWaiter.cfg.Timeout = 250 * time.Millisecond
+	out, err = spinWaiter.Wait(t.Context(), testResolver(srv.URL, srv.Client()), "", mcp.Meta{"antigravity.google/conversation_id": "conv-spin"})
+	if err != nil {
+		t.Fatalf("anti-spin wait error: %v", err)
+	}
+	got = out.(map[string]any)
+	if got["attention"] != false || got["timed_out"] != true {
+		t.Fatalf("expected timeout without spinning on same identity: %+v", got)
+	}
+
+	// 5. Hook told state suppresses already-told identity (conv-told) until a newer cursor arrives.
+	hubForHook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write([]byte(`{"execution_id":"ex-2","generation":1,"repository_id":"rp-1","attention":{"unread":1,"available":0,"high_water":10,"identity":{"stream":"st-1","cursor":10}}}`))
+	}))
+	defer hubForHook.Close()
+	if err := os.WriteFile(tokenFile, []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = (hook.Runner{
+		ClientName: "antigravity",
+		EventName:  "PreInvocation",
+		Stdin:      strings.NewReader(`{"conversationId":"conv-told"}`),
+		Hub:        &hubclient.Client{Config: config{url: hubForHook.URL}, HTTP: hubForHook.Client()},
+		Getenv: func(k string) string {
+			if k == "IRIS_TOKEN_FILE" {
+				return tokenFile
+			}
+			return ""
+		},
+	}).Run()
+	if snap, err := sessions.Told("antigravity", "conv-told"); err != nil || !snap.Identity.Pending || snap.Identity.Cursor != 10 {
+		t.Fatalf("expected hook told snapshot at cursor 10, got %+v, err=%v", snap, err)
+	}
+
+	mu.Lock()
+	unread, avail, cursor, highW = 1, 0, 10, 10
+	mu.Unlock()
+	toldCfg := cfg
+	toldCfg.Timeout = 250 * time.Millisecond
+	toldSession := connectWithOptions(t, testResolver(srv.URL, srv.Client()), WithAntigravityWait(toldCfg))
+	res, err = waitCall(t.Context(), toldSession, map[string]any{}, "conv-told")
+	if err != nil || res.IsError {
+		t.Fatalf("told-suppressed wait = %+v, %v", res, err)
+	}
+	got = decodeToolJSON(t, res)
+	if got["attention"] != false || got["timed_out"] != true {
+		t.Fatalf("already-told identity unexpectedly woke: %+v", got)
+	}
+}
+
+func TestAntigravityWaitSurvivesShortHubRestartAndWakesOnWSFrame(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		hubDown    = true // start with a brief hub outage on ResolveCall / events
+		failEvents = true
+		wsCount    atomic.Int32
+		hasMail    = false
+		mailCursor = int64(1)
+		frameCh    = make(chan string, 8)
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		down := hubDown
+		fEv := failEvents
+		mail := hasMail
+		cur := mailCursor
+		mu.Unlock()
+		switch req.URL.Path {
+		case "/v1/bind":
+			if down {
+				http.Error(w, "restarting", http.StatusServiceUnavailable)
+				mu.Lock()
+				hubDown = false
+				mu.Unlock()
+				return
+			}
+			_, _ = w.Write([]byte(`{"execution_id":"ex-restart","generation":2,"repository_id":"rp-1"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-restart","generation":2}`))
+		case "/v1/events":
+			if fEv {
+				http.Error(w, "restarting", http.StatusServiceUnavailable)
+				mu.Lock()
+				failEvents = false
+				mu.Unlock()
+				return
+			}
+			id := any(nil)
+			unread := 0
+			if mail {
+				id = map[string]any{"stream": "st-r", "cursor": cur}
+				unread = 1
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-r",
+				"high_water": cur,
+				"attention": map[string]any{
+					"unread":     unread,
+					"available":  0,
+					"high_water": cur,
+					"identity":   id,
+				},
+			})
+		case "/v1/watch":
+			n := wsCount.Add(1)
+			if n == 1 {
+				// First WS dial hits a brief 503 during restart.
+				http.Error(w, "restarting", http.StatusServiceUnavailable)
+				return
+			}
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			if n == 2 {
+				// Second WS drops mid-connection (simulating a hub restart) -> waiter must reconnect silently!
+				_ = c.Write(req.Context(), websocket.MessageText, []byte(`{"stream":"st-r","cursor":2,"kind":"claim_released"}`))
+				_ = c.Write(req.Context(), websocket.MessageText, []byte(`{"stream":"st-r","cursor":2,"kind":"reset"}`))
+				return
+			}
+			if n == 3 {
+				// Third WS sends bad JSON to verify silent reconnect on corrupted frame.
+				_ = c.Write(req.Context(), websocket.MessageText, []byte(`{bad-json`))
+				return
+			}
+			// Fourth WS stays open and pushes a real inbox_changed frame!
+			for {
+				select {
+				case <-req.Context().Done():
+					return
+				case frame := <-frameCh:
+					if err := c.Write(req.Context(), websocket.MessageText, []byte(frame)); err != nil {
+						return
+					}
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	// Advance fake clock after WS opens so backoff-reset branch is covered cleanly.
+	var clockMu sync.Mutex
+	curTime := time.Unix(1800000000, 0)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		curTime = curTime.Add(5 * time.Second)
+		return curTime
+	}
+
+	r := testResolver(srv.URL, srv.Client())
+	session := connectWithOptions(t, r, WithAntigravityWait(AntigravityWaitConfig{
+		Timeout:       10 * time.Second,
+		CheckInterval: 20 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    10 * time.Millisecond,
+		Now:           nowFn,
+	}))
+
+	done := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		res, err := waitCall(t.Context(), session, map[string]any{}, "conv-restart")
+		if err != nil {
+			t.Errorf("waitCall error: %v", err)
+			return
+		}
+		done <- res
+	}()
+
+	// Wait until the waiter has survived the initial 503s, reset, and bad-json drop and connected to WS #4.
+	deadline := time.Now().Add(5 * time.Second)
+	for wsCount.Load() < 4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if wsCount.Load() < 4 {
+		t.Fatalf("waiter did not reconnect across simulated restart: wsCount=%d", wsCount.Load())
+	}
+	select {
+	case early := <-done:
+		t.Fatalf("waiter woke prematurely during hub restart: %+v", decodeToolJSON(t, early))
+	default:
+	}
+
+	// Now real mail arrives!
+	mu.Lock()
+	hasMail = true
+	mailCursor = 9
+	mu.Unlock()
+	frameCh <- `{"stream":"st-r","cursor":9,"kind":"inbox_changed"}`
+
+	select {
+	case res := <-done:
+		got := decodeToolJSON(t, res)
+		if got["attention"] != true || got["message"] != "Iris: new mail is waiting. Use the inbox tool." {
+			t.Fatalf("unexpected wake after restart: %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiter did not wake when mail arrived after hub restart")
+	}
+}
+
+func TestAntigravityWaitSupersedesInProcessGuardsCrossProcessAndStopsWhenDisabled(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(configDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wsReady := make(chan struct{}, 10)
+	var (
+		mu      sync.Mutex
+		hasMail bool
+		frameCh = make(chan string, 4)
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-s","generation":1,"repository_id":"rp-1"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-s","generation":1}`))
+		case "/v1/events":
+			mu.Lock()
+			mail := hasMail
+			mu.Unlock()
+			id := any(nil)
+			unread := 0
+			if mail {
+				id = map[string]any{"stream": "st-s", "cursor": 3}
+				unread = 1
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-s",
+				"high_water": 3,
+				"attention":  map[string]any{"unread": unread, "available": 0, "high_water": 3, "identity": id},
+			})
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			select {
+			case wsReady <- struct{}{}:
+			default:
+			}
+			for {
+				select {
+				case <-req.Context().Done():
+					return
+				case f := <-frameCh:
+					_ = c.Write(req.Context(), websocket.MessageText, []byte(f))
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	procs := map[int]proc.Snapshot{
+		400: {PID: 400, StartMS: 4000},
+		501: {PID: 501, StartMS: 5001},
+		502: {PID: 502, StartMS: 5002},
+	}
+	lookup := func(pid int) (proc.Snapshot, bool) { s, ok := procs[pid]; return s, ok }
+	r1 := testResolver(srv.URL, srv.Client())
+	cfg1 := AntigravityWaitConfig{
+		ConfigDir:     configDir,
+		Ancestor:      r1.Ancestor,
+		Timeout:       10 * time.Second,
+		CheckInterval: 15 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    20 * time.Millisecond,
+		SelfPID:       func() int { return 501 },
+		Lookup:        lookup,
+	}
+	session1 := connectWithOptions(t, r1, WithAntigravityWait(cfg1))
+
+	// 1. Start wait #1 for conv-1.
+	res1Ch := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		res, _ := waitCall(t.Context(), session1, map[string]any{}, "conv-1")
+		res1Ch <- res
+	}()
+	<-wsReady
+
+	// 2. Second MCP process (simulating agy --server) calling wait_for_attention for conv-1 gets duplicate immediately.
+	r2 := testResolver(srv.URL, srv.Client())
+	cfg2 := cfg1
+	cfg2.SelfPID = func() int { return 502 }
+	session2 := connectWithOptions(t, r2, WithAntigravityWait(cfg2))
+	dupRes, err := waitCall(t.Context(), session2, map[string]any{}, "conv-1")
+	if err != nil || dupRes.IsError {
+		t.Fatalf("duplicate wait = %+v, %v", dupRes, err)
+	}
+	if got := decodeToolJSON(t, dupRes); got["duplicate"] != true {
+		t.Fatalf("second MCP process did not report duplicate: %+v", got)
+	}
+
+	// 3. Simulate /clear updating current_session_id to conv-2: mail arriving for conv-1 stays quiet!
+	_ = (hook.Runner{
+		ClientName: "antigravity",
+		EventName:  "SessionStart",
+		Stdin:      strings.NewReader(`{"conversationId":"conv-2"}`),
+		Getenv: func(k string) string {
+			if k == "IRIS_TOKEN_FILE" {
+				return filepath.Join(configDir, "hub.token")
+			}
+			return ""
+		},
+		Ancestor: r1.Ancestor,
+	}).Run()
+	mu.Lock()
+	hasMail = true
+	mu.Unlock()
+	frameCh <- `{"stream":"st-s","cursor":3,"kind":"inbox_changed"}`
+	select {
+	case early := <-res1Ch:
+		t.Fatalf("superseded conv-1 waiter woke conv-2 while idle: %+v", decodeToolJSON(t, early))
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// 4. Starting wait #2 for conv-2 on session1 (with empty meta -> falls back to ReadAntigravitySession!)
+	// immediately supersedes wait #1 and absorbs its stopped result, while wait #2 wakes for conv-2!
+	mu.Lock()
+	hasMail = false
+	mu.Unlock()
+	res2Ch := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		res, _ := waitCall(t.Context(), session1, map[string]any{}, "")
+		res2Ch <- res
+	}()
+	select {
+	case r1Res := <-res1Ch:
+		if got := decodeToolJSON(t, r1Res); got["stopped"] != true {
+			t.Fatalf("superseded wait #1 = %+v, want stopped=true", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("wait #1 was not superseded by wait #2")
+	}
+	<-wsReady
+
+	// 5. Turning MCP wake off mid-wait stops wait #2 cleanly.
+	if err := os.WriteFile(hook.AntigravityWakePath(configDir), []byte("off\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r2Res := <-res2Ch:
+		if got := decodeToolJSON(t, r2Res); got["stopped"] != true {
+			t.Fatalf("disabled wait #2 = %+v, want stopped=true", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("wait #2 did not stop when wake was disabled")
+	}
+
+	// 6. Calling wait while wake is already disabled returns stopped immediately.
+	offRes, err := waitCall(t.Context(), session1, map[string]any{}, "conv-2")
+	if err != nil || decodeToolJSON(t, offRes)["stopped"] != true {
+		t.Fatalf("wait while disabled = %+v, %v", offRes, err)
+	}
+}
+
+type errConfig struct {
+	url string
+	err error
+}
+
+func (c errConfig) HubURL() string         { return c.url }
+func (c errConfig) Token() (string, error) { return "", c.err }
+
+func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
+	// 1. dialWaitWS: invalid URL, token error, TLS wss://, 401 unauthorized, redirect refused.
+	badURLHub := &hubclient.Client{Config: config{url: "http://example.com"}}
+	if _, err := dialWaitWS(t.Context(), badURLHub, binding.Bound{ExecutionID: "e"}, 0, ""); err == nil {
+		t.Fatal("non-loopback http URL succeeded")
+	}
+	badTokHub := &hubclient.Client{Config: errConfig{url: "http://127.0.0.1:7878", err: errors.New("no token")}}
+	if _, err := dialWaitWS(t.Context(), badTokHub, binding.Bound{ExecutionID: "e"}, 0, ""); err == nil {
+		t.Fatal("token error succeeded")
+	}
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+		if err != nil {
+			return
+		}
+		_ = c.Close(websocket.StatusNormalClosure, "ok")
+	}))
+	defer tlsSrv.Close()
+	c, err := dialWaitWS(t.Context(), &hubclient.Client{Config: config{url: tlsSrv.URL}, HTTP: tlsSrv.Client()}, binding.Bound{ExecutionID: "e"}, 0, "")
+	if err != nil {
+		t.Fatalf("TLS wss dial failed: %v", err)
+	}
+	_ = c.CloseNow()
+
+	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, "http://127.0.0.1:1/", http.StatusFound)
+	}))
+	defer redirSrv.Close()
+	if _, err := dialWaitWS(t.Context(), &hubclient.Client{Config: config{url: redirSrv.URL}, HTTP: redirSrv.Client()}, binding.Bound{ExecutionID: "e"}, 0, ""); err == nil {
+		t.Fatal("redirect succeeded")
+	}
+
+	// 2. Permanent 401 unauthorized on /v1/bind, /v1/events, and /v1/watch returns error immediately.
+	for _, stage := range []string{"bind", "events", "watch"} {
+		t.Run("unauthorized_"+stage, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/v1/bind":
+					if stage == "bind" {
+						w.WriteHeader(http.StatusUnauthorized)
+						_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"bad token"}}`))
+						return
+					}
+					_, _ = w.Write([]byte(`{"execution_id":"ex","generation":1,"repository_id":"rp"}`))
+				case "/v1/events":
+					if stage == "events" {
+						w.WriteHeader(http.StatusUnauthorized)
+						_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"bad token"}}`))
+						return
+					}
+					_, _ = w.Write([]byte(`{"stream":"st","high_water":1,"attention":{"unread":0,"available":0,"high_water":1,"identity":null}}`))
+				case "/v1/watch":
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+			}))
+			defer srv.Close()
+			r := testResolver(srv.URL, srv.Client())
+			session := connectWithOptions(t, r, WithAntigravityWait(AntigravityWaitConfig{Timeout: time.Second}))
+			res, err := waitCall(t.Context(), session, map[string]any{}, "conv-u")
+			if err != nil || !res.IsError {
+				t.Fatalf("stage %s expected error result: %+v, %v", stage, res, err)
+			}
+		})
+	}
+
+	// 3. Persistent "lost" past RecoveryGrace returns error.
+	lostSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"gone"}}`))
+	}))
+	defer lostSrv.Close()
+	rLost := testResolver(lostSrv.URL, lostSrv.Client())
+	sessionLost := connectWithOptions(t, rLost, WithAntigravityWait(AntigravityWaitConfig{
+		Timeout:       2 * time.Second,
+		RecoveryGrace: 15 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    10 * time.Millisecond,
+	}))
+	resLost, err := waitCall(t.Context(), sessionLost, map[string]any{}, "conv-l")
+	if err != nil || !resLost.IsError {
+		t.Fatalf("persistent lost expected error: %+v, %v", resLost, err)
+	}
+
+	// 4. Parent context cancellation during sleep or stream returns parent error cleanly.
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer failSrv.Close()
+	w := newAntigravityWaiter(AntigravityWaitConfig{
+		Timeout:     time.Second,
+		BackoffBase: time.Second,
+	})
+	parentCtx, parentCancel := context.WithCancel(t.Context())
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		parentCancel()
+	}()
+	if _, err := w.Wait(parentCtx, testResolver(failSrv.URL, failSrv.Client()), "", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("parent cancel = %v, want context.Canceled", err)
+	}
+
+	// 5. Already-cancelled context on entry and readAttention failure after WS frame + Rebound tick + Claim conflict.
+	if _, err := w.Wait(parentCtx, testResolver(failSrv.URL, failSrv.Client()), "", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled ctx = %v, want context.Canceled", err)
+	}
+
+	// WS frame triggers readAttention error -> reconnects cleanly, then parent cancels during post-watch sleep.
+	var evCalls atomic.Int32
+	ev2Hit := make(chan struct{}, 1)
+	wsErrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-we","generation":1,"repository_id":"rp"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-we","generation":1}`))
+		case "/v1/events":
+			if evCalls.Add(1) == 1 {
+				_, _ = w.Write([]byte(`{"stream":"st","high_water":1,"attention":{"unread":0,"available":0,"high_water":1,"identity":null}}`))
+				return
+			}
+			select {
+			case ev2Hit <- struct{}{}:
+			default:
+			}
+			http.Error(w, "down", http.StatusServiceUnavailable)
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			_ = c.Write(req.Context(), websocket.MessageText, []byte(`{"stream":"st","cursor":2,"kind":"inbox_changed"}`))
+			// Queue a second frame so the reader goroutine also exercises readCtx cancellation while blocked on frames <- f.
+			_ = c.Write(req.Context(), websocket.MessageText, []byte(`{"stream":"st","cursor":3,"kind":"claim_released"}`))
+			<-req.Context().Done()
+		}
+	}))
+	defer wsErrSrv.Close()
+	p2Ctx, p2Cancel := context.WithCancel(t.Context())
+	go func() {
+		<-ev2Hit
+		time.Sleep(15 * time.Millisecond)
+		p2Cancel()
+	}()
+	w2 := newAntigravityWaiter(AntigravityWaitConfig{Timeout: 5 * time.Second, BackoffBase: 500 * time.Millisecond})
+	if _, err := w2.Wait(p2Ctx, testResolver(wsErrSrv.URL, wsErrSrv.Client()), "", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("post-watch cancel = %v, want context.Canceled", err)
+	}
+
+	// Cancel during backoff sleep after a transient /v1/events failure.
+	evDownHit := make(chan struct{}, 1)
+	evDownSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/v1/bind" {
+			_, _ = w.Write([]byte(`{"execution_id":"ex-ed","generation":1,"repository_id":"rp"}`))
+			return
+		}
+		select {
+		case evDownHit <- struct{}{}:
+		default:
+		}
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer evDownSrv.Close()
+	p3Ctx, p3Cancel := context.WithCancel(t.Context())
+	go func() {
+		<-evDownHit
+		time.Sleep(15 * time.Millisecond)
+		p3Cancel()
+	}()
+	w3 := newAntigravityWaiter(AntigravityWaitConfig{Timeout: 5 * time.Second, BackoffBase: 500 * time.Millisecond})
+	if _, err := w3.Wait(p3Ctx, testResolver(evDownSrv.URL, evDownSrv.Client()), "", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("events-backoff cancel = %v, want context.Canceled", err)
+	}
+
+	// Ticker detects resolver.Lost(), and wakeDisabled() immediately after watchStream drops exits without sleeping.
+	var wsSeen atomic.Int32
+	var hbLost atomic.Bool
+	cfgDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(cfgDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tickSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.URL.Path == "/v1/bind":
+			if wsSeen.Load() >= 1 {
+				_, _ = w.Write([]byte(`{"execution_id":"ex-t2","generation":2,"repository_id":"rp"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"execution_id":"ex-t","generation":1,"repository_id":"rp"}`))
+		case strings.HasSuffix(req.URL.Path, "/heartbeat"):
+			if hbLost.Load() {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"gone"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"execution_id":"ex-t","generation":1}`))
+		case req.URL.Path == "/v1/events":
+			_, _ = w.Write([]byte(`{"stream":"st","high_water":1,"attention":{"unread":0,"available":0,"high_water":1,"identity":null}}`))
+		case req.URL.Path == "/v1/watch":
+			n := wsSeen.Add(1)
+			if n == 2 {
+				// Disable wake right as the WS dial fails so the post-watch wakeDisabled check runs without sleeping.
+				_ = os.WriteFile(hook.AntigravityWakePath(cfgDir), []byte("off\n"), 0o600)
+				http.Error(w, "restarting", http.StatusServiceUnavailable)
+				return
+			}
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			<-req.Context().Done()
+		}
+	}))
+	defer tickSrv.Close()
+
+	rTick := testResolver(tickSrv.URL, tickSrv.Client())
+	wTick := newAntigravityWaiter(AntigravityWaitConfig{
+		ConfigDir:     cfgDir,
+		Ancestor:      func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no anc") },
+		Timeout:       2 * time.Second,
+		CheckInterval: 15 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    10 * time.Millisecond,
+	})
+	go func() {
+		for wsSeen.Load() < 1 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		// Mark resolver lost via a 409 lost heartbeat so watchStream's ticker exits via resolver.Lost().
+		hbLost.Store(true)
+		_ = rTick.Heartbeat(t.Context(), "shim")
+		hbLost.Store(false)
+	}()
+	outTick, err := wTick.Wait(t.Context(), rTick, "", nil)
+	if err != nil || outTick.(map[string]any)["stopped"] != true {
+		t.Fatalf("tick + post-watch stop = %+v, %v", outTick, err)
+	}
+
+	// checkAttention returns false when ClaimAntigravityWaitWake is refused (another live waiter owns conv).
+	claimDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(claimDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherSnap := map[int]proc.Snapshot{777: {PID: 777, StartMS: 7770}}
+	otherLookup := func(pid int) (proc.Snapshot, bool) { s, ok := otherSnap[pid]; return s, ok }
+	if _, err := hook.PublishAntigravityWaiter(claimDir, hook.AntigravityWaiterOwner{
+		MCPPID: 777, MCPStartMS: 7770, SessionID: "conv-c", WaitID: "other",
+	}, otherLookup); err != nil {
+		t.Fatal(err)
+	}
+	wClaim := newAntigravityWaiter(AntigravityWaitConfig{ConfigDir: claimDir, Lookup: otherLookup})
+	if _, ok, retry := wClaim.checkAttention(
+		hook.AntigravityWaiterOwner{MCPPID: 888, MCPStartMS: 8880, SessionID: "conv-c", WaitID: "mine"},
+		"ex",
+		waitAttentionRead{
+			Stream:    "st",
+			HighWater: 5,
+			Attention: hubclient.Attention{Unread: 1, Identity: hubclient.Identity{Known: true, Pending: true, Stream: "st", Cursor: 5}},
+		},
+	); ok || retry {
+		t.Fatalf("checkAttention = ok:%v retry:%v; want false, false when another live waiter owns conv", ok, retry)
+	}
+}
+
+func TestAntigravityWaitRetriesAfterClaimErrorWithoutNewFrame(t *testing.T) {
+	cfgDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(cfgDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snaps := map[int]proc.Snapshot{
+		410: {PID: 410, StartMS: 4100},
+		510: {PID: 510, StartMS: 5100},
+	}
+	lookup := func(pid int) (proc.Snapshot, bool) { s, ok := snaps[pid]; return s, ok }
+
+	// 1. Mail arrives over WS; first ClaimAntigravityWaitWake fails (busy lock).
+	// No second WS frame is sent. The next tick hits a transient /v1/events 503, reconnects,
+	// or retries on tick when the lock clears, and still wakes the session.
+	var (
+		mu             sync.Mutex
+		unread         = 0
+		cursor         = int64(1)
+		failNextEvents = false
+		wsConnected    = make(chan struct{}, 4)
+		frameCh        = make(chan string, 2)
+		framesSent     atomic.Int32
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-retry","generation":1,"repository_id":"rp-1"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-retry","generation":1}`))
+		case "/v1/events":
+			mu.Lock()
+			fEv := failNextEvents
+			failNextEvents = false
+			u, cur := unread, cursor
+			mu.Unlock()
+			if fEv {
+				http.Error(w, "transient", http.StatusServiceUnavailable)
+				return
+			}
+			var id any
+			if u > 0 {
+				id = map[string]any{"stream": "st-retry", "cursor": cur}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-retry",
+				"high_water": cur,
+				"attention": map[string]any{
+					"unread":     u,
+					"available":  0,
+					"high_water": cur,
+					"identity":   id,
+				},
+			})
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			select {
+			case wsConnected <- struct{}{}:
+			default:
+			}
+			for {
+				select {
+				case <-req.Context().Done():
+					return
+				case frame := <-frameCh:
+					framesSent.Add(1)
+					if err := c.Write(req.Context(), websocket.MessageText, []byte(frame)); err != nil {
+						return
+					}
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	origClaim := claimAntigravityWaitWake
+	t.Cleanup(func() { claimAntigravityWaitWake = origClaim })
+
+	// Subcase A: WS frame arrives, claim fails twice (keeping retryPending across a tick),
+	// then succeeds on tick #2 with zero additional WS frames.
+	var claimCalls atomic.Int32
+	claimAntigravityWaitWake = func(configDir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		if claimCalls.Add(1) <= 2 {
+			return false, os.ErrDeadlineExceeded
+		}
+		return origClaim(configDir, owner, stream, cur, hw, l)
+	}
+
+	cfg := AntigravityWaitConfig{
+		ConfigDir:     cfgDir,
+		Ancestor:      func() (proc.Ancestor, error) { return proc.Ancestor{PID: 410, StartMS: 4100, Name: "agy"}, nil },
+		Timeout:       5 * time.Second,
+		CheckInterval: 20 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    10 * time.Millisecond,
+		SelfPID:       func() int { return 510 },
+		Lookup:        lookup,
+	}
+	session := connectWithOptions(t, testResolver(srv.URL, srv.Client()), WithAntigravityWait(cfg))
+	done := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		res, err := waitCall(t.Context(), session, map[string]any{}, "conv-retry-ws")
+		if err != nil {
+			t.Errorf("waitCall error: %v", err)
+			return
+		}
+		done <- res
+	}()
+
+	<-wsConnected
+	mu.Lock()
+	unread, cursor = 1, 7
+	mu.Unlock()
+	frameCh <- `{"stream":"st-retry","cursor":7,"kind":"inbox_changed"}`
+
+	select {
+	case res := <-done:
+		got := decodeToolJSON(t, res)
+		if got["attention"] != true {
+			t.Fatalf("expected wake after transient claim error, got %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiter slept past transient claim error instead of retrying on tick")
+	}
+	if framesSent.Load() != 1 {
+		t.Fatalf("framesSent = %d, want 1 (retry must not depend on a second WS frame)", framesSent.Load())
+	}
+	if claimCalls.Load() != 3 {
+		t.Fatalf("claimCalls = %d, want 3 (2 errors + 1 successful retry)", claimCalls.Load())
+	}
+
+	// Subcase B: Initial pollAttention hits a claim error, then the first tick's /v1/events
+	// read fails (returning aerr to reconnect cleanly), and on reconnect the claim succeeds.
+	mu.Lock()
+	unread, cursor = 1, 11
+	failNextEvents = false
+	mu.Unlock()
+	claimCalls.Store(0)
+	claimAntigravityWaitWake = func(configDir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		if claimCalls.Add(1) == 1 {
+			mu.Lock()
+			failNextEvents = true
+			mu.Unlock()
+			return false, os.ErrDeadlineExceeded
+		}
+		return origClaim(configDir, owner, stream, cur, hw, l)
+	}
+	res, err := waitCall(t.Context(), session, map[string]any{}, "conv-retry-init")
+	if err != nil || res.IsError {
+		t.Fatalf("initial-poll retry wait = %+v, %v", res, err)
+	}
+	if got := decodeToolJSON(t, res); got["attention"] != true {
+		t.Fatalf("expected wake after initial-poll claim error + tick read error, got %+v", got)
+	}
+}

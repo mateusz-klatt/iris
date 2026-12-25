@@ -26,6 +26,9 @@ import (
 // AntigravityWakeFileName is the local wake marker beside hub.token.
 const AntigravityWakeFileName = "antigravity-wake"
 
+// AntigravityWaitTool is the read-only MCP tool used by the opt-in Antigravity background wait mode.
+const AntigravityWaitTool = "wait_for_attention"
+
 const (
 	antigravityHelperDirName    = "antigravity-helpers"
 	antigravityHelperLockBudget = time.Second
@@ -56,7 +59,8 @@ func AntigravityWakePath(configDir string) string {
 }
 
 // AntigravityWakeEnabled reports whether Antigravity wake is enabled ("on" or "default").
-// Missing, unreadable or "off" markers report false.
+// Missing, unreadable, "off" or "mcp" markers report false so the detached helper never runs
+// alongside the background MCP waiting tool.
 func AntigravityWakeEnabled(configDir string) bool {
 	if configDir == "" {
 		return false
@@ -73,6 +77,16 @@ func AntigravityWakeEnabled(configDir string) bool {
 	}
 }
 
+// AntigravityMCPWakeEnabled reports whether Antigravity's local wake marker selects the opt-in
+// background MCP waiting tool ("mcp") instead of the detached wake helper.
+func AntigravityMCPWakeEnabled(configDir string) bool {
+	if configDir == "" {
+		return false
+	}
+	raw, err := os.ReadFile(AntigravityWakePath(configDir))
+	return err == nil && strings.TrimSpace(string(raw)) == "mcp"
+}
+
 // AntigravityHelperOwner identifies one detached wake helper instance for a host agy process.
 type AntigravityHelperOwner struct {
 	AgyPID        int
@@ -83,20 +97,38 @@ type AntigravityHelperOwner struct {
 	AttemptID     string
 }
 
-// AntigravityHelperState is the read-only wake helper status recorded for one running agy process.
-// Untrusted fields such as session or attempt IDs are omitted so diagnostics cannot echo them.
-type AntigravityHelperState struct {
-	AgyPID    int
-	Status    string // "live", "stopped", "arm_requested", "failed", "none", "unreadable", "unrecognized"
-	HelperPID int    // set only when Status == "live"
+// AntigravityWaiterOwner identifies one in-flight wait_for_attention MCP tool call for a host
+// agy process.
+type AntigravityWaiterOwner struct {
+	AgyPID     int
+	AgyStartMS int64
+	MCPPID     int
+	MCPStartMS int64
+	SessionID  string
+	WaitID     string
 }
 
-// AntigravityConvState tracks idle state and transcript metadata for one Antigravity conversation.
+// AntigravityHelperState is the read-only wake helper and MCP waiter status recorded for one
+// running agy process. Untrusted fields such as session, attempt or wait IDs are omitted so
+// diagnostics cannot echo them.
+type AntigravityHelperState struct {
+	AgyPID       int
+	Status       string // "live", "stopped", "arm_requested", "failed", "none", "unreadable", "unrecognized"
+	HelperPID    int    // set only when Status == "live"
+	WaiterStatus string // "waiting", "ask_requested", "not_waiting", "none", "unreadable", "unrecognized"
+	WaiterPID    int    // set only when WaiterStatus == "waiting"
+}
+
+// AntigravityConvState tracks idle state, transcript metadata, and optional cross-process
+// MCP waiting-tool ownership for one Antigravity conversation.
 type AntigravityConvState struct {
-	Idle           bool   `json:"idle"`
-	TranscriptPath string `json:"transcript_path,omitempty"`
-	FileID         string `json:"file_id,omitempty"`
-	IdleOffset     int64  `json:"idle_offset,omitempty"`
+	Idle            bool                     `json:"idle"`
+	TranscriptPath  string                   `json:"transcript_path,omitempty"`
+	FileID          string                   `json:"file_id,omitempty"`
+	IdleOffset      int64                    `json:"idle_offset,omitempty"`
+	Waiter          *antigravityWaiterRecord `json:"waiter,omitempty"`
+	LastWokenStream string                   `json:"last_woken_stream,omitempty"`
+	LastWokenCursor int64                    `json:"last_woken_cursor,omitempty"`
 }
 
 // AntigravityScanCursor is the incremental forward transcript cursor for an outstanding wake attempt.
@@ -111,6 +143,7 @@ type antigravityProcState struct {
 	CurrentSessionID     string                   `json:"current_session_id,omitempty"`
 	SupersededSessionIDs []string                 `json:"superseded_session_ids,omitempty"`
 	Helper               *antigravityHelperRecord `json:"helper,omitempty"`
+	Waiter               *antigravityWaiterRecord `json:"waiter,omitempty"`
 }
 
 type antigravityHelperRecord struct {
@@ -119,6 +152,14 @@ type antigravityHelperRecord struct {
 	StartMS   int64  `json:"helper_start_ms,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
 	AttemptID string `json:"attempt_id,omitempty"`
+}
+
+type antigravityWaiterRecord struct {
+	Status    string `json:"status"`
+	PID       int    `json:"mcp_pid,omitempty"`
+	StartMS   int64  `json:"mcp_start_ms,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	WaitID    string `json:"wait_id,omitempty"`
 }
 
 func antigravityHelpersMemory(configDir string) fileMemory {
@@ -359,28 +400,80 @@ func readAntigravityHelperDir(dir string) ([]os.DirEntry, error) {
 	return entries, nil
 }
 
-func classifyAntigravityHelper(pid int, st antigravityProcState, readable bool, lookup func(int) (proc.Snapshot, bool)) AntigravityHelperState {
-	if !readable {
-		return AntigravityHelperState{AgyPID: pid, Status: "unreadable"}
+func waiterAlive(w *antigravityWaiterRecord, lookup func(int) (proc.Snapshot, bool)) bool {
+	if w == nil || w.Status != "waiting" || w.PID <= 0 || w.StartMS <= 0 {
+		return false
 	}
+	snap, ok := lookup(w.PID)
+	return ok && snap.StartMS == w.StartMS
+}
+
+func classifyAntigravityWaiter(dir string, st antigravityProcState, lookup func(int) (proc.Snapshot, bool)) (string, int) {
+	if st.CurrentSessionID != "" {
+		if conv, err := readAntigravityConvFile(antigravityConvFile(dir, st.CurrentSessionID)); err == nil &&
+			conv.Waiter != nil && conv.Waiter.SessionID == st.CurrentSessionID && waiterAlive(conv.Waiter, lookup) {
+			return "waiting", conv.Waiter.PID
+		}
+	}
+	if st.Waiter == nil {
+		return "none", 0
+	}
+	sameSession := st.CurrentSessionID != "" && st.Waiter.SessionID == st.CurrentSessionID
+	switch st.Waiter.Status {
+	case "waiting":
+		if sameSession && waiterAlive(st.Waiter, lookup) {
+			return "waiting", st.Waiter.PID
+		}
+		return "none", 0
+	case "ask_requested":
+		if sameSession {
+			return "ask_requested", 0
+		}
+		return "none", 0
+	case "not_waiting":
+		if sameSession {
+			return "not_waiting", 0
+		}
+		return "none", 0
+	case "woken":
+		return "none", 0
+	default:
+		return "unrecognized", 0
+	}
+}
+
+func classifyAntigravityHelper(dir string, pid int, st antigravityProcState, readable bool, lookup func(int) (proc.Snapshot, bool)) AntigravityHelperState {
+	if !readable {
+		return AntigravityHelperState{AgyPID: pid, Status: "unreadable", WaiterStatus: "unreadable"}
+	}
+	waiterStatus, waiterPID := classifyAntigravityWaiter(dir, st, lookup)
+	res := AntigravityHelperState{AgyPID: pid, WaiterStatus: waiterStatus, WaiterPID: waiterPID}
 	if st.Helper == nil {
-		return AntigravityHelperState{AgyPID: pid, Status: "none"}
+		res.Status = "none"
+		return res
 	}
 	switch st.Helper.Status {
 	case "live":
 		if st.CurrentSessionID != "" && st.Helper.SessionID == st.CurrentSessionID && helperAlive(st.Helper, lookup) {
-			return AntigravityHelperState{AgyPID: pid, Status: "live", HelperPID: st.Helper.PID}
+			res.Status = "live"
+			res.HelperPID = st.Helper.PID
+			return res
 		}
-		return AntigravityHelperState{AgyPID: pid, Status: "stopped"}
+		res.Status = "stopped"
+		return res
 	case "arm_requested":
 		if st.CurrentSessionID != "" && st.Helper.SessionID == st.CurrentSessionID {
-			return AntigravityHelperState{AgyPID: pid, Status: "arm_requested"}
+			res.Status = "arm_requested"
+			return res
 		}
-		return AntigravityHelperState{AgyPID: pid, Status: "none"}
+		res.Status = "none"
+		return res
 	case "failed":
-		return AntigravityHelperState{AgyPID: pid, Status: "failed"}
+		res.Status = "failed"
+		return res
 	default:
-		return AntigravityHelperState{AgyPID: pid, Status: "unrecognized"}
+		res.Status = "unrecognized"
+		return res
 	}
 }
 
@@ -414,7 +507,7 @@ func InspectAntigravityHelpers(configDir string, lookup func(int) (proc.Snapshot
 		if e.Type().IsRegular() {
 			st, readable = readAntigravityProcFile(filepath.Join(dir, e.Name()))
 		}
-		out = append(out, classifyAntigravityHelper(pid, st, readable, lookup))
+		out = append(out, classifyAntigravityHelper(dir, pid, st, readable, lookup))
 	}
 	slices.SortFunc(out, func(a, b AntigravityHelperState) int {
 		return cmp.Compare(a.AgyPID, b.AgyPID)
@@ -575,6 +668,140 @@ func CleanupAntigravityHelper(configDir string, owner AntigravityHelperOwner) er
 	return writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st)
 }
 
+func sameWaiterOwner(w *antigravityWaiterRecord, owner AntigravityWaiterOwner) bool {
+	return w != nil && w.Status == "waiting" &&
+		w.PID == owner.MCPPID && w.StartMS == owner.MCPStartMS && w.WaitID == owner.WaitID
+}
+
+// PublishAntigravityWaiter records an active wait_for_attention MCP tool call for owner.SessionID.
+// When another live iris mcp process (such as the second instance under `agy --server`) already
+// holds the wait for that conversation, alreadyWaiting is true and the existing waiter stays active.
+func PublishAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
+	if configDir == "" || owner.MCPPID <= 0 || owner.MCPStartMS <= 0 || !validGrokSession(owner.SessionID) || owner.WaitID == "" {
+		return false, errors.New("invalid antigravity waiter owner")
+	}
+	if lookup == nil {
+		lookup = lookupAntigravityProc
+	}
+	m := antigravityHelpersMemory(configDir)
+	if err := m.directory(); err != nil {
+		return false, err
+	}
+	unlock, err := m.lockAcquire(acquireOnly(antigravityHelperLockBudget))
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+
+	convPath := antigravityConvFile(m.dir, owner.SessionID)
+	conv, _ := readAntigravityConvFile(convPath)
+	if conv.Waiter != nil && conv.Waiter.SessionID == owner.SessionID &&
+		(conv.Waiter.PID != owner.MCPPID || conv.Waiter.StartMS != owner.MCPStartMS) &&
+		waiterAlive(conv.Waiter, lookup) {
+		return true, nil
+	}
+	rec := &antigravityWaiterRecord{
+		Status:    "waiting",
+		PID:       owner.MCPPID,
+		StartMS:   owner.MCPStartMS,
+		SessionID: owner.SessionID,
+		WaitID:    owner.WaitID,
+	}
+	conv.Waiter = rec
+	if err := writeAntigravityJSON(m.dir, convPath, conv); err != nil {
+		return false, err
+	}
+	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
+		st := readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
+		if !slices.Contains(st.SupersededSessionIDs, owner.SessionID) && st.CurrentSessionID != owner.SessionID {
+			st.SupersededSessionIDs = pushSupersededSession(st.SupersededSessionIDs, st.CurrentSessionID)
+			st.CurrentSessionID = owner.SessionID
+		}
+		st.Waiter = rec
+		return false, writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st)
+	}
+	return false, nil
+}
+
+// ClaimAntigravityWaitWake atomically claims a single wake for (stream, cursor) on owner.SessionID
+// under the helper lock so two MCP processes (for example under `agy --server`) cannot both wake
+// the same conversation for the same attention identity.
+func ClaimAntigravityWaitWake(configDir string, owner AntigravityWaiterOwner, stream string, cursor, highWater int64, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
+	if configDir == "" || !validGrokSession(owner.SessionID) || stream == "" || cursor <= 0 {
+		return false, errors.New("invalid antigravity wake claim")
+	}
+	if lookup == nil {
+		lookup = lookupAntigravityProc
+	}
+	m := antigravityHelpersMemory(configDir)
+	if err := m.directory(); err != nil {
+		return false, err
+	}
+	unlock, err := m.lockAcquire(acquireOnly(antigravityHelperLockBudget))
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+
+	convPath := antigravityConvFile(m.dir, owner.SessionID)
+	conv, _ := readAntigravityConvFile(convPath)
+	if conv.Waiter != nil && !sameWaiterOwner(conv.Waiter, owner) && waiterAlive(conv.Waiter, lookup) {
+		return false, nil
+	}
+	if conv.LastWokenStream == stream && conv.LastWokenCursor <= highWater && cursor <= conv.LastWokenCursor {
+		return false, nil
+	}
+	conv.LastWokenStream = stream
+	conv.LastWokenCursor = cursor
+	wokenRec := &antigravityWaiterRecord{Status: "woken", SessionID: owner.SessionID}
+	conv.Waiter = wokenRec
+	if err := writeAntigravityJSON(m.dir, convPath, conv); err != nil {
+		return false, err
+	}
+	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
+		st := readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
+		if sameWaiterOwner(st.Waiter, owner) {
+			st.Waiter = wokenRec
+			_ = writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st)
+		}
+	}
+	return true, nil
+}
+
+// ClearAntigravityWaiter removes the waiting record for owner only if it still carries owner's
+// exact (MCPPID, MCPStartMS, WaitID).
+func ClearAntigravityWaiter(configDir string, owner AntigravityWaiterOwner) error {
+	if configDir == "" || !validGrokSession(owner.SessionID) {
+		return nil
+	}
+	m := antigravityHelpersMemory(configDir)
+	if _, err := os.Stat(m.dir); err != nil {
+		return nil
+	}
+	unlock, err := m.lockAcquire(acquireOnly(antigravityHelperLockBudget))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	convPath := antigravityConvFile(m.dir, owner.SessionID)
+	var firstErr error
+	if conv, err := readAntigravityConvFile(convPath); err == nil && sameWaiterOwner(conv.Waiter, owner) {
+		conv.Waiter = nil
+		firstErr = writeAntigravityJSON(m.dir, convPath, conv)
+	}
+	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
+		st := readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
+		if sameWaiterOwner(st.Waiter, owner) {
+			st.Waiter = nil
+			if werr := writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st); werr != nil && firstErr == nil {
+				firstErr = werr
+			}
+		}
+	}
+	return firstErr
+}
+
 // StopAntigravityWakeHelpers terminates any live recorded Antigravity wake helpers under configDir
 // and clears their owned helper entries.
 func StopAntigravityWakeHelpers(configDir string) error {
@@ -708,6 +935,8 @@ func quoteAntigravityIrisPath(p, goos string) (string, bool) {
 	}
 	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'", true
 }
+
+const antigravityMCPWaitReason = "Iris attention wait is not running (this asks once; it cannot force execution): call the `" + AntigravityWaitTool + "` tool on the `iris` MCP server once (it runs in the background and returns when new mail or a freed claim arrives), then reply with a short confirmation (such as `ARMED`)."
 
 func antigravityWakeReason(quotedIris string) string {
 	cmd := quotedIris + " watch --client antigravity --wake"
@@ -857,7 +1086,9 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 	}
 	configDir := filepath.Dir(tokenPath)
 	anc, hasAnc := r.antigravityAncestor()
-	wakeOn := ev.Kind == KindStop && r.antigravityConfigMatchesPinned(configDir) && AntigravityWakeEnabled(configDir)
+	pinnedMatch := ev.Kind == KindStop && r.antigravityConfigMatchesPinned(configDir)
+	wakeOn := pinnedMatch && AntigravityWakeEnabled(configDir)
+	mcpWakeOn := pinnedMatch && AntigravityMCPWakeEnabled(configDir)
 
 	var stopFileID string
 	var stopFileSize int64
@@ -945,32 +1176,58 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 				}
 			}
 		case KindStop:
-			idleStop := wakeOn && ev.AgyStop != nil && ev.AgyStop.FullyIdle && ev.AgyStop.TerminationReason == "NO_TOOL_CALL"
+			idleStop := (wakeOn || mcpWakeOn) && ev.AgyStop != nil && ev.AgyStop.FullyIdle && ev.AgyStop.TerminationReason == "NO_TOOL_CALL"
 			if idleStop && !hasAnc {
 				note(wakeNotAsked + "no agy process")
 			}
 			if hasAnc && idleStop {
-				liveForSession := procState.Helper != nil && procState.Helper.SessionID == ev.SessionID && helperAlive(procState.Helper, lookupAntigravityProc)
-				switch {
-				case liveForSession:
-				case procState.Helper != nil && procState.Helper.Status == "failed":
-				case procState.Helper != nil && procState.Helper.Status == "arm_requested" && procState.Helper.SessionID == ev.SessionID:
-					procState.Helper = &antigravityHelperRecord{Status: "failed"}
-					procDirty = true
-				case ev.AgyStop.ExecutionNum == 0 && !ev.AgyStop.ContinuationActive:
-					if ok, why := interactive(anc, agyMode); !ok {
-						note(wakeNotAsked + why)
-					} else if quoted, ok := quoteAntigravityIrisPath(r.irisBinaryPath(), r.goos()); ok {
-						if procState.Helper != nil && procState.Helper.Status == "live" && procState.Helper.SessionID != ev.SessionID && procState.Helper.PID > 0 && procState.Helper.StartMS > 0 {
-							oldPID, oldStart = procState.Helper.PID, procState.Helper.StartMS
-						}
-						procState.Helper = &antigravityHelperRecord{
-							Status:    "arm_requested",
-							SessionID: ev.SessionID,
-						}
+				if wakeOn {
+					liveForSession := procState.Helper != nil && procState.Helper.SessionID == ev.SessionID && helperAlive(procState.Helper, lookupAntigravityProc)
+					switch {
+					case liveForSession:
+					case procState.Helper != nil && procState.Helper.Status == "failed":
+					case procState.Helper != nil && procState.Helper.Status == "arm_requested" && procState.Helper.SessionID == ev.SessionID:
+						procState.Helper = &antigravityHelperRecord{Status: "failed"}
 						procDirty = true
-						askContinue = true
-						askOut = Output{Stdout: jsonLine(agyDec{Decision: "continue", Reason: antigravityWakeReason(quoted)})}
+					case ev.AgyStop.ExecutionNum == 0 && !ev.AgyStop.ContinuationActive:
+						if ok, why := interactive(anc, agyMode); !ok {
+							note(wakeNotAsked + why)
+						} else if quoted, ok := quoteAntigravityIrisPath(r.irisBinaryPath(), r.goos()); ok {
+							if procState.Helper != nil && procState.Helper.Status == "live" && procState.Helper.SessionID != ev.SessionID && procState.Helper.PID > 0 && procState.Helper.StartMS > 0 {
+								oldPID, oldStart = procState.Helper.PID, procState.Helper.StartMS
+							}
+							procState.Helper = &antigravityHelperRecord{
+								Status:    "arm_requested",
+								SessionID: ev.SessionID,
+							}
+							procDirty = true
+							askContinue = true
+							askOut = Output{Stdout: jsonLine(agyDec{Decision: "continue", Reason: antigravityWakeReason(quoted)})}
+						}
+					}
+				} else {
+					waitingForSession := (procState.Waiter != nil && procState.Waiter.SessionID == ev.SessionID && waiterAlive(procState.Waiter, lookupAntigravityProc)) ||
+						(convState.Waiter != nil && convState.Waiter.SessionID == ev.SessionID && waiterAlive(convState.Waiter, lookupAntigravityProc))
+					wokenForSession := (procState.Waiter != nil && procState.Waiter.Status == "woken" && procState.Waiter.SessionID == ev.SessionID) ||
+						(convState.Waiter != nil && convState.Waiter.Status == "woken" && convState.Waiter.SessionID == ev.SessionID)
+					switch {
+					case waitingForSession:
+					case procState.Waiter != nil && procState.Waiter.Status == "not_waiting" && procState.Waiter.SessionID == ev.SessionID:
+					case procState.Waiter != nil && procState.Waiter.Status == "ask_requested" && procState.Waiter.SessionID == ev.SessionID:
+						procState.Waiter = &antigravityWaiterRecord{Status: "not_waiting", SessionID: ev.SessionID}
+						procDirty = true
+					case (ev.AgyStop.ExecutionNum == 0 || wokenForSession) && !ev.AgyStop.ContinuationActive:
+						if ok, why := interactive(anc, agyMode); !ok {
+							note(wakeNotAsked + why)
+						} else {
+							procState.Waiter = &antigravityWaiterRecord{
+								Status:    "ask_requested",
+								SessionID: ev.SessionID,
+							}
+							procDirty = true
+							askContinue = true
+							askOut = Output{Stdout: jsonLine(agyDec{Decision: "continue", Reason: antigravityMCPWaitReason})}
+						}
 					}
 				}
 			}
@@ -998,6 +1255,9 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 				askContinue = false
 				persistErr = err
 			}
+		}
+		if askContinue && convState.Waiter != nil && convState.Waiter.Status == "woken" && convState.Waiter.SessionID == ev.SessionID {
+			convState.Waiter = nil
 		}
 		if convDirty {
 			if err := writeAntigravityHookJSONDeadline(m.dir, convPath, convState, writeDeadline, m.monoClock()); err != nil && persistErr == nil {

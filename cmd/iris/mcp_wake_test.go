@@ -357,3 +357,35 @@ func TestMCPObserverPinsResolvedTokenAndSkipsConfigRereads(t *testing.T) {
 	_ = session.Close()
 	waitMCPCommand(t, done)
 }
+
+func TestMCPAntigravityWaitFlagExposesToolOnlyForAntigravity(t *testing.T) {
+	for _, args := range [][]string{
+		{"--client", "claude", "--mcp-wake"},
+		{"--client", "codex", "--mcp-wake"},
+	} {
+		if err := runMCP(args); err == nil || !strings.Contains(err.Error(), "--mcp-wake requires --client antigravity") {
+			t.Fatalf("runMCP(%v) = %v", args, err)
+		}
+	}
+
+	_, _ = mcpWakeTrap(t)
+	session, done := connectMCPCommand(t, []string{"--client", "antigravity", "--mcp-wake"}, "1.6.4")
+	tools, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tool := range tools.Tools {
+		if tool.Name == hook.AntigravityWaitTool {
+			found = true
+			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+				t.Fatalf("%s is not marked read-only: %+v", tool.Name, tool.Annotations)
+			}
+		}
+	}
+	if !found || len(tools.Tools) != irisMCPToolCount+1 {
+		t.Fatalf("tools count = %d (found=%v), want %d", len(tools.Tools), found, irisMCPToolCount+1)
+	}
+	_ = session.Close()
+	waitMCPCommand(t, done)
+}

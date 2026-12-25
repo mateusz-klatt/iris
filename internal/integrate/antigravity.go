@@ -45,18 +45,20 @@ func AgySettings(l Layout) (string, error) {
 const AgyAllowRule = "mcp(iris/*)"
 
 func (c antigravityClient) Install(l Layout, _ Plugins) error {
-	if err := c.installFiles(l); err != nil {
-		return err
-	}
 	configDir, _ := l.IrisConfigDir()
 	pinnedDir, err := l.pinnedConfigDir()
-	if err != nil || !sameConfigDir(l.goos(), configDir, pinnedDir) {
+	inDefault := err == nil && sameConfigDir(l.goos(), configDir, pinnedDir)
+	mcpWake := inDefault && wakeMarkerMCP(configDir)
+	if err := c.installFiles(l, mcpWake); err != nil {
+		return err
+	}
+	if !inDefault {
 		return nil
 	}
 	return l.update(Antigravity, filepath.Join(configDir, antigravityWakeFile), defaultAntigravityWake)
 }
 
-func (c antigravityClient) installFiles(l Layout) error {
+func (c antigravityClient) installFiles(l Layout, mcpWake bool) error {
 	files, err := c.Files(l)
 	if err != nil {
 		return err
@@ -79,7 +81,17 @@ func (c antigravityClient) installFiles(l Layout) error {
 	}
 	if err := l.update(Antigravity, files[1], func(existing []byte) ([]byte, error) {
 		return writeObject(existing, func(doc map[string]any) error {
-			mcpServers(doc, iris, Antigravity)
+			server := mcpServers(doc, iris, Antigravity)
+			if mcpWake {
+				server["args"] = []any{"mcp", "--client", Antigravity, "--mcp-wake"}
+				server["timeoutSeconds"] = -1
+				server["tools"] = map[string]any{
+					antigravityWaitTool: map[string]any{
+						"eager":      true,
+						"background": "always",
+					},
+				}
+			}
 			return nil
 		})
 	}); err != nil {
@@ -166,16 +178,20 @@ func agyMatched(l Layout, iris, event string) map[string]any {
 	}
 }
 
-// antigravityWakeFile is the local three-state wake marker beside hub.token:
-// "default" (no explicit choice, wake active), "on" (explicit --wake, wake active)
-// or "off" (explicit --no-wake, wake disabled). A missing file is unconfigured (false).
-const antigravityWakeFile = "antigravity-wake"
+// antigravityWakeFile is the local wake marker beside hub.token:
+// "default" (no explicit choice, detached helper active), "on" (explicit --wake, detached helper
+// active), "off" (explicit --no-wake, wake disabled), or "mcp" (explicit --mcp-wake, opt-in
+// background MCP waiting tool). A missing file is unconfigured (false).
+const (
+	antigravityWakeFile = "antigravity-wake"
+	antigravityWaitTool = "wait_for_attention"
+)
 
 func defaultAntigravityWake(existing []byte) ([]byte, error) {
 	switch strings.TrimSpace(string(existing)) {
 	case "", "default":
 		return []byte("default\n"), nil
-	case "on", "off":
+	case "on", "off", "mcp":
 		return existing, nil
 	default:
 		return nil, fmt.Errorf("%w: unrecognized antigravity wake marker", ErrBroken)
@@ -210,6 +226,11 @@ func wakeMarkerEnabled(raw []byte) bool {
 func wakeMarkerOn(dir string) bool {
 	raw, absent, err := readExisting(filepath.Join(dir, antigravityWakeFile))
 	return err == nil && !absent && wakeMarkerEnabled(raw)
+}
+
+func wakeMarkerMCP(dir string) bool {
+	raw, absent, err := readExisting(filepath.Join(dir, antigravityWakeFile))
+	return err == nil && !absent && strings.TrimSpace(string(raw)) == "mcp"
 }
 
 // AntigravityConfigDirs returns the unique Iris configuration directories whose recorded
@@ -247,7 +268,7 @@ func InstallAntigravityWake(l Layout, enabled bool) error {
 		if !sameConfigDir(l.goos(), configDir, pinnedDir) {
 			return fmt.Errorf("antigravity wake requires the default Iris configuration directory %s; current environment resolves %s", pinnedDir, configDir)
 		}
-		if err := (antigravityClient{}).installFiles(l); err != nil {
+		if err := (antigravityClient{}).installFiles(l, false); err != nil {
 			return err
 		}
 		return l.update(Antigravity, filepath.Join(configDir, antigravityWakeFile), func([]byte) ([]byte, error) {
@@ -263,13 +284,37 @@ func InstallAntigravityWake(l Layout, enabled bool) error {
 	if cfgErr != nil {
 		return errors.Join(cfgErr, pinnedCleanupErr)
 	}
-	if err := (antigravityClient{}).installFiles(l); err != nil {
+	if err := (antigravityClient{}).installFiles(l, false); err != nil {
 		return errors.Join(err, pinnedCleanupErr)
 	}
 	err := l.update(Antigravity, filepath.Join(configDir, antigravityWakeFile), func([]byte) ([]byte, error) {
 		return []byte("off\n"), nil
 	})
 	return errors.Join(err, pinnedCleanupErr)
+}
+
+// InstallAntigravityMCPWake installs Antigravity in the opt-in background MCP waiting-tool mode
+// ("mcp") instead of the detached wake helper, configuring mcp_config.json with --mcp-wake,
+// timeoutSeconds: -1 and background: "always" for wait_for_attention. Enabling it requires
+// IrisConfigDir to match the OS account's pinned default directory.
+func InstallAntigravityMCPWake(l Layout) error {
+	pinnedDir, err := l.pinnedConfigDir()
+	if err != nil {
+		return err
+	}
+	configDir, err := l.IrisConfigDir()
+	if err != nil {
+		return err
+	}
+	if !sameConfigDir(l.goos(), configDir, pinnedDir) {
+		return fmt.Errorf("antigravity wake requires the default Iris configuration directory %s; current environment resolves %s", pinnedDir, configDir)
+	}
+	if err := (antigravityClient{}).installFiles(l, true); err != nil {
+		return err
+	}
+	return l.update(Antigravity, filepath.Join(configDir, antigravityWakeFile), func([]byte) ([]byte, error) {
+		return []byte("mcp\n"), nil
+	})
 }
 
 // AntigravityWakePreference returns the text of the wake marker in configDir, the directory of the
@@ -312,7 +357,7 @@ func (c antigravityClient) Remove(l Layout, _ Plugins) error {
 	if pinnedErr != nil {
 		return errors.Join(err, pinnedErr)
 	}
-	if cfgErr != nil || !sameConfigDir(l.goos(), configDir, pinnedDir) || wakeMarkerOn(pinnedDir) {
+	if cfgErr != nil || !sameConfigDir(l.goos(), configDir, pinnedDir) || wakeMarkerOn(pinnedDir) || wakeMarkerMCP(pinnedDir) {
 		err = errors.Join(err, writePinnedWakeOff(pinnedDir))
 	}
 	return err

@@ -19,22 +19,27 @@ Override the preference explicitly with:
 ```sh
 iris integrate antigravity --no-wake
 iris integrate antigravity --wake
+iris integrate antigravity --mcp-wake
 ```
 
-`antigravity-wake` uses three on-disk states so a default installation is never mistaken for an
+`antigravity-wake` uses on-disk states so a default installation is never mistaken for an
 explicit choice:
 
-- `default` — no explicit choice (wake enabled), written by `iris integrate antigravity`,
+- `default` — no explicit choice (detached helper wake enabled), written by `iris integrate antigravity`,
   `iris integrate --all` and `iris setup` on the OS account's default Iris directory when no
-  explicit `on` or `off` marker is present. (If environment overrides resolve a different directory,
+  explicit `on`, `off`, or `mcp` marker is present. (If environment overrides resolve a different directory,
   plain `iris integrate antigravity` and `iris setup` install hooks and MCP without writing
-  `antigravity-wake`, since the hardened helper runs only against the OS account's default
-  directory.)
-- `on` — explicit opt-in (`--wake`, wake enabled), refusing (and naming both paths) if environment
+  `antigravity-wake`, since wake runs only against the OS account's default directory.)
+- `on` — explicit opt-in (`--wake`, detached helper wake enabled), refusing (and naming both paths) if environment
   overrides resolve a directory different from the OS account's default Iris directory.
 - `off` — explicit opt-out (`--no-wake`, wake disabled).
+- `mcp` — explicit opt-in (`--mcp-wake`, off by default), configuring `mcp_config.json` with
+  `--mcp-wake`, `"timeoutSeconds": -1`, and `"background": "always"` for the read-only
+  `wait_for_attention` MCP tool on `agy 1.6.4+` instead of the detached helper. While `mcp` is set,
+  `Stop` never requests the detached helper (stopping any running helpers on switch) and asks once
+  if the model finishes idle without `wait_for_attention` running.
 
-`iris setup` and bare `iris integrate antigravity` keep an existing `on` or `off` choice untouched.
+`iris setup` and bare `iris integrate antigravity` keep an existing `on`, `off`, or `mcp` choice untouched.
 Prior installations without `antigravity-wake` map to no explicit choice: wake remains off while the
 file is absent (`iris doctor` reports configuration drift on `antigravity-wake`), and running
 `iris integrate antigravity` or `iris setup` writes `default` and enables wake; existing `on` and
@@ -48,8 +53,9 @@ says so and names the command that turns it on, or that Iris uses another direct
 account's default one, where wake does not work. For each running `agy` process recorded in the
 default directory, `iris doctor` also prints an `antigravity wake:` line with its recorded helper
 state — running, requested, stopped, none, unreadable, unrecognized, or `failed` (with how to ask
-the model to run the helper command or restart `agy`). A running helper does not prove idle wake
-delivery.
+the model to run the helper command or restart `agy`) — or, in `mcp` mode, whether
+`wait_for_attention` is active or no waiting tool is running. Neither a running helper nor an
+active waiting tool proves idle wake delivery.
 
 ## Approval and arming
 
