@@ -44,7 +44,8 @@ export interface Agent {
 }
 
 export interface Claim {
-  fence: number;
+  /** Omitted for console members, who cannot revoke claims. */
+  fence?: number;
   repository_id: string;
   path: string;
   kind: string;

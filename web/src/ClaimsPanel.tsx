@@ -55,7 +55,7 @@ export function ClaimsPanel({
   claims: Claim[];
   repositories: Repository[];
   revoking: number | null;
-  onRevoke: (claim: Claim) => void;
+  onRevoke: (fence: number) => void;
   canRevoke?: boolean;
 }) {
   const { t, i18n } = useTranslation();
@@ -138,8 +138,11 @@ export function ClaimsPanel({
             <p role="status">{t("operator.noClaimsMatch")}</p>
           ) : (
             <ul className="claim-list">
-              {shown.map((claim) => (
-                <li key={claim.fence} className="claim-row" data-fence={claim.fence}>
+              {shown.map((claim) => {
+                const { fence } = claim;
+                const rowKey = fence ?? [claim.repository_id, claim.holder, claim.kind, claim.path, claim.worktree_path, claim.branch, claim.host].join("\0");
+                return (
+                <li key={rowKey} className="claim-row" data-fence={fence}>
                   <div>
                     <strong>{claim.path}</strong>
                     <small>
@@ -152,11 +155,12 @@ export function ClaimsPanel({
                   ) : (
                     <Expiry at={claim.expires_at} now={now} locale={i18n.language} />
                   )}
-                  {canRevoke ? <button type="button" className="primary-button" disabled={revoking === claim.fence} onClick={() => onRevoke(claim)}>
-                    {revoking === claim.fence ? t("operator.revoking") : t("operator.revoke")}
+                  {canRevoke && fence !== undefined ? <button type="button" className="primary-button" disabled={revoking === fence} onClick={() => onRevoke(fence)}>
+                    {revoking === fence ? t("operator.revoking") : t("operator.revoke")}
                   </button> : null}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </>
