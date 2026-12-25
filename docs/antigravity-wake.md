@@ -43,6 +43,9 @@ stop live Antigravity wake helpers after verifying each helper process by PID an
 always also write `off` (when split or untracked on `--remove`, and always on `--no-wake`) and stop
 recorded helpers in the OS account's default Iris directory idempotently.
 
+`iris doctor` prints an `antigravity wake:` line with the recorded choice. When wake is off, the line
+says so and names the command that turns it on. It shows what is configured, not that a helper runs.
+
 ## Approval and arming
 
 Antigravity passes `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` to `run_command` shells,

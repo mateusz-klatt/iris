@@ -272,21 +272,22 @@ func InstallAntigravityWake(l Layout, enabled bool) error {
 	return errors.Join(err, pinnedCleanupErr)
 }
 
+// AntigravityWakePreference returns the text of Antigravity's local wake marker: "on", "default" or
+// "off", "" when there is no marker, or any other text the marker holds.
+func AntigravityWakePreference(l Layout) (string, error) {
+	configDir, err := l.IrisConfigDir()
+	if err != nil {
+		return "", err
+	}
+	raw, _, err := readExisting(filepath.Join(configDir, antigravityWakeFile))
+	return strings.TrimSpace(string(raw)), err
+}
+
 // AntigravityWake reports whether Antigravity's local wake marker enables wake ("on" or "default").
 // A missing or "off" marker reports false.
 func AntigravityWake(l Layout) (bool, error) {
-	configDir, err := l.IrisConfigDir()
-	if err != nil {
-		return false, err
-	}
-	raw, absent, err := readExisting(filepath.Join(configDir, antigravityWakeFile))
-	if err != nil {
-		return false, err
-	}
-	if absent {
-		return false, nil
-	}
-	return wakeMarkerEnabled(raw), nil
+	preference, err := AntigravityWakePreference(l)
+	return err == nil && wakeMarkerEnabled([]byte(preference)), err
 }
 
 func (c antigravityClient) Remove(l Layout, _ Plugins) error {

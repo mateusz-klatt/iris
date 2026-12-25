@@ -152,7 +152,7 @@ func TestDoctorWakeReadOnlyDiagnosticsAreLocalAndKeepOfflineExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Wake) != 1 || !strings.Contains(res.Wake[0], "no Codex Iris MCP entry") || res.ExitCode() != 1 {
+	if len(res.Wake) != 2 || !strings.Contains(res.Wake[0], "no Codex Iris MCP entry") || !strings.Contains(res.Wake[1], "antigravity wake: no preference recorded") || res.ExitCode() != 1 {
 		t.Fatalf("offline diagnostics changed exit behavior: %+v", res)
 	}
 	if _, err := os.Stat(filepath.Join(home, "sessions")); !errors.Is(err, os.ErrNotExist) {
@@ -230,7 +230,7 @@ func TestDoctorWakeReadsExplicitDisableAfterOrdinaryReintegration(t *testing.T) 
 		t.Fatal(err)
 	}
 	lines := wakeReport(layout, filepath.Join(home, "hub.token"), time.Now())
-	if len(lines) != 1 || !strings.Contains(lines[0], "idle wake explicitly disabled") {
+	if len(lines) != 2 || !strings.Contains(lines[0], "idle wake explicitly disabled") {
 		t.Fatalf("doctor disagrees with the preserved MCP opt-out: %v", lines)
 	}
 }
@@ -249,13 +249,14 @@ func TestDoctorWakeLabelsClientsAndOrdersTheirDiagnostics(t *testing.T) {
 		}, nil
 	}
 	lines := wakeReport(integrate.Layout{}, "token", now)
-	if len(lines) != 6 {
+	if len(lines) != 7 {
 		t.Fatalf("wake report lines: %v", lines)
 	}
 	for i, prefix := range []string{
 		"codex wake: configured tier:",
 		`codex wake: guard "codex":`,
 		"codex wake: Configured idle wake",
+		"antigravity wake: preference ",
 		`antigravity wake: guard "antigravity": outstanding queue wake (unknown), age 0s; retained`,
 		`wake guard: "old": unusable; client not recorded; submissions remain blocked.`,
 		`wake guard: "unknown": outstanding queue wake (unknown), age 0s; client not recognized; retained`,
@@ -265,15 +266,15 @@ func TestDoctorWakeLabelsClientsAndOrdersTheirDiagnostics(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"Continue that agy conversation", "notification never reached it", "conversation is permanently closed and its wake helper has stopped"} {
-		if !strings.Contains(lines[3], want) {
-			t.Fatalf("Antigravity recovery lacks %q: %s", want, lines[3])
+		if !strings.Contains(lines[4], want) {
+			t.Fatalf("Antigravity recovery lacks %q: %s", want, lines[4])
 		}
 	}
-	if !strings.Contains(lines[4], neutralWakeRecovery) || !strings.Contains(lines[4], "submissions remain blocked") || strings.Contains(lines[4], "queue entries") {
-		t.Fatalf("an unusable guard blocks submissions whichever client wrote it: %s", lines[4])
+	if !strings.Contains(lines[5], neutralWakeRecovery) || !strings.Contains(lines[5], "submissions remain blocked") || strings.Contains(lines[5], "queue entries") {
+		t.Fatalf("an unusable guard blocks submissions whichever client wrote it: %s", lines[5])
 	}
-	if !strings.Contains(lines[5], neutralWakeRecovery) || strings.Contains(lines[5], "submissions remain blocked") || strings.Contains(lines[5], wakeRecovery) {
-		t.Fatalf("a guard of an unrecognized client got a recovery it cannot support: %s", lines[5])
+	if !strings.Contains(lines[6], neutralWakeRecovery) || strings.Contains(lines[6], "submissions remain blocked") || strings.Contains(lines[6], wakeRecovery) {
+		t.Fatalf("a guard of an unrecognized client got a recovery it cannot support: %s", lines[6])
 	}
 	if !strings.Contains(lines[1], wakeRecovery) {
 		t.Fatalf("Codex recovery changed: %s", lines[1])
@@ -286,6 +287,55 @@ func TestDoctorWakeLabelsClientsAndOrdersTheirDiagnostics(t *testing.T) {
 		if strings.Contains(line, wakeLimits) {
 			t.Fatalf("disabled Codex wake printed its limits: %s", line)
 		}
+	}
+}
+
+// Wake that was switched off looks like wake that works until a message arrives, so doctor names
+// the state in every form the marker can have, and the command that changes it.
+func TestDoctorNamesTheAntigravityWakePreference(t *testing.T) {
+	layout := doctorLayout(t)
+	dir, err := layout.IrisConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := hook.AntigravityWakePath(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	report := func() string {
+		t.Helper()
+		for _, line := range wakeReport(layout, filepath.Join(layout.Home, "hub.token"), time.Now()) {
+			if text, ok := strings.CutPrefix(line, "antigravity wake: "); ok {
+				return text
+			}
+		}
+		t.Fatal("doctor says nothing about Antigravity wake")
+		return ""
+	}
+	if got := report(); !strings.HasPrefix(got, "no preference recorded, so wake is off; `iris integrate antigravity` ") {
+		t.Fatalf("no marker: %s", got)
+	}
+	for text, want := range map[string]string{
+		"off\n":     "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` ",
+		"default\n": "preference default; ",
+		"on\n":      "preference on; ",
+		"PRIVATE\n": "preference unrecognized, so wake is off; ",
+	} {
+		if err := os.WriteFile(marker, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := report(); !strings.HasPrefix(got, want) || strings.Contains(got, "PRIVATE") {
+			t.Fatalf("%q: %s", text, got)
+		}
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(marker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(); got != "preference unreadable, so wake is off" {
+		t.Fatalf("a directory in the marker's place: %s", got)
 	}
 }
 
@@ -318,7 +368,7 @@ func TestDoctorWakeDiagnosticsNeverEnterTheHubReport(t *testing.T) {
 	if err != nil || !res.Stored {
 		t.Fatalf("doctor did not store its report: %+v, %v", res, err)
 	}
-	if len(res.Wake) != 2 || !strings.Contains(res.Wake[1], "client not recorded") {
+	if len(res.Wake) != 3 || !strings.Contains(res.Wake[2], "client not recorded") {
 		t.Fatalf("local guard diagnostic missing: %v", res.Wake)
 	}
 	want, err := json.Marshal(res.Report)
