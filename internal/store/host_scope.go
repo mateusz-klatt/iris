@@ -100,8 +100,8 @@ func (t *transaction) requireCheckout(r Request) error {
 // access has ended, also under a key that was used before.
 //
 // It can't see what the call itself changes, nor what a saved answer names. So fileRepository,
-// checkTouchReplay and repeatRefusal ask again about the repositories that they use, and a refusal
-// there undoes the whole call.
+// checkTouchReplay, repeatRefusal and explicitFenceLive ask again about the repositories that they
+// use, and a refusal there undoes the whole call.
 //
 // The Execution's own worktree belongs to its repository, which was checked. What counts is the
 // worktree that the call will act on: a group can name the Execution's path with the worktree ID of

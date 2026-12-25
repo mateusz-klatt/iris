@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -277,17 +278,45 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 	return out, nil
 }
 
+// explicitFenceLive checks that a cached explicit claim fence lies in a repository this token may
+// write to (ADR 051) and reports whether the fence is still live in the current epoch. When the
+// claim row is gone (for example after forget), a saved repository_id from a batch answer is still
+// checked so a member receives forbidden rather than lost.
+func (t *transaction) explicitFenceLive(e execution, fence any, savedRepo string) (bool, error) {
+	var repo string
+	var live bool
+	err := t.row("SELECT repository_id, boot_epoch=? AND revoked_ms IS NULL FROM Claim WHERE fence=? AND execution_id=?", t.s.epoch, fence, e.ID).Scan(&repo, &live)
+	if errors.Is(err, sql.ErrNoRows) {
+		if savedRepo != "" {
+			if err = t.scope.requireWrite(savedRepo); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = t.scope.requireWrite(repo); err != nil {
+		return false, err
+	}
+	return live, nil
+}
+
 func (t *transaction) replayExplicitBatch(e execution, out map[string]any) (map[string]any, error) {
 	claims, _ := out["claims"].([]any)
+	allLive := true
 	for _, raw := range claims {
 		item := raw.(map[string]any)
-		var n int
-		if err := t.row("SELECT COUNT(*) FROM Claim WHERE fence=? AND execution_id=? AND boot_epoch=? AND revoked_ms IS NULL", item["fence"], e.ID, t.s.epoch).Scan(&n); err != nil {
+		savedRepo, _ := item["repository_id"].(string)
+		live, err := t.explicitFenceLive(e, item["fence"], savedRepo)
+		if err != nil {
 			return nil, err
 		}
-		if n == 0 {
-			return nil, fail("lost", "cached claim is no longer live")
-		}
+		allLive = allLive && live
+	}
+	if !allLive {
+		return nil, fail("lost", "cached claim is no longer live")
 	}
 	return out, nil
 }
