@@ -488,3 +488,103 @@ func TestAntigravityWakePreferenceReadsOnlyTheDefaultDirectory(t *testing.T) {
 		t.Fatal("an unknown default directory was not reported")
 	}
 }
+
+func TestAntigravityMCPWakeInstallPreservesChoiceAndSwitchesCleanly(t *testing.T) {
+	home := t.TempDir()
+	cfg := filepath.Join(home, ".config", "iris")
+	l := Layout{
+		Home:            home,
+		StateDir:        filepath.Join(home, "state"),
+		GOOS:            "linux",
+		Getenv:          func(string) string { return "" },
+		PinnedConfigDir: func() (string, error) { return cfg, nil },
+		LookPath: func(name string) (string, error) {
+			if name == "iris" {
+				return "/usr/local/bin/iris", nil
+			}
+			return "", errors.New("not found")
+		},
+	}
+	c, _ := ByName(Antigravity)
+	files, err := c.Files(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default install keeps --mcp-wake off.
+	if err := c.Install(l, nil); err != nil {
+		t.Fatal(err)
+	}
+	if raw := string(mustRead(t, files[1])); strings.Contains(raw, "--mcp-wake") || strings.Contains(raw, antigravityWaitTool) {
+		t.Fatalf("default install unexpectedly wrote mcp-wake config: %s", raw)
+	}
+
+	// Opting into --mcp-wake writes "mcp", --mcp-wake arg, timeoutSeconds: -1 and background: always.
+	if err := InstallAntigravityMCPWake(l); err != nil {
+		t.Fatalf("InstallAntigravityMCPWake: %v", err)
+	}
+	if got := string(mustRead(t, filepath.Join(cfg, antigravityWakeFile))); got != "mcp\n" {
+		t.Fatalf("wake marker = %q, want mcp", got)
+	}
+	mcpRaw := string(mustRead(t, files[1]))
+	for _, want := range []string{`"--mcp-wake"`, `"timeoutSeconds": -1`, `"` + antigravityWaitTool + `"`, `"eager": true`, `"background": "always"`} {
+		if !strings.Contains(mcpRaw, want) {
+			t.Fatalf("mcp_config.json missing %s:\n%s", want, mcpRaw)
+		}
+	}
+
+	// Reintegration and Drift preserve explicit mcp mode with zero drift.
+	if drift, err := l.Drift(c); err != nil || len(drift) != 0 {
+		t.Fatalf("Drift after mcp-wake install = %v, %v", drift, err)
+	}
+	if err := c.Install(l, nil); err != nil {
+		t.Fatalf("re-install in mcp mode: %v", err)
+	}
+	if got := string(mustRead(t, filepath.Join(cfg, antigravityWakeFile))); got != "mcp\n" {
+		t.Fatalf("re-install overwrote mcp marker: %q", got)
+	}
+
+	// Switching to --wake strips mcp-wake settings cleanly.
+	if err := InstallAntigravityWake(l, true); err != nil {
+		t.Fatalf("switch back to --wake: %v", err)
+	}
+	if raw := string(mustRead(t, files[1])); strings.Contains(raw, "--mcp-wake") || strings.Contains(raw, "timeoutSeconds") {
+		t.Fatalf("--wake left mcp-wake fields in mcp_config.json:\n%s", raw)
+	}
+
+	// Untracked mcp marker in pinned dir is disabled to off on Remove.
+	if err := os.WriteFile(filepath.Join(cfg, antigravityWakeFile), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	untracked := l
+	untracked.StateDir = filepath.Join(home, "fresh-state")
+	if err := c.Remove(untracked, nil); err != nil {
+		t.Fatalf("Remove with untracked mcp marker: %v", err)
+	}
+	if got := string(mustRead(t, filepath.Join(cfg, antigravityWakeFile))); got != "off\n" {
+		t.Fatalf("Remove did not disable untracked mcp marker: %q", got)
+	}
+
+	// Error paths: PinnedConfigDir error, IrisConfigDir error, split dir, and broken mcp_config.json.
+	badPin := l
+	badPin.PinnedConfigDir = func() (string, error) { return "", errors.New("no pinned") }
+	if err := InstallAntigravityMCPWake(badPin); err == nil {
+		t.Fatal("InstallAntigravityMCPWake ignored PinnedConfigDir error")
+	}
+	badCfg := homeless(t)
+	badCfg.PinnedConfigDir = func() (string, error) { return cfg, nil }
+	if err := InstallAntigravityMCPWake(badCfg); err == nil {
+		t.Fatal("InstallAntigravityMCPWake ignored IrisConfigDir error")
+	}
+	split := l
+	split.PinnedConfigDir = func() (string, error) { return filepath.Join(home, "other"), nil }
+	if err := InstallAntigravityMCPWake(split); err == nil || !strings.Contains(err.Error(), "default Iris configuration directory") {
+		t.Fatalf("split InstallAntigravityMCPWake = %v", err)
+	}
+	if err := os.WriteFile(files[1], []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallAntigravityMCPWake(l); err == nil {
+		t.Fatal("InstallAntigravityMCPWake ignored broken mcp_config.json")
+	}
+}

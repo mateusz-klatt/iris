@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,12 +30,13 @@ var newMCPWakeWorker = func(resolver *binding.Resolver, sessions *hook.Sessions,
 	return wake.New(resolver, sessions, version, observe)
 }
 
-const mcpUsage = "usage: iris mcp --client <client> [--hub-url url] [--token-file path] [--wake=true|false]"
+const mcpUsage = "usage: iris mcp --client <client> [--hub-url url] [--token-file path] [--wake=true|false] [--mcp-wake]"
 
 func runMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	client := fs.String("client", "", "agent client")
 	wakeFlag := fs.Bool("wake", false, "wake this native session when attention is pending (default for Codex; --wake=false disables; accepted and ignored for Kimi, which a one-shot watcher wakes)")
+	mcpWake := fs.Bool("mcp-wake", false, "expose the Antigravity-only read-only wait_for_attention background tool")
 	hubURL := fs.String("hub-url", "", "hub base URL (overrides IRIS_HUB_URL and client.json for this MCP process)")
 	tokenFile := fs.String("token-file", "", "bearer token file (overrides IRIS_TOKEN_FILE and client.json for this MCP process)")
 	if err := fs.Parse(args); err != nil {
@@ -60,6 +62,9 @@ func runMCP(args []string) error {
 	}
 	if wakeEnabled && *client != "codex" && *client != "kimi" {
 		return errors.New("--wake requires --client codex or kimi")
+	}
+	if *mcpWake && hook.Canonical(*client) != hook.ClientAntigravity {
+		return errors.New("--mcp-wake requires --client antigravity")
 	}
 	// ADR 030 retires Kimi's web worker (ADR 026): a Kimi TUI holds its session lock, so the worker
 	// cannot reach it. An old --wake is still accepted, so existing arguments keep working, and it
@@ -104,6 +109,17 @@ func runMCP(args []string) error {
 			workers.Add(1)
 			go func() { defer workers.Done(); worker.Run(ctx) }()
 		}
+	}
+	if *mcpWake {
+		configDir := ""
+		if config.TokenFile != "" {
+			configDir = filepath.Dir(config.TokenFile)
+		}
+		options = append(options, mcpserver.WithAntigravityWait(mcpserver.AntigravityWaitConfig{
+			ConfigDir: configDir,
+			Ancestor:  resolver.Ancestor,
+			Sessions:  sessions,
+		}))
 	}
 	return mcpserver.New(resolver, options...).Run(ctx, mcpStdioTransport())
 }

@@ -565,3 +565,57 @@ func TestDoctorReadsOnDiskAntigravityHelperRecordWithoutLeakingSecretsOrChanging
 		t.Fatalf("local helper diagnostic entered stored hub report: %s", stored)
 	}
 }
+
+func TestDoctorReportsAntigravityMCPWaitModeAndWaiterStates(t *testing.T) {
+	origInspect := inspectAntigravityHelpers
+	t.Cleanup(func() { inspectAntigravityHelpers = origInspect })
+
+	layout := doctorLayout(t)
+	dir, err := layout.IrisConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook.AntigravityWakePath(dir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layout.PinnedConfigDir = func() (string, error) { return dir, nil }
+	token := filepath.Join(dir, "hub.token")
+
+	inspectAntigravityHelpers = func(string, func(int) (proc.Snapshot, bool)) ([]hook.AntigravityHelperState, error) {
+		return []hook.AntigravityHelperState{
+			{AgyPID: 301, Status: "none", WaiterStatus: "waiting", WaiterPID: 401},
+			{AgyPID: 302, Status: "none", WaiterStatus: "ask_requested"},
+			{AgyPID: 303, Status: "none", WaiterStatus: "not_waiting"},
+			{AgyPID: 304, Status: "none", WaiterStatus: "none"},
+			{AgyPID: 305, Status: "unreadable", WaiterStatus: "unreadable"},
+			{AgyPID: 306, Status: "none", WaiterStatus: "unrecognized"},
+		}, nil
+	}
+
+	var agyLines []string
+	for _, line := range wakeReport(layout, token, time.Now()) {
+		if text, ok := strings.CutPrefix(line, "antigravity wake: "); ok {
+			agyLines = append(agyLines, text)
+		}
+	}
+	wantPrefixes := []string{
+		"preference mcp; idle wake uses the background `wait_for_attention` MCP tool instead of the detached helper; delivery is unverified",
+		"agy pid 301: waiting tool active (mcp pid 401); delivery is unverified",
+		"agy pid 302: waiting tool requested, not waiting yet",
+		"agy pid 303: no waiting tool running (last request was not answered); ask the model to call `wait_for_attention`",
+		"agy pid 304: no waiting tool running",
+		"agy pid 305: helper record unreadable; restart agy if wake stays unavailable",
+		"agy pid 306: waiting tool record unrecognized; restart agy if wake stays unavailable",
+	}
+	if len(agyLines) != len(wantPrefixes) {
+		t.Fatalf("mcp wake lines (%d) = %v", len(agyLines), agyLines)
+	}
+	for i, want := range wantPrefixes {
+		if agyLines[i] != want {
+			t.Fatalf("line %d = %q, want %q", i, agyLines[i], want)
+		}
+	}
+}

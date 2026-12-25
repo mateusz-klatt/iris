@@ -23,34 +23,57 @@ const wakeLimits = "Configured idle wake allows one automatic wake per attention
 // antigravityPreference is what Antigravity's wake marker says. A computer on which wake was
 // switched off looks like one on which it works until a message arrives, so doctor names the state
 // and the command that changes it.
-func antigravityPreference(layout integrate.Layout, configDir string) (string, bool) {
+func antigravityPreference(layout integrate.Layout, configDir string) (string, string, bool) {
 	const on = "; the first idle turn of an interactive session asks the model to start the helper; delivery is unverified"
 	switch preference, inDefaultDir, err := integrate.AntigravityWakePreference(layout, configDir); {
 	case err != nil:
-		return "preference unreadable, so wake is off", inDefaultDir
+		return "preference unreadable, so wake is off", "", inDefaultDir
 	case !inDefaultDir:
-		return "off, because Iris uses another configuration directory here than the account's default one, and wake works only with that one", false
+		return "off, because Iris uses another configuration directory here than the account's default one, and wake works only with that one", "", false
 	case preference == "":
-		return "no preference recorded, so wake is off; `iris integrate antigravity` turns it on", true
+		return "no preference recorded, so wake is off; `iris integrate antigravity` turns it on", "", true
 	case preference == "off":
-		return "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` turns it on", true
+		return "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` turns it on", "off", true
 	case preference == "default", preference == "on":
-		return "preference " + preference + on, true
+		return "preference " + preference + on, preference, true
+	case preference == "mcp":
+		return "preference mcp; idle wake uses the background `" + hook.AntigravityWaitTool + "` MCP tool instead of the detached helper; delivery is unverified", "mcp", true
 	default:
-		return "preference unrecognized, so wake is off; `iris integrate antigravity --wake` or `--no-wake` rewrites it", true
+		return "preference unrecognized, so wake is off; `iris integrate antigravity --wake` or `--no-wake` rewrites it", "", true
 	}
 }
 
-func antigravityHelperLines(configDir string) []string {
+func antigravityHelperLines(configDir, preference string) []string {
 	helpers, err := inspectAntigravityHelpers(configDir, nil)
 	if err != nil {
 		return []string{"antigravity wake: helper records unreadable"}
 	}
 	lines := make([]string, 0, len(helpers))
 	for _, h := range helpers {
-		lines = append(lines, "antigravity wake: "+antigravityHelperLine(h))
+		if preference == "mcp" {
+			lines = append(lines, "antigravity wake: "+antigravityWaiterLine(h))
+		} else {
+			lines = append(lines, "antigravity wake: "+antigravityHelperLine(h))
+		}
 	}
 	return lines
+}
+
+func antigravityWaiterLine(h hook.AntigravityHelperState) string {
+	switch h.WaiterStatus {
+	case "waiting":
+		return fmt.Sprintf("agy pid %d: waiting tool active (mcp pid %d); delivery is unverified", h.AgyPID, h.WaiterPID)
+	case "ask_requested":
+		return fmt.Sprintf("agy pid %d: waiting tool requested, not waiting yet", h.AgyPID)
+	case "not_waiting":
+		return fmt.Sprintf("agy pid %d: no waiting tool running (last request was not answered); ask the model to call `%s`", h.AgyPID, hook.AntigravityWaitTool)
+	case "none":
+		return fmt.Sprintf("agy pid %d: no waiting tool running", h.AgyPID)
+	case "unreadable":
+		return fmt.Sprintf("agy pid %d: helper record unreadable; restart agy if wake stays unavailable", h.AgyPID)
+	default:
+		return fmt.Sprintf("agy pid %d: waiting tool record unrecognized; restart agy if wake stays unavailable", h.AgyPID)
+	}
 }
 
 func antigravityHelperLine(h hook.AntigravityHelperState) string {
@@ -90,10 +113,10 @@ func wakeReport(layout integrate.Layout, tokenFile string, now time.Time) []stri
 	for _, client := range []string{"codex", "antigravity"} {
 		if client == "antigravity" {
 			configDir := filepath.Dir(tokenFile)
-			pref, inDefaultDir := antigravityPreference(layout, configDir)
+			pref, mode, inDefaultDir := antigravityPreference(layout, configDir)
 			lines = append(lines, "antigravity wake: "+pref)
 			if inDefaultDir {
-				lines = append(lines, antigravityHelperLines(configDir)...)
+				lines = append(lines, antigravityHelperLines(configDir, mode)...)
 			}
 		}
 		for _, guard := range guards {

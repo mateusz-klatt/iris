@@ -31,15 +31,16 @@ func runIntegrate(args []string) int {
 	all := fs.Bool("all", false, "every supported client")
 	wake := fs.Bool("wake", false, "enable the native Iris wake runner for Antigravity, Codex, Cursor, Kimi or Grok")
 	noWake := fs.Bool("no-wake", false, "disable the native Iris wake runner for Antigravity, Codex, Cursor, Kimi or Grok")
+	mcpWake := fs.Bool("mcp-wake", false, "enable the opt-in Antigravity background MCP waiting tool instead of the detached wake helper")
 	if err := fs.Parse(integrateFlagArgs(args)); err != nil {
 		return 2
 	}
 	var wakeSet, noWakeSet bool
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "wake" {
+		switch f.Name {
+		case "wake":
 			wakeSet = true
-		}
-		if f.Name == "no-wake" {
+		case "no-wake":
 			noWakeSet = true
 		}
 	})
@@ -47,8 +48,16 @@ func runIntegrate(args []string) int {
 		fmt.Fprintln(os.Stderr, "--wake and --no-wake are mutually exclusive")
 		return 2
 	}
+	if *mcpWake && (wakeSet || noWakeSet) {
+		fmt.Fprintln(os.Stderr, "--mcp-wake cannot be combined with --wake or --no-wake")
+		return 2
+	}
 	if (wakeSet || noWakeSet) && (*all || *remove) {
 		fmt.Fprintln(os.Stderr, "--wake and --no-wake require an Antigravity, Codex, Cursor, Kimi or Grok install without --all or --remove")
+		return 2
+	}
+	if *mcpWake && (*all || *remove) {
+		fmt.Fprintln(os.Stderr, "--mcp-wake requires an Antigravity install without --all or --remove")
 		return 2
 	}
 	var names []string
@@ -73,6 +82,10 @@ func runIntegrate(args []string) int {
 		fmt.Fprintln(os.Stderr, "--wake and --no-wake require Antigravity, Codex, Cursor, Kimi or Grok")
 		return 2
 	}
+	if *mcpWake && names[0] != integrate.Antigravity {
+		fmt.Fprintln(os.Stderr, "--mcp-wake requires Antigravity")
+		return 2
+	}
 	layout := integrateLayout()
 	plugins := integrate.ExecPlugins{}
 	code := 0
@@ -85,6 +98,11 @@ func runIntegrate(args []string) int {
 			err = c.Remove(layout, plugins)
 			if name == integrate.Antigravity {
 				err = errors.Join(err, stopAntigravityHelpers(layout))
+			}
+		} else if *mcpWake {
+			err = integrate.InstallAntigravityMCPWake(layout)
+			if err == nil {
+				err = stopAntigravityHelpers(layout)
 			}
 		} else if wakeSet || noWakeSet {
 			enabled := *wake

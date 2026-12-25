@@ -96,7 +96,8 @@ func writes(destructive, idempotent bool) *mcp.ToolAnnotations {
 }
 
 type options struct {
-	clientVersion func(string)
+	clientVersion   func(string)
+	antigravityWait *antigravityWaiter
 }
 
 // Option configures an optional MCP server integration.
@@ -254,6 +255,34 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 					notice = untrusted.FleetNotice
 				}
 				return toolErrorWithNotice(err, successionOnAtReply(ctx, resolver), notice), nil
+			}
+			raw, _ := json.Marshal(out)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: out}, nil
+		})
+	}
+	if o.antigravityWait != nil {
+		waiter := o.antigravityWait
+		schema := map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"execution": map[string]any{"type": "string", "description": "Explicit SessionStart execution handle when automatic binding is unavailable."},
+			},
+			"additionalProperties": false,
+		}
+		server.AddTool(&mcp.Tool{
+			Name:        AntigravityWaitTool,
+			Description: "Wait in the background until new Iris mail or a freed claim arrives, then return a content-free notice. Offered only to Antigravity when --mcp-wake is configured. Call again after handling the wake to keep watching.",
+			InputSchema: schema,
+			Annotations: reads,
+		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			var in Input
+			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
+				return toolError(&hubclient.Error{Code: "bad_request", Message: "invalid tool arguments"}, false), nil
+			}
+			ctx = binding.WithSuccessionObservations(ctx)
+			out, err := waiter.Wait(ctx, resolver, in.Execution, req.Params.Meta)
+			if err != nil {
+				return toolError(err, successionOnAtReply(ctx, resolver)), nil
 			}
 			raw, _ := json.Marshal(out)
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: out}, nil

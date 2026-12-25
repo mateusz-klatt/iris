@@ -2253,17 +2253,17 @@ func TestInspectAntigravityHelpersReportsOnlyRunningAgyProcesses(t *testing.T) {
 		t.Fatalf("InspectAntigravityHelpers error: %v", err)
 	}
 	want := []AntigravityHelperState{
-		{AgyPID: 100, Status: "live", HelperPID: 500},
-		{AgyPID: 101, Status: "stopped"},
-		{AgyPID: 102, Status: "stopped"},
-		{AgyPID: 103, Status: "stopped"},
-		{AgyPID: 104, Status: "arm_requested"},
-		{AgyPID: 105, Status: "none"},
-		{AgyPID: 106, Status: "failed"},
-		{AgyPID: 107, Status: "none"},
-		{AgyPID: 108, Status: "unreadable"},
-		{AgyPID: 109, Status: "unreadable"},
-		{AgyPID: 110, Status: "unrecognized"},
+		{AgyPID: 100, Status: "live", HelperPID: 500, WaiterStatus: "none"},
+		{AgyPID: 101, Status: "stopped", WaiterStatus: "none"},
+		{AgyPID: 102, Status: "stopped", WaiterStatus: "none"},
+		{AgyPID: 103, Status: "stopped", WaiterStatus: "none"},
+		{AgyPID: 104, Status: "arm_requested", WaiterStatus: "none"},
+		{AgyPID: 105, Status: "none", WaiterStatus: "none"},
+		{AgyPID: 106, Status: "failed", WaiterStatus: "none"},
+		{AgyPID: 107, Status: "none", WaiterStatus: "none"},
+		{AgyPID: 108, Status: "unreadable", WaiterStatus: "unreadable"},
+		{AgyPID: 109, Status: "unreadable", WaiterStatus: "unreadable"},
+		{AgyPID: 110, Status: "unrecognized", WaiterStatus: "none"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("InspectAntigravityHelpers =\n%+v\nwant:\n%+v", got, want)
@@ -2279,7 +2279,281 @@ func TestInspectAntigravityHelpersReportsOnlyRunningAgyProcesses(t *testing.T) {
 		return proc.Snapshot{}, false
 	}
 	gotDefault, err := InspectAntigravityHelpers(configDir, nil)
-	if err != nil || !slices.Equal(gotDefault, []AntigravityHelperState{{AgyPID: 106, Status: "failed"}}) {
+	if err != nil || !slices.Equal(gotDefault, []AntigravityHelperState{{AgyPID: 106, Status: "failed", WaiterStatus: "none"}}) {
 		t.Fatalf("default lookup = %+v, %v", gotDefault, err)
+	}
+}
+
+func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
+	if AntigravityMCPWakeEnabled("") {
+		t.Fatal("empty configDir reported MCP wake enabled")
+	}
+	configDir, _, getenv := agyTestEnv(t)
+	if AntigravityMCPWakeEnabled(configDir) {
+		t.Fatal("missing marker reported MCP wake enabled")
+	}
+	for _, val := range []string{"on\n", "default\n", "off\n"} {
+		if err := os.WriteFile(AntigravityWakePath(configDir), []byte(val), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if AntigravityMCPWakeEnabled(configDir) {
+			t.Fatalf("%q reported MCP wake enabled", val)
+		}
+	}
+	if err := os.WriteFile(AntigravityWakePath(configDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !AntigravityMCPWakeEnabled(configDir) || AntigravityWakeEnabled(configDir) {
+		t.Fatal("mcp marker must enable MCP wake and disable detached helper wake")
+	}
+
+	// PublishAntigravityWaiter, ClaimAntigravityWaitWake and ClearAntigravityWaiter contracts.
+	if _, err := PublishAntigravityWaiter("", AntigravityWaiterOwner{}, nil); err == nil {
+		t.Fatal("invalid waiter owner succeeded")
+	}
+	if _, err := ClaimAntigravityWaitWake("", AntigravityWaiterOwner{}, "s", 1, 1, nil); err == nil {
+		t.Fatal("invalid wake claim succeeded")
+	}
+	if err := ClearAntigravityWaiter("", AntigravityWaiterOwner{}); err != nil {
+		t.Fatalf("empty ClearAntigravityWaiter = %v", err)
+	}
+
+	obstructed := t.TempDir()
+	if err := os.WriteFile(filepath.Join(obstructed, antigravityHelperDirName), []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ownerBase := AntigravityWaiterOwner{AgyPID: 200, AgyStartMS: 2000, MCPPID: 300, MCPStartMS: 3000, SessionID: "conv-a", WaitID: "w1"}
+	if _, err := PublishAntigravityWaiter(obstructed, ownerBase, nil); err == nil {
+		t.Fatal("obstructed helper dir allowed PublishAntigravityWaiter")
+	}
+	if _, err := ClaimAntigravityWaitWake(obstructed, ownerBase, "s", 1, 1, nil); err == nil {
+		t.Fatal("obstructed helper dir allowed ClaimAntigravityWaitWake")
+	}
+	if err := ClearAntigravityWaiter(t.TempDir(), ownerBase); err != nil {
+		t.Fatalf("ClearAntigravityWaiter on missing dir = %v", err)
+	}
+
+	procs := map[int]proc.Snapshot{
+		200: {PID: 200, StartMS: 2000},
+		201: {PID: 201, StartMS: 2001},
+		202: {PID: 202, StartMS: 2002},
+		203: {PID: 203, StartMS: 2003},
+		204: {PID: 204, StartMS: 2004},
+		205: {PID: 205, StartMS: 2005},
+		206: {PID: 206, StartMS: 2006},
+		207: {PID: 207, StartMS: 2007},
+		208: {PID: 208, StartMS: 2008},
+		300: {PID: 300, StartMS: 3000},
+		301: {PID: 301, StartMS: 3001},
+		302: {PID: 302, StartMS: 3002},
+	}
+	origLookup := lookupAntigravityProc
+	t.Cleanup(func() { lookupAntigravityProc = origLookup })
+	lookupAntigravityProc = func(pid int) (proc.Snapshot, bool) {
+		snap, ok := procs[pid]
+		return snap, ok
+	}
+
+	// Publish from MCP #1 (default nil lookup) succeeds; second live MCP #2 under --server sees duplicate.
+	already, err := PublishAntigravityWaiter(configDir, ownerBase, nil)
+	if err != nil || already {
+		t.Fatalf("first PublishAntigravityWaiter = %v, %v", already, err)
+	}
+	ownerOther := AntigravityWaiterOwner{AgyPID: 201, AgyStartMS: 2001, MCPPID: 301, MCPStartMS: 3001, SessionID: "conv-a", WaitID: "w2"}
+	already, err = PublishAntigravityWaiter(configDir, ownerOther, lookupAntigravityProc)
+	if err != nil || !already {
+		t.Fatalf("second live MCP PublishAntigravityWaiter = %v, %v; want already=true", already, err)
+	}
+	// Another MCP process cannot claim a wake while ownerBase holds the live wait.
+	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerOther, "st1", 5, 5, nil); err != nil || claimed {
+		t.Fatalf("non-owner ClaimAntigravityWaitWake = %v, %v; want false, nil", claimed, err)
+	}
+	// Owner claims wake for (st1, 5) atomically; duplicate claim for same or older cursor is refused.
+	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerBase, "st1", 5, 5, lookupAntigravityProc); err != nil || !claimed {
+		t.Fatalf("owner ClaimAntigravityWaitWake = %v, %v; want true, nil", claimed, err)
+	}
+	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerBase, "st1", 5, 6, lookupAntigravityProc); err != nil || claimed {
+		t.Fatalf("duplicate ClaimAntigravityWaitWake = %v, %v; want false, nil", claimed, err)
+	}
+	// Re-publish without AgyPID (e.g. daemon MCP under --server), verify ClearAntigravityWaiter checks WaitID.
+	ownerConvOnly := AntigravityWaiterOwner{MCPPID: 302, MCPStartMS: 3002, SessionID: "conv-b", WaitID: "wb1"}
+	if already, err := PublishAntigravityWaiter(configDir, ownerConvOnly, lookupAntigravityProc); err != nil || already {
+		t.Fatalf("conv-only PublishAntigravityWaiter = %v, %v", already, err)
+	}
+	if err := ClearAntigravityWaiter(configDir, AntigravityWaiterOwner{MCPPID: 302, MCPStartMS: 3002, SessionID: "conv-b", WaitID: "wrong"}); err != nil {
+		t.Fatalf("mismatched ClearAntigravityWaiter = %v", err)
+	}
+	convB, ok := ReadAntigravityConvState(configDir, "conv-b")
+	if !ok || convB.Waiter == nil || convB.Waiter.WaitID != "wb1" {
+		t.Fatalf("mismatched clear altered conv-b waiter: %+v, %v", convB, ok)
+	}
+	if err := ClearAntigravityWaiter(configDir, ownerConvOnly); err != nil {
+		t.Fatalf("matching ClearAntigravityWaiter = %v", err)
+	}
+	convB, ok = ReadAntigravityConvState(configDir, "conv-b")
+	if !ok || convB.Waiter != nil {
+		t.Fatalf("matching clear left conv-b waiter: %+v, %v", convB, ok)
+	}
+
+	// Lock timeout errors on Publish/Claim/Clear when helper lock is held.
+	m := antigravityHelpersMemory(configDir)
+	unlockHeld, err := m.lockAcquire(acquireOnly(antigravityHelperLockBudget))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PublishAntigravityWaiter(configDir, ownerBase, lookupAntigravityProc); err == nil {
+		t.Fatal("PublishAntigravityWaiter ignored held lock")
+	}
+	if _, err := ClaimAntigravityWaitWake(configDir, ownerBase, "st1", 9, 9, lookupAntigravityProc); err == nil {
+		t.Fatal("ClaimAntigravityWaitWake ignored held lock")
+	}
+	if err := ClearAntigravityWaiter(configDir, ownerBase); err == nil {
+		t.Fatal("ClearAntigravityWaiter ignored held lock")
+	}
+	unlockHeld()
+
+	// Write failure on Publish/Claim/Clear via createAntigravityTemp error.
+	origCreate := createAntigravityTemp
+	createAntigravityTemp = func(string, string) (*os.File, error) { return nil, errors.New("disk full") }
+	if _, err := PublishAntigravityWaiter(configDir, ownerBase, lookupAntigravityProc); err == nil {
+		t.Fatal("PublishAntigravityWaiter ignored write failure")
+	}
+	if _, err := ClaimAntigravityWaitWake(configDir, ownerBase, "st1", 9, 9, lookupAntigravityProc); err == nil {
+		t.Fatal("ClaimAntigravityWaitWake ignored write failure")
+	}
+	createAntigravityTemp = origCreate
+	if _, err := PublishAntigravityWaiter(configDir, ownerBase, lookupAntigravityProc); err != nil {
+		t.Fatal(err)
+	}
+	createAntigravityTemp = func(string, string) (*os.File, error) { return nil, errors.New("disk full") }
+	if err := ClearAntigravityWaiter(configDir, ownerBase); err == nil {
+		t.Fatal("ClearAntigravityWaiter ignored write failure")
+	}
+	createAntigravityTemp = origCreate
+	// Clear when only proc record matches (conv waiter already cleared) still reports proc write failure.
+	if err := writeAntigravityJSON(m.dir, antigravityConvFile(m.dir, ownerBase.SessionID), AntigravityConvState{}); err != nil {
+		t.Fatal(err)
+	}
+	createAntigravityTemp = func(string, string) (*os.File, error) { return nil, errors.New("disk full") }
+	if err := ClearAntigravityWaiter(configDir, ownerBase); err == nil {
+		t.Fatal("ClearAntigravityWaiter ignored proc write failure")
+	}
+	createAntigravityTemp = origCreate
+	if err := ClearAntigravityWaiter(configDir, ownerBase); err != nil {
+		t.Fatalf("ClearAntigravityWaiter proc cleanup = %v", err)
+	}
+
+	// InspectAntigravityHelpers classifies every waiter status including conv-owned waiters (--server).
+	helperDir := m.dir
+	writeRec := func(pid int, startMS int64, st antigravityProcState) {
+		t.Helper()
+		if err := writeAntigravityJSON(helperDir, antigravityProcFile(helperDir, pid, startMS), st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 200: live waiter on proc record
+	writeRec(200, 2000, antigravityProcState{CurrentSessionID: "conv-200", Waiter: &antigravityWaiterRecord{Status: "waiting", PID: 300, StartMS: 3000, SessionID: "conv-200", WaitID: "w"}})
+	// 201: live waiter recorded only on conv-*.json (--server cross-process)
+	writeRec(201, 2001, antigravityProcState{CurrentSessionID: "conv-201"})
+	if err := writeAntigravityJSON(helperDir, antigravityConvFile(helperDir, "conv-201"), AntigravityConvState{Waiter: &antigravityWaiterRecord{Status: "waiting", PID: 301, StartMS: 3001, SessionID: "conv-201", WaitID: "w"}}); err != nil {
+		t.Fatal(err)
+	}
+	// 202: dead waiter -> none
+	writeRec(202, 2002, antigravityProcState{CurrentSessionID: "conv-202", Waiter: &antigravityWaiterRecord{Status: "waiting", PID: 999, StartMS: 9999, SessionID: "conv-202"}})
+	// 203: ask_requested current session -> ask_requested
+	writeRec(203, 2003, antigravityProcState{CurrentSessionID: "conv-203", Waiter: &antigravityWaiterRecord{Status: "ask_requested", SessionID: "conv-203"}})
+	// 204: ask_requested old session -> none
+	writeRec(204, 2004, antigravityProcState{CurrentSessionID: "conv-204-new", Waiter: &antigravityWaiterRecord{Status: "ask_requested", SessionID: "conv-204-old"}})
+	// 205: not_waiting current session -> not_waiting
+	writeRec(205, 2005, antigravityProcState{CurrentSessionID: "conv-205", Waiter: &antigravityWaiterRecord{Status: "not_waiting", SessionID: "conv-205"}})
+	// 206: not_waiting old session -> none
+	writeRec(206, 2006, antigravityProcState{CurrentSessionID: "conv-206-new", Waiter: &antigravityWaiterRecord{Status: "not_waiting", SessionID: "conv-206-old"}})
+	// 207: unrecognized waiter status -> unrecognized
+	writeRec(207, 2007, antigravityProcState{CurrentSessionID: "conv-207", Waiter: &antigravityWaiterRecord{Status: "mystery"}})
+	// 208: zero-PID waiting record -> none (covers waiterAlive PID<=0 guard)
+	writeRec(208, 2008, antigravityProcState{CurrentSessionID: "conv-208", Waiter: &antigravityWaiterRecord{Status: "waiting", SessionID: "conv-208"}})
+
+	gotStates, err := InspectAntigravityHelpers(configDir, lookupAntigravityProc)
+	if err != nil {
+		t.Fatalf("InspectAntigravityHelpers = %v", err)
+	}
+	wantWaiters := []AntigravityHelperState{
+		{AgyPID: 200, Status: "none", WaiterStatus: "waiting", WaiterPID: 300},
+		{AgyPID: 201, Status: "none", WaiterStatus: "waiting", WaiterPID: 301},
+		{AgyPID: 202, Status: "none", WaiterStatus: "none"},
+		{AgyPID: 203, Status: "none", WaiterStatus: "ask_requested"},
+		{AgyPID: 204, Status: "none", WaiterStatus: "none"},
+		{AgyPID: 205, Status: "none", WaiterStatus: "not_waiting"},
+		{AgyPID: 206, Status: "none", WaiterStatus: "none"},
+		{AgyPID: 207, Status: "none", WaiterStatus: "unrecognized"},
+		{AgyPID: 208, Status: "none", WaiterStatus: "none"},
+	}
+	if !slices.Equal(gotStates, wantWaiters) {
+		t.Fatalf("InspectAntigravityHelpers waiter states =\n%+v\nwant:\n%+v", gotStates, wantWaiters)
+	}
+
+	// Stop hook in mcp mode: never requests detached helper, skips non-interactive, asks once when
+	// no waiter is running, latches not_waiting if ignored, and stays quiet when waiter is live.
+	origArgs, origTerm := clientArgs, clientTerminal
+	t.Cleanup(func() { clientArgs, clientTerminal = origArgs, origTerm })
+	clientArgs = func(int, int64) ([]string, error) { return []string{"agy", "-i", "hi"}, nil }
+	clientTerminal = func(int, int64) (bool, error) { return true, nil }
+
+	runStop := func(pid int, startMS int64, sessionID string, execNum int) Output {
+		t.Helper()
+		return (Runner{
+			ClientName: "antigravity",
+			EventName:  "Stop",
+			Stdin: agyJSON(t, map[string]any{
+				"conversationId":     sessionID,
+				"fullyIdle":          true,
+				"terminationReason":  "NO_TOOL_CALL",
+				"executionNum":       execNum,
+				"continuationActive": false,
+			}),
+			Getenv: getenv,
+			Ancestor: func() (proc.Ancestor, error) {
+				return proc.Ancestor{PID: pid, StartMS: startMS, Name: "agy"}, nil
+			},
+			after:     never,
+			logAfter:  never,
+			lockClock: stands,
+		}).Run()
+	}
+
+	// Active waiter (via conv-*.json for pid 201) -> Stop allows without asking.
+	if out := runStop(201, 2001, "conv-201", 0); string(out.Stdout) != "{}\n" {
+		t.Fatalf("live waiter Stop output = %q, want {}", out.Stdout)
+	}
+
+	// Headless -p -> Stop does not ask.
+	clientArgs = func(int, int64) ([]string, error) { return []string{"agy", "-p", "hi"}, nil }
+	if out := runStop(202, 2002, "conv-202", 0); string(out.Stdout) != "{}\n" {
+		t.Fatalf("headless Stop output = %q, want {}", out.Stdout)
+	}
+
+	// Interactive with no waiter -> Stop asks once for wait_for_attention (NOT detached helper),
+	// asking for a short confirmation rather than empty output.
+	clientArgs = func(int, int64) ([]string, error) { return []string{"agy", "-i", "hi"}, nil }
+	askOut := runStop(202, 2002, "conv-202", 0)
+	if !strings.Contains(string(askOut.Stdout), `"decision":"continue"`) ||
+		!strings.Contains(string(askOut.Stdout), AntigravityWaitTool) ||
+		strings.Contains(string(askOut.Stdout), "watch --client antigravity --wake") ||
+		strings.Contains(string(askOut.Stdout), "without adding extra text") {
+		t.Fatalf("mcp Stop ask output = %q", askOut.Stdout)
+	}
+
+	// Model ignored the ask -> next Stop latches not_waiting and allows.
+	if out := runStop(202, 2002, "conv-202", 1); string(out.Stdout) != "{}\n" {
+		t.Fatalf("ignored ask Stop output = %q, want {}", out.Stdout)
+	}
+	st202 := readAntigravityProcState(helperDir, 202, 2002)
+	if st202.Waiter == nil || st202.Waiter.Status != "not_waiting" {
+		t.Fatalf("expected not_waiting latch, got %+v", st202.Waiter)
+	}
+
+	// Subsequent idle Stop stays quiet once latched not_waiting.
+	if out := runStop(202, 2002, "conv-202", 0); string(out.Stdout) != "{}\n" {
+		t.Fatalf("latched Stop output = %q, want {}", out.Stdout)
 	}
 }

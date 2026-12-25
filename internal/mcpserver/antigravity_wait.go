@@ -1,0 +1,539 @@
+package mcpserver
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/mateusz-klatt/iris/internal/binding"
+	"github.com/mateusz-klatt/iris/internal/hook"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// AntigravityWaitTool is the Antigravity-only read-only MCP tool that waits for new Iris attention.
+const AntigravityWaitTool = hook.AntigravityWaitTool
+
+const (
+	defaultAntigravityWaitTimeout  = 4 * time.Hour
+	defaultAntigravityWaitRecovery = 150 * time.Second
+	defaultAntigravityWaitCheck    = 5 * time.Second
+	defaultAntigravityBackoffBase  = time.Second
+	defaultAntigravityBackoffMax   = 15 * time.Second
+)
+
+// AntigravityWaitConfig configures the optional Antigravity-only wait_for_attention MCP tool.
+type AntigravityWaitConfig struct {
+	ConfigDir     string
+	Ancestor      func() (proc.Ancestor, error)
+	Sessions      *hook.Sessions
+	Timeout       time.Duration
+	RecoveryGrace time.Duration
+	CheckInterval time.Duration
+	BackoffBase   time.Duration
+	BackoffMax    time.Duration
+	Now           func() time.Time
+	SelfPID       func() int
+	Lookup        func(int) (proc.Snapshot, bool)
+}
+
+// WithAntigravityWait enables the Antigravity-only read-only wait_for_attention tool on the MCP
+// server. Other clients must not pass this option.
+func WithAntigravityWait(cfg AntigravityWaitConfig) Option {
+	return func(o *options) { o.antigravityWait = newAntigravityWaiter(cfg) }
+}
+
+type antigravityWaiter struct {
+	cfg AntigravityWaitConfig
+
+	mu           sync.Mutex
+	activeSeq    uint64
+	activeCancel context.CancelFunc
+	lastWoken    map[string]hubclient.Identity
+}
+
+func newAntigravityWaiter(cfg AntigravityWaitConfig) *antigravityWaiter {
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = defaultAntigravityWaitTimeout
+	}
+	if cfg.RecoveryGrace <= 0 {
+		cfg.RecoveryGrace = defaultAntigravityWaitRecovery
+	}
+	if cfg.CheckInterval <= 0 {
+		cfg.CheckInterval = defaultAntigravityWaitCheck
+	}
+	if cfg.BackoffBase <= 0 {
+		cfg.BackoffBase = defaultAntigravityBackoffBase
+	}
+	if cfg.BackoffMax <= 0 {
+		cfg.BackoffMax = defaultAntigravityBackoffMax
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.SelfPID == nil {
+		cfg.SelfPID = os.Getpid
+	}
+	if cfg.Lookup == nil {
+		cfg.Lookup = proc.Lookup
+	}
+	return &antigravityWaiter{
+		cfg:       cfg,
+		lastWoken: map[string]hubclient.Identity{},
+	}
+}
+
+func (w *antigravityWaiter) activate(cancel context.CancelFunc) (uint64, context.CancelFunc) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	prev := w.activeCancel
+	w.activeSeq++
+	w.activeCancel = cancel
+	return w.activeSeq, prev
+}
+
+func (w *antigravityWaiter) deactivate(seq uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.activeSeq == seq {
+		w.activeCancel = nil
+	}
+}
+
+type waitAttentionRead struct {
+	Attention hubclient.Attention `json:"attention"`
+	Stream    string              `json:"stream"`
+	HighWater int64               `json:"high_water"`
+}
+
+type waitFrame struct {
+	Stream string `json:"stream"`
+	Cursor int64  `json:"cursor"`
+	Kind   string `json:"kind"`
+}
+
+func waitStoppedResult() map[string]any {
+	return map[string]any{
+		"attention": false,
+		"stopped":   true,
+		"message":   "Iris wait stopped because this conversation was superseded or MCP wake was turned off.",
+	}
+}
+
+func waitDuplicateResult() map[string]any {
+	return map[string]any{
+		"attention": false,
+		"duplicate": true,
+		"message":   "Another Iris MCP waiting tool is already active for this conversation.",
+	}
+}
+
+func waitTimedOutResult() map[string]any {
+	return map[string]any{
+		"attention": false,
+		"timed_out": true,
+		"message":   "Iris wait reached its time limit with no new attention. Call wait_for_attention again to keep watching.",
+	}
+}
+
+func (w *antigravityWaiter) contextResult(parentCtx, waitCtx context.Context) (any, error) {
+	if parentCtx.Err() != nil {
+		return nil, parentCtx.Err()
+	}
+	if waitCtx.Err() != nil {
+		return waitTimedOutResult(), nil
+	}
+	return waitStoppedResult(), nil
+}
+
+func permanentWaitError(err error) bool {
+	return hubclient.IsCode(err, "client_mismatch") ||
+		hubclient.IsCode(err, "unauthorized") ||
+		hubclient.IsCode(err, "bad_request")
+}
+
+func (w *antigravityWaiter) sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (w *antigravityWaiter) resolveOwner(meta mcp.Meta) (owner hook.AntigravityWaiterOwner, anc proc.Ancestor, hasAnc bool, duplicate bool, cleanup func()) {
+	convID, _ := meta["antigravity.google/conversation_id"].(string)
+	cleanup = func() {}
+	if w.cfg.ConfigDir == "" {
+		owner.SessionID = convID
+		return owner, proc.Ancestor{}, false, false, cleanup
+	}
+	if w.cfg.Ancestor != nil {
+		if a, err := w.cfg.Ancestor(); err == nil && a.PID > 0 && a.StartMS > 0 && proc.SingleSession(a, "antigravity") {
+			anc, hasAnc = a, true
+			if convID == "" {
+				convID, _ = hook.ReadAntigravitySession(w.cfg.ConfigDir, anc.PID, anc.StartMS, w.cfg.Lookup)
+			}
+		}
+	}
+	owner.SessionID = convID
+	if convID == "" {
+		return owner, anc, hasAnc, false, cleanup
+	}
+	if snap, ok := w.cfg.Lookup(w.cfg.SelfPID()); ok {
+		owner = hook.AntigravityWaiterOwner{
+			AgyPID:     anc.PID,
+			AgyStartMS: anc.StartMS,
+			MCPPID:     snap.PID,
+			MCPStartMS: snap.StartMS,
+			SessionID:  convID,
+			WaitID:     binding.Key(),
+		}
+		already, err := hook.PublishAntigravityWaiter(w.cfg.ConfigDir, owner, w.cfg.Lookup)
+		if err == nil && already {
+			return owner, anc, hasAnc, true, cleanup
+		}
+		if err == nil {
+			cleanup = func() { _ = hook.ClearAntigravityWaiter(w.cfg.ConfigDir, owner) }
+		}
+	}
+	return owner, anc, hasAnc, false, cleanup
+}
+
+func (w *antigravityWaiter) wakeDisabled() bool {
+	return w.cfg.ConfigDir != "" && !hook.AntigravityMCPWakeEnabled(w.cfg.ConfigDir)
+}
+
+// sessionSuperseded reports whether /clear moved this agy process to a newer conversation.
+// Unlike wakeDisabled, a superseded waiter stays quiet rather than returning early while idle,
+// because agy 1.6.4 reuses the MCP process across /clear without cancelling the old request and
+// resolving that old request while idle would wake the new conversation; the new conversation's
+// own wait_for_attention call cancels this waiter inside an active turn via activate().
+func (w *antigravityWaiter) sessionSuperseded(convID string, anc proc.Ancestor, hasAnc bool) bool {
+	if w.cfg.ConfigDir == "" || !hasAnc || convID == "" {
+		return false
+	}
+	cur, _ := hook.ReadAntigravitySession(w.cfg.ConfigDir, anc.PID, anc.StartMS, w.cfg.Lookup)
+	return cur != "" && cur != convID
+}
+
+func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver, execution string, meta mcp.Meta) (any, error) {
+	waitCtx, waitCancel := context.WithTimeout(ctx, w.cfg.Timeout)
+	defer waitCancel()
+
+	runCtx, runCancel := context.WithCancel(waitCtx)
+	seq, prevCancel := w.activate(runCancel)
+	if prevCancel != nil {
+		prevCancel()
+	}
+	defer func() {
+		runCancel()
+		w.deactivate(seq)
+	}()
+
+	owner, anc, hasAnc, duplicate, cleanup := w.resolveOwner(meta)
+	defer cleanup()
+	if duplicate {
+		return waitDuplicateResult(), nil
+	}
+	convID := owner.SessionID
+
+	var (
+		currentExec string
+		stream      string
+		cursor      int64
+		lostSince   time.Time
+		delay       = w.cfg.BackoffBase
+	)
+
+	handleTransient := func(err error) (bool, error) {
+		if permanentWaitError(err) {
+			return true, err
+		}
+		if binding.IsCode(err, "lost") {
+			if lostSince.IsZero() {
+				lostSince = w.cfg.Now()
+			}
+			if !w.cfg.Now().Before(lostSince.Add(w.cfg.RecoveryGrace)) {
+				return true, err
+			}
+		} else {
+			lostSince = time.Time{}
+		}
+		return false, nil
+	}
+
+	retrySleep := func() bool {
+		if !w.sleep(runCtx, delay) {
+			return false
+		}
+		delay = min(delay*2, w.cfg.BackoffMax)
+		return true
+	}
+
+	for {
+		if w.wakeDisabled() {
+			return waitStoppedResult(), nil
+		}
+		if runCtx.Err() != nil {
+			return w.contextResult(ctx, waitCtx)
+		}
+		rpcCtx, rpcCancel := context.WithTimeout(runCtx, 10*time.Second)
+		if currentExec != "" {
+			_ = resolver.Heartbeat(rpcCtx, "shim")
+		}
+		b, _, err := resolver.ResolveCall(rpcCtx, execution, "", "")
+		rpcCancel()
+		if err != nil {
+			if stop, stopErr := handleTransient(err); stop {
+				return nil, stopErr
+			}
+			if !retrySleep() {
+				return w.contextResult(ctx, waitCtx)
+			}
+			continue
+		}
+		lostSince = time.Time{}
+		if b.ExecutionID != currentExec {
+			currentExec, stream, cursor = b.ExecutionID, "", 0
+		}
+
+		read, err := w.readAttention(runCtx, resolver.Hub, b, cursor, stream)
+		if err != nil {
+			if stop, stopErr := handleTransient(err); stop {
+				return nil, stopErr
+			}
+			if !retrySleep() {
+				return w.contextResult(ctx, waitCtx)
+			}
+			continue
+		}
+		stream, cursor = read.Stream, read.HighWater
+		if !w.sessionSuperseded(convID, anc, hasAnc) {
+			if msg, wake := w.checkAttention(owner, b.ExecutionID, read); wake {
+				return map[string]any{"attention": true, "message": msg}, nil
+			}
+		}
+
+		openedAt := w.cfg.Now()
+		res, done, err := w.watchStream(runCtx, resolver, b, owner, anc, hasAnc, &stream, &cursor)
+		if done {
+			return res, nil
+		}
+		if err != nil && permanentWaitError(err) {
+			return nil, err
+		}
+		if !openedAt.IsZero() && w.cfg.Now().Sub(openedAt) >= w.cfg.BackoffMax {
+			delay = w.cfg.BackoffBase
+		}
+		if runCtx.Err() != nil {
+			return w.contextResult(ctx, waitCtx)
+		}
+		if w.wakeDisabled() {
+			return waitStoppedResult(), nil
+		}
+		if !retrySleep() {
+			return w.contextResult(ctx, waitCtx)
+		}
+	}
+}
+
+func (w *antigravityWaiter) readAttention(ctx context.Context, hub *hubclient.Client, b binding.Bound, after int64, stream string) (waitAttentionRead, error) {
+	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	q := url.Values{
+		"execution_id": {b.ExecutionID},
+		"generation":   {strconv.Itoa(b.Generation)},
+		"after":        {strconv.FormatInt(after, 10)},
+		"stream":       {stream},
+		"limit":        {"1"},
+		"attention":    {"1"},
+	}
+	var out waitAttentionRead
+	if err := hub.Do(rpcCtx, http.MethodGet, "/v1/events?"+q.Encode(), nil, &out); err != nil {
+		return waitAttentionRead{}, err
+	}
+	return out, nil
+}
+
+func (w *antigravityWaiter) checkAttention(owner hook.AntigravityWaiterOwner, execID string, read waitAttentionRead) (string, bool) {
+	id := read.Attention.Identity
+	if !id.Known || !id.Pending || read.Stream == "" || read.HighWater < 0 || id.Stream != read.Stream || id.Cursor <= 0 || id.Cursor > read.HighWater {
+		return "", false
+	}
+	convID := owner.SessionID
+	if w.cfg.Sessions != nil && convID != "" {
+		if told, err := w.cfg.Sessions.Told("antigravity", convID); err == nil &&
+			told.Identity.Pending && told.Identity.Stream == id.Stream &&
+			told.Identity.Cursor <= read.HighWater && id.Cursor <= told.Identity.Cursor {
+			return "", false
+		}
+	}
+	key := cmp.Or(convID, execID)
+	w.mu.Lock()
+	prev := w.lastWoken[key]
+	alreadyWoken := prev.Pending && prev.Stream == id.Stream && prev.Cursor <= read.HighWater && id.Cursor <= prev.Cursor
+	w.mu.Unlock()
+	if alreadyWoken {
+		return "", false
+	}
+	if w.cfg.ConfigDir != "" && convID != "" && owner.WaitID != "" {
+		claimed, err := hook.ClaimAntigravityWaitWake(w.cfg.ConfigDir, owner, id.Stream, id.Cursor, read.HighWater, w.cfg.Lookup)
+		if err != nil || !claimed {
+			return "", false
+		}
+	}
+	w.mu.Lock()
+	w.lastWoken[key] = id
+	w.mu.Unlock()
+	return attentionMessage(read.Attention), true
+}
+
+func attentionMessage(att hubclient.Attention) string {
+	switch {
+	case att.Unread > 0 && att.Available > 0:
+		return "Iris: new mail and a freed claim are waiting. Use the inbox and claims tools."
+	case att.Unread > 0:
+		return "Iris: new mail is waiting. Use the inbox tool."
+	default:
+		return "Iris: a freed claim is waiting. Use the claims tool."
+	}
+}
+
+func dialWaitWS(ctx context.Context, hub *hubclient.Client, b binding.Bound, after int64, stream string) (*websocket.Conn, error) {
+	base := strings.TrimRight(hub.Config.HubURL(), "/")
+	if err := hubclient.ValidateURL(base); err != nil {
+		return nil, err
+	}
+	token, err := hub.Config.Token()
+	if err != nil {
+		return nil, err
+	}
+	u, _ := url.Parse(base) // ValidateURL already parsed base.
+	if u.Scheme == "https" {
+		u.Scheme = "wss"
+	} else {
+		u.Scheme = "ws"
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + "/v1/watch"
+	u.RawPath = ""
+	u.RawQuery = url.Values{
+		"execution_id": {b.ExecutionID},
+		"generation":   {strconv.Itoa(b.Generation)},
+		"after":        {strconv.FormatInt(after, 10)},
+		"stream":       {stream},
+	}.Encode()
+	headers := http.Header{}
+	if token != "" {
+		headers.Set("Authorization", "Bearer "+token)
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{
+		HTTPClient:   hubclient.NoRedirects(hub.HTTP),
+		HTTPHeader:   headers,
+		Subprotocols: []string{"iris.v1"},
+	})
+	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			return nil, &hubclient.Error{Code: "unauthorized", Message: "the hub rejected the wake stream's token"}
+		}
+		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			return nil, &hubclient.StatusError{Path: "/v1/watch", Code: resp.StatusCode, Status: hubclient.StatusLine(resp.StatusCode)}
+		}
+		return nil, hubclient.RequestError(err)
+	}
+	conn.SetReadLimit(4 << 10)
+	return conn, nil
+}
+
+func (w *antigravityWaiter) watchStream(
+	ctx context.Context,
+	resolver *binding.Resolver,
+	b binding.Bound,
+	owner hook.AntigravityWaiterOwner,
+	anc proc.Ancestor,
+	hasAnc bool,
+	stream *string,
+	cursor *int64,
+) (any, bool, error) {
+	conn, err := dialWaitWS(ctx, resolver.Hub, b, *cursor, *stream)
+	if err != nil {
+		return nil, false, err
+	}
+	readCtx, stop := context.WithCancel(ctx)
+	frames := make(chan waitFrame)
+	fail := make(chan error, 1)
+	readerDone := make(chan struct{})
+	defer func() {
+		stop()
+		_ = conn.CloseNow()
+		<-readerDone
+	}()
+	go func() {
+		defer close(readerDone)
+		for {
+			_, raw, rerr := conn.Read(readCtx)
+			if rerr != nil {
+				fail <- rerr
+				return
+			}
+			var f waitFrame
+			if uerr := json.Unmarshal(raw, &f); uerr != nil {
+				fail <- uerr
+				return
+			}
+			select {
+			case frames <- f:
+			case <-readCtx.Done():
+				return
+			}
+		}
+	}()
+
+	tick := time.NewTicker(w.cfg.CheckInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, false, nil
+		case rerr := <-fail:
+			return nil, false, rerr
+		case <-tick.C:
+			if w.wakeDisabled() {
+				return waitStoppedResult(), true, nil
+			}
+			if resolver.Lost() || resolver.Rebound(b) {
+				return nil, false, nil
+			}
+		case f := <-frames:
+			if f.Kind != "inbox_changed" && f.Kind != "claim_available" && f.Kind != "reset" {
+				continue
+			}
+			read, aerr := w.readAttention(ctx, resolver.Hub, b, *cursor, *stream)
+			if aerr != nil {
+				return nil, false, aerr
+			}
+			*stream, *cursor = read.Stream, read.HighWater
+			if !w.sessionSuperseded(owner.SessionID, anc, hasAnc) {
+				if msg, wake := w.checkAttention(owner, b.ExecutionID, read); wake {
+					return map[string]any{"attention": true, "message": msg}, true, nil
+				}
+			}
+			if f.Kind == "reset" {
+				return nil, false, nil
+			}
+		}
+	}
+}
