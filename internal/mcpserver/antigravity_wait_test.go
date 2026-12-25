@@ -169,17 +169,18 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 		500: {PID: 500, StartMS: 5000},
 	}
 	r := testResolver(srv.URL, srv.Client())
-	session := connectWithOptions(t, r, WithAntigravityWait(AntigravityWaitConfig{
+	cfg := AntigravityWaitConfig{
 		ConfigDir:     configDir,
 		Ancestor:      r.Ancestor,
 		Sessions:      sessions,
-		Timeout:       120 * time.Millisecond,
+		Timeout:       5 * time.Second,
 		CheckInterval: 20 * time.Millisecond,
 		BackoffBase:   10 * time.Millisecond,
 		BackoffMax:    40 * time.Millisecond,
 		SelfPID:       func() int { return 500 },
 		Lookup:        func(pid int) (proc.Snapshot, bool) { s, ok := procs[pid]; return s, ok },
-	}))
+	}
+	session := connectWithOptions(t, r, WithAntigravityWait(cfg))
 
 	// 1. Unread mail wakes immediately with content-free message.
 	res, err := waitCall(t.Context(), session, map[string]any{}, "conv-1")
@@ -191,17 +192,7 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 		t.Fatalf("unexpected unread result: %+v", got)
 	}
 
-	// 2. Calling again without acking the same identity does NOT spin; it waits until timeout.
-	res, err = waitCall(t.Context(), session, map[string]any{}, "conv-1")
-	if err != nil || res.IsError {
-		t.Fatalf("anti-spin wait = %+v, %v", res, err)
-	}
-	got = decodeToolJSON(t, res)
-	if got["attention"] != false || got["timed_out"] != true {
-		t.Fatalf("expected timeout without spinning on same identity: %+v", got)
-	}
-
-	// 3. Newer freed claim wakes with claim-only message.
+	// 2. Newer freed claim wakes with claim-only message.
 	mu.Lock()
 	unread, avail, cursor, highW = 0, 1, 6, 6
 	mu.Unlock()
@@ -214,7 +205,7 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 		t.Fatalf("unexpected claim result: %+v", got)
 	}
 
-	// 4. Both unread mail and freed claim wake with combined content-free message.
+	// 3. Both unread mail and freed claim wake with combined content-free message.
 	mu.Lock()
 	unread, avail, cursor, highW = 2, 1, 7, 7
 	mu.Unlock()
@@ -225,6 +216,24 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 	got = decodeToolJSON(t, res)
 	if got["attention"] != true || got["message"] != "Iris: new mail and a freed claim are waiting. Use the inbox and claims tools." {
 		t.Fatalf("unexpected combined result: %+v", got)
+	}
+
+	// 4. Calling again without acking the same identity does NOT spin; it waits until timeout.
+	// Use a dedicated waiter instance so the initial wake runs with a generous timeout and the
+	// second call exercises the in-memory alreadyWoken guard with a short timeout.
+	spinWaiter := newAntigravityWaiter(cfg)
+	out, err := spinWaiter.Wait(t.Context(), testResolver(srv.URL, srv.Client()), "", mcp.Meta{"antigravity.google/conversation_id": "conv-spin"})
+	if err != nil || out.(map[string]any)["attention"] != true {
+		t.Fatalf("initial anti-spin wake = %+v, %v", out, err)
+	}
+	spinWaiter.cfg.Timeout = 250 * time.Millisecond
+	out, err = spinWaiter.Wait(t.Context(), testResolver(srv.URL, srv.Client()), "", mcp.Meta{"antigravity.google/conversation_id": "conv-spin"})
+	if err != nil {
+		t.Fatalf("anti-spin wait error: %v", err)
+	}
+	got = out.(map[string]any)
+	if got["attention"] != false || got["timed_out"] != true {
+		t.Fatalf("expected timeout without spinning on same identity: %+v", got)
 	}
 
 	// 5. Hook told state suppresses already-told identity (conv-told) until a newer cursor arrives.
@@ -254,7 +263,10 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 	mu.Lock()
 	unread, avail, cursor, highW = 1, 0, 10, 10
 	mu.Unlock()
-	res, err = waitCall(t.Context(), session, map[string]any{}, "conv-told")
+	toldCfg := cfg
+	toldCfg.Timeout = 250 * time.Millisecond
+	toldSession := connectWithOptions(t, testResolver(srv.URL, srv.Client()), WithAntigravityWait(toldCfg))
+	res, err = waitCall(t.Context(), toldSession, map[string]any{}, "conv-told")
 	if err != nil || res.IsError {
 		t.Fatalf("told-suppressed wait = %+v, %v", res, err)
 	}
@@ -690,6 +702,7 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 
 	// WS frame triggers readAttention error -> reconnects cleanly, then parent cancels during post-watch sleep.
 	var evCalls atomic.Int32
+	ev2Hit := make(chan struct{}, 1)
 	wsErrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case "/v1/bind":
@@ -700,6 +713,10 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 			if evCalls.Add(1) == 1 {
 				_, _ = w.Write([]byte(`{"stream":"st","high_water":1,"attention":{"unread":0,"available":0,"high_water":1,"identity":null}}`))
 				return
+			}
+			select {
+			case ev2Hit <- struct{}{}:
+			default:
 			}
 			http.Error(w, "down", http.StatusServiceUnavailable)
 		case "/v1/watch":
@@ -717,29 +734,36 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 	defer wsErrSrv.Close()
 	p2Ctx, p2Cancel := context.WithCancel(t.Context())
 	go func() {
-		time.Sleep(40 * time.Millisecond)
+		<-ev2Hit
+		time.Sleep(15 * time.Millisecond)
 		p2Cancel()
 	}()
-	w2 := newAntigravityWaiter(AntigravityWaitConfig{Timeout: time.Second, BackoffBase: 500 * time.Millisecond})
+	w2 := newAntigravityWaiter(AntigravityWaitConfig{Timeout: 5 * time.Second, BackoffBase: 500 * time.Millisecond})
 	if _, err := w2.Wait(p2Ctx, testResolver(wsErrSrv.URL, wsErrSrv.Client()), "", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("post-watch cancel = %v, want context.Canceled", err)
 	}
 
 	// Cancel during backoff sleep after a transient /v1/events failure.
+	evDownHit := make(chan struct{}, 1)
 	evDownSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/v1/bind" {
 			_, _ = w.Write([]byte(`{"execution_id":"ex-ed","generation":1,"repository_id":"rp"}`))
 			return
+		}
+		select {
+		case evDownHit <- struct{}{}:
+		default:
 		}
 		http.Error(w, "down", http.StatusServiceUnavailable)
 	}))
 	defer evDownSrv.Close()
 	p3Ctx, p3Cancel := context.WithCancel(t.Context())
 	go func() {
-		time.Sleep(30 * time.Millisecond)
+		<-evDownHit
+		time.Sleep(15 * time.Millisecond)
 		p3Cancel()
 	}()
-	w3 := newAntigravityWaiter(AntigravityWaitConfig{Timeout: time.Second, BackoffBase: 500 * time.Millisecond})
+	w3 := newAntigravityWaiter(AntigravityWaitConfig{Timeout: 5 * time.Second, BackoffBase: 500 * time.Millisecond})
 	if _, err := w3.Wait(p3Ctx, testResolver(evDownSrv.URL, evDownSrv.Client()), "", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("events-backoff cancel = %v, want context.Canceled", err)
 	}
