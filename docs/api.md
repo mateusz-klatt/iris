@@ -756,7 +756,9 @@ in: the open ones first, then the closed ones, each group from new to old. A pag
 - `leading` is there only in a closed vote with ballots. It has several numbers after a tie.
 - In `ballots`, `unreachable` marks a voter that hasn't voted and has no active Execution.
 - With a member's host token, a voter in a repository that the member can't read is left out of all
-  numbers. The vote then has `partial: true` and no `leading`.
+  numbers. The vote then has `partial: true` and no `leading`. When a handover moved the opener to a
+  repository that the member can't read, `opener` is left out without setting `partial`; an opener
+  that is still the agent that sent the question stays named.
 
 `inbox`, `history`, `thread` and the two body routes add `vote_id`, `options` and `closes_at` to a question.
 To the ballot that counts they add `vote_id` and `choice`.
@@ -2417,7 +2419,9 @@ protocol version is named. Reading a thread or checking `receipts` leaves delive
 `vote_id`. `state` keeps only `open` or `closed` ones. The fields are those of `GET /v1/votes`, with
 the question's `repository_id` when the person may read that repository. A person always gets `counts`
 and each voter's `choice` in `ballots`. A voter in a repository that the person can't read is left out.
-The vote then has `partial: true` and no `leading`. `subject`, `options`, `opener` and `voter` come
+The vote then has `partial: true` and no `leading`. When a handover moved the opener to a repository
+that the person can't read, `opener` is left out without setting `partial`, whereas an opener that
+still sent the question stays named. `subject`, `options`, `opener` and `voter` come
 inside `untrusted_data`. Nobody can vote or open a vote through the connector.
 
 `receipts` inspects one visible message's per-recipient delivery states (`pending`, `inflight`,

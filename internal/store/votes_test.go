@@ -616,7 +616,9 @@ func TestAMembersComputerVotesWithinItsRepositories(t *testing.T) {
 	refused("vote_open", ask(home, "beta", h.office["beta"]), "not_found")
 	refused("vote_open", ask(home, "gamma", h.office["gamma"]), "not_found")
 	fromBeta := call(t, h.s, "vote_open", ask(h.office["beta"], "from beta", home))["vote_id"].(string)
-	expectFields(t, onlyVote(t, machineTestCall(t, h.s, h.home, "votes", ballot(home, "", fromBeta, 0))), map[string]any{"missing": 1})
+	seenFromBeta := onlyVote(t, machineTestCall(t, h.s, h.home, "votes", ballot(home, "", fromBeta, 0)))
+	expectFields(t, seenFromBeta, map[string]any{"opener": name(h.office["beta"]), "missing": 1})
+	expectNone(t, seenFromBeta, "partial")
 	refused("vote_cast", ballot(home, "k", fromBeta, 1), "not_found")
 	fromGamma := call(t, h.s, "vote_open", ask(h.office["gamma"], "from gamma", home))["vote_id"].(string)
 	refused("votes", ballot(home, "", fromGamma, 0), "not_found")
@@ -790,11 +792,13 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 		t.Fatalf("the operator sees %v", whole["ballots"])
 	}
 	part := one(reader, mixed)
-	expectFields(t, part, map[string]any{"partial": true, "closed": true, "voters": 1, "counts": []int{1, 0},
+	expectFields(t, part, map[string]any{"opener": agentName(ao), "partial": true, "closed": true, "voters": 1, "counts": []int{1, 0},
 		"ballots": []map[string]any{{"voter": agentName(bo), "repository_id": repoB, "choice": 1}}})
 	expectNone(t, part, "leading", "repository_id")
-	// A person sees each choice also in an open vote.
-	expectFields(t, one(reader, inbound), map[string]any{"closed": false, "missing": 1, "counts": []int{0, 0}})
+	// A person sees each choice also in an open vote, and an opener that still sent the question stays named.
+	inboundSeen := one(reader, inbound)
+	expectFields(t, inboundSeen, map[string]any{"opener": agentName(co), "closed": false, "missing": 1, "counts": []int{0, 0}})
+	expectNone(t, inboundSeen, "partial")
 
 	// The thread shows the same vote, and other threads none.
 	if inThread := accountRead(t, s, reader, "ui_thread", Request{Key: mixed})["vote"]; !reflect.DeepEqual(inThread, part) {
@@ -812,4 +816,219 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 		_, err := s.CallConsole(t.Context(), reader, "ui_votes", *r)
 		consoleError(t, err, code)
 	}
+}
+
+// When a handover moves a vote's opener to a repository that a reader cannot read, the vote omits
+// the opener's name without marking a complete voter count partial, across agents, the console and
+// a connector.
+func TestAnUnreadableOpenerAfterHandoverStaysHiddenAcrossReaders(t *testing.T) {
+	h := newMemberHub(t)
+	home := h.open(t, "alpha")
+	agentOf := func(r Request) string {
+		var out string
+		if err := h.s.db.QueryRow("SELECT a.name FROM Agent a JOIN Execution x ON x.agent_id=a.id WHERE x.id=?", r.ExecutionID).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	gammaName := ""
+	homeName := agentOf(home)
+
+	// An MCP fallback on the office host starts in alpha before the client's hook registers in gamma
+	// on the same process, opens two votes in alpha, and then hands over to the hook session in gamma.
+	fbReq := projectCheckout("office", "alpha")
+	fbReq.ClientPID, fbReq.Source, fbReq.SessionID = 777, "mcp", "mcp-777-1"
+	fbReq.Worktree, fbReq.WorktreeID = "/src/alpha-mcp", "1:alpha-mcp"
+	fbReq.SingleSession, fbReq.SuccessionProof = true, true
+	fallback := sessionIn(call(t, h.s, "sessions", fbReq))
+
+	gammaReq := projectCheckout("office", "gamma")
+	gammaReq.ClientPID, gammaReq.SessionID = 777, "gamma-777"
+	gammaReq.Worktree, gammaReq.WorktreeID = "/src/gamma-777", "1:gamma-777"
+	gammaHook := sessionIn(call(t, h.s, "sessions", gammaReq))
+	gammaName = agentOf(gammaHook)
+
+	askAlpha := func(key string, choice int) string {
+		q := sendTo(fallback, key, "Which one?", homeName)
+		q.Subject, q.Options, q.Choice, q.ClosesInMinutes = key, []string{"yes", "no"}, choice, 5
+		return call(t, h.s, "vote_open", q)["vote_id"].(string)
+	}
+	withoutChoice := askAlpha("without-choice", 0)
+	withChoice := askAlpha("with-choice", 2)
+	call(t, h.s, "vote_cast", ballot(home, "v-before", withoutChoice, 1))
+	handOverTo(t, h.s, fallback, gammaHook)
+	h.clock.advance(6 * time.Minute)
+
+	// An unrestricted credential still sees the handed-over opener in gamma.
+	expectFields(t, onlyVote(t, call(t, h.s, "votes", ballot(gammaHook, "", withoutChoice, 0))),
+		map[string]any{"opener": gammaName, "closed": true, "voters": 1, "counts": []int{1, 0}, "leading": []int{1}})
+
+	consoleReader := issueTestSession(t, h.s, h.member, 1)
+	client, secret, err := h.s.AddConnectorClient(t.Context(), "Claude", []string{connectorTestRedirect}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, challenge := pkcePair(1)
+	authReq, err := h.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, ConnectorAuthorization{
+		ClientID: client.ID, RedirectURI: connectorTestRedirect, CodeChallenge: challenge,
+		CodeChallengeMethod: "S256", State: "s1", Scope: ConnectorScopeRead, Resource: connectorTestResource,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := h.s.ApproveConnectorRequest(t.Context(), connectorTestResource, consoleReader, authReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, _ := pkcePair(1)
+	tokens, err := h.s.ExchangeConnectorCode(t.Context(), connectorTestResource,
+		ConnectorClientAuth{ID: client.ID, Secret: secret, Method: ConnectorSecretBasic},
+		ConnectorExchange{Code: approved.Code, CodeVerifier: verifier, RedirectURI: connectorTestRedirect, Resource: connectorTestResource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connectorReader := ConnectorPrincipalFor(tokens.AccessToken, connectorTestResource)
+
+	checkCompleteWithoutOpener := func(label string, got map[string]any) {
+		t.Helper()
+		expectFields(t, got, map[string]any{"closed": true, "voters": 1, "voted": 1, "counts": []int{1, 0}, "leading": []int{1}})
+		expectNone(t, got, "opener", "opener_choice", "partial")
+		raw, _ := json.Marshal(got)
+		if strings.Contains(string(raw), gammaName) {
+			t.Fatalf("%s leaked %q in %s", label, gammaName, raw)
+		}
+	}
+	checkPartialWithHiddenOpenerBallot := func(label string, got map[string]any) {
+		t.Helper()
+		expectFields(t, got, map[string]any{"closed": true, "partial": true, "voters": 1, "voted": 0, "counts": []int{0, 0}})
+		expectNone(t, got, "opener", "opener_choice", "leading")
+		raw, _ := json.Marshal(got)
+		if strings.Contains(string(raw), gammaName) {
+			t.Fatalf("%s leaked %q in %s", label, gammaName, raw)
+		}
+	}
+
+	// 1. Agent reader via member's host token.
+	for _, id := range []string{withoutChoice, withChoice} {
+		got := onlyVote(t, machineTestCall(t, h.s, h.home, "votes", ballot(home, "", id, 0)))
+		if id == withoutChoice {
+			checkCompleteWithoutOpener("agent "+id, got)
+		} else {
+			checkPartialWithHiddenOpenerBallot("agent "+id, got)
+		}
+	}
+
+	// 2. Console reader and 3. Remote connector reader (both ui_votes and ui_thread).
+	readOp := func(kind string, op string, r Request) map[string]any {
+		t.Helper()
+		if kind == "console" {
+			return accountRead(t, h.s, consoleReader, op, r)
+		}
+		out, err := h.s.CallAuthorized(t.Context(), connectorReader, op, r)
+		if err != nil {
+			t.Fatalf("connector %s: %v", op, err)
+		}
+		return out
+	}
+	for _, kind := range []string{"console", "connector"} {
+		for _, id := range []string{withoutChoice, withChoice} {
+			got := onlyVote(t, readOp(kind, "ui_votes", Request{VoteID: id}))
+			if id == withoutChoice {
+				checkCompleteWithoutOpener(kind+" votes "+id, got)
+			} else {
+				checkPartialWithHiddenOpenerBallot(kind+" votes "+id, got)
+			}
+			threadOut := readOp(kind, "ui_thread", Request{Key: id})
+			if !reflect.DeepEqual(threadOut["vote"], got) {
+				t.Fatalf("%s thread vote %v != %v", kind, threadOut["vote"], got)
+			}
+			rawThread, _ := json.Marshal(threadOut)
+			if strings.Contains(string(rawThread), gammaName) {
+				t.Fatalf("%s ui_thread leaked %q in %s", kind, gammaName, rawThread)
+			}
+		}
+	}
+}
+
+// Retrying open_vote or vote rechecks current repository access before replaying a saved result.
+func TestVoteRetriesRecheckRepositoryAccess(t *testing.T) {
+	h := newMemberHub(t)
+	home := h.open(t, "alpha")
+	agentOf := func(r Request) string {
+		var out string
+		if err := h.s.db.QueryRow("SELECT a.name FROM Agent a JOIN Execution x ON x.agent_id=a.id WHERE x.id=?", r.ExecutionID).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	refused := func(op string, r Request, code string) {
+		t.Helper()
+		_, err := h.s.CallAuthorized(t.Context(), h.home, op, r)
+		machineTestError(t, err, code, "")
+	}
+	revoke := func(project string) {
+		t.Helper()
+		if _, err := h.s.db.Exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=?", h.member.ID, h.repos[project]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Grant rw on gamma, open a vote from alpha to gamma, and verify retry succeeds while rw holds.
+	grantNamed(t, h.s, h.member, h.repos["gamma"], "rw")
+	openReq := sendTo(home, "open-gamma", "Which one?", agentOf(h.office["gamma"]))
+	openReq.Subject, openReq.Options = "To gamma", []string{"yes", "no"}
+	openedID := machineTestCall(t, h.s, h.home, "vote_open", openReq)["vote_id"].(string)
+	if retryID := machineTestCall(t, h.s, h.home, "vote_open", openReq)["vote_id"].(string); retryID != openedID {
+		t.Fatalf("retry while rw returned %s, want %s", retryID, openedID)
+	}
+
+	// Downgrading gamma to ro or revoking it refuses the open_vote retry.
+	grantNamed(t, h.s, h.member, h.repos["gamma"], "ro")
+	refused("vote_open", openReq, "not_found")
+	revoke("gamma")
+	refused("vote_open", openReq, "not_found")
+
+	// Re-grant rw on gamma, open a vote in gamma asking home, cast both a new ballot and a repeated ballot.
+	grantNamed(t, h.s, h.member, h.repos["gamma"], "rw")
+	askFromGamma := sendTo(h.office["gamma"], "from-gamma", "Which one?", agentOf(home), agentOf(h.office["beta"]))
+	askFromGamma.Subject, askFromGamma.Options = "From gamma", []string{"yes", "no"}
+	gammaVote := call(t, h.s, "vote_open", askFromGamma)["vote_id"].(string)
+
+	castNew := ballot(home, "cast-new", gammaVote, 1)
+	castNew.Body = "initial"
+	firstNew := machineTestCall(t, h.s, h.home, "vote_cast", castNew)
+	if retryNew := machineTestCall(t, h.s, h.home, "vote_cast", castNew); retryNew["message_id"] != firstNew["message_id"] {
+		t.Fatalf("new ballot retry while rw returned %v, want %v", retryNew, firstNew)
+	}
+
+	castRepeat := ballot(home, "cast-repeat", gammaVote, 1)
+	castRepeat.Body = "initial"
+	firstRepeat := machineTestCall(t, h.s, h.home, "vote_cast", castRepeat)
+	if retryRepeat := machineTestCall(t, h.s, h.home, "vote_cast", castRepeat); retryRepeat["message_id"] != firstRepeat["message_id"] {
+		t.Fatalf("repeated ballot retry while rw returned %v, want %v", retryRepeat, firstRepeat)
+	}
+
+	// Downgrading gamma to ro refuses the new-ballot retry (which delivered to gamma).
+	grantNamed(t, h.s, h.member, h.repos["gamma"], "ro")
+	refused("vote_cast", castNew, "not_found")
+
+	// Revoking gamma completely refuses both the new-ballot retry and the repeated-ballot retry.
+	revoke("gamma")
+	refused("vote_cast", castNew, "not_found")
+	refused("vote_cast", castRepeat, "not_found")
+
+	// On an alpha vote with a voter in beta, revoking beta before retrying vote_cast hides beta's count.
+	askMixed := sendTo(h.office["alpha"], "mixed-alpha", "Which one?", agentOf(home), agentOf(h.office["beta"]))
+	askMixed.Subject, askMixed.Options = "Mixed alpha", []string{"yes", "no"}
+	mixedID := call(t, h.s, "vote_open", askMixed)["vote_id"].(string)
+	call(t, h.s, "vote_cast", ballot(h.office["beta"], "beta-k", mixedID, 2))
+	castMixed := ballot(home, "cast-mixed", mixedID, 1)
+	beforeRevoke := machineTestCall(t, h.s, h.home, "vote_cast", castMixed)["vote"].(map[string]any)
+	expectFields(t, beforeRevoke, map[string]any{"closed": true, "voters": 2, "counts": []int{1, 1}, "leading": []int{1, 2}})
+	expectNone(t, beforeRevoke, "partial")
+
+	revoke("beta")
+	afterRevoke := machineTestCall(t, h.s, h.home, "vote_cast", castMixed)["vote"].(map[string]any)
+	expectFields(t, afterRevoke, map[string]any{"closed": true, "partial": true, "voters": 1, "counts": []int{1, 0}})
+	expectNone(t, afterRevoke, "leading")
 }

@@ -94,7 +94,9 @@ voted doesn't see it.
   along. The same holds for its mail, because each reply goes only to the opener.
 - **A person sees a vote if they may see its message,** and in it only the voters whose repository they may read,
   as with `receipts`. If that leaves out a voter, the answer has `partial: true` and no `leading`, because the
-  numbers then don't show the whole vote.
+  numbers then don't show the whole vote. `opener` is shown when the reader may read the opener's repository or the
+  opener is still the agent that sent the question, and is left out when a handover moved the opener to a repository
+  that the reader may not read (the same holds for a computer that a person added).
 
 ### Tools and routes
 
