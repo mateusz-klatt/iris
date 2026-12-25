@@ -152,9 +152,20 @@ describe("ClaimsPanel", () => {
     const view = show(claims, onRevoke);
     const row = screen.getByText("internal/store/store.go").closest("li")!;
     await user.click(within(row).getByRole("button", { name: "Revoke" }));
-    expect(onRevoke).toHaveBeenCalledWith(claims[1]);
+    expect(onRevoke).toHaveBeenCalledWith(2);
     view.rerender(<ClaimsPanel claims={claims} repositories={repositories} revoking={2} onRevoke={onRevoke} />);
     expect(within(row).getByRole("button", { name: "Revoking…" })).toBeDisabled();
+  });
+
+  it("renders claims without a fence and hides revocation when fence is absent", () => {
+    const memberClaims: Claim[] = [
+      { path: "a.go", holder: "codex-home-iris", repository_id: "rp_iris", kind: "exact", origin: "auto", expires_at: null },
+      { path: "b.go", holder: "codex-home-iris", repository_id: "rp_iris", kind: "exact", origin: "auto", expires_at: null },
+    ];
+    show(memberClaims);
+    expect(screen.getByText("a.go").closest("li")).not.toHaveAttribute("data-fence");
+    expect(screen.getByText("b.go").closest("li")).not.toHaveAttribute("data-fence");
+    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
   });
 
   it("says there are none, without filters, when nothing is claimed", () => {

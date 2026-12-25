@@ -393,7 +393,9 @@ func (t *transaction) overview() (map[string]any, error) {
 		out["agent_count"] = total
 	}
 	for _, c := range claims {
-		if t.connector != nil {
+		// Global claim fence counters reveal claim volume in hidden repositories.
+		// Only operators keep them, for revoking claims in the console.
+		if t.connector != nil || (t.console != nil && t.console.Role != "operator") {
 			delete(c, "fence")
 		}
 		if label := nameLabel[c["holder"].(string)]; label != "" {

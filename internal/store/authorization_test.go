@@ -309,3 +309,28 @@ func TestConsoleAuthorizationStorageFailuresRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestMemberOverviewOmitsClaimFence(t *testing.T) {
+	s, _, _ := testStore(t)
+	r, sr := session(t, s, 1)
+	repo := sr["repository_id"].(string)
+	op := createTestConsoleAccount(t, s, "Operator", "operator")
+	member := createTestConsoleAccount(t, s, "Member", "member")
+	opPrincipal := consoleTestPrincipal(t, s, op)
+	if _, err := s.db.Exec("INSERT INTO ConsoleRepositoryAccess VALUES(?,?,?)", member.ID, repo, "ro"); err != nil {
+		t.Fatal(err)
+	}
+	memberPrincipal := consoleTestPrincipal(t, s, member)
+	call(t, s, "claim", claimRequest(r, "claim", "held", "exact"))
+	opClaims := consoleCall(t, s, opPrincipal, "ui_overview", Request{})["claims"].([]map[string]any)
+	if len(opClaims) != 1 || opClaims[0]["fence"] == nil {
+		t.Fatalf("operator lost claim fence: %v", opClaims)
+	}
+	memberClaims := consoleCall(t, s, memberPrincipal, "ui_overview", Request{})["claims"].([]map[string]any)
+	if len(memberClaims) != 1 {
+		t.Fatalf("member claims: %v", memberClaims)
+	}
+	if fence, hasFence := memberClaims[0]["fence"]; hasFence {
+		t.Fatalf("member overview leaked claim fence: %v", fence)
+	}
+}

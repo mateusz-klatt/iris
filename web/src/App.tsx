@@ -15,7 +15,6 @@ import {
   sendMessage,
   watchUi,
   type Agent,
-  type Claim,
   type DoctorClient,
   type DoctorReport,
   type DoctorReports,
@@ -1692,11 +1691,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
 
-  const onRevoke = async (claim: Claim) => {
-    setRevoking(claim.fence);
+  const onRevoke = async (fence: number) => {
+    setRevoking(fence);
     setFormError("");
     try {
-      await revokeClaim(claim.fence);
+      await revokeClaim(fence);
       void reload();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -2306,7 +2305,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 claims={overview.claims}
                 repositories={overview.repositories}
                 revoking={revoking}
-                onRevoke={(claim) => void onRevoke(claim)}
+                onRevoke={(fence) => void onRevoke(fence)}
                 canRevoke={!member}
               />
 
