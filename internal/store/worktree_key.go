@@ -33,11 +33,16 @@ func (t *transaction) ensureWorktreeKey(host, worktreeID string) (string, error)
 
 // canonicalDisplayPath is the spelling stored on a claim: absolute, lexically
 // cleaned, with trailing separators removed without reducing a filesystem root.
-// Windows drive letters are upper-case and UNC keeps its server and share. The
-// stored spelling keeps its case; comparison folds Windows paths separately.
+// Windows drive letters are upper-case and UNC keeps its server and share.
+// Verbatim Win32 paths (\\?\) keep their prefix and trailing dots or spaces,
+// because Win32 does not normalize names behind \\?\. The stored spelling keeps
+// its case; comparison folds Windows paths separately.
 func canonicalDisplayPath(raw string) string {
 	if raw == "" {
 		return ""
+	}
+	if isVerbatimDisplay(raw) {
+		return canonicalVerbatimDisplay(raw)
 	}
 	if isUNCPath(raw) {
 		return "//" + strings.Join(cleanDisplay(trimUNC(raw), 2), "/")
@@ -54,6 +59,26 @@ func canonicalDisplayPath(raw string) string {
 		return ""
 	}
 	return cleaned
+}
+
+func isVerbatimDisplay(p string) bool {
+	return strings.HasPrefix(p, `\\?\`)
+}
+
+// canonicalVerbatimDisplay preserves a Win32 verbatim extended path (\\?\) so
+// trailing dots, trailing spaces and intermediate single dots stay distinct.
+// Only trailing separators beyond the root are trimmed, and drive letters are
+// upper-cased.
+func canonicalVerbatimDisplay(raw string) string {
+	rest := raw[4:]
+	if len(rest) >= 2 && asciiLetter(rest[0]) && rest[1] == ':' {
+		tail := strings.TrimRight(rest[2:], `\`)
+		if tail == "" {
+			return `\\?\` + strings.ToUpper(rest[:1]) + `:\`
+		}
+		return `\\?\` + strings.ToUpper(rest[:1]) + `:` + tail
+	}
+	return `\\?\` + strings.TrimRight(rest, `\`)
 }
 
 // worktreePathsEqual compares display paths for the legacy guard fallback.

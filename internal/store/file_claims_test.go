@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"reflect"
 	"strings"
@@ -439,6 +440,9 @@ func TestWorktreeSpellingsOfOneDirectoryAreTheSame(t *testing.T) {
 		{`\\?\C:\outer\child `, `\\?\c:\Outer\child \`, true},
 		{`\\?\C:\outer\child `, `\\?\C:\outer\child.`, false},
 		{`\\?\C:\outer\child `, `C:\outer\child`, false},
+		{`\\?\C:\outer\child `, `//?/C:/outer/child `, false},
+		{`\\srv\share`, `/\srv\share`, false},
+		{`/\srv\share`, `\\srv\share`, false},
 		{`/src/a\b`, "/src/a/b", false},
 	} {
 		if got := sameWorktree(c.a, c.b); got != c.same {
@@ -645,6 +649,7 @@ func TestAnExplicitClaimInAWindowsCheckoutFoldsWin32Names(t *testing.T) {
 		{`C:\snapper\frontend`, "frontend", "frontend/src /y.ts. ", "src /y.ts"},
 		{`C:\snapper\frontend`, "frontend", "frontend/.../b.", ".../b"},
 		{`\\?\C:\snapper\frontend `, "frontend ", "frontend /src./v.ts", "src/v.ts"},
+		{`\\?\C:\snapper \sub.`, "sub.", "sub./src./w.ts.", "src/w.ts"},
 		{`\\server\snapper\frontend`, "frontend", "frontend./src./u.ts", "src/u.ts"},
 	} {
 		r := claimRequest(win, "win-"+c.worktree+c.path, c.path, "exact")
@@ -655,6 +660,10 @@ func TestAnExplicitClaimInAWindowsCheckoutFoldsWin32Names(t *testing.T) {
 			t.Fatalf("%q in %s stored as %q, want %q, %v", c.path, c.worktree, stored, c.want, err)
 		}
 	}
+	// A non-dotted path does not match a verbatim dotted checkout prefix.
+	badDot := claimRequest(win, "win-dot-miss", "sub/a.ts", "exact")
+	badDot.Checkout = &ClaimGroup{Worktree: `\\?\C:\snapper \sub.`, RemoteURL: frontendRemote, RootCommit: "frontend-root", Prefix: "sub."}
+	expectError(t, s, "claim_files", badDot, "bad_request")
 	parent, _ := register(t, s, "parent", "/src/snapper", superRemote, "snapper-root")
 	posix := submodule()
 	posix.Prefix = "frontend"
@@ -698,6 +707,83 @@ func TestAPrefixClaimInAWindowsCheckoutKeepsItsDirectorysName(t *testing.T) {
 			}
 			call(t, s, "release", Request{ExecutionID: holder.ExecutionID, Generation: holder.Generation, All: true})
 		}
+	}
+}
+
+// Distinct verbatim \\?\ worktree roots that differ only in trailing dots or spaces stay distinct
+// in stored worktree_path, grouped-touch provenance, worktree-scope key adoption, and commit-guard
+// matching (#864, point 44).
+func TestVerbatimWindowsWorktreeRootsStayDistinctInProvenanceAndGuard(t *testing.T) {
+	s, _, _ := testStore(t)
+	start := func(session, worktree string) (Request, string) {
+		out := call(t, s, "sessions", Request{
+			Client: "codex", Host: "host", SessionID: session,
+			Cwd: worktree, Worktree: worktree, RemoteURL: superRemote, RootCommit: "snapper-root", Source: "hook",
+		})
+		return Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64)}, out["repository_id"].(string)
+	}
+	spaced, repo := start("spaced", `\\?\C:\outer\child `)
+
+	// Under repository scope, two groups in one touch_files call for distinct verbatim siblings
+	// without WorktreeID disagree in sameProvenance and record an ambiguous location rather than
+	// collapsing onto one path.
+	call(t, s, "touch_files", filesTouch(spaced, "t-ambig",
+		ClaimGroup{Worktree: `\\?\C:\outer\child `, RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"both.go"}},
+		ClaimGroup{Worktree: `\\?\C:\outer\child.`, RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"both.go"}},
+	))
+	var storedPath string
+	var storedKey sql.NullString
+	if err := s.db.QueryRow("SELECT worktree_path FROM Claim WHERE execution_id=? AND path='both.go'", spaced.ExecutionID).Scan(&storedPath); err != nil {
+		t.Fatal(err)
+	}
+	if storedPath != ambiguousWorktree {
+		t.Fatalf("cross-sibling verbatim touch stored worktree_path %q, want ambiguousWorktree", storedPath)
+	}
+
+	if _, err := s.db.Exec("UPDATE Repository SET auto_claim_scope='worktree' WHERE id=?", repo); err != nil {
+		t.Fatal(err)
+	}
+
+	// An automatic claim recorded without a WorktreeID in \\?\C:\outer\child  keeps its exact
+	// verbatim display path and does not adopt the WorktreeID of sibling \\?\C:\outer\child.
+	call(t, s, "touch_files", filesTouch(spaced, "t1", ClaimGroup{
+		Worktree: `\\?\C:\outer\child `, RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"a.go"},
+	}))
+	if err := s.db.QueryRow("SELECT worktree_path, worktree_key FROM Claim WHERE execution_id=? AND path='a.go'", spaced.ExecutionID).Scan(&storedPath, &storedKey); err != nil {
+		t.Fatal(err)
+	}
+	if storedPath != `\\?\C:\outer\child ` || storedKey.Valid {
+		t.Fatalf("stored verbatim claim = path %q key %#v, want \\\\?\\C:\\outer\\child  and null key", storedPath, storedKey)
+	}
+
+	// Renewing from sibling \\?\C:\outer\child. with a WorktreeID must not adopt dotted's key onto spaced's row.
+	call(t, s, "touch_files", filesTouch(spaced, "t2", ClaimGroup{
+		Worktree: `\\?\C:\outer\child.`, WorktreeID: "ntfs:dotted", RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"a.go"},
+	}))
+	if err := s.db.QueryRow("SELECT worktree_path, worktree_key FROM Claim WHERE execution_id=? AND path='a.go'", spaced.ExecutionID).Scan(&storedPath, &storedKey); err != nil {
+		t.Fatal(err)
+	}
+	if storedPath != `\\?\C:\outer\child ` || storedKey.Valid {
+		t.Fatalf("sibling verbatim renewal corrupted claim = path %q key %#v", storedPath, storedKey)
+	}
+
+	// An explicit claim taken in \\?\C:\outer\child  is not treated as same-worktree when
+	// committing in \\?\C:\outer\child. or C:\outer\child, and is treated as same-worktree for spaced itself.
+	call(t, s, "release", Request{ExecutionID: spaced.ExecutionID, Generation: spaced.Generation, All: true})
+	call(t, s, "claim", claimRequest(spaced, "exp-spaced", "b.go", "exact"))
+	for _, sibling := range []string{`\\?\C:\outer\child.`, `C:\outer\child`} {
+		otherCheck := call(t, s, "check", Request{
+			Host: "host", Worktree: sibling, RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"b.go"},
+		})
+		if otherCheck["message"] == "" {
+			t.Fatalf("commit guard in sibling checkout %q allowed explicit claim held in \\\\?\\C:\\outer\\child : %v", sibling, otherCheck)
+		}
+	}
+	ownCheck := call(t, s, "check", Request{
+		Host: "host", Worktree: `\\?\c:\Outer\child \`, RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"b.go"},
+	})
+	if ownCheck["message"] != "" {
+		t.Fatalf("commit guard in same verbatim checkout refused own explicit claim: %v", ownCheck)
 	}
 }
 
