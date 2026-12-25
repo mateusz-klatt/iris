@@ -109,10 +109,12 @@ type Resolver struct {
 	// time. Each attempt keeps the short limits that a hook needs, but a tool call has ten
 	// seconds. New sets 2 s.
 	Patience time.Duration
-	// since is when the first bind began; own says the binding is an Execution this process
-	// registered, which it gives up for the hook's once one appears.
-	since time.Time
-	own   bool
+	// since is when the first bind began; own says bound is an Execution this process
+	// registered, which it gives up for the hook's once one appears. fallback keeps that
+	// Execution for handover when an explicit handle replaces bound before adopt runs.
+	since    time.Time
+	own      bool
+	fallback Bound
 	// pending keeps an unconfirmed handover's original source and destination.
 	// Its /end may have committed even when the response never arrived.
 	pending *handover
@@ -393,6 +395,11 @@ func (r *Resolver) refuseBindingGeneration(session string, liveVeto, endedVeto b
 }
 
 func (r *Resolver) keepHeld(b Bound) {
+	if r.own && r.bound.ExecutionID != "" && r.bound.ExecutionID != b.ExecutionID {
+		r.fallback, r.own = r.bound, false
+	} else if r.fallback.ExecutionID != "" && r.fallback.ExecutionID == b.ExecutionID {
+		r.fallback, r.own = Bound{}, true
+	}
 	r.bound = b
 	r.rememberLastHeld(b)
 	r.lost = false
@@ -418,6 +425,9 @@ func (r *Resolver) dropHeld(b Bound) {
 	if r.bound.ExecutionID == b.ExecutionID && r.bound.Generation == b.Generation {
 		r.rememberLastHeld(b)
 		r.bound, r.lost, r.own = Bound{}, true, false
+	}
+	if r.fallback.ExecutionID == b.ExecutionID && r.fallback.Generation == b.Generation {
+		r.fallback = Bound{}
 	}
 }
 
@@ -943,7 +953,7 @@ func (r *Resolver) fallbackGenerationError(ctx context.Context, session string, 
 func (r *Resolver) adopt(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.own && r.pending == nil {
+	if !r.own && r.fallback.ExecutionID == "" && r.pending == nil {
 		return
 	}
 	// Adoption runs before the heartbeat and holds the binding lock. A stalled
@@ -956,6 +966,9 @@ func (r *Resolver) adopt(ctx context.Context) {
 		// A destination lost before the hub confirmed the handover is replaced by the session's
 		// current Execution, so the fallback's mail still has somewhere to go.
 		from := r.bound
+		if r.fallback.ExecutionID != "" {
+			from = r.fallback
+		}
 		if p != nil {
 			from = p.from
 		}
@@ -983,6 +996,7 @@ func (r *Resolver) adopt(ctx context.Context) {
 	if r.pending != p {
 		r.keepHeld(p.to)
 		r.own = false
+		r.fallback = Bound{}
 		r.pending = p
 	}
 	if err != nil {
@@ -1352,12 +1366,9 @@ func (r *Resolver) Maintain(ctx context.Context, source string, interval time.Du
 		r.adopt(ctx)
 		r.mu.Lock()
 		rebound := source == "shim" && r.lookupHeld(ctx)
-		renew := []Bound{r.bound}
-		if r.pending != nil && !r.wasLostHeld(r.pending.from.ExecutionID) {
-			// Keep the fallback's mail reachable until handover is confirmed. An
-			// already committed end answers lost; only the live destination binds.
-			renew = append(renew, r.pending.from)
-		}
+		// Keep an unhanded-over fallback's mail reachable until handover is confirmed. An
+		// already committed end answers lost; only the live destination binds.
+		renew := []Bound{r.bound, r.unsettledFallbackHeld()}
 		r.mu.Unlock()
 		beat := func(ctx context.Context, b Bound) error {
 			err := r.beatOne(ctx, b, source)
@@ -1397,8 +1408,9 @@ func (r *Resolver) Maintain(ctx context.Context, source string, interval time.Du
 		call, cancel := context.WithDeadline(ctx, next)
 		for _, b := range retry {
 			r.mu.Lock()
+			extra := r.unsettledFallbackHeld()
 			current := r.bound.ExecutionID == b.ExecutionID && r.bound.Generation == b.Generation ||
-				r.pending != nil && r.pending.from.ExecutionID == b.ExecutionID && r.pending.from.Generation == b.Generation
+				extra.ExecutionID == b.ExecutionID && extra.Generation == b.Generation
 			r.mu.Unlock()
 			if current && call.Err() == nil {
 				_ = beat(call, b)
@@ -1428,11 +1440,18 @@ func retryHeartbeat(err error) bool {
 // decides the process's mode; Codex and a process in id mode are left to their calls. A
 // failed lookup changes nothing, so a confirmed loss stays confirmed until a bind succeeds.
 // It reports whether its bind replaced a generation a heartbeat had found lost.
+func (r *Resolver) unsettledFallbackHeld() Bound {
+	if r.pending != nil && !r.wasLostHeld(r.pending.from.ExecutionID) {
+		return r.pending.from
+	}
+	return r.fallback
+}
+
 func (r *Resolver) lookupHeld(ctx context.Context) bool {
 	if m := r.decided.Load(); r.Client == "codex" || (m != nil && m.mode != legacy) {
 		return false
 	}
-	if r.bound.ExecutionID != "" || r.own || r.pending != nil {
+	if r.bound.ExecutionID != "" || r.own || r.fallback.ExecutionID != "" || r.pending != nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
