@@ -44,14 +44,24 @@ func TestANewDatabaseWhoseFirstWriteBrokeOffOpens(t *testing.T) {
 	if err != nil || len(page) != 4096 {
 		t.Fatalf("the first write made %d bytes: %v", len(page), err)
 	}
-	for name, c := range map[string]struct{ database, journal string }{
-		"journal not synced": {"", unsyncedJournalHeader(0)},
-		"journal synced":     {"", journalHeader(0)},
-		"first page written": {string(page), journalHeader(0)},
+	for name, c := range map[string]struct {
+		database, journal string
+		emptyWAL          bool
+	}{
+		"journal not synced": {database: "", journal: unsyncedJournalHeader(0)},
+		"journal synced":     {database: "", journal: journalHeader(0)},
+		"partial first page": {database: "SQLite format 3\x00" + strings.Repeat("\xff", 512), journal: journalHeader(0)},
+		"first page written": {database: string(page), journal: journalHeader(0)},
+		"empty wal created":  {database: string(page), journal: journalHeader(0), emptyWAL: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "hub.db")
 			writeFiles(t, path, c.database, c.journal)
+			if c.emptyWAL {
+				if err := os.WriteFile(path+"-wal", nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			s, err := Open(path, nil)
 			if err != nil {
 				t.Fatal(err)

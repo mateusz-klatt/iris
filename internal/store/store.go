@@ -614,8 +614,13 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	}
 	// The immutable probe cannot recover a rollback journal. Even a cold
 	// nonempty journal is ambiguous here; require offline recovery of the copy.
-	// The one exception is a new database whose very first write broke off: nothing was committed.
-	if journal != nil && journal.Size() != 0 && !firstWriteBrokeOff(abs, wal) {
+	// The one exception is a new database whose very first write broke off: nothing was committed,
+	// so skip the read-only probe (which cannot read a torn uncommitted first page or roll back a
+	// journal over an empty -wal file) and let the writable open undo the journal.
+	if journal != nil && journal.Size() != 0 {
+		if firstWriteBrokeOff(abs, wal) {
+			return nil
+		}
 		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
 	}
 	dsn := sqlitefile.URI(abs) + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
