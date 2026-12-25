@@ -377,8 +377,16 @@ func livePrompt(nonce, cursorServerName string) string {
 
 // inherited are dropped from the client's environment. The hub variables are
 // set again below. The live check needs a repository registration and a claim,
-// so it drops IRIS_EPHEMERAL along with the parent session's identity.
-var inherited = []string{"IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EPHEMERAL", "IRIS_EXECUTION", "CLAUDE_CODE_SESSION_ID", "COPILOT_AGENT_SESSION_ID", "GROK_SESSION_ID"}
+// so it drops IRIS_EPHEMERAL along with the parent session's identity and
+// Cursor's cross-load markers. Top-level agy starts with no ANTIGRAVITY_*
+// variables (ADR 028), whereas an outer agy shell injects the parent
+// conversation ID, loopback Language Server address and CSRF token, which
+// liveEnv drops by prefix below.
+var inherited = []string{
+	"IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EPHEMERAL", "IRIS_EXECUTION",
+	"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "GROK_SESSION_ID",
+	"CURSOR_CONVERSATION_ID", "CURSOR_PROJECT_DIR", "CURSOR_VERSION",
+}
 
 // liveEnv points the client and its hook at the scratch hub. Both variables
 // win over client.json for a process that keeps its environment. Cursor's
@@ -391,6 +399,9 @@ func liveEnv(base []string, url, tokenFile string, extraDrop ...string) []string
 next:
 	for _, kv := range base {
 		key, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "ANTIGRAVITY_") {
+			continue
+		}
 		for _, drop := range drops {
 			if strings.EqualFold(key, drop) {
 				continue next

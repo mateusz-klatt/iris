@@ -684,14 +684,86 @@ func TestScratchRepoIsARepositoryOfItsOwn(t *testing.T) {
 }
 
 func TestLiveEnvReplacesTheHubAndDropsTheParentSessionAndEphemeralOptIn(t *testing.T) {
-	env := liveEnv([]string{"PATH=/bin", "IRIS_HUB_URL=http://configured", "iris_token_file=/real", "IRIS_EPHEMERAL=1", "IRIS_EXECUTION=ex_parent", "CLAUDE_CODE_SESSION_ID=parent", "COPILOT_AGENT_SESSION_ID=p", "GROK_SESSION_ID=p"}, "http://127.0.0.1:9", "/tmp/t")
-	want := []string{"PATH=/bin", "IRIS_HUB_URL=http://127.0.0.1:9", "IRIS_TOKEN_FILE=/tmp/t"}
+	env := liveEnv([]string{
+		"PATH=/bin",
+		"CODEX_HOME=/home/user/.codex",
+		"COPILOT_HOME=/home/user/.copilot",
+		"GROK_HOME=/home/user/.grok",
+		"KIMI_CODE_HOME=/home/user/.kimi",
+		"IRIS_HUB_URL=http://configured",
+		"iris_token_file=/real",
+		"IRIS_EPHEMERAL=1",
+		"IRIS_EXECUTION=ex_parent",
+		"CLAUDE_CODE_SESSION_ID=parent",
+		"CODEX_THREAD_ID=thread-parent",
+		"COPILOT_AGENT_SESSION_ID=p",
+		"GROK_SESSION_ID=p",
+		"CURSOR_CONVERSATION_ID=cursor-parent",
+		"CURSOR_PROJECT_DIR=/outer/project",
+		"cursor_version=2026.11.22",
+		"ANTIGRAVITY_CONVERSATION_ID=agy-parent",
+		"ANTIGRAVITY_LS_ADDRESS=localhost:41234",
+		"antigravity_csrf_token=synthetic-outer-csrf",
+		"ANTIGRAVITY_PROJECT_ID=outer-project",
+	}, "http://127.0.0.1:9", "/tmp/t")
+	want := []string{
+		"PATH=/bin",
+		"CODEX_HOME=/home/user/.codex",
+		"COPILOT_HOME=/home/user/.copilot",
+		"GROK_HOME=/home/user/.grok",
+		"KIMI_CODE_HOME=/home/user/.kimi",
+		"IRIS_HUB_URL=http://127.0.0.1:9",
+		"IRIS_TOKEN_FILE=/tmp/t",
+	}
 	if strings.Join(env, "\n") != strings.Join(want, "\n") {
 		t.Fatal(env)
 	}
 	replaced := setEnv(append(env, "CURSOR_DATA_DIR=/home/user/.cursor"), "CURSOR_DATA_DIR", "/scratch/.cursor-data")
 	if strings.Join(replaced, "\n") != strings.Join(append(want, "CURSOR_DATA_DIR=/scratch/.cursor-data"), "\n") {
 		t.Fatal(replaced)
+	}
+}
+
+func TestLiveRunDropsOuterAntigravityAndCursorRuntimeVariables(t *testing.T) {
+	outer := map[string]string{
+		"ANTIGRAVITY_CONVERSATION_ID":      "3cf90815-dc4c-4655-8ced-ff505b21f5c8",
+		"ANTIGRAVITY_ROOT_CONVERSATION_ID": "3cf90815-dc4c-4655-8ced-ff505b21f5c8",
+		"ANTIGRAVITY_TRAJECTORY_ID":        "traj-parent",
+		"ANTIGRAVITY_LS_ADDRESS":           "localhost:45123",
+		"ANTIGRAVITY_CSRF_TOKEN":           "synthetic-outer-ls-csrf",
+		"CURSOR_CONVERSATION_ID":           "cursor-conv-parent",
+		"CURSOR_PROJECT_DIR":               "/outer/cursor/project",
+		"CURSOR_VERSION":                   "2026.11.22",
+		"CODEX_THREAD_ID":                  "codex-thread-parent",
+	}
+	for k, v := range outer {
+		t.Setenv(k, v)
+	}
+	t.Setenv("CODEX_HOME", "/custom/codex-home")
+
+	var childEnv []string
+	plan := fakePlan(t, "full")
+	res := RunLive(context.Background(), LiveOptions{
+		Timeout: time.Minute,
+		Run: func(ctx context.Context, dir string, env []string, name string, args []string) ([]byte, error) {
+			childEnv = slices.Clone(env)
+			return execLive(ctx, dir, env, name, args)
+		},
+	}, plan)
+	if !res.OK() {
+		t.Fatalf("RunLive failed: %+v", res)
+	}
+	for _, kv := range childEnv {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(strings.ToUpper(k), "ANTIGRAVITY_") {
+			t.Fatalf("outer Antigravity variable %q leaked into child env", k)
+		}
+		if _, leaked := outer[strings.ToUpper(k)]; leaked {
+			t.Fatalf("outer parent session variable %q leaked into child env", k)
+		}
+	}
+	if !slices.Contains(childEnv, "CODEX_HOME=/custom/codex-home") {
+		t.Fatalf("child env dropped CODEX_HOME: %v", childEnv)
 	}
 }
 
