@@ -462,3 +462,29 @@ func TestAntigravityNilPinnedInjectionIsolatesRemoveAndNoWake(t *testing.T) {
 	}
 	assertIsolatedOffAndOutsideUntouched("nilPinnedLayout Remove")
 }
+
+// The marker's text comes back only for the account's default directory, because the hooks ignore a
+// marker anywhere else. A missing marker is no error.
+func TestAntigravityWakePreferenceReadsOnlyTheDefaultDirectory(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	l := Layout{PinnedConfigDir: func() (string, error) { return dir, nil }}
+	check := func(configDir, want string, wantDefault bool) {
+		t.Helper()
+		got, inDefaultDir, err := AntigravityWakePreference(l, configDir)
+		if err != nil || got != want || inDefaultDir != wantDefault {
+			t.Fatalf("%s: %q, %v, %v; want %q, %v", configDir, got, inDefaultDir, err, want, wantDefault)
+		}
+	}
+	check(dir, "", true)
+	for _, d := range []string{dir, other} {
+		if err := os.WriteFile(filepath.Join(d, antigravityWakeFile), []byte("off\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(dir, "off", true)
+	check(other, "", false)
+	l.PinnedConfigDir = func() (string, error) { return "", errors.New("no account directory") }
+	if _, _, err := AntigravityWakePreference(l, dir); err == nil {
+		t.Fatal("an unknown default directory was not reported")
+	}
+}

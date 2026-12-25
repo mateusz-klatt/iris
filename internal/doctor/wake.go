@@ -3,6 +3,7 @@ package doctor
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hook"
@@ -21,11 +22,13 @@ const wakeLimits = "Configured idle wake allows one automatic wake per attention
 // antigravityPreference is what Antigravity's wake marker says. A computer on which wake was
 // switched off looks like one on which it works until a message arrives, so doctor names the state
 // and the command that changes it.
-func antigravityPreference(layout integrate.Layout) string {
+func antigravityPreference(layout integrate.Layout, configDir string) string {
 	const on = "; the first idle turn of an interactive session asks the model to start the helper, current arming and delivery are unverified"
-	switch preference, err := integrate.AntigravityWakePreference(layout); {
+	switch preference, inDefaultDir, err := integrate.AntigravityWakePreference(layout, configDir); {
 	case err != nil:
 		return "preference unreadable, so wake is off"
+	case !inDefaultDir:
+		return "off, because Iris uses another configuration directory here than the account's default one, and wake works only with that one"
 	case preference == "":
 		return "no preference recorded, so wake is off; `iris integrate antigravity` turns it on"
 	case preference == "off":
@@ -54,7 +57,7 @@ func wakeReport(layout integrate.Layout, tokenFile string, now time.Time) []stri
 	guards, inspectErr := inspectWakes(tokenFile)
 	for _, client := range []string{"codex", "antigravity"} {
 		if client == "antigravity" {
-			lines = append(lines, "antigravity wake: "+antigravityPreference(layout))
+			lines = append(lines, "antigravity wake: "+antigravityPreference(layout, filepath.Dir(tokenFile)))
 		}
 		for _, guard := range guards {
 			if guard.Client == client {

@@ -272,22 +272,37 @@ func InstallAntigravityWake(l Layout, enabled bool) error {
 	return errors.Join(err, pinnedCleanupErr)
 }
 
-// AntigravityWakePreference returns the text of Antigravity's local wake marker: "on", "default" or
-// "off", "" when there is no marker, or any other text the marker holds.
-func AntigravityWakePreference(l Layout) (string, error) {
-	configDir, err := l.IrisConfigDir()
+// AntigravityWakePreference returns the text of the wake marker in configDir, the directory of the
+// token that the hooks use: "on", "default" or "off", "" when there is no marker, or any other text
+// the marker holds. inDefaultDir is false, and the marker is not read, when configDir is not the OS
+// account's default Iris directory: there the hooks never ask for the helper, whatever a marker says.
+func AntigravityWakePreference(l Layout, configDir string) (preference string, inDefaultDir bool, err error) {
+	pinnedDir, err := l.pinnedConfigDir()
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	if !sameConfigDir(l.goos(), configDir, pinnedDir) {
+		return "", false, nil
 	}
 	raw, _, err := readExisting(filepath.Join(configDir, antigravityWakeFile))
-	return strings.TrimSpace(string(raw)), err
+	return strings.TrimSpace(string(raw)), true, err
 }
 
 // AntigravityWake reports whether Antigravity's local wake marker enables wake ("on" or "default").
 // A missing or "off" marker reports false.
 func AntigravityWake(l Layout) (bool, error) {
-	preference, err := AntigravityWakePreference(l)
-	return err == nil && wakeMarkerEnabled([]byte(preference)), err
+	configDir, err := l.IrisConfigDir()
+	if err != nil {
+		return false, err
+	}
+	raw, absent, err := readExisting(filepath.Join(configDir, antigravityWakeFile))
+	if err != nil {
+		return false, err
+	}
+	if absent {
+		return false, nil
+	}
+	return wakeMarkerEnabled(raw), nil
 }
 
 func (c antigravityClient) Remove(l Layout, _ Plugins) error {

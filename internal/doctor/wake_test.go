@@ -152,7 +152,7 @@ func TestDoctorWakeReadOnlyDiagnosticsAreLocalAndKeepOfflineExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Wake) != 2 || !strings.Contains(res.Wake[0], "no Codex Iris MCP entry") || !strings.Contains(res.Wake[1], "antigravity wake: no preference recorded") || res.ExitCode() != 1 {
+	if len(res.Wake) != 2 || !strings.Contains(res.Wake[0], "no Codex Iris MCP entry") || !strings.Contains(res.Wake[1], "antigravity wake: off, because Iris uses another configuration directory here") || res.ExitCode() != 1 {
 		t.Fatalf("offline diagnostics changed exit behavior: %+v", res)
 	}
 	if _, err := os.Stat(filepath.Join(home, "sessions")); !errors.Is(err, os.ErrNotExist) {
@@ -256,7 +256,7 @@ func TestDoctorWakeLabelsClientsAndOrdersTheirDiagnostics(t *testing.T) {
 		"codex wake: configured tier:",
 		`codex wake: guard "codex":`,
 		"codex wake: Configured idle wake",
-		"antigravity wake: preference ",
+		"antigravity wake: off, because Iris uses another configuration directory here",
 		`antigravity wake: guard "antigravity": outstanding queue wake (unknown), age 0s; retained`,
 		`wake guard: "old": unusable; client not recorded; submissions remain blocked.`,
 		`wake guard: "unknown": outstanding queue wake (unknown), age 0s; client not recognized; retained`,
@@ -302,9 +302,11 @@ func TestDoctorNamesTheAntigravityWakePreference(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	pinned, pinnedErr := dir, error(nil)
+	layout.PinnedConfigDir = func() (string, error) { return pinned, pinnedErr }
 	report := func() string {
 		t.Helper()
-		for _, line := range wakeReport(layout, filepath.Join(layout.Home, "hub.token"), time.Now()) {
+		for _, line := range wakeReport(layout, filepath.Join(dir, "hub.token"), time.Now()) {
 			if text, ok := strings.CutPrefix(line, "antigravity wake: "); ok {
 				return text
 			}
@@ -328,6 +330,20 @@ func TestDoctorNamesTheAntigravityWakePreference(t *testing.T) {
 			t.Fatalf("%q: %s", text, got)
 		}
 	}
+	// The hooks never ask for the helper outside the account's default directory, so a marker there
+	// must not be reported as wake that is on, nor integrate be offered as the way to turn it on.
+	if err := os.WriteFile(marker, []byte("on\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pinned = filepath.Join(layout.Home, "elsewhere")
+	if got := report(); !strings.HasPrefix(got, "off, because Iris uses another configuration directory") || strings.Contains(got, "integrate") {
+		t.Fatalf("another directory: %s", got)
+	}
+	pinnedErr = errors.New("PRIVATE_ERROR")
+	if got := report(); got != "preference unreadable, so wake is off" {
+		t.Fatalf("no default directory: %s", got)
+	}
+	pinned, pinnedErr = dir, nil
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}

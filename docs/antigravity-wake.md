@@ -44,7 +44,8 @@ always also write `off` (when split or untracked on `--remove`, and always on `-
 recorded helpers in the OS account's default Iris directory idempotently.
 
 `iris doctor` prints an `antigravity wake:` line with the recorded choice. When wake is off, the line
-says so and names the command that turns it on. It shows what is configured, not that a helper runs.
+says so and names the command that turns it on, or that Iris uses another directory here than the
+account's default one, where wake does not work. It shows what is configured, not that a helper runs.
 
 ## Approval and arming
 
