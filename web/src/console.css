@@ -562,6 +562,19 @@
   font-size: 0.72rem;
 }
 
+.operator-console .thread-reader .thread-message-subject {
+  margin: 0;
+  padding: 0.75rem 1.1rem 0;
+  background: var(--panel);
+  font-size: 0.9rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.operator-console .thread-reader .thread-message-subject:last-child {
+  padding-bottom: 0.75rem;
+}
+
 .operator-console .thread-reader .message-body {
   min-height: 0;
   padding: 1.1rem;

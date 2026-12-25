@@ -36,11 +36,11 @@ function ConnectedAssistants(props: AssistantCardOwner) {
 }
 
 /** The Account page's cards about assistants: those that are connected, and those the person added. */
-export default function Assistants({ session, onSignedOut }: { session: AccountSession; onSignedOut: () => void }) {
+export default function Assistants({ session, onSignedOut, onHasOwn }: { session: AccountSession; onSignedOut: () => void; onHasOwn?: (has: boolean) => void }) {
   const [revision, setRevision] = useState(0);
   const cards = { session, revision, onChanged: () => setRevision((value) => value + 1), onSignedOut };
   return <>
     <ConnectedAssistants {...cards} />
-    <OwnAssistants {...cards} />
+    <OwnAssistants {...cards} onHasOwn={onHasOwn} />
   </>;
 }

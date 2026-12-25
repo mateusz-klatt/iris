@@ -43,7 +43,7 @@ function codeState({ host_id: id }: IssuedHostCode, listed: OwnHosts | null): Co
  * The computers that the person added (ADR 051), and the form that makes a code for one. The list is
  * shown without `--host-self-register` too: turning it off removes nothing.
  */
-export default function Computers({ session, onSignedOut }: { session: AccountSession; onSignedOut: () => void }) {
+export default function Computers({ session, onSignedOut, onHasOwn }: { session: AccountSession; onSignedOut: () => void; onHasOwn?: (has: boolean) => void }) {
   const [revision, setRevision] = useState(0);
   const [listed, setListed] = useState<OwnHosts | null>(null);
   // The code is here and nowhere else, so it is gone when the person closes it or leaves.
@@ -65,8 +65,10 @@ export default function Computers({ session, onSignedOut }: { session: AccountSe
     signal.throwIfAborted();
     setFailures(0);
     setListed(next);
+    // Changing the password ends pending enrollment codes, so only active computers keep access.
+    onHasOwn?.(next.hosts.length > 0);
     return rows(next);
-  }, []);
+  }, [onHasOwn]);
 
   // A code is used on another computer, or expires. Nothing tells the console, so the card asks. A
   // request that fails is asked again, also the first one after the hub made the code.

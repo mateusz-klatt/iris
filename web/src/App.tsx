@@ -498,8 +498,10 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   }, [currentGeneration]);
   const assistants = session?.connector_self_register;
   const computers = session?.host_self_register;
-  const endSession = useCallback((changed?: boolean) => {
-    if (currentGeneration === sessionGeneration.current) signedOut(changed, assistants, computers);
+  const endSession = useCallback((changed?: boolean, kept?: { assistants?: boolean; computers?: boolean }) => {
+    if (currentGeneration === sessionGeneration.current) {
+      signedOut(changed, Boolean(assistants || kept?.assistants), Boolean(computers || kept?.computers));
+    }
   }, [assistants, computers, currentGeneration, signedOut]);
   if (session !== null && connectRequest !== null) {
     return <Connect request={connectRequest} session={session} onDone={() => setConnectRequest(null)} />;
@@ -518,7 +520,13 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
     {authentication !== "loading" ? <button type="button" onClick={() => { setAuthentication("loading"); setAttempt((value) => value + 1); }}>{t("accountUi.retry")}</button> : null}</main>;
 }
 
-function Console({ connect, refreshGap, session, onSession, onSignedOut }: { connect: typeof watchUi; refreshGap: number; session: AccountSession; onSession: (session: AccountSession) => void; onSignedOut: (passwordChanged?: boolean) => void }) {
+function showReplySubject(message: ThreadMessage, index: number, rootSubject: string | undefined): boolean {
+  if (index === 0 || message.subject === "") return false;
+  if (message.body.trim() === "") return true;
+  return message.subject !== rootSubject && message.subject !== `Re: ${rootSubject}`;
+}
+
+function Console({ connect, refreshGap, session, onSession, onSignedOut }: { connect: typeof watchUi; refreshGap: number; session: AccountSession; onSession: (session: AccountSession) => void; onSignedOut: (passwordChanged?: boolean, kept?: { assistants?: boolean; computers?: boolean }) => void }) {
   const { t, i18n } = useTranslation();
   // Language changes affect notices and reply suggestions, not in-flight mailbox or
   // detail requests. Read the latest translator without restarting those requests.
@@ -2107,7 +2115,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       {threadLoadError ? <div className="state-panel"><p role="alert">{readerStatus}</p><button type="button" onClick={() => { readerTitle.current?.focus(); setThreadLoadError(false); setThreadRevision((value) => value + 1); }}>{t("operator.retry")}</button></div> : null}
                       {showReadReload ? <p role="alert">{t("operator.readReload")}</p> : null}
                       {thread !== null ? <>
-                  {thread.messages.map((message) => (
+                  {thread.messages.map((message, index) => (
                     <article key={message.id} className="thread-message"
                       data-linked-message={openedThread?.link?.messageId === message.id ? "yes" : undefined}
                       tabIndex={-1}
@@ -2128,7 +2136,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           aria-labelledby={`message-${message.id}-copy message-${message.id}-sender message-${message.id}-time`}
                           onClick={() => void copyMessageLink({ threadId: thread.id, messageId: message.id })}>{t("operator.copyMessageLink")}</button>
                       </header>
-                      <MessageBody body={message.body} />
+                      {showReplySubject(message, index, thread.messages[0]?.subject) ? (
+                        <p className="thread-message-subject" dir="auto">{message.subject}</p>
+                      ) : null}
+                      {message.body !== "" ? <MessageBody body={message.body} /> : null}
                       {thread.vote?.vote_id === message.id ? <VoteResult vote={thread.vote} /> : null}
                     </article>
                   ))}
