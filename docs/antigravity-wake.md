@@ -57,8 +57,10 @@ returns `decision: "continue"` once asking the model to invoke:
 '<iris-exe>' watch --client antigravity --wake
 ```
 
-in `run_command` with `BypassSandbox: true` (required on Linux/WSL2 so the helper is not placed in
-an isolated network namespace where the host Language Server is unreachable).
+in `run_command` (with `BypassSandbox: true` when `run_command` exposes `BypassSandbox`; required
+on `agy 1.5.8` Linux/WSL2 so the helper is not placed in an isolated network namespace where the
+host Language Server is unreachable. On `agy 1.6.4`, measured on macOS, Windows and Linux/WSL,
+`run_command` no longer exposes a `BypassSandbox` parameter).
 
 Iris **never writes a `command(...)` allow rule** to `~/.gemini/antigravity-cli/settings.json`. In
 `agy 1.5.8`, `command(...)` matches by command prefix and allows extra arguments, `VAR=value`
@@ -105,12 +107,14 @@ Iris reads the `agy` process's arguments.
 Each skipped request is noted as `wake not asked: <reason>` in the observed log. On Linux and
 Windows the terminal check reads agy's own input. On macOS it asks whether the agy process has a
 controlling terminal, so there a prompt piped into agy by a person at a terminal is asked once.
+With `--hub`, agy serves a web UI instead of the terminal UI, and Iris asks only if agy was
+started from a terminal.
 
 If the prompt is denied, ignored or fails preflight, Iris latches `failed` on that
 `(agy pid, start_ms)` process record. Because the latch is
 per `(agy pid, start_ms)` rather than per conversation, `Stop` does not ask again on that `agy`
 process — including after `/clear` — until either `'<iris-exe>' watch --client antigravity --wake`
-is run manually in `run_command` with `BypassSandbox: true` and starts a live helper, or `agy`
+is run manually in `run_command` (with `BypassSandbox: true` when available) and starts a live helper, or `agy`
 restarts.
 
 ## Hardened helper and guard consumption
@@ -150,7 +154,7 @@ removing a live guard can admit a duplicate notification.
 - **No wake before first `Stop`.** Nothing can wake a conversation before its first turn reaches
   `Stop` and arms the helper.
 - **Request, not enforcement.** The model may ignore the `Stop` request or omit
-  `BypassSandbox: true`, and enterprise policies may disallow unsandboxed commands. agy's own
+  `BypassSandbox: true` when `run_command` exposes it, and enterprise policies may disallow unsandboxed commands. agy's own
   safety monitors can refuse arming before asking the user. Iris then latches `failed` and does
   not ask again in that agy process; the user can still arm by asking the model to run the command.
 - **Already-queued messages cannot be recalled.** `--no-wake` and `--remove` terminate live helpers
