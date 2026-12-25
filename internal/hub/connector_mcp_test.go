@@ -455,6 +455,9 @@ func TestConnectorMCPShowsVotes(t *testing.T) {
 	access, _, _, _ := connectorAccessToken(t, h, "Person")
 	for name, arguments := range map[string]map[string]any{"list": {"state": "open", "limit": 1}, "one": {"vote_id": asked["vote_id"]}} {
 		out, _, _ := mcpTool(t, h, access, "votes", arguments)
+		if out["notice"] != untrusted.VoteNotice {
+			t.Fatalf("%s: notice %q, want %q", name, out["notice"], untrusted.VoteNotice)
+		}
 		found := map[string]bool{}
 		if outside := markedOutside(out, false, name, found); len(outside) != 0 || len(found) != 5 {
 			t.Fatalf("%s: outside untrusted_data %v, inside %v", name, outside, found)
