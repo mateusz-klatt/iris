@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -937,6 +938,41 @@ func TestConnectorAuthorizeRefusals(t *testing.T) {
 	w = connectorCall(h, "GET", authorizeQuery(client.ID, nil), "", nil)
 	if w.Code != 500 || w.Header().Get("Location") != "" || strings.Contains(w.Body.String(), "closed") {
 		t.Fatal("closed store", w.Code, w.Body.String())
+	}
+}
+
+type betweenReadsContext struct {
+	context.Context
+	reads    int
+	onSecond func()
+}
+
+func (c *betweenReadsContext) Done() <-chan struct{} {
+	c.reads++
+	if c.reads == 2 {
+		c.onSecond()
+	}
+	return nil
+}
+
+// Removing a client (or its redirect URI) between CheckConnectorRedirect and
+// RequestConnectorAuthorization still returns 400 without redirecting (#864, point 53).
+func TestConnectorAuthorizeRemovedBetweenChecksReturns400(t *testing.T) {
+	h, _ := connectorSetup(t)
+	client, _ := addConnectorClient(t, h, connectorCallback, "")
+	r := httptest.NewRequest("GET", "http://iris.example"+authorizeQuery(client.ID, nil), nil)
+	r = r.WithContext(&betweenReadsContext{
+		Context: context.Background(),
+		onSecond: func() {
+			if err := h.store.RemoveConnectorClient(context.Background(), client.ID); err != nil {
+				t.Errorf("remove client: %v", err)
+			}
+		},
+	})
+	w := httptest.NewRecorder()
+	h.connectorAuthorize(deadlineRecorder{w}, r)
+	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || connectorJSON(t, w)["error"] != "invalid_client" {
+		t.Fatalf("removed between checks: %d %q %s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 }
 

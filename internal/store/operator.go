@@ -956,11 +956,8 @@ func (s *Store) readThread(ctx context.Context, r Request) (map[string]any, erro
 	var total int
 	cursor := readCursor{created: math.MinInt64}
 	var lastCreated sql.NullInt64
-	// The driver can report cancellation after executing COMMIT. Once ready
-	// to commit, get a definite result so transact can wake waiting consoles.
-	commitCtx := context.WithoutCancel(ctx)
 	for {
-		err := s.transactWithCommitContext(ctx, commitCtx, func(t *transaction) error {
+		err := s.transact(ctx, func(t *transaction) error {
 			if authorized {
 				if err := t.authorize(principal, "ui_read", r); err != nil {
 					return err
