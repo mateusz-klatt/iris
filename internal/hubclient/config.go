@@ -571,30 +571,39 @@ func stageConfigTemp(path string, raw []byte) (string, error) {
 	return name, nil
 }
 
-func renameConfigTemp(name, path string) error {
+func renameConfigTemp(name, path string, after func() error) error {
 	if err := os.Rename(name, path); err != nil {
 		_ = os.Remove(name)
 		return err
 	}
-	return nil
+	return after()
 }
+
+func noConfigFollowUp() error { return nil }
 
 // UpdateConfig performs a lock-serialized compare-and-swap update of Hub and TokenFile while
 // preserving omitted host and succession settings and unknown fields. It retries against a
 // concurrent replacement or aborts with ErrConfigChanged. It never fetches or creates a
 // credential.
 func UpdateConfig(path string, f FileConfig) error {
-	return writeConfig(path, f, nil)
+	return writeConfig(path, f, nil, noConfigFollowUp)
+}
+
+// UpdateConfigAnd updates path like UpdateConfig and runs followUp before releasing the
+// configuration lock, so paired updates to client.json and its token file cannot interleave
+// (#864, point 21).
+func UpdateConfigAnd(path string, f FileConfig, followUp func() error) error {
+	return writeConfig(path, f, nil, followUp)
 }
 
 // UpdateConfigIfPreviewed compares the preview with client.json under the config lock before
 // every CAS attempt. When the file appeared, disappeared or changed in any byte, it writes nothing
 // and returns ErrPreviewChanged.
 func UpdateConfigIfPreviewed(path string, f FileConfig, preview ConfigPreview) error {
-	return writeConfig(path, f, &preview)
+	return writeConfig(path, f, &preview, noConfigFollowUp)
 }
 
-func writeConfig(path string, f FileConfig, preview *ConfigPreview) error {
+func writeConfig(path string, f FileConfig, preview *ConfigPreview, followUp func() error) error {
 	if err := ValidateURL(f.Hub); err != nil {
 		return err
 	}
@@ -651,7 +660,7 @@ func writeConfig(path string, f FileConfig, preview *ConfigPreview) error {
 			_ = os.Remove(name)
 			continue
 		}
-		return renameConfigTemp(name, path)
+		return renameConfigTemp(name, path, followUp)
 	}
 	return ErrConfigChanged
 }

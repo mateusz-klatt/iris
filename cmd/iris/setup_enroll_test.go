@@ -422,3 +422,54 @@ func TestThePlanForACodeNamesTheHostIDOnlyIfItIsKnown(t *testing.T) {
 		}
 	}
 }
+
+// Two concurrent iris setup --enroll runs must never leave the host ID of one enrollment paired
+// with the token of the other (#864, point 21).
+func TestConcurrentEnrollmentsKeepMatchingHostIDAndToken(t *testing.T) {
+	serviceSandbox(t)
+	dir := configDir(t)
+	tokenFile := filepath.Join(dir, "hub.token")
+	cfgFile := filepath.Join(dir, "client.json")
+
+	ready := make(chan struct{}, 2)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		ready <- struct{}{}
+		<-release
+		if strings.Contains(string(body), "code-1") {
+			_, _ = io.WriteString(w, `{"host_id":"h_first","token":"secret-first"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"host_id":"h_second","token":"secret-second"}`)
+	}))
+	t.Cleanup(server.Close)
+
+	errs := make(chan error, 2)
+	for _, code := range []string{"code-1", "code-2"} {
+		go func(c string) {
+			var out bytes.Buffer
+			errs <- enrollComputer(&out, c, cfgFile, hubclient.FileConfig{Hub: server.URL, TokenFile: tokenFile}, "")
+		}(code)
+	}
+	<-ready
+	<-ready
+	close(release)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("enrollComputer: %v", err)
+		}
+	}
+
+	profile := clientProfile(tokenFile)
+	host, err := profile.EffectiveHost(nil)
+	if err != nil {
+		t.Fatalf("EffectiveHost: %v", err)
+	}
+	tok := tokenIn(t, tokenFile)
+	validFirst := host == "h_first" && tok == "secret-first"
+	validSecond := host == "h_second" && tok == "secret-second"
+	if !validFirst && !validSecond {
+		t.Fatalf("mismatched enrollment pair: host_id=%q token=%q", host, tok)
+	}
+}
