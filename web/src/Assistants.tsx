@@ -9,6 +9,9 @@ const scopeKeys: Record<string, string> = {
   "iris.read": "connect.scopeRead",
   "iris.send": "connect.scopeSend",
   "iris.people": "connect.scopePeople",
+  "iris.mark_read": "connect.scopeMarkRead",
+  "iris.operate": "connect.scopeOperate",
+  "iris.access": "connect.scopeAccess",
   offline_access: "connect.scopeOffline",
 };
 
