@@ -26,6 +26,7 @@ type Repo struct {
 	RemoteURL  string // origin, or the first remote, with credentials removed
 	RootCommit string // empty when the root is not cheap to read
 	Branch     string // empty when HEAD is detached
+	HeadOID    string // HEAD commit OID when resolved without git; empty on unborn or reftable
 	// WorktreeID names the worktree root by device and inode, the same through every path to
 	// it; empty where it cannot be measured.
 	WorktreeID string
@@ -96,6 +97,7 @@ func readRepo(worktree, gitDir string) (Repo, error) {
 		RemoteURL:  readRemote(common),
 		RootCommit: rootCommit(common, sha),
 		Branch:     branch,
+		HeadOID:    sha,
 		WorktreeID: directoryID(worktree),
 	}, nil
 }

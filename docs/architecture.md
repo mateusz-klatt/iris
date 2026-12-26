@@ -1549,7 +1549,18 @@ of names is another observation. The `message` the model sees does not name them
 does not repeat the same text after every command.
 
 Status compares each path's two-letter code, not its content. A second change to a path that
-was already dirty therefore goes unseen. A submodule is a single path in its superproject: it
+was already dirty therefore goes unseen. When `HEAD` moved across a shell command and the status
+gains newly-appearing staged-only entries (`M `, `A `, `D `, `R `, `C ` with `Y == ' '`),
+[ADR 054](adr/054-staged-only-shell-reconciliation.md) runs one bounded read-only
+`git --no-optional-locks diff-index --cached --raw --no-renames -z <before.HeadOID>` against the
+local pre-shell witness (cleared before dispatching `before` and written only after `before`
+succeeds) and reports `staged_verified` and `staged_changed` on `after`. The hub still records the
+complete truthful status map for later edits and D10 release, while ignoring newly-appearing
+staged-only paths that `diff-index --cached` proved unchanged in the working tree (such as
+`git reset --soft HEAD~N`). When `HEAD` did not move (`git cherry-pick -n`, `edit && git add`,
+`git rm`, `git mv`), no extra git call runs; any missing/mismatched witness, cap overflow, or
+unborn/reftable `HEAD` degrades conservatively to claiming the changed codes as before. A
+submodule is a single path in its superproject: it
 shows ` M` once its tracked content changes, and nothing finer. Files that are only untracked
 inside a submodule are left out (`--ignore-submodules=untracked`). Scanning large submodules
 for them took one measured repository from 20 ms to 5.5 s, far past the budget, and a
@@ -2429,9 +2440,13 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
 - A tool result the client drops after the MCP server confirmed the fetch leaves that mail quiet
   until something else makes the model look (ADR 010). A response lost before the MCP server
   holds it is recovered.
-- Shell reconciliation can take an automatic claim on a staged-only difference. A command such
-  as `git reset --soft` can leave a new difference between the index and HEAD without rewriting
-  the working tree. The changed porcelain code makes the path eligible for a claim (D12).
+- Shell reconciliation suppresses newly-appearing staged-only differences (`Y == ' '`) when `HEAD`
+  moved and `diff-index --cached` proves the index entry still matches `before.HeadOID`
+  ([ADR 054](adr/054-staged-only-shell-reconciliation.md)), eliminating false claims from commands
+  such as `git reset --soft HEAD~N`. Remaining limits: `git reset --mixed HEAD~N` (`Y != ' '`),
+  code transitions on paths already dirty before the command (`" M" -> "M "`, `"M " -> " M"`),
+  a second consecutive `git reset --soft` changing an already-staged path's `X` code, and
+  reftable or unborn `HEAD` repositories stay conservative.
 - Codex's built-in clock, collaboration and web tools are classified by the names iris hook
   logged as unknown on a real host. No payload capture backs those names yet. Claude Code's
   Monitor, TaskStop and ScheduleWakeup are backed by captures from 2.1.319 on Windows; Agent,

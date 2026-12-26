@@ -1864,7 +1864,14 @@ stays empty unless there is a conflict, advisory or reserve skip, so a persisten
 file does not repeat in model context after every command; the hook records the count in
 `hook-observed.log` for `iris doctor`. The hub stores a
 snapshot per Execution. `before` establishes the baseline; `after` compares and
-replaces it, returning the same response shape. The first post without a baseline
+replaces it, returning the same response shape. On `after`, optional `staged_verified` (`bool`)
+and `staged_changed` (`[]string`, validated clean relative paths) carry
+[ADR 054](adr/054-staged-only-shell-reconciliation.md) working-tree verification when `HEAD` moved:
+the hub stores the complete truthful `status` map as the new baseline and for `revokeLeft`, while
+ignoring newly-appearing staged-only entries (`M `, `A `, `D `, `R `, `C ` absent from `previous`
+under raw and `path.Clean` spellings) that are not in `staged_changed`. Passing `staged_verified`
+or `staged_changed` on `before` is refused with `bad_request`; older hubs ignore both fields.
+The first post without a baseline
 only records it. With `worktree`, an optional `branch` is the one that checkout had when the status
 was taken. The hub records it on every live automatic claim made in that checkout, and an absent or
 empty `branch` makes theirs unknown, which the guard refuses. A hook's registration and the groups

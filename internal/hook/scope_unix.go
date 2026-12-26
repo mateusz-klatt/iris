@@ -282,6 +282,13 @@ func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.
 func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, phase string) (out hubclient.CheckResponse, fromGit bool, err error) {
 	m, _ := r.scopeMemory() // reducedDue found it
 	attempt := r.newRegistrationAttempt(ctx, state, ev, "shell session")
+	var witness shellWitness
+	var hasWitness bool
+	if phase == "before" {
+		r.clearShellWitness(ctx, ev)
+	} else {
+		witness, hasWitness = r.takeShellWitness(ctx, ev)
+	}
 	var sess *hubclient.SessionResponse
 	if !m.Capable(r.hubURL()) {
 		// Whether this hub takes a reduced snapshot is not known yet. One registration says,
@@ -305,11 +312,19 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 				return out, false, admitErr
 			}
 			r.learnScope(s.Capabilities)
+			req := reconcileRequest(s.ExecutionID, s.Generation, phase, taken, repo)
+			if phase == "after" {
+				staged := r.verifyStagedAfter(ctx, ev, repo, "", s.ExecutionID, s.Generation, taken, witness, hasWitness)
+				req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
+			}
 			state.at("shell reconcile")
-			out, err = plain.Reconcile(ctx, reconcileRequest(s.ExecutionID, s.Generation, phase, taken, repo))
+			out, err = plain.Reconcile(ctx, req)
 			if err == nil {
 				if err = checkEndedRegistration(state, ev, r.memory(), attempt.endedFloor, s.Generation); err != nil {
 					return out, false, err
+				}
+				if phase == "before" {
+					r.recordShellWitness(ctx, ev, repo, "", s.ExecutionID, s.Generation, taken)
 				}
 			}
 			return out, false, err
@@ -338,21 +353,30 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 	// Up to 500 submodule paths and the status can still pass the hub's body limit. The hub then
 	// answers too_large, the snapshot is lost, and the reconcile fails open like any hub error.
 	scope := hubclient.Scope{Mode: "dirty", Submodules: set}
+	scopeKey := "dirty:" + strings.Join(set, "\x00")
 	if sess != nil {
 		if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 			return out, false, admitErr
 		}
 		r.learnScope(sess.Capabilities)
+		req := reconcileRequest(sess.ExecutionID, sess.Generation, phase, taken, repo)
+		if phase == "after" {
+			staged := r.verifyStagedAfter(ctx, ev, repo, scopeKey, sess.ExecutionID, sess.Generation, taken, witness, hasWitness)
+			req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
+		}
 		state.at("shell reconcile")
-		out, err = hub.ReconcileScoped(ctx, hubclient.ScopedRequest{ReconcileRequest: reconcileRequest(sess.ExecutionID, sess.Generation, phase, taken, repo), Scope: scope})
+		out, err = hub.ReconcileScoped(ctx, hubclient.ScopedRequest{ReconcileRequest: req, Scope: scope})
 		if err == nil {
 			if err = checkEndedRegistration(state, ev, r.memory(), attempt.endedFloor, sess.Generation); err != nil {
 				return out, false, err
 			}
+			if phase == "before" {
+				r.recordShellWitness(ctx, ev, repo, scopeKey, sess.ExecutionID, sess.Generation, taken)
+			}
 		}
 	} else {
 		state.at("shell session")
-		out, err = r.reconcileScopedSessionWithAttempt(ctx, state, hub, ev, repo, phase, taken, scope, attempt)
+		out, err = r.reconcileScopedSessionWithAttempt(ctx, state, hub, ev, repo, phase, taken, scope, scopeKey, attempt, witness, hasWitness)
 	}
 	switch {
 	case err == nil:
@@ -382,10 +406,10 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 
 // reconcileScopedSession is the one-call form of a reduced snapshot.
 func (r Runner) reconcileScopedSession(ctx context.Context, state *runState, hub scopedShellHub, ev Event, repo gitinfo.Repo, phase string, snapshot map[string]string, scope hubclient.Scope) (hubclient.CheckResponse, error) {
-	return r.reconcileScopedSessionWithAttempt(ctx, state, hub, ev, repo, phase, snapshot, scope, nil)
+	return r.reconcileScopedSessionWithAttempt(ctx, state, hub, ev, repo, phase, snapshot, scope, "", nil, shellWitness{}, false)
 }
 
-func (r Runner) reconcileScopedSessionWithAttempt(ctx context.Context, state *runState, hub scopedShellHub, ev Event, repo gitinfo.Repo, phase string, snapshot map[string]string, scope hubclient.Scope, attempt *registrationAttempt) (hubclient.CheckResponse, error) {
+func (r Runner) reconcileScopedSessionWithAttempt(ctx context.Context, state *runState, hub scopedShellHub, ev Event, repo gitinfo.Repo, phase string, snapshot map[string]string, scope hubclient.Scope, scopeKey string, attempt *registrationAttempt, witness shellWitness, hasWitness bool) (hubclient.CheckResponse, error) {
 	if attempt == nil {
 		attempt = r.newRegistrationAttempt(ctx, state, ev, "shell session")
 	}
@@ -411,6 +435,10 @@ func (r Runner) reconcileScopedSessionWithAttempt(ctx context.Context, state *ru
 	if req.Generation == 0 {
 		req.RetryGeneration = max(attempt.genFloor, endedThrough)
 	}
+	if phase == "after" {
+		staged := r.verifyStagedAfter(ctx, ev, repo, scopeKey, exactExecutionID(attempt), req.Generation, snapshot, witness, hasWitness)
+		req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
+	}
 	res, err := hub.ReconcileScopedSession(ctx, req)
 	_, err = attempt.admitReply(ctx, res.Session, err, req.Generation == 0, false)
 	if !attempt.vetoed {
@@ -423,6 +451,9 @@ func (r Runner) reconcileScopedSessionWithAttempt(ctx context.Context, state *ru
 		return hubclient.CheckResponse{}, admitErr
 	}
 	r.answered(ctx, ev, res)
+	if phase == "before" {
+		r.recordShellWitness(ctx, ev, repo, scopeKey, res.Session.ExecutionID, res.Session.Generation, snapshot)
+	}
 	return res.CheckResponse, nil
 }
 
