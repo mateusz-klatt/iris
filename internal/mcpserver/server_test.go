@@ -170,6 +170,11 @@ func TestEveryToolIsListed(t *testing.T) {
 			t.Fatal(want, names)
 		}
 	}
+	for _, tool := range list.Tools {
+		if tool.Name == "history" && (!strings.Contains(tool.Description, "until next is empty") || !strings.Contains(tool.Description, "few or no messages")) {
+			t.Fatalf("history description missing bounded-batch next guidance: %s", tool.Description)
+		}
+	}
 }
 
 // The annotations are what a client sees, so they are checked over the wire.
