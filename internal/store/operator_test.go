@@ -110,7 +110,8 @@ func TestTokenStorageFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A real SQLite trigger rejection must roll back usage and revocation.
+	// A real SQLite trigger rejection must roll back a revocation. The use that it could not
+	// write is kept, and the list below has it.
 	for _, operation := range []string{"INSERT", "UPDATE"} {
 		if _, err = s.db.Exec("CREATE TRIGGER deny_token BEFORE " + operation + " ON HostToken BEGIN SELECT RAISE(ABORT,'read only credentials'); END"); err != nil {
 			t.Fatal(err)
@@ -120,8 +121,8 @@ func TestTokenStorageFailures(t *testing.T) {
 				t.Fatal("failed insert succeeded")
 			}
 		} else {
-			if _, err = s.AuthenticateToken(ctx, secret); err == nil {
-				t.Fatal("failed usage write authenticated")
+			if name, err := s.AuthenticateToken(ctx, secret); err != nil || name != "host" {
+				t.Fatal("a failed usage write refused a valid token", name, err)
 			}
 			if _, err = s.RevokeToken(ctx, "host"); err == nil {
 				t.Fatal("failed revoke succeeded")
@@ -132,7 +133,7 @@ func TestTokenStorageFailures(t *testing.T) {
 		}
 	}
 	list, err := s.ListTokens(ctx)
-	if err != nil || len(list) != 1 || list[0]["requests"] != int64(0) || list[0]["revoked_ms"] != nil {
+	if err != nil || len(list) != 1 || list[0]["requests"] != int64(1) || list[0]["revoked_ms"] != nil {
 		t.Fatal(list, err)
 	}
 	if _, err = s.db.Exec("DROP TABLE HostToken"); err != nil {

@@ -217,6 +217,8 @@ type Store struct {
 	mu                       writerMutex
 	db                       *sql.DB
 	readDB                   *sql.DB
+	authDB                   *sql.DB // checks bearer tokens, apart from the console's reads
+	tokenUses                tokenUses
 	driverName               string
 	agentSearches            agentSearchLimiter
 	agentSearchBatchMessages int
@@ -595,6 +597,11 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		return nil, err
 	}
 	s.readDB = readDB
+	s.authDB, err = openSQLite(driverName, readOnlyDSN(abs), 2, "PRAGMA foreign_keys=ON", "PRAGMA query_only=ON", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY")
+	if err != nil {
+		_ = s.Close()
+		return nil, err
+	}
 	return s, nil
 }
 func readOnlyDSN(abs string) string {
@@ -753,6 +760,7 @@ func checkStartupSchema(ctx context.Context, db *sql.DB) error {
 var errStoreClosed = errors.New("store closed")
 
 func (s *Store) Close() error {
+	s.storeTokenUses(context.Background())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Admit no further console read, then cancel the ones already in readTransact.
@@ -772,6 +780,9 @@ func (s *Store) Close() error {
 	var readErr error
 	if s.readDB != nil {
 		readErr = s.readDB.Close()
+	}
+	if s.authDB != nil {
+		readErr = errors.Join(readErr, s.authDB.Close())
 	}
 	err := s.db.Close()
 	unlockDatabase(s.lock)
@@ -945,6 +956,10 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 }
 
 func (s *Store) readTransact(ctx context.Context, f func(*transaction) error) error {
+	return s.readFrom(ctx, s.readDB, f)
+}
+
+func (s *Store) readFrom(ctx context.Context, db *sql.DB, f func(*transaction) error) error {
 	if err := s.beginConsoleRead(); err != nil {
 		return err
 	}
@@ -955,7 +970,7 @@ func (s *Store) readTransact(ctx context.Context, f func(*transaction) error) er
 	defer cancel()
 	stop := context.AfterFunc(s.reads, cancel)
 	defer stop()
-	c, err := s.readDB.Conn(ctx)
+	c, err := db.Conn(ctx)
 	if err != nil {
 		return err
 	}

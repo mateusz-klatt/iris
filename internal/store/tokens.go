@@ -63,6 +63,7 @@ WHERE HostToken.revoked_ms IS NOT NULL`, name, digest[:], s.clock.Now().UnixMill
 }
 
 func (s *Store) ListTokens(ctx context.Context) ([]map[string]any, error) {
+	s.storeTokenUses(ctx)
 	var out []map[string]any
 	err := s.transact(ctx, func(t *transaction) error {
 		var err error
@@ -85,9 +86,12 @@ func (t *transaction) activeTokenName(digest []byte) (string, error) {
 
 // LookupToken authenticates a named credential without recording a use.
 func (s *Store) LookupToken(ctx context.Context, token string) (string, error) {
-	digest := sha256.Sum256([]byte(token))
+	return s.lookupToken(ctx, sha256.Sum256([]byte(token)))
+}
+
+func (s *Store) lookupToken(ctx context.Context, digest [32]byte) (string, error) {
 	var name string
-	err := s.readTransact(ctx, func(t *transaction) error {
+	err := s.readFrom(ctx, s.authDB, func(t *transaction) error {
 		var err error
 		name, err = t.activeTokenName(digest[:])
 		return err
@@ -95,20 +99,19 @@ func (s *Store) LookupToken(ctx context.Context, token string) (string, error) {
 	return name, err
 }
 
-// AuthenticateToken checks current revocation state on every request, without a cache.
+// AuthenticateToken checks current revocation state on every request, without a cache. The check
+// only reads, on connections of its own, so it waits neither for the writer nor for the console's
+// reads. The use is counted in memory and written at most once per tokenUseInterval.
 func (s *Store) AuthenticateToken(ctx context.Context, token string) (string, error) {
 	digest := sha256.Sum256([]byte(token))
-	var name string
-	err := s.transact(ctx, func(t *transaction) error {
-		var err error
-		name, err = t.activeTokenName(digest[:])
-		if err != nil {
-			return err
-		}
-		_, err = t.execQuiet("UPDATE HostToken SET last_used_ms=?,requests=requests+1 WHERE name=?", s.clock.Now().UnixMilli(), name)
-		return err
-	})
-	return name, err
+	name, err := s.lookupToken(ctx, digest)
+	if err != nil {
+		return "", err
+	}
+	if s.countTokenUse(digest) {
+		s.writeTokenUses(ctx, digest)
+	}
+	return name, nil
 }
 
 // TokenScope verifies a trusted machine principal against the requested host in

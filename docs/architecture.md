@@ -1334,6 +1334,14 @@ Changes from the reference schema:
    `BEGIN IMMEDIATE`, and session revocation takes effect on subsequent WAL snapshots. Close
    refuses a console read that starts after it begins, cancels reads already in `readTransact`,
    and waits until they finish before closing either pool or releasing the database lock.
+6. **Bearer tokens are checked by a read of their own.** Every request reads the token's current
+   row, without a cache, on two read-only connections that console reads don't use, so it waits
+   neither for the writer nor for a slow console page. A check that starts after a revocation has
+   committed sees it. A machine operation checks the token again inside its own transaction, so a
+   revocation between the two still refuses it. `last_used_ms` and `requests` are bookkeeping: the
+   first use since the hub started is written at once, later ones at most once a minute per token,
+   and also before the hub lists tokens and when it stops. That write waits at most 50 ms. If it
+   fails, the request goes on and the count stays in memory. A killed hub loses it.
 
 ### D10. Claim semantics
 

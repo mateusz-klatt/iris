@@ -35,6 +35,7 @@ WHERE name=? AND observation_host_id IS NOT ?`, value, name, value)
 // TokenInventory projects the effective policy and credential metadata from a
 // single read snapshot. The owner route verifies the caller before entering it.
 func (s *Store) TokenInventory(ctx context.Context) (map[string]any, error) {
+	s.storeTokenUses(ctx)
 	var out map[string]any
 	err := s.readTransact(ctx, func(t *transaction) error {
 		var owner sql.NullInt64
