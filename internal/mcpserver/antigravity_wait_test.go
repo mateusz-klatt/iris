@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -260,11 +261,37 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 		t.Fatalf("expected hook told snapshot at cursor 10, got %+v, err=%v", snap, err)
 	}
 
+	// Assert Sessions.Told suppression directly (cursor 10 suppressed, cursor 11 wakes) so
+	// behavior and coverage never race a short HTTP timeout on loaded CI runners.
+	toldWaiter := newAntigravityWaiter(cfg)
+	if msg, wake, retry := toldWaiter.checkAttention(
+		hook.AntigravityWaiterOwner{SessionID: "conv-told"},
+		"ex-2",
+		waitAttentionRead{
+			Stream:    "st-1",
+			HighWater: 10,
+			Attention: hubclient.Attention{Unread: 1, Identity: hubclient.Identity{Known: true, Pending: true, Stream: "st-1", Cursor: 10}},
+		},
+	); wake || retry || msg != "" {
+		t.Fatalf("already-told cursor 10 = (%q, wake=%v, retry=%v), want suppressed", msg, wake, retry)
+	}
+	if msg, wake, retry := toldWaiter.checkAttention(
+		hook.AntigravityWaiterOwner{SessionID: "conv-told"},
+		"ex-2",
+		waitAttentionRead{
+			Stream:    "st-1",
+			HighWater: 11,
+			Attention: hubclient.Attention{Unread: 1, Identity: hubclient.Identity{Known: true, Pending: true, Stream: "st-1", Cursor: 11}},
+		},
+	); !wake || retry || msg != "Iris: new mail is waiting. Use the inbox tool." {
+		t.Fatalf("newer cursor 11 = (%q, wake=%v, retry=%v), want wake", msg, wake, retry)
+	}
+
 	mu.Lock()
 	unread, avail, cursor, highW = 1, 0, 10, 10
 	mu.Unlock()
 	toldCfg := cfg
-	toldCfg.Timeout = 250 * time.Millisecond
+	toldCfg.Timeout = 400 * time.Millisecond
 	toldSession := connectWithOptions(t, testResolver(srv.URL, srv.Client()), WithAntigravityWait(toldCfg))
 	res, err = waitCall(t.Context(), toldSession, map[string]any{}, "conv-told")
 	if err != nil || res.IsError {
@@ -700,9 +727,11 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 		t.Fatalf("pre-cancelled ctx = %v, want context.Canceled", err)
 	}
 
-	// WS frame triggers readAttention error -> reconnects cleanly, then parent cancels during post-watch sleep.
+	// WS frame triggers readAttention error while a second frame is guaranteed parked in the
+	// reader goroutine's select, proving readCtx cancellation exits the reader cleanly on teardown.
 	var evCalls atomic.Int32
 	ev2Hit := make(chan struct{}, 1)
+	ev2Release := make(chan struct{})
 	wsErrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case "/v1/bind":
@@ -718,6 +747,10 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 			case ev2Hit <- struct{}{}:
 			default:
 			}
+			select {
+			case <-ev2Release:
+			case <-req.Context().Done():
+			}
 			http.Error(w, "down", http.StatusServiceUnavailable)
 		case "/v1/watch":
 			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
@@ -726,15 +759,22 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 			}
 			defer func() { _ = c.CloseNow() }()
 			_ = c.Write(req.Context(), websocket.MessageText, []byte(`{"stream":"st","cursor":2,"kind":"inbox_changed"}`))
-			// Queue a second frame so the reader goroutine also exercises readCtx cancellation while blocked on frames <- f.
+			select {
+			case <-ev2Hit:
+			case <-req.Context().Done():
+				return
+			}
+			// Main loop is parked in /v1/events #2, so frame #2 blocks on the unbuffered frames channel.
 			_ = c.Write(req.Context(), websocket.MessageText, []byte(`{"stream":"st","cursor":3,"kind":"claim_released"}`))
+			waitForReaderBlockedInSelect(t)
+			close(ev2Release)
 			<-req.Context().Done()
 		}
 	}))
 	defer wsErrSrv.Close()
 	p2Ctx, p2Cancel := context.WithCancel(t.Context())
 	go func() {
-		<-ev2Hit
+		<-ev2Release
 		time.Sleep(15 * time.Millisecond)
 		p2Cancel()
 	}()
@@ -1016,4 +1056,22 @@ func TestAntigravityWaitRetriesAfterClaimErrorWithoutNewFrame(t *testing.T) {
 	if got := decodeToolJSON(t, res); got["attention"] != true {
 		t.Fatalf("expected wake after initial-poll claim error + tick read error, got %+v", got)
 	}
+}
+
+func waitForReaderBlockedInSelect(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	buf := make([]byte, 1<<20)
+	for time.Now().Before(deadline) {
+		n := runtime.Stack(buf, true)
+		for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+			lines := strings.SplitN(g, "\n", 3)
+			if len(lines) >= 2 && strings.Contains(lines[0], "[select]") && strings.Contains(lines[1], "(*antigravityWaiter).watchStream.func") {
+				return
+			}
+		}
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
+	}
+	t.Error("watchStream reader goroutine did not block in frame select before teardown")
 }
