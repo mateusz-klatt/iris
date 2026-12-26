@@ -1281,7 +1281,20 @@ The proxy must strip incoming forwarding headers before setting its own.
 Without that trusted-proxy mode, plain HTTP browser authentication is restricted
 to literal loopback.
 
-`GET /v1/ui/overview` returns everything the first screen needs:
+`GET /v1/ui/overview` returns everything the first screen needs. Passing `?compact=1` returns a
+smaller console payload (#778): `agents` includes only active agents and agents with unread mail
+(with `agent_count` giving the total visible non-human, non-retired agent count and
+`hidden_agents` giving how many were omitted), and each repository omits `aliases` in favor of
+`alias_count` and an optional `place` (the first `remote:` alias, or else the first `local:`
+alias, with its prefix stripped). Compact claim rows still keep `holder_label` even when the
+holding agent is omitted from `agents`.
+
+`GET /v1/ui/agents` returns one cursor-paged slice of visible agents (`as_of`, `agents`, optional
+`next`), with optional `repository_id`, `name`, `name_prefix`, `state` (`live`, `inactive`, `lost`,
+`ended` or `offline`), `before` and `limit` (1 to 100, default 50).
+
+`GET /v1/ui/repositories/{id}/aliases` returns `{"repository_id":"...","aliases":["..."]}` for a
+visible repository, or `404 not_found` when the repository is hidden or unknown.
 
 Each repository names its `kind`: `repository`, or `outside` for a host's context of sessions
 outside git, which also names its `host` (ADR 034). Each visible repository also has `console_access`,

@@ -493,6 +493,7 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/ui/"), "/")
 	op := map[string]string{
 		"GET overview":       "ui_overview",
+		"GET agents":         "ui_agents",
 		"GET deliveries":     "ui_deliveries",
 		"GET threads":        "ui_threads",
 		"GET message-search": "ui_message_search",
@@ -501,6 +502,7 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 		"GET people":         "ui_people",
 	}[r.Method+" "+strings.Join(parts, "/")]
 	key := ""
+	repoID := ""
 	fence := int64(0)
 	// v0.1.13 acknowledges only POST /v1/ui/threads/{id}/read, and its decoder ignores unknown
 	// JSON fields, so a body watermark does not stop a whole-thread read. A message id in the
@@ -516,6 +518,8 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 	}
 	if len(parts) == 3 {
 		switch {
+		case parts[0] == "repositories" && parts[2] == "aliases" && parts[1] != "" && r.Method == http.MethodGet:
+			op, repoID = "ui_repo_aliases", parts[1]
 		case parts[0] == "threads" && parts[2] == "read" && r.Method == http.MethodPost:
 			op, key = "ui_read", parts[1]
 		case parts[0] == "messages" && parts[2] == "status" && r.Method == http.MethodGet:
@@ -600,6 +604,17 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 	}
 	req.Q, req.Sort, req.Agent, req.Before = r.URL.Query().Get("q"), r.URL.Query().Get("sort"), r.URL.Query().Get("agent"), r.URL.Query().Get("before")
 	req.ToYou = r.URL.Query().Get("to_you") == "1"
+	req.Compact = r.URL.Query().Get("compact") == "1"
+	if op == "ui_agents" {
+		if name := r.URL.Query().Get("name"); name != "" {
+			req.Agent = name
+		}
+		req.AgentPrefix = r.URL.Query().Get("name_prefix")
+		req.AgentState = r.URL.Query().Get("state")
+	}
+	if repoID != "" {
+		req.RepositoryID = repoID
+	}
 	if key != "" {
 		req.Key = key
 	}
