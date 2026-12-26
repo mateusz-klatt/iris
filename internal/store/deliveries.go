@@ -53,6 +53,11 @@ func (t *transaction) deliveries(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	defer func(rows *queryRows) { _ = rows.Close() }(rows)
+	def := deliveryMessageLimit
+	if t.connector != nil {
+		def = 50
+	}
+	limit := boundedLimit(r.Limit, def, deliveryMessageLimit)
 	messages := []map[string]any{}
 	byID := map[string]map[string]any{}
 	more := false
@@ -72,7 +77,7 @@ func (t *transaction) deliveries(r Request) (map[string]any, error) {
 		if m == nil {
 			// Rows are grouped by message. Only an additional message with a recipient
 			// in trouble proves truncation; every listed message keeps all its recipients.
-			if len(messages) == deliveryMessageLimit {
+			if len(messages) == limit {
 				more = true
 				break
 			}

@@ -202,6 +202,9 @@ func (t *transaction) consoleClaims(r Request) (map[string]any, error) {
 			item["holder_id"] = holderID
 			putText(item, "holder_label", holderLabel)
 		}
+		if !t.hideClaimFence() {
+			item["fence"] = fence
+		}
 		claims = append(claims, item)
 		lastFence = fence
 	}

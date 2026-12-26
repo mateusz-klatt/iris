@@ -260,12 +260,6 @@ func (t *transaction) replaceConsoleAccess(accountID string, expectedRevision in
 	if before.EditRevision != expectedRevision {
 		return ConsoleAccount{}, fail("conflict", "console account changed; refresh before editing")
 	}
-	if _, err = t.exec(`UPDATE ConsoleAccount SET role=?,disabled=?,auth_version=auth_version+1,edit_revision=edit_revision+1 WHERE id=?`, role, disabled, accountID); err != nil {
-		return ConsoleAccount{}, err
-	}
-	if _, err = t.exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=?", accountID); err != nil {
-		return ConsoleAccount{}, err
-	}
 	for _, grant := range grants {
 		// An open editor can still offer a repository that was forgotten or merged since it loaded.
 		var known bool
@@ -275,6 +269,17 @@ func (t *transaction) replaceConsoleAccess(accountID string, expectedRevision in
 		if !known {
 			return ConsoleAccount{}, fail("conflict", "a selected repository no longer exists; refresh before editing")
 		}
+	}
+	if err = t.chargeConnectorWrite("access", connectorAccessLimit); err != nil {
+		return ConsoleAccount{}, err
+	}
+	if _, err = t.exec(`UPDATE ConsoleAccount SET role=?,disabled=?,auth_version=auth_version+1,edit_revision=edit_revision+1 WHERE id=?`, role, disabled, accountID); err != nil {
+		return ConsoleAccount{}, err
+	}
+	if _, err = t.exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=?", accountID); err != nil {
+		return ConsoleAccount{}, err
+	}
+	for _, grant := range grants {
 		if _, err = t.exec("INSERT INTO ConsoleRepositoryAccess(account_id,repository_id,mode) VALUES(?,?,?)", accountID, grant.RepositoryID, grant.Mode); err != nil {
 			return ConsoleAccount{}, err
 		}

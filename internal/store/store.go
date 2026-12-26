@@ -169,6 +169,9 @@ var duplicateCopySchema string
 //go:embed migrations/048.sql
 var voteSchema string
 
+//go:embed migrations/049.sql
+var connectorActionSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -217,8 +220,13 @@ type Store struct {
 	// connectorSend is whether connectors may send at all. Set before serving.
 	connectorSend bool
 	// connectorPeople is whether connectors that may send may also name people (ADR 046).
-	connectorPeople  bool
-	connectorWriters map[string]int
+	connectorPeople bool
+	// connectorMarkRead, connectorOperate and connectorAccess gate the console mutation and
+	// operator scopes of ADR 053. Set before serving.
+	connectorMarkRead bool
+	connectorOperate  bool
+	connectorAccess   bool
+	connectorWriters  map[string]int
 	// The connector clock (connectorNow) is the last connector time handed out, in
 	// milliseconds, and the monotonic tick when it was. Startup seeds it from the persisted
 	// floor in ConnectorRequestExpiry.
@@ -295,9 +303,11 @@ type transaction struct {
 	notify              bool
 	// expireTick records the monotonic tick of expire calls in this transaction,
 	// published to Store.lastExpireTick only after COMMIT.
-	expireTick    int64
-	hasExpireTick bool
-	leaseExpiries []LeaseExpiry
+	expireTick        int64
+	hasExpireTick     bool
+	connectorWriteKey string
+	connectorWriteAt  time.Time
+	leaseExpiries     []LeaseExpiry
 	// refused is a refusal whose side effects must still commit, such as the
 	// waiter a conflicting claim leaves. Call returns it after the commit.
 	refused *Error
@@ -901,6 +911,9 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 	}
 	if tx.hasExpireTick {
 		s.lastExpireTick = tx.expireTick
+	}
+	if tx.connectorWriteKey != "" {
+		s.chargeWindow(tx.connectorWriteKey, 1, tx.connectorWriteAt)
 	}
 	expiries = tx.leaseExpiries
 	if tx.notify {

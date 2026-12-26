@@ -1216,7 +1216,7 @@ func TestConnectorPrincipalUsesTheConsoleMatrixWithinItsScopes(t *testing.T) {
 	read := f.tokens(t, "iris.read", 1)
 	send := f.anotherAssistant(t).tokens(t, "iris.read iris.send", 2)
 	reader := ConnectorPrincipalFor(read.AccessToken, connectorTestResource)
-	for _, operation := range []string{"ui_overview", "ui_threads"} {
+	for _, operation := range []string{"ui_overview", "ui_deliveries", "ui_threads"} {
 		if _, err := f.s.CallAuthorized(t.Context(), reader, operation, Request{}); err != nil {
 			t.Fatal(operation, err)
 		}
@@ -1224,7 +1224,7 @@ func TestConnectorPrincipalUsesTheConsoleMatrixWithinItsScopes(t *testing.T) {
 	if _, err := f.s.CallAuthorized(t.Context(), reader, "ui_message_search", Request{Q: "nothing"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, operation := range []string{"ui_messages", "ui_deliveries", "ui_events", "ui_read", "ui_accounts", "messages", "claim"} {
+	for _, operation := range []string{"ui_messages", "ui_events", "ui_read", "ui_read_to_you", "ui_doctor_get", "ui_revoke", "ui_presence", "ui_accounts", "ui_access", "messages", "claim"} {
 		_, err := f.s.CallAuthorized(t.Context(), reader, operation, Request{})
 		consoleError(t, err, "insufficient_scope")
 	}

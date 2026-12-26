@@ -148,14 +148,28 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		if err := t.row("SELECT repository_id FROM Claim WHERE fence=?", r.Fence).Scan(&repo); err != nil {
 			return nil, missing(err, "unknown claim")
 		}
-		if _, err := t.exec("UPDATE Claim SET revoked_ms=? WHERE fence=? AND revoked_ms IS NULL", t.s.clock.Now().UnixMilli(), r.Fence); err != nil {
+		if err := t.chargeConnectorWrite("operate", connectorOperateLimit); err != nil {
 			return nil, err
 		}
-		return map[string]any{}, t.released(repo, r.Key)
+		result, err := t.exec("UPDATE Claim SET revoked_ms=? WHERE fence=? AND revoked_ms IS NULL", t.s.clock.Now().UnixMilli(), r.Fence)
+		if err != nil {
+			return nil, err
+		}
+		n, _ := result.RowsAffected()
+		revoked := n > 0
+		out := map[string]any{"fence": r.Fence, "repository_id": repo, "revoked": revoked}
+		if !revoked {
+			return out, nil
+		}
+		return out, t.released(repo, r.Key)
 	case "ui_doctor_get":
-		// Every host's last report (ADR 007). A host that never reported is absent, rather
-		// than shown as healthy.
-		rows, err := t.rows("SELECT host,report FROM HostReport ORDER BY host")
+		// Every host's last report (ADR 007), or one host's when r.Host names it (ADR 053). A host
+		// that never reported is absent, rather than shown as healthy.
+		query, args := "SELECT host,report FROM HostReport ORDER BY host", []any(nil)
+		if r.Host != "" {
+			query, args = "SELECT host,report FROM HostReport WHERE host=? ORDER BY host", []any{r.Host}
+		}
+		rows, err := t.rows(query, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -394,8 +408,8 @@ func (t *transaction) overview() (map[string]any, error) {
 	}
 	for _, c := range claims {
 		// Global claim fence counters reveal claim volume in hidden repositories.
-		// Only operators keep them, for revoking claims in the console.
-		if t.connector != nil || (t.console != nil && t.console.Role != "operator") {
+		// Only operators (and operator connectors with iris.operate) keep them, for revoking claims.
+		if t.hideClaimFence() {
 			delete(c, "fence")
 		}
 		if label := nameLabel[c["holder"].(string)]; label != "" {
@@ -982,7 +996,7 @@ func (s *Store) readThread(ctx context.Context, r Request) (map[string]any, erro
 					return fail("bad_request", "reload the console to acknowledge this thread")
 				}
 			}
-			n, err := t.readBatch(r, &cursor, lastCreated.Int64)
+			n, err := t.readBatch(r, &cursor, lastCreated.Int64, first)
 			if err != nil {
 				return err
 			}
@@ -1032,7 +1046,7 @@ const readBatchSQL = readCandidates + `m.created_ms=?4 AND m.rowid>=?5
 const readShownSQL = `SELECT m.created_ms,m.rowid,d.rowid FROM Message m JOIN Delivery d ON ` + readUnread + `
  WHERE +m.thread_id=?2 AND m.id IN (SELECT value FROM json_each(?4)) LIMIT ?5`
 
-func (t *transaction) readBatch(r Request, cursor *readCursor, lastCreated int64) (int, error) {
+func (t *transaction) readBatch(r Request, cursor *readCursor, lastCreated int64, first bool) (int, error) {
 	// The same visible message must still exist in every batch. In particular
 	// an intervening forget cannot let a new message reuse a deleted rowid.
 	visible, args := t.visibleIn("m", r.RepositoryID)
@@ -1048,6 +1062,11 @@ func (t *transaction) readBatch(r Request, cursor *readCursor, lastCreated int64
 			return 0, err
 		}
 		query, args = readShownSQL, []any{r.RepositoryID, r.Key, highWater, ids, readBatchSize + 1}
+	}
+	if first {
+		if err := t.chargeConnectorWrite("mark-read", connectorMarkReadLimit); err != nil {
+			return 0, err
+		}
 	}
 	rows, err := t.rows(query, args...)
 	if err != nil {
