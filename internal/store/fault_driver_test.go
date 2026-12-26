@@ -126,7 +126,7 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 }
 
 func TestStorageFailuresRollBackAndRetry(t *testing.T) {
-	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-lost-place", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "vote-open", "vote-open-cached", "vote-cast", "vote-cast-cached", "votes", "votes-one", "agent_presence", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "agents-page", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_threads-relevance", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
+	for _, op := range []string{"sessions", "sessions-supersede", "sessions-outside-supersede", "sessions-end", "sessions-end-replay", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-lost-place", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "vote-open", "vote-open-cached", "vote-cast", "vote-cast-cached", "votes", "votes-one", "agent_presence", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "agents-page", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_threads-relevance", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
 		t.Run(op, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			a, ar := session(t, s, 1)
@@ -691,6 +691,64 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 					call(t, s, "sessions_outside", Request{Client: "codex", Host: "home", SessionID: "first", Cwd: "/home/first", Source: "hook"})
 				}
 				r = Request{Client: "codex", Host: "home", SessionID: "outside", Cwd: "/home/tmp", Source: "hook"}
+			case "sessions-supersede":
+				route = "sessions"
+				oldReq := Request{Client: "kimi", Host: "host", SessionID: "sup-old", Cwd: "/repo/w1", Worktree: "/repo/w1", RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Source: "hook", ClientPID: 777, ClientPIDStartMS: 8888, SingleSession: true}
+				oldOut := call(t, s, "sessions", oldReq)
+				oldActor := Request{ExecutionID: oldOut["execution_id"].(string), Generation: oldOut["generation"].(int64)}
+				mid1Req := oldReq
+				mid1Req.SessionID, mid1Req.ParentSessionID = "sup-mid1", "sup-old"
+				mid1Out := call(t, s, "sessions", mid1Req)
+				mid2Req := oldReq
+				mid2Req.SessionID, mid2Req.ParentSessionID = "sup-mid2", "sup-mid1"
+				mid2Out := call(t, s, "sessions", mid2Req)
+				leafReq := oldReq
+				leafReq.SessionID, leafReq.ParentSessionID = "sup-leaf", "sup-mid2"
+				leafOut := call(t, s, "sessions", leafReq)
+				leafActor := Request{ExecutionID: leafOut["execution_id"].(string), Generation: leafOut["generation"].(int64)}
+				call(t, s, "end", Request{ExecutionID: mid1Out["execution_id"].(string), Generation: 1})
+				call(t, s, "end", Request{ExecutionID: mid2Out["execution_id"].(string), Generation: 1})
+				unrelReq := oldReq
+				unrelReq.SessionID, unrelReq.ClientPID, unrelReq.ClientPIDStartMS = "unrel-root", 778, 8889
+				unrelOut := call(t, s, "sessions", unrelReq)
+				unrelChildReq := unrelReq
+				unrelChildReq.SessionID, unrelChildReq.ParentSessionID = "unrel-child", "unrel-root"
+				call(t, s, "sessions", unrelChildReq)
+				call(t, s, "end", Request{ExecutionID: unrelOut["execution_id"].(string), Generation: 1})
+				call(t, s, "claim", claimRequest(oldActor, "sup-claim", "sup-held", "exact"))
+				call(t, s, "claim", claimRequest(leafActor, "sup-leaf-claim", "sup-leaf-held", "exact"))
+				call(t, s, "touch", touchRequest(b, "wait-sup-held", "sup-held"))
+				supMail := a
+				supMail.Key, supMail.To, supMail.Body = "sup-mail", []string{oldOut["agent"].(map[string]any)["name"].(string), leafOut["agent"].(map[string]any)["name"].(string)}, "inflight before clear"
+				call(t, s, "messages", supMail)
+				call(t, s, "inbox", oldActor)
+				call(t, s, "inbox", leafActor)
+				r = oldReq
+				r.SessionID, r.SupersedeProcess = "sup-new", true
+			case "sessions-outside-supersede":
+				route = "sessions_outside"
+				oldOutReq := Request{Client: "kimi", Host: "home", SessionID: "out-old", Cwd: "/home/tmp", Source: "hook", ClientPID: 779, ClientPIDStartMS: 8890, SingleSession: true}
+				call(t, s, "sessions_outside", oldOutReq)
+				r = oldOutReq
+				r.SessionID, r.SupersedeProcess = "out-new", true
+			case "sessions-end", "sessions-end-replay":
+				route = "sessions_end"
+				endRootReq := Request{Client: "kimi", Host: "host", SessionID: "end-root", Cwd: "/repo/w1", Worktree: "/repo/w1", RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Source: "hook", ClientPID: 780, ClientPIDStartMS: 8891, SingleSession: true}
+				endRootOut := call(t, s, "sessions", endRootReq)
+				endRootActor := Request{ExecutionID: endRootOut["execution_id"].(string), Generation: 1}
+				endChildReq := endRootReq
+				endChildReq.SessionID, endChildReq.ParentSessionID = "end-child", "end-root"
+				call(t, s, "sessions", endChildReq)
+				call(t, s, "claim", claimRequest(endRootActor, "end-claim", "end-held", "exact"))
+				call(t, s, "touch", touchRequest(b, "wait-end-held", "end-held"))
+				endMail := a
+				endMail.Key, endMail.To, endMail.Body = "end-mail", []string{endRootOut["agent"].(map[string]any)["name"].(string)}, "inflight before end"
+				call(t, s, "messages", endMail)
+				call(t, s, "inbox", endRootActor)
+				r = Request{Client: "kimi", Host: "host", SessionID: "end-root", Generation: 1}
+				if op == "sessions-end-replay" {
+					call(t, s, "sessions_end", r)
+				}
 			case "merge-outside", "merge-outside-dry-run":
 				// A quiet folder project with mail, a wait and a shell baseline moves into its
 				// host's context, which takes none of its aliases (ADR 034, decision 9).

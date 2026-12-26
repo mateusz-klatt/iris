@@ -114,6 +114,8 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			out, err = t.session(r)
 		case "sessions_outside":
 			out, err = t.sessionOutside(r)
+		case "sessions_end":
+			out, err = t.sessionEnd(r)
 		case "succeed":
 			out, err = t.succeed(r)
 		case "bind":
@@ -278,7 +280,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 				if !t.replayed {
 					err = t.event("", "", "changed", "")
 				}
-			case "sessions", "sessions_outside", "end", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack":
+			case "sessions", "sessions_outside", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack":
 				err = t.event("", "", "changed", "")
 			}
 		}
