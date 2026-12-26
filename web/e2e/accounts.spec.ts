@@ -597,7 +597,7 @@ test("the secret of a new assistant stays readable in its place while the consol
     return { x, width };
   };
   const before = await place();
-  await page.route("**/v1/ui/overview", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/v1/ui/overview**", (route) => route.fulfill({ status: 503 }));
   // The console refreshes on its own every 30 seconds.
   await page.clock.fastForward(30_000);
   await expect(page.getByRole("alert")).toContainText("Iris could not load this view.");
@@ -606,7 +606,7 @@ test("the secret of a new assistant stays readable in its place while the consol
   await expect(credentials).toBeFocused();
   expect(await place()).toEqual(before);
   await fitsScreen(page);
-  await page.unroute("**/v1/ui/overview");
+  await page.unroute("**/v1/ui/overview**");
   await page.getByRole("alert").getByRole("button").click();
   await expect(page.getByRole("navigation")).toBeVisible();
   await expect(credentials.getByText(clientSecret)).toBeVisible();

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, getDeliveryProblems, getDoctor, listThreads, readThread, revokeClaim, setConsoleCsrf, watchUi, type WatchFrame } from "./api";
+import { ApiError, getDeliveryProblems, getDoctor, getOverview, getRepositoryAliases, listAgents, listThreads, readThread, revokeClaim, setConsoleCsrf, watchUi, type WatchFrame } from "./api";
 import { server } from "./test/server";
 import { http, HttpResponse } from "msw";
 
@@ -369,6 +369,49 @@ describe("delivery problems", () => {
     await expect(getDeliveryProblems("rp a")).resolves.toEqual(body);
     await expect(getDeliveryProblems()).resolves.toEqual(body);
     expect(seen).toEqual(["?repository_id=rp%20a", ""]);
+  });
+});
+
+describe("compact overview, agents and repository aliases", () => {
+  it("requests full or compact overview and uses compact overview for default watch checks", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const searches: string[] = [];
+    server.use(
+      http.get("*/v1/ui/overview", ({ request }) => {
+        searches.push(new URL(request.url).search);
+        return HttpResponse.json({ repositories: [], agents: [], claims: [], human_unread: 0 });
+      }),
+    );
+
+    await getOverview();
+    await getOverview({ compact: true });
+    const stop = watchUi(() => undefined);
+    FakeSocket.latest?.close();
+    await vi.waitFor(() => expect(searches).toEqual(["", "?compact=1", "?compact=1"]));
+    stop();
+  });
+
+  it("serializes agent list filters and fetches repository aliases by encoded ID", async () => {
+    const queries: Record<string, string>[] = [];
+    server.use(
+      http.get("*/v1/ui/agents", ({ request }) => {
+        queries.push(Object.fromEntries(new URL(request.url).searchParams));
+        return HttpResponse.json({ as_of: "2026-12-26T00:00:00Z", agents: [], next: "cur_1" });
+      }),
+      http.get("*/v1/ui/repositories/:id/aliases", ({ params }) => {
+        expect(params.id).toBe("rp/a b");
+        return HttpResponse.json({ repository_id: "rp/a b", aliases: ["remote:github.com/o/r"] });
+      }),
+    );
+
+    await expect(listAgents()).resolves.toEqual({ as_of: "2026-12-26T00:00:00Z", agents: [], next: "cur_1" });
+    await expect(listAgents({ repository_id: "rp_1", name_prefix: "codex-", state: "inactive", before: "c1", limit: 100 }))
+      .resolves.toEqual({ as_of: "2026-12-26T00:00:00Z", agents: [], next: "cur_1" });
+    expect(queries).toEqual([
+      {},
+      { repository_id: "rp_1", name_prefix: "codex-", state: "inactive", before: "c1", limit: "100" },
+    ]);
+    await expect(getRepositoryAliases("rp/a b")).resolves.toEqual(["remote:github.com/o/r"]);
   });
 });
 

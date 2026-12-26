@@ -953,7 +953,7 @@ describe("the alert for mail to you", () => {
     // first and the effects of that commit.
     const realFetch = globalThis.fetch;
     const answers: ((overview: Overview) => void)[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => String(input).endsWith("/v1/ui/overview")
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => new URL(String(input)).pathname === "/v1/ui/overview"
       ? new Promise((resolve) => answers.push((overview) => resolve({ ok: true, json: () => Promise.resolve(overview) } as Response)))
       : realFetch(input, init));
     act(() => onFrame({ cursor: 2, kind: "changed" }));

@@ -2,8 +2,23 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Agent } from "./api";
 import { AgentName } from "./AgentName";
+import { InactiveAgentsControls } from "./InactiveAgentsControls";
 
-export function RecipientPicker({ agents, selected, onChange, allowHuman = true, scopes = {}, describedBy }: {
+export function RecipientPicker({
+  agents,
+  selected,
+  onChange,
+  allowHuman = true,
+  scopes = {},
+  describedBy,
+  onInactiveChange,
+  onSearchChange,
+  inactiveLoading,
+  inactiveError,
+  hasMoreInactive,
+  onLoadMoreInactive,
+  onRetryInactive,
+}: {
   agents: Agent[];
   selected: string[];
   onChange: (ids: string[]) => void;
@@ -12,6 +27,13 @@ export function RecipientPicker({ agents, selected, onChange, allowHuman = true,
   /** Labels by repository id for agents whose record is not a project, such as a host's context
    * of sessions outside git (ADR 034). */
   scopes?: Record<string, string>;
+  onInactiveChange?: (include: boolean) => void;
+  onSearchChange?: (query: string) => void;
+  inactiveLoading?: boolean;
+  inactiveError?: boolean;
+  hasMoreInactive?: boolean;
+  onLoadMoreInactive?: () => void;
+  onRetryInactive?: () => void;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -28,8 +50,25 @@ export function RecipientPicker({ agents, selected, onChange, allowHuman = true,
   return <fieldset className="recipient-picker" aria-describedby={describedBy}>
     <legend>{t("operator.recipients")}</legend>
     <label htmlFor={search}>{t("compose.recipientSearch")}</label>
-    <input id={search} name="recipient_search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
-    <label><input id={`${pickerId}-inactive`} name="recipient_show_inactive" type="checkbox" checked={inactive} onChange={(event) => setInactive(event.target.checked)} />{t("console.showInactive")}</label>
+    <input id={search} name="recipient_search" type="search" value={query} onChange={(event) => {
+      const next = event.target.value;
+      setQuery(next);
+      onSearchChange?.(next);
+    }} />
+    <label><input id={`${pickerId}-inactive`} name="recipient_show_inactive" type="checkbox" checked={inactive} onChange={(event) => {
+      const next = event.target.checked;
+      setInactive(next);
+      onInactiveChange?.(next);
+    }} />{t("console.showInactive")}</label>
+    {inactive ? (
+      <InactiveAgentsControls
+        loading={inactiveLoading}
+        error={inactiveError}
+        hasMore={hasMoreInactive}
+        onLoadMore={onLoadMoreInactive}
+        onRetry={onRetryInactive}
+      />
+    ) : null}
     <div className="recipient-options">
       {matches.map((agent) => <label key={agent.id} className="recipient-option">
         <input id={`${pickerId}-option-${agent.id}`} name="recipients" type="checkbox" checked={selected.includes(agent.id)} onChange={(event) => onChange(event.target.checked ? [...selected, agent.id] : selected.filter((id) => id !== agent.id))} />

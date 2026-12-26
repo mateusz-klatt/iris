@@ -24,7 +24,7 @@ test.beforeEach(async ({ page }) => {
 // it must fit the screen, with long names and a wide code block, and only its button sends.
 test("the review before a send fits a phone and sends only on Send", async ({ page }) => {
   const sent: unknown[] = [];
-  await page.route("**/v1/ui/overview", (route) =>
+  await page.route("**/v1/ui/overview**", (route) =>
     route.fulfill({
       json: {
         repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "rw" }],
