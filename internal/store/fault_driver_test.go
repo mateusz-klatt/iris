@@ -107,6 +107,11 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 			t.Fatal(err)
 		}
 	}
+	if s.authDB != nil {
+		if err := s.authDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	db, err := sql.Open(name, file)
 	if err != nil {
 		t.Fatal(err)
@@ -116,11 +121,16 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 	if err != nil {
 		t.Fatal(err)
 	}
+	authDB, err := openSQLite(name, readOnlyDSN(file), 2, "PRAGMA query_only=ON")
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.mu.Lock()
 	f.count = 0
 	f.trace = nil
 	f.mu.Unlock()
 	s.db = db
+	s.authDB = authDB
 	s.readDB = readDB
 	s.driverName = name
 	return f

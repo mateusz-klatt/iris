@@ -255,8 +255,8 @@ In one writer transaction, the hub checks the newest retained Execution for `(ho
   (and thus `G+1`), and `G+1` is still `active` in the current boot epoch with
   `recovery_deadline IS NULL` and a strictly positive remaining lease (`lease_ms > 0`), the hub
   returns that exact recorded `G+1` child with remaining `lease_ms` and performs no session or
-  domain DB writes (bearer authentication for a named host token still records `last_used_ms` and
-  `requests` on `HostToken` as on every authenticated request): replay runs neither the expiry sweep
+  domain DB writes (bearer authentication for a named host token still counts `last_used_ms` and
+  `requests` on `HostToken` as for every authenticated request): replay runs neither the expiry sweep
   nor stall credit and never renews the lease, updates `last_seen_ms` or `hook_seen_ms`, grants
   claims, emits `GenerationChange`, or emits an event. A recovering, ended, expired, superseded,
   ordinary-registration, or unrelated child is refused.
@@ -1993,6 +1993,9 @@ duplicate returns `conflict`.
 and `tokens`. Each entry includes `name`, `created_ms`, `revoked_ms`, `last_used_ms`, `requests`,
 `host_id`, `observation_host_id`, `last_machine_use_ms`, `observed_mismatch_ms` and
 `denied_mismatch_ms`. The time fields use epoch milliseconds. Unset values are `null`.
+The hub counts `last_used_ms` and `requests` in memory and writes them at most once a minute per
+token, before this answer and when it stops. A hub that is killed loses the uses since the last
+write. If the database is busy or can't be written, the answer can lack them too.
 The token of a computer that a person added themselves
 ([ADR 051](adr/051-account-scoped-host-tokens.md)) also has `owner_account_id`, the console account
 it belongs to, and `label`, what the person calls the computer. All other entries leave both out.

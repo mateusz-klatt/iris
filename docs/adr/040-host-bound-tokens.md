@@ -27,7 +27,10 @@ access. A stolen host token will still give the holder that host's authority.
   [internal/store/migrations/005.sql:1–9](../../internal/store/migrations/005.sql#L1-L9).
 - `iris serve` reads its owner bearer from its own token file. The hub checks that
   bearer first and labels it `(legacy)`. Other bearers are looked up by digest and
-  revocation state on each request, updating `last_used_ms` and `requests`. The HTTP
+  revocation state on each request, updating `last_used_ms` and `requests`. (Amended on
+  2026-12-26: the check still runs on each request and is not cached, but only reads. The two
+  counters are written at most once a minute per token, because one more commit per request made
+  hooks wait for the one writer. See D9 in [architecture](../architecture.md).) The HTTP
   principal carries only name and digest. Ordinary machine HTTP dispatch calls
   `Store.Call`, with the digest used for message rate attribution. The separate
   store authorization matrix has a principal kind and a console session digest,

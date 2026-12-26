@@ -164,6 +164,7 @@ func (t *transaction) pendingEnrollment(digest []byte, now int64) (hostEnrollmen
 // OwnHosts lists the computers that the signed-in person has added, and the codes that a computer
 // can still use. A row that cannot be read fails the whole list.
 func (s *Store) OwnHosts(ctx context.Context, p Principal) ([]OwnHost, []HostEnrollment, error) {
+	s.storeTokenUses(ctx)
 	var hosts []OwnHost
 	var pending []HostEnrollment
 	err := s.readTransact(ctx, func(t *transaction) error {
