@@ -175,6 +175,9 @@ var connectorActionSchema string
 //go:embed migrations/050.sql
 var deliveryAckedSchema string
 
+//go:embed migrations/051.sql
+var eventNumbersSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -541,7 +544,13 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		if _, err := t.execQuiet(ensureConnectorKeySQL, newConnectorKey()); err != nil {
 			return err
 		}
+		if err := t.repairEventNumbers(); err != nil {
+			return err
+		}
 		if _, err := t.exec("UPDATE Meta SET boot_epoch=boot_epoch+1 WHERE id=1"); err != nil {
+			return err
+		}
+		if err := t.saveEventNumbersEpoch(); err != nil {
 			return err
 		}
 		// The connector clock floor survives restarts, so a clock that went back while the hub
@@ -1182,14 +1191,34 @@ func (t *transaction) event(agent, ex, kind, object string) error {
 // from the Execution: a submodule wait belongs to the submodule (ADR 033).
 // Every other event leaves both columns null.
 func (t *transaction) eventAt(agent, ex, kind, object, worktreeKey, repo string) error {
-	_, err := t.exec("INSERT INTO Event(kind,agent_id,execution_id,object_id,created_ms,worktree_key,repository_id) VALUES(?,NULLIF(?,''),NULLIF(?,''),?,?,NULLIF(?,''),NULLIF(?,''))", kind, agent, ex, object, t.s.clock.Now().UnixMilli(), worktreeKey, repo)
-	if err == nil {
-		t.notify = true
+	now := t.s.clock.Now().UnixMilli()
+	if agent == "" {
+		_, err := t.exec("INSERT INTO Event(kind,agent_id,execution_id,object_id,created_ms,worktree_key,repository_id) VALUES(?,NULL,NULLIF(?,''),?,?,NULLIF(?,''),NULLIF(?,''))", kind, ex, object, now, worktreeKey, repo)
+		if err == nil {
+			t.notify = true
+		}
+		return err
 	}
-	return err
+	var seq int64
+	if err := t.row("UPDATE Agent SET event_seq=event_seq+1 WHERE id=? RETURNING event_seq", agent).Scan(&seq); err != nil {
+		return err
+	}
+	if _, err := t.exec("INSERT INTO Event(kind,agent_id,execution_id,object_id,created_ms,worktree_key,repository_id,agent_seq) VALUES(?,?,NULLIF(?,''),?,?,NULLIF(?,''),NULLIF(?,''),?)", kind, agent, ex, object, now, worktreeKey, repo, seq); err != nil {
+		return err
+	}
+	if kind == "inbox_changed" {
+		if _, err := t.exec("UPDATE Delivery SET attention_seq=? WHERE id=?", seq, object); err != nil {
+			return err
+		}
+	}
+	t.notify = true
+	return nil
 }
 func (t *transaction) repoEvent(repo, kind, object string) error {
-	_, err := t.exec(`INSERT INTO Event(kind,agent_id,object_id,created_ms) SELECT ?,id,?,? FROM Agent WHERE repository_id=? AND retired_ms IS NULL`, kind, object, t.s.clock.Now().UnixMilli(), repo)
+	if _, err := t.exec(`UPDATE Agent SET event_seq=event_seq+1 WHERE repository_id=? AND retired_ms IS NULL`, repo); err != nil {
+		return err
+	}
+	_, err := t.exec(`INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT ?,id,?,?,event_seq FROM Agent WHERE repository_id=? AND retired_ms IS NULL`, kind, object, t.s.clock.Now().UnixMilli(), repo)
 	if err == nil {
 		t.notify = true
 	}

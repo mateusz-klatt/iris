@@ -561,7 +561,7 @@ func TestHTTPHeartbeatExactV0115GoldenBytes(t *testing.T) {
 			sid:      "S-gold-in",
 			cwd:      "/repo/w",
 			wantLive: "{\"agent\":{\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-w\"},\"capabilities\":[\"shell_scope\",\"file_claims\"],\"execution_id\":\"<EXEC_ID>\",\"generation\":1,\"lease_ms\":60000,\"repository_id\":\"<REPO_ID>\",\"session_id\":\"S-gold-in\",\"worktree\":\"/repo/w\"}\n",
-			wantRec:  "{\"agent\":{\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-w\"},\"attention\":{\"available\":0,\"high_water\":1,\"identity\":null,\"monitored\":false,\"unread\":0},\"capabilities\":[\"shell_scope\",\"file_claims\"],\"claims\":[],\"execution_id\":\"<EXEC_ID>\",\"generation\":1,\"handle\":\"<EXEC_ID>\",\"lease_ms\":60000,\"peers\":[{\"branch\":\"main\",\"client\":\"codex\",\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-w\",\"state\":\"active\",\"worktree\":\"/repo/w\"}],\"repository_id\":\"<REPO_ID>\",\"session_id\":\"S-gold-in\",\"unread\":0,\"worktree\":\"/repo/w\"}\n",
+			wantRec:  "{\"agent\":{\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-w\"},\"attention\":{\"available\":0,\"high_water\":0,\"identity\":null,\"monitored\":false,\"unread\":0},\"capabilities\":[\"shell_scope\",\"file_claims\"],\"claims\":[],\"execution_id\":\"<EXEC_ID>\",\"generation\":1,\"handle\":\"<EXEC_ID>\",\"lease_ms\":60000,\"peers\":[{\"branch\":\"main\",\"client\":\"codex\",\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-w\",\"state\":\"active\",\"worktree\":\"/repo/w\"}],\"repository_id\":\"<REPO_ID>\",\"session_id\":\"S-gold-in\",\"unread\":0,\"worktree\":\"/repo/w\"}\n",
 		},
 		{
 			name:     "outside repository",
@@ -569,7 +569,7 @@ func TestHTTPHeartbeatExactV0115GoldenBytes(t *testing.T) {
 			sid:      "S-gold-out",
 			cwd:      "/tmp/outside",
 			wantLive: "{\"agent\":{\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\"},\"capabilities\":[\"shell_scope\",\"file_claims\"],\"execution_id\":\"<EXEC_ID>\",\"generation\":1,\"lease_ms\":60000,\"outside_git\":true,\"repository_id\":\"<REPO_ID>\",\"session_id\":\"S-gold-out\",\"worktree\":\"/tmp/outside\"}\n",
-			wantRec:  "{\"agent\":{\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\"},\"attention\":{\"available\":0,\"high_water\":1,\"identity\":null,\"monitored\":false,\"unread\":0},\"capabilities\":[\"shell_scope\",\"file_claims\"],\"claims\":[],\"execution_id\":\"<EXEC_ID>\",\"generation\":1,\"handle\":\"<EXEC_ID>\",\"lease_ms\":60000,\"outside_git\":true,\"peers\":[{\"branch\":\"\",\"client\":\"codex\",\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\",\"state\":\"active\",\"worktree\":\"/tmp/outside\"}],\"repository_id\":\"<REPO_ID>\",\"session_id\":\"S-gold-out\",\"unread\":0,\"worktree\":\"/tmp/outside\"}\n",
+			wantRec:  "{\"agent\":{\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\"},\"attention\":{\"available\":0,\"high_water\":0,\"identity\":null,\"monitored\":false,\"unread\":0},\"capabilities\":[\"shell_scope\",\"file_claims\"],\"claims\":[],\"execution_id\":\"<EXEC_ID>\",\"generation\":1,\"handle\":\"<EXEC_ID>\",\"lease_ms\":60000,\"outside_git\":true,\"peers\":[{\"branch\":\"\",\"client\":\"codex\",\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\",\"state\":\"active\",\"worktree\":\"/tmp/outside\"}],\"repository_id\":\"<REPO_ID>\",\"session_id\":\"S-gold-out\",\"unread\":0,\"worktree\":\"/tmp/outside\"}\n",
 		},
 	}
 
@@ -763,7 +763,7 @@ func TestHTTPUnoptedRoutesExactV0115GoldenBytes(t *testing.T) {
 		outDoc.ExecutionID, "<EXEC_ID>",
 		outDoc.RepositoryID, "<REPO_ID>",
 	)
-	wantOutside := "{\"agent\":{\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\"},\"attention\":{\"available\":0,\"high_water\":2,\"identity\":null,\"monitored\":false,\"unread\":0},\"capabilities\":[\"shell_scope\",\"file_claims\"],\"claims\":[],\"execution_id\":\"<EXEC_ID>\",\"generation\":1,\"handle\":\"<EXEC_ID>\",\"lease_ms\":900000,\"outside_git\":true,\"peers\":[{\"branch\":\"\",\"client\":\"codex\",\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\",\"state\":\"active\",\"worktree\":\"/tmp/outside\"}],\"repository_id\":\"<REPO_ID>\",\"session_id\":\"S-gold-out\",\"unread\":0,\"worktree\":\"/tmp/outside\"}\n"
+	wantOutside := "{\"agent\":{\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\"},\"attention\":{\"available\":0,\"high_water\":0,\"identity\":null,\"monitored\":false,\"unread\":0},\"capabilities\":[\"shell_scope\",\"file_claims\"],\"claims\":[],\"execution_id\":\"<EXEC_ID>\",\"generation\":1,\"handle\":\"<EXEC_ID>\",\"lease_ms\":900000,\"outside_git\":true,\"peers\":[{\"branch\":\"\",\"client\":\"codex\",\"id\":\"<AGENT_ID>\",\"name\":\"codex-host-outside\",\"state\":\"active\",\"worktree\":\"/tmp/outside\"}],\"repository_id\":\"<REPO_ID>\",\"session_id\":\"S-gold-out\",\"unread\":0,\"worktree\":\"/tmp/outside\"}\n"
 	if got := normOut.Replace(string(outRaw)); got != wantOutside {
 		t.Fatalf("/v1/sessions/outside un-opted bytes mismatch:\ngot:  %q\nwant: %q", got, wantOutside)
 	}
@@ -806,7 +806,7 @@ func TestHTTPUnoptedRoutesExactV0115GoldenBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	normShell := strings.NewReplacer(shellDoc.Session.ExecutionID, "<EXEC_ID>")
-	wantShell := "{\"attention\":{\"available\":0,\"high_water\":4,\"identity\":null,\"monitored\":false,\"unread\":0},\"conflicts\":[],\"message\":\"\",\"session\":{\"capabilities\":[\"shell_scope\",\"file_claims\"],\"execution_id\":\"<EXEC_ID>\",\"generation\":1}}\n"
+	wantShell := "{\"attention\":{\"available\":0,\"high_water\":0,\"identity\":null,\"monitored\":false,\"unread\":0},\"conflicts\":[],\"message\":\"\",\"session\":{\"capabilities\":[\"shell_scope\",\"file_claims\"],\"execution_id\":\"<EXEC_ID>\",\"generation\":1}}\n"
 	if got := normShell.Replace(string(shellRaw)); got != wantShell {
 		t.Fatalf("/v1/shell/reconcile un-opted bytes mismatch:\ngot:  %q\nwant: %q", got, wantShell)
 	}
@@ -823,7 +823,7 @@ func TestHTTPUnoptedRoutesExactV0115GoldenBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	normScoped := strings.NewReplacer(scopedDoc.Session.ExecutionID, "<EXEC_ID>")
-	wantScoped := "{\"attention\":{\"available\":0,\"high_water\":6,\"identity\":null,\"monitored\":false,\"unread\":0},\"conflicts\":[],\"message\":\"\",\"session\":{\"capabilities\":[\"shell_scope\",\"file_claims\"],\"execution_id\":\"<EXEC_ID>\",\"generation\":1}}\n"
+	wantScoped := "{\"attention\":{\"available\":0,\"high_water\":0,\"identity\":null,\"monitored\":false,\"unread\":0},\"conflicts\":[],\"message\":\"\",\"session\":{\"capabilities\":[\"shell_scope\",\"file_claims\"],\"execution_id\":\"<EXEC_ID>\",\"generation\":1}}\n"
 	if got := normScoped.Replace(string(scopedRaw)); got != wantScoped {
 		t.Fatalf("/v1/shell/scoped un-opted bytes mismatch:\ngot:  %q\nwant: %q", got, wantScoped)
 	}

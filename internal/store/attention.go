@@ -17,7 +17,7 @@ const watchFresh = 90 * time.Second
 // gives the newest cursor among them, with the event sequence's high-water mark. Every such
 // delivery carries the cursor of its newest inbox_changed event (attention_seq), which outlives
 // the event. sqlite_sequence keeps the high-water mark after retention deletes every event.
-const pendingMailSQL = `SELECT COUNT(*),MAX(attention_seq),COALESCE((SELECT seq FROM sqlite_sequence WHERE name='Event'),0) FROM Delivery WHERE recipient_agent_id=? AND attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)`
+const pendingMailSQL = `SELECT COUNT(*),MAX(attention_seq),(SELECT event_seq FROM Agent WHERE id=?1) FROM Delivery WHERE recipient_agent_id=?1 AND attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)`
 
 // Migration 023 gives a cursor to mail that still needs attention. Each such delivery first takes
 // the event sequence's high-water mark. If any inbox_changed event for it survived retention, it
@@ -31,9 +31,9 @@ const (
 )
 
 // freedPathsSQL counts the claim_available events addressed to e and gives the newest cursor.
-// Such an event always carries e's agent, which the index on (agent_id, seq) uses. It stays
-// until retention removes it, even after the path was taken: availability is historical.
-const freedPathsSQL = `SELECT COUNT(*),MAX(seq) FROM Event WHERE agent_id=? AND kind='claim_available' AND execution_id=?`
+// Such an event always carries e's agent, which event_agent_seq uses. It stays until retention
+// removes it, even after the path was taken: availability is historical.
+const freedPathsSQL = `SELECT COUNT(*),MAX(agent_seq) FROM Event WHERE agent_id=? AND kind='claim_available' AND execution_id=?`
 
 // attention counts e's mail that needs a wake and the paths freed for it, says whether an iris
 // watch for e beat recently, and names the newest pending event. Where a monitor beats, it
@@ -61,7 +61,7 @@ func (t *transaction) attention(e execution) (map[string]any, error) {
 	monitored := watched > 0 && t.s.clock.Now().UnixMilli()-watched < watchFresh.Milliseconds()
 	var identity any
 	if mail.Valid || paths.Valid {
-		identity = map[string]any{"stream": t.s.stream, "cursor": max(mail.Int64, paths.Int64)}
+		identity = map[string]any{"stream": agentStream(t.s.stream, e.AgentID), "cursor": max(mail.Int64, paths.Int64)}
 	}
 	return map[string]any{"unread": unread, "available": available, "monitored": monitored, "identity": identity, "high_water": high}, nil
 }

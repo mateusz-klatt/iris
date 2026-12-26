@@ -29,8 +29,8 @@ var removeDuplicateCopySchema = removeVoteSchema + removeDuplicateCopyOnly
 //go:embed testdata/remove-duplicate-copy.sql
 var removeDuplicateCopyOnly string
 
-// removeVoteSchema undoes migration 048 and, before it, 049 and 050. The historical-driver tests
-// of other packages read testdata/remove-votes.sql directly, so all three live there.
+// removeVoteSchema undoes migration 048 and, before it, 049, 050 and 051. The historical-driver
+// tests of other packages read testdata/remove-votes.sql directly, so all four live there.
 //
 //go:embed testdata/remove-votes.sql
 var removeVoteSchema string
@@ -46,6 +46,14 @@ const removeDeliveryAckedSchema = `DROP INDEX IF EXISTS delivery_unacked_recipie
 DROP TRIGGER IF EXISTS delivery_ack_insert;
 DROP TRIGGER IF EXISTS delivery_ack_delete;
 ALTER TABLE Delivery DROP COLUMN acked;
+`
+
+// removeEventNumbersSchema undoes the event-numbers migration alone (ADR 048).
+const removeEventNumbersSchema = `DROP TABLE IF EXISTS FeatureEpoch;
+DROP INDEX IF EXISTS event_agent_seq;
+ALTER TABLE Event DROP COLUMN agent_seq;
+ALTER TABLE Agent DROP COLUMN pruned_through;
+ALTER TABLE Agent DROP COLUMN event_seq;
 `
 
 // The file also undoes the mail-to-a-person migration, ConsoleRevision's other counter. The

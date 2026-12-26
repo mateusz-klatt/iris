@@ -79,7 +79,7 @@ func TestMigration050BackfillsAndSyncsDeliveryAckedTriggers(t *testing.T) {
 	call(t, s, "ack", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Attempt: number(deliveries[0]["attempt"]), Key: ackedID})
 
 	// Simulate reopening from schema 49 with existing Ack and unacked rows.
-	execAll(t, s, removeDeliveryAckedSchema, "PRAGMA user_version=49")
+	execAll(t, s, removeEventNumbersSchema, removeDeliveryAckedSchema, "PRAGMA user_version=49")
 	s = restart(t, s, file, clock)
 
 	var version, ackedVal, openVal int

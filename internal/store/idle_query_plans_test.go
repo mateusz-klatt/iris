@@ -101,7 +101,7 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 				{"a member's attention count", pendingDeliveriesSQL + visible, member(agent), waiting},
 				{"a member's pending mail", pendingMailSQL + visible, member(agent), waiting},
 				{"a member's mail to replay", pendingReplaySQL + visible, member(int64(1), agent), waiting},
-				{"a member's event page", fmt.Sprintf(agentEventsSQL, visible), append(member(), int64(0), agent, r.ExecutionID, 100), append(waiting, "event_recipient_cursor")},
+				{"a member's event page", fmt.Sprintf(agentEventsSQL, visible), append(member(), int64(0), agent, r.ExecutionID, 100), append(waiting, "event_agent_seq")},
 				{"a member's repositories", memberScopeSQL, []any{"account", "outside:host"}, []string{"RepositoryAlias USING COVERING INDEX sqlite_autoindex_RepositoryAlias_1 (alias>? AND alias<?)"}},
 				{"stall credit", creditStallSQL, []any{clock.Tick(), stallStepMS, stallCapMS, s.epoch, clock.Tick() - 10000, clock.Tick(), stallCapMS, clock.Tick()}, []string{"execution_active_deadline"}},
 				{"execution expiry", expireExecutionsSQL, []any{clock.Now().UnixMilli(), s.epoch, clock.Tick()}, []string{"execution_active_deadline"}},
@@ -111,8 +111,8 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 				{"console expiry", expireConsoleSessionsSQL, []any{clock.Now().UnixMilli()}, []string{"console_session_expiry"}},
 				{"attention count", pendingDeliveriesSQL, []any{agent}, []string{"delivery_attention_recipient"}},
 				{"pending mail and its identity", pendingMailSQL, []any{agent}, []string{"delivery_attention_recipient"}},
-				{"freed paths and their identity", freedPathsSQL, []any{agent, r.ExecutionID}, []string{"event_recipient_cursor"}},
-				{"event page", fmt.Sprintf(agentEventsSQL, ""), []any{int64(0), agent, r.ExecutionID, 100}, []string{"event_recipient_cursor", "delivery_attention_recipient"}},
+				{"freed paths and their identity", freedPathsSQL, []any{agent, r.ExecutionID}, []string{"event_agent_seq"}},
+				{"event page", fmt.Sprintf(agentEventsSQL, ""), []any{int64(0), agent, r.ExecutionID, 100}, []string{"event_agent_seq", "delivery_attention_recipient"}},
 			} {
 				details := queryPlan(t, s, query.sql, query.args...)
 				plan := strings.Join(details, "; ")

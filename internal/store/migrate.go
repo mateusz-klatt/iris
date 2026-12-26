@@ -272,5 +272,10 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < eventNumbersVersion {
+		if _, err := t.exec(eventNumbersSchema); err != nil {
+			return err
+		}
+	}
 	return nil
 }

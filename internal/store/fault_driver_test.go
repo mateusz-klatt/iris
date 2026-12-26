@@ -263,7 +263,7 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				r.Kind, r.Worktree, r.WorktreeID = "after", "/repo/scope", "dev:replacement"
 			case "monitor-legacy-rewind":
 				freed := freeFor(t, s, a, b, "legacy", "released.go")
-				if _, err := s.db.Exec("UPDATE Event SET repository_id=NULL WHERE seq=?", freed); err != nil {
+				if _, err := s.db.Exec("UPDATE Event SET repository_id=NULL WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", b.ExecutionID, freed); err != nil {
 					t.Fatal(err)
 				}
 				route, r = "monitor_cursor", b

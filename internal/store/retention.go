@@ -64,11 +64,14 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 		now := t.s.clock.Now()
 		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
 		retryCutoff := t.retryNow() - operationHorizon.Milliseconds()
+		if _, err := t.exec(sweepPruneMarksSQL, ms(eventHorizon), ms(eventSettled)); err != nil {
+			return err
+		}
 		steps := []struct {
 			name, query string
 			args        []any
 		}{
-			{"events", `DELETE FROM Event WHERE created_ms<? OR (created_ms<? AND seq<=(SELECT MIN(c.seq) FROM Cursor c JOIN Execution e ON e.id=c.execution_id WHERE e.state='active'))`, []any{ms(eventHorizon), ms(eventSettled)}},
+			{"events", sweepDeleteEventsSQL, []any{ms(eventHorizon), ms(eventSettled)}},
 			{"operations", expireOperations, []any{retryCutoff}},
 			{"operations", expireConsoleOperations, []any{retryCutoff}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
