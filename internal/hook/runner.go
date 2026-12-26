@@ -30,6 +30,11 @@ type outsideHub interface {
 	RegisterOutsideSession(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
 }
 
+// sessionEndHub ends a session atomically by session identity, as hubclient.Client does (ADR 036).
+type sessionEndHub interface {
+	EndSession(context.Context, hubclient.SessionEndRequest) (hubclient.SessionEndResponse, error)
+}
+
 // errOlderHub is a hub without the outside route. It is no failure: the hook allows the event and
 // registers nothing, as a hook did outside git before ADR 034.
 var errOlderHub = errors.New("the hub has no route for sessions outside git")
@@ -455,47 +460,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 	case KindStop:
 		return r.cursorStop(ctx, state, ev, repo)
 	case KindSessionEnd:
-		state.at("session")
-		sess, attempt, err := r.registerWithAttempt(ctx, state, ev, repo, "session", nil)
-		if errors.Is(err, errOlderHub) {
-			return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
-		}
-		if err != nil {
-			return state.fail(err, allow)
-		}
-		if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
-			return state.fail(admitErr, allow)
-		}
-		r.learnScope(sess.Capabilities)
-		// Session end is a best-effort speed-up. A missed call still expires the lease.
-		state.at("end")
-		if err := r.Hub.EndExecution(ctx, sess.ExecutionID, sess.Generation); err != nil {
-			return state.fail(err, allow)
-		}
-		r.forgetGrokSessionFile(ev)
-		if m := r.memory(); m != nil {
-			if files, ok := m.(fileMemory); ok {
-				observeLeftover := func(leftover string) {
-					state.observe(SessionEvidenceCleanupFailed + " at " + leftover)
-				}
-				if failed := files.forgetEvidenceObserved(string(ev.Client), ev.SessionID, sess.Generation, lockDeadlineFromCtx(ctx), attempt.successionEnabled, observeLeftover); failed != "" {
-					if attempt.successionEnabled {
-						state.observe(SessionEvidenceWriteFailed + " at " + failed)
-					} else {
-						state.observe(damagedGenerationObservation(failed))
-					}
-				}
-			} else {
-				m.Forget(string(ev.Client), ev.SessionID, sess.Generation)
-			}
-		}
-		// What the session was told goes with it; its wake file stays (ADR 017, decision 3).
-		if am, ok := r.memory().(attentionMemory); ok {
-			if err := am.forgetAttention(string(ev.Client), ev.SessionID); err != nil {
-				r.recordFailureDeadline(ctx, stageSessionFiles, err, nil)
-			}
-		}
-		return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
+		return r.sessionEnd(ctx, state, ev, repo, allow)
 	default: // needsNetwork leaves only an edit that is about to run.
 		state.at("paths")
 		if len(ev.Paths) == 0 {
@@ -728,6 +693,9 @@ func (r Runner) registerWithAttempt(ctx context.Context, state *runState, ev Eve
 	if req.Generation == 0 {
 		req.RetryGeneration = max(attempt.genFloor, sentEndedThrough)
 	}
+	if req.Generation > 0 || req.RetryGeneration > 0 {
+		req.SupersedeProcess = false
+	}
 	send := r.Hub.RegisterSession
 	if repo.Worktree == "" {
 		// A session outside git registers on its own route (ADR 034). A hub without it refuses as
@@ -757,6 +725,7 @@ func (r Runner) registerWithAttempt(ctx context.Context, state *runState, ev Eve
 		if hubclient.IsCode(err, "lost") && !attempt.vetoed && ctx.Err() == nil {
 			req.RetryGeneration = max(floor, attempt.genFloor)
 			req.Generation = 0
+			req.SupersedeProcess = false
 			req.EndedThrough = max(attempt.endedFloor, endedThrough)
 			req.RetryGeneration = max(req.RetryGeneration, req.EndedThrough)
 			attempt.retryRecord = attempt.preSnap.Record
@@ -965,8 +934,7 @@ func (r Runner) repoFor(ev Event) (gitinfo.Repo, error) {
 // make the system refuse a name.
 var osHostname = os.Hostname
 
-func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionRequest, error) {
-	anc := r.ancestor()
+func (r Runner) resolveHost() (string, error) {
 	hostname := func() (string, error) {
 		if r.Host != nil {
 			return r.Host(), nil
@@ -975,16 +943,108 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionReques
 		// host: the run then fails open without registering under a host it cannot name.
 		return osHostname()
 	}
-	resolveHost := hostname
 	if hub, ok := r.Hub.(interface {
 		EffectiveHost(func() (string, error)) (string, error)
 	}); ok {
-		resolveHost = func() (string, error) { return hub.EffectiveHost(hostname) }
+		return hub.EffectiveHost(hostname)
 	}
-	host, err := resolveHost()
+	return hostname()
+}
+
+func (r Runner) sessionEnd(ctx context.Context, state *runState, ev Event, repo gitinfo.Repo, allow Output) Output {
+	endHub, ok := r.Hub.(sessionEndHub)
+	if !ok {
+		return r.legacySessionEnd(ctx, state, ev, repo, allow)
+	}
+	state.at("session")
+	attempt := r.newRegistrationAttempt(ctx, state, ev, "session")
+	host, hostErr := r.resolveHost()
+	generation, _, err := attempt.preInspect(ctx, 0)
+	if err != nil {
+		return state.fail(err, allow)
+	}
+	if hostErr != nil {
+		return state.fail(hostErr, allow)
+	}
+	state.at("end")
+	resp, err := endHub.EndSession(ctx, hubclient.SessionEndRequest{
+		Client:     string(ev.Client),
+		Host:       host,
+		SessionID:  ev.SessionID,
+		Generation: generation,
+	})
+	if hubclient.OlderHub(err) {
+		// With no remembered proof, skip legacy registration on an older hub rather than
+		// allocating a phantom generation on exit (ADR 036, decision 5).
+		if generation <= 0 {
+			return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
+		}
+		return r.legacySessionEnd(ctx, state, ev, repo, allow)
+	}
+	if err != nil {
+		return state.fail(err, allow)
+	}
+	if resp.Ended {
+		r.forgetEndedSession(ctx, state, ev, resp.Generation, attempt.successionEnabled)
+	}
+	return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
+}
+
+func (r Runner) legacySessionEnd(ctx context.Context, state *runState, ev Event, repo gitinfo.Repo, allow Output) Output {
+	state.at("session")
+	sess, attempt, err := r.registerWithAttempt(ctx, state, ev, repo, "session", nil)
+	if errors.Is(err, errOlderHub) {
+		return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
+	}
+	if err != nil {
+		return state.fail(err, allow)
+	}
+	if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
+		return state.fail(admitErr, allow)
+	}
+	r.learnScope(sess.Capabilities)
+	// Session end is a best-effort speed-up. A missed call still expires the lease.
+	state.at("end")
+	if err := r.Hub.EndExecution(ctx, sess.ExecutionID, sess.Generation); err != nil {
+		return state.fail(err, allow)
+	}
+	r.forgetEndedSession(ctx, state, ev, sess.Generation, attempt.successionEnabled)
+	return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
+}
+
+func (r Runner) forgetEndedSession(ctx context.Context, state *runState, ev Event, generation int, successionEnabled bool) {
+	r.forgetGrokSessionFile(ev)
+	if m := r.memory(); m != nil {
+		if files, ok := m.(fileMemory); ok {
+			observeLeftover := func(leftover string) {
+				state.observe(SessionEvidenceCleanupFailed + " at " + leftover)
+			}
+			if failed := files.forgetEvidenceObserved(string(ev.Client), ev.SessionID, generation, lockDeadlineFromCtx(ctx), successionEnabled, observeLeftover); failed != "" {
+				if successionEnabled {
+					state.observe(SessionEvidenceWriteFailed + " at " + failed)
+				} else {
+					state.observe(damagedGenerationObservation(failed))
+				}
+			}
+		} else {
+			m.Forget(string(ev.Client), ev.SessionID, generation)
+		}
+	}
+	// What the session was told goes with it; its wake file stays (ADR 017, decision 3).
+	if am, ok := r.memory().(attentionMemory); ok {
+		if err := am.forgetAttention(string(ev.Client), ev.SessionID); err != nil {
+			r.recordFailureDeadline(ctx, stageSessionFiles, err, nil)
+		}
+	}
+}
+
+func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionRequest, error) {
+	anc := r.ancestor()
+	host, err := r.resolveHost()
 	if err != nil {
 		return hubclient.SessionRequest{}, err
 	}
+	single := proc.SingleSession(anc, string(ev.Client))
 	return hubclient.SessionRequest{
 		CommonDir:        repo.CommonDir,
 		Client:           string(ev.Client),
@@ -999,7 +1059,8 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionReques
 		ParentSessionID:  ev.ParentSessionID,
 		ClientPID:        anc.PID,
 		ClientPIDStartMS: anc.StartMS,
-		SingleSession:    singleSession(ev.Client) || proc.SingleSession(anc, string(ev.Client)),
+		SingleSession:    single,
+		SupersedeProcess: ev.Kind == KindSessionStart && ev.ParentSessionID == "" && single && anc.PID > 0 && anc.StartMS > 0,
 		Source:           "hook",
 		OmitSessionLists: ev.Kind != KindSessionStart && ev.Kind != KindSubagentStart,
 	}, nil
@@ -1054,17 +1115,6 @@ func (r Runner) ancestor() proc.Ancestor {
 		return proc.Ancestor{}
 	}
 	return a
-}
-
-// singleSession names clients whose launchers need no command-line check.
-// Codex exec is checked separately; app-server, Claude and Grok can multiplex.
-func singleSession(c Client) bool {
-	switch c {
-	case ClientCursor, ClientAntigravity, ClientKimi:
-		return true
-	default:
-		return false
-	}
 }
 
 const (

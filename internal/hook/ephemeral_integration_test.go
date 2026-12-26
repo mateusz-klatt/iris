@@ -132,7 +132,7 @@ func TestEphemeralHooksUseHostContextAndLeaveEditsUnclaimed(t *testing.T) {
 	assertAllow(t, ClientClaude, run(runner, "SessionEnd", base+`}`))
 
 	const outside = "/v1/sessions/outside"
-	wantRoutes := []string{outside, outside, outside, outside, outside, "/v1/bind", outside, "/v1/executions/" + bound.ExecutionID + "/end"}
+	wantRoutes := []string{outside, outside, outside, outside, outside, "/v1/bind", "/v1/sessions/end"}
 	mu.Lock()
 	defer mu.Unlock()
 	if !slices.Equal(routes, wantRoutes) {

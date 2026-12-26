@@ -1,10 +1,13 @@
 # ADR 038: Process activation and exact-proof succession
 
-Status: accepted by the owner on 2026-11-24, with the staged plan. It amends
-[ADR 035](035-post-window-shim-succession.md) (Choice A) and is sequenced with
-[ADR 036](036-single-session-clear-supersession.md). Until the implementation merges, `main` keeps
-today's behaviour. The ADR 035 implementation (#411) is reworked to follow this ADR, starting with
-the session-ID path.
+Status: accepted by the owner on 2026-11-24, with the staged plan. Stage 1 (exact-proof session-ID
+succession and Choice A guards) shipped under [ADR 039](039-session-succession-client-admission.md),
+and single-session `/clear` process supersession plus atomic `POST /v1/sessions/end` shipped under
+[ADR 036](036-single-session-clear-supersession.md) (#838). Stage 2 (process-bound succession and
+in-transaction synthetic fallback cutover; see [What is left (stage 2)](#what-is-left-stage-2))
+remains open. It amends [ADR 035](035-post-window-shim-succession.md) (Choice A) and is sequenced
+with [ADR 036](036-single-session-clear-supersession.md). The ADR 035 implementation (#411) was
+reworked to follow this ADR, starting with the session-ID path.
 
 ## Context
 
@@ -195,3 +198,39 @@ The process-bound work is sequenced with ADR 036, so that the hub has one supers
   reviewed hook fixes are kept as a reference for the implementation that follows this ADR.
 - **The question for the owner:** whether to accept the staged plan, with the session-ID path first and
   then process activation together with ADR 036.
+
+## What is left (stage 2)
+
+With Stage 1 (`POST /v1/sessions/succeed/exact`, Choice A non-hook registration guards, and
+opt-in `session_succession` client admission under [ADR 039](039-session-succession-client-admission.md))
+and [ADR 036](036-single-session-clear-supersession.md) (#838: `supersede_process` on initial
+top-level single-session `SessionStart`, the monotonic same-process `rowid` hook guard, fail-closed
+`proc.SingleSession` hook classification, and atomic `POST /v1/sessions/end`) now on `main`, a
+positively identified single-session process keeps at most one active hook-registered root tree on
+the hub across `/clear` and `SessionEnd` without schema migrations.
+
+The stage-2 mechanisms from this ADR that remain unbuilt are:
+
+1. **Hub process-activation schema and fence:** a SQLite migration adding durable process-activation
+   records (and any cutover receipt state) committed atomically alongside native single-session hook
+   registrations and checked against expected prior activations so an already-dispatched succession
+   request is fenced in the hub writer transaction.
+2. **Immutable local start intents before git discovery:** client-side append-only intent and
+   completion files written before checkout discovery or wake-helper I/O, so an open reader on
+   Windows without `FILE_SHARE_DELETE` cannot block withdrawal of the previous activation across
+   `/clear`.
+3. **Process-bound Rung-3 succession admission (`internal/binding` and hub):** extending exact-proof
+   succession so process-bound Rung-3 shims (`cursor-agent`, `antigravity`, `kimi`, Linux
+   `codex exec`) can perform post-window automatic `G+1` succession gated by both local start-intent
+   evidence and the hub process-activation fence (today Rung-3 shims rebind across `/clear` via
+   ordinary `POST /v1/bind` to the hook-registered successor, and reattach within the D9 recovery
+   window, while post-window automatic `G+1` succession remains restricted to Rung-2 session-ID
+   shims).
+4. **In-transaction synthetic `mcp-<pid>-<start_ms>` fallback cutover:** atomic hub-side retirement
+   and mailbox handover of a pending synthetic MCP fallback inside the native `SessionStart`
+   transaction, with durable source-to-destination confirmation across lost replies or shim restarts
+   (today handover runs on the shim's subsequent refresh or heartbeat via `POST /v1/executions/{id}/end`
+   with `hand_over`).
+5. **Stage-2 cross-platform and upgrade verification:** deterministic Linux, macOS and Windows
+   open-reader intent tests, concurrent shim-vs-hook activation arbitration, synthetic cutover race
+   tests, and downgrade/rollback fixtures for the stage-2 schema migration.

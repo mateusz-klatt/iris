@@ -249,9 +249,10 @@ func TestAntigravityEmptyOrMissingWorkspaceRegistersOutsideAndNeverClaims(t *tes
 			gotRoutes := slices.Clone(routes)
 			mu.Unlock()
 
-			// Three hook registrations (SessionStart, PreInvocation, SessionEnd) should have hit outside.
-			if len(gotReqs) != 3 {
-				t.Fatalf("expected 3 outside hook requests, got %d (%+v)", len(gotReqs), gotReqs)
+			// Two hook registrations (SessionStart, PreInvocation) should have hit outside;
+			// SessionEnd uses POST /v1/sessions/end directly without registering (ADR 036).
+			if len(gotReqs) != 2 {
+				t.Fatalf("expected 2 outside hook requests, got %d (%+v)", len(gotReqs), gotReqs)
 			}
 			for i, req := range gotReqs {
 				if req.CWD != wantCWD {
@@ -268,8 +269,7 @@ func TestAntigravityEmptyOrMissingWorkspaceRegistersOutsideAndNeverClaims(t *tes
 				"/v1/bind",   // test Bind check
 				outsideRoute, // test peer registration
 				outsideRoute, // PreInvocation
-				outsideRoute, // SessionEnd registration
-				"/v1/executions/" + bound.ExecutionID + "/end",
+				"/v1/sessions/end",
 			}
 			if !slices.Equal(gotRoutes, wantRoutes) {
 				t.Fatalf("hub routes = %v, want %v", gotRoutes, wantRoutes)
