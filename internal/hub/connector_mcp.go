@@ -789,6 +789,9 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 		"repository_id": repositoryProperty,
 		"limit":         map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum number of messages to return, 50 when omitted."},
 	})), func(ctx context.Context, _ *mcp.CallToolRequest, in connectorDeliveriesInput) (*mcp.CallToolResult, any, error) {
+		if errRes := h.checkConnectorBytes(ctx, "ui_deliveries", connectorByteLimit{"repository_id", in.RepositoryID, 128}); errRes != nil {
+			return errRes, nil, nil
+		}
 		return h.connectorCall(ctx, "ui_deliveries", store.Request{RepositoryID: in.RepositoryID, Limit: in.Limit}), nil, nil
 	})
 	if h.connectorSend {
@@ -841,6 +844,13 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 				"repository_id": repositoryProperty,
 			}, "thread_id", "message_ids"),
 		}), func(ctx context.Context, _ *mcp.CallToolRequest, in connectorMarkReadToMeInput) (*mcp.CallToolResult, any, error) {
+			limits := appendSliceByteLimits([]connectorByteLimit{
+				{"thread_id", in.ThreadID, 128},
+				{"repository_id", in.RepositoryID, 128},
+			}, "message_ids", in.MessageIDs, 128)
+			if errRes := h.checkConnectorBytes(ctx, "ui_read_to_you", limits...); errRes != nil {
+				return errRes, nil, nil
+			}
 			return h.connectorCall(ctx, "ui_read_to_you", store.Request{Key: in.ThreadID, MessageIDs: in.MessageIDs, RepositoryID: in.RepositoryID}), nil, nil
 		})
 		mcp.AddTool(server, declare(&mcp.Tool{
@@ -855,6 +865,14 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 				"message_ids":     map[string]any{"type": messageIDsProperty["type"], "minItems": 1, "maxItems": 100, "items": messageIDsProperty["items"], "description": "Optional 1 to 100 visible message ids at or below last_message_id to acknowledge; omit to acknowledge every unread shared human delivery up to last_message_id."},
 			}, "thread_id", "last_message_id"),
 		}), func(ctx context.Context, _ *mcp.CallToolRequest, in connectorMarkReadInput) (*mcp.CallToolResult, any, error) {
+			limits := appendSliceByteLimits([]connectorByteLimit{
+				{"thread_id", in.ThreadID, 128},
+				{"last_message_id", in.LastMessageID, 128},
+				{"repository_id", in.RepositoryID, 128},
+			}, "message_ids", in.MessageIDs, 128)
+			if errRes := h.checkConnectorBytes(ctx, "ui_read", limits...); errRes != nil {
+				return errRes, nil, nil
+			}
 			return h.connectorCall(ctx, "ui_read", store.Request{Key: in.ThreadID, LastMessageID: in.LastMessageID, RepositoryID: in.RepositoryID, MessageIDs: in.MessageIDs}), nil, nil
 		})
 	}
@@ -864,6 +882,9 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 		}))
 		doctor.Meta = connectorToolMeta(store.ConnectorScopeRead, store.ConnectorScopeOperate)
 		mcp.AddTool(server, doctor, func(ctx context.Context, _ *mcp.CallToolRequest, in connectorDoctorInput) (*mcp.CallToolResult, any, error) {
+			if errRes := h.checkConnectorBytes(ctx, "ui_doctor_get", connectorByteLimit{"host", in.Host, 256}); errRes != nil {
+				return errRes, nil, nil
+			}
 			return h.connectorCall(ctx, "ui_doctor_get", store.Request{Host: in.Host}), nil, nil
 		})
 		mcp.AddTool(server, declare(&mcp.Tool{
@@ -888,6 +909,16 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 				"tone":     boundedString("Console tone name, or empty string to clear (omit to leave unchanged).", 32),
 			}, "agent_id"),
 		}), func(ctx context.Context, _ *mcp.CallToolRequest, in connectorSetPresenceInput) (*mcp.CallToolResult, any, error) {
+			if in.Label == nil && in.Tone == nil {
+				return h.connectorBadRequest(ctx, "ui_presence", "provide label or tone"), nil, nil
+			}
+			if errRes := h.checkConnectorBytes(ctx, "ui_presence",
+				connectorByteLimit{"agent_id", in.AgentID, 128},
+				connectorByteLimit{"label", derefString(in.Label), 160},
+				connectorByteLimit{"tone", derefString(in.Tone), 32},
+			); errRes != nil {
+				return errRes, nil, nil
+			}
 			return h.connectorCall(ctx, "ui_presence", store.Request{Agent: in.AgentID, Label: in.Label, Tone: in.Tone}), nil, nil
 		})
 	}
@@ -901,6 +932,12 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 		}))
 		accounts.Meta = connectorToolMeta(store.ConnectorScopeRead, store.ConnectorScopeAccess)
 		mcp.AddTool(server, accounts, func(ctx context.Context, _ *mcp.CallToolRequest, in connectorAccountsInput) (*mcp.CallToolResult, any, error) {
+			if errRes := h.checkConnectorBytes(ctx, "ui_accounts",
+				connectorByteLimit{"account_id", in.AccountID, 128},
+				connectorByteLimit{"before", in.Before, 1024},
+			); errRes != nil {
+				return errRes, nil, nil
+			}
 			return h.connectorCall(ctx, "ui_accounts", store.Request{
 				ConnectorAccountID:       in.AccountID,
 				ConnectorAccountRole:     in.Role,
@@ -931,6 +968,13 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 				},
 			}, "account_id", "edit_revision", "role", "disabled", "grants"),
 		}), func(ctx context.Context, _ *mcp.CallToolRequest, in connectorSetAccountAccessInput) (*mcp.CallToolResult, any, error) {
+			limits := []connectorByteLimit{{"account_id", in.AccountID, 128}}
+			for _, g := range in.Grants {
+				limits = append(limits, connectorByteLimit{"grants", g.RepositoryID, 128})
+			}
+			if errRes := h.checkConnectorBytes(ctx, "ui_access", limits...); errRes != nil {
+				return errRes, nil, nil
+			}
 			grants := make([]store.ConsoleGrant, len(in.Grants))
 			for i, g := range in.Grants {
 				grants[i] = store.ConsoleGrant{RepositoryID: g.RepositoryID, Mode: g.Mode}
@@ -961,6 +1005,43 @@ func connectorRecipients(to []string, me string) (agents, people []string) {
 		}
 	}
 	return agents, people
+}
+
+type connectorByteLimit struct {
+	name  string
+	value string
+	max   int
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func appendSliceByteLimits(limits []connectorByteLimit, name string, values []string, max int) []connectorByteLimit {
+	for _, v := range values {
+		limits = append(limits, connectorByteLimit{name, v, max})
+	}
+	return limits
+}
+
+func (h *Hub) connectorBadRequest(ctx context.Context, operation, message string) *mcp.CallToolResult {
+	reply, _ := ctx.Value(connectorReplyKey{}).(http.ResponseWriter)
+	markConnectorRefusal(reply)
+	return h.connectorToolError(operation, &store.Error{Code: "bad_request", Message: message})
+}
+
+// checkConnectorBytes enforces ADR 053 UTF-8 byte caps before calling the store: JSON Schema
+// maxLength bounds Unicode code points rather than encoded UTF-8 bytes.
+func (h *Hub) checkConnectorBytes(ctx context.Context, operation string, limits ...connectorByteLimit) *mcp.CallToolResult {
+	for _, l := range limits {
+		if len(l.value) > l.max {
+			return h.connectorBadRequest(ctx, operation, "argument "+l.name+" exceeds "+strconv.Itoa(l.max)+" bytes")
+		}
+	}
+	return nil
 }
 
 func (h *Hub) reserveConnectorTool(grantID string) bool {

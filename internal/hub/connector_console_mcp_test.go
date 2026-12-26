@@ -48,7 +48,7 @@ func connectorApproveTokens(t *testing.T, h *Hub, username, scope, allowJSON str
 
 func TestConnectorConsoleFlagsConsentAndCatalog(t *testing.T) {
 	// Independent flags work without --connector-send and advertise scopes in canonical order.
-	h, _ := connectorSetup(t,
+	h, file := connectorSetup(t,
 		(*Hub).EnableConnectorSend,
 		(*Hub).EnableConnectorPeople,
 		(*Hub).EnableConnectorMarkRead,
@@ -62,6 +62,21 @@ func TestConnectorConsoleFlagsConsentAndCatalog(t *testing.T) {
 	for _, path := range []string{"/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server/mcp"} {
 		if got := connectorJSON(t, connectorCall(h, "GET", path, "", nil))["scopes_supported"]; !reflect.DeepEqual(got, wantScopes) {
 			t.Fatalf("%s scopes_supported = %v, want %v", path, got, wantScopes)
+		}
+	}
+
+	// Each new consent flag grants only its own scope when ticked individually.
+	for _, tc := range []struct {
+		allow     string
+		wantScope string
+	}{
+		{`,"allow_mark_read":true`, "iris.read iris.mark_read offline_access"},
+		{`,"allow_operate":true`, "iris.read iris.operate offline_access"},
+		{`,"allow_access":true`, "iris.read iris.access offline_access"},
+	} {
+		got := connectorApproveTokens(t, h, "Operator", connectorAllScopes, tc.allow)["scope"]
+		if got != tc.wantScope {
+			t.Fatalf("individual allow %s granted %v, want %s", tc.allow, got, tc.wantScope)
 		}
 	}
 
@@ -164,15 +179,40 @@ func TestConnectorConsoleFlagsConsentAndCatalog(t *testing.T) {
 		}
 	}
 
-	// Restarting without the three new flags immediately strips their scopes from existing tokens
-	// and hides their tools from tools/list and tools/call, while iris.read continues working.
-	restarted := New(h.store, "test-secret", nil)
-	restarted.console = h.console
+	// Restarting on a reopened SQLite store without the optional flags immediately strips their
+	// scopes from the already-issued opAccess token via connectorScopesNow and hides their tools
+	// from tools/list and tools/call, while iris.read continues working.
+	if err := h.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopenedStore, err := store.Open(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopenedStore.Close() })
+	restarted := New(reopenedStore, "test-secret", nil)
 	if err := restarted.SetPublicURL(connectorOrigin); err != nil {
 		t.Fatal(err)
 	}
-	// Note: h.store still has its flags set unless opened fresh or toggled; test a hub with only
-	// mark_read enabled to verify independent instructions and tool omission as well.
+	if err := restarted.EnableConnectors(); err != nil {
+		t.Fatal(err)
+	}
+	whoAfterRestart, _, whoRes := mcpTool(t, restarted, opAccess, "whoami", nil)
+	if whoRes["isError"] == true || !reflect.DeepEqual(whoAfterRestart["scopes"], []any{"iris.read", "offline_access"}) {
+		t.Fatalf("restarted whoami scopes = %v (%v), want [iris.read offline_access]", whoAfterRestart["scopes"], whoRes)
+	}
+	restartedTools := connectorToolNames(t, restarted, opAccess)
+	if len(restartedTools) != 11 || restartedTools["deliveries"] == nil {
+		t.Fatalf("restarted base catalog expected 11 read tools, got %d: %v", len(restartedTools), restartedTools)
+	}
+	for _, disabledTool := range []string{"mark_read_to_me", "mark_read", "doctor", "revoke_claim", "set_presence", "accounts", "set_account_access", "send", "people"} {
+		w := connectorCall(restarted, "POST", "/mcp", mcpRequest("tools/call", 9, map[string]any{"name": disabledTool, "arguments": map[string]any{}}), mcpHeader(opAccess))
+		if !strings.Contains(w.Body.String(), "unknown tool") || strings.Contains(w.Body.String(), disabledTool) {
+			t.Fatalf("restarted disabled tool %s response: %s", disabledTool, w.Body.String())
+		}
+	}
+
+	// Verify independent instructions and tool omission when only --connector-mark-read is on.
 	onlyMarkRead, _ := connectorSetup(t, (*Hub).EnableConnectorMarkRead)
 	consoleAccount(t, onlyMarkRead, "OpOnlyMR", "operator")
 	mrAccess := connectorApproveTokens(t, onlyMarkRead, "OpOnlyMR", "iris.read iris.mark_read offline_access", `,"allow_mark_read":true`)["access_token"].(string)
@@ -198,7 +238,6 @@ func TestConnectorConsoleFlagsConsentAndCatalog(t *testing.T) {
 			t.Fatalf("disabled tool %s response: %s", disabledTool, w.Body.String())
 		}
 	}
-	_ = restarted
 }
 
 func TestConnectorMCPDeliveriesAndMarkReadTools(t *testing.T) {
@@ -497,17 +536,31 @@ func TestConnectorMCPOperateAndAccessTools(t *testing.T) {
 		t.Fatalf("doctor exact host filter: %v", docOne)
 	}
 
-	// set_presence: refuses omitted label+tone, sets label and tone, clears them, refuses human/unknown.
-	if _, errText, errRes := mcpTool(t, h, op1Access, "set_presence", map[string]any{"agent_id": agentID}); errRes["isError"] != true || !strings.Contains(errText, "provide label or tone") {
-		t.Fatalf("set_presence with neither label nor tone: %s", errText)
+	// set_presence: rejects omitted label+tone in the connector handler BEFORE calling the store
+	// (0 store calls and 0 operate rate-window charges even across 25 calls > 20/min limit), sets
+	// label and tone, clears them, and refuses human/unknown.
+	origCall := h.call
+	storeCalls := 0
+	h.call = func(ctx context.Context, op string, r store.Request) (map[string]any, error) {
+		storeCalls++
+		return origCall(ctx, op, r)
+	}
+	for range 25 {
+		if _, errText, errRes := mcpTool(t, h, op1Access, "set_presence", map[string]any{"agent_id": agentID}); errRes["isError"] != true || !strings.Contains(errText, "provide label or tone") {
+			t.Fatalf("set_presence with neither label nor tone: %s", errText)
+		}
+	}
+	if storeCalls != 0 {
+		t.Fatalf("set_presence nil/nil reached store %d times, want 0", storeCalls)
 	}
 	savedPresence, _, res := mcpTool(t, h, op1Access, "set_presence", map[string]any{
 		"agent_id": agentID,
 		"label":    "Lead reviewer",
 		"tone":     "bell",
 	})
-	if res["isError"] == true || savedPresence["saved"] != true {
-		t.Fatalf("set_presence save: %v (%v)", savedPresence, res)
+	h.call = origCall
+	if res["isError"] == true || savedPresence["saved"] != true || storeCalls != 1 {
+		t.Fatalf("set_presence save: %v (%v) storeCalls=%d", savedPresence, res, storeCalls)
 	}
 	agentView, _, _ := mcpTool(t, h, op1Access, "agent", map[string]any{"agent_id": agentID})
 	if agentView["untrusted_data"].(map[string]any)["label"] != "Lead reviewer" || agentView["untrusted_data"].(map[string]any)["tone"] != "bell" {
@@ -726,11 +779,78 @@ func TestConnectorMCPShortensOversizedDeliveriesAndDoctorResponses(t *testing.T)
 
 	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
 		return map[string]any{
+			"hosts":       []map[string]any{{"host": "single-huge", "blob": strings.Repeat("<", 400<<10)}},
+			"host_tokens": map[string]any{"host_token_mode": "enforced", "active_legacy_tokens": 0},
+		}, nil
+	}
+	docEmpty, _, res := mcpTool(t, h, access, "doctor", nil)
+	if res["isError"] == true || docEmpty["truncated"] != true || len(docEmpty["hosts"].([]any)) != 0 ||
+		docEmpty["host_tokens"].(map[string]any)["host_token_mode"] != "enforced" {
+		t.Fatalf("expected single huge host to shorten to hosts=[] with host_tokens intact, got %v (%v)", docEmpty, res)
+	}
+
+	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+		return map[string]any{
 			"hosts":       []map[string]any{},
 			"host_tokens": map[string]any{"host_token_mode": strings.Repeat("<", 400<<10)},
 		}, nil
 	}
 	if _, errText, errRes := mcpTool(t, h, access, "doctor", nil); errRes["isError"] != true || !strings.Contains(errText, "response_too_large") {
 		t.Fatalf("expected response_too_large when doctor base exceeds limit, got %s", errText)
+	}
+}
+
+func TestConnectorMCPConsoleToolsEnforceUTF8ByteBounds(t *testing.T) {
+	h, _ := connectorSetup(t,
+		(*Hub).EnableConnectorMarkRead,
+		(*Hub).EnableConnectorOperate,
+		(*Hub).EnableConnectorAccess,
+	)
+	consoleAccount(t, h, "Operator", "operator")
+	access := connectorApproveTokens(t, h, "Operator",
+		"iris.read iris.mark_read iris.operate iris.access offline_access",
+		`,"allow_mark_read":true,"allow_operate":true,"allow_access":true`)["access_token"].(string)
+
+	storeCalls := 0
+	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+		storeCalls++
+		return map[string]any{}, nil
+	}
+
+	// Each string below stays within JSON Schema maxLength (code points) while exceeding ADR 053's
+	// UTF-8 byte cap ("ą" is 2 UTF-8 bytes; "🙂" is 4 UTF-8 bytes).
+	over128 := strings.Repeat("ą", 65)   // 65 runes <= 128, 130 bytes > 128
+	over256 := strings.Repeat("ą", 129)  // 129 runes <= 256, 258 bytes > 256
+	over160 := strings.Repeat("🙂", 41)   // 41 runes <= 160, 164 bytes > 160
+	over32 := strings.Repeat("ą", 17)    // 17 runes <= 32, 34 bytes > 32
+	over1024 := strings.Repeat("ą", 513) // 513 runes <= 1024, 1026 bytes > 1024
+
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"deliveries", map[string]any{"repository_id": over128}, "argument repository_id exceeds 128 bytes"},
+		{"mark_read_to_me", map[string]any{"thread_id": "ms_1", "message_ids": []any{over128}}, "argument message_ids exceeds 128 bytes"},
+		{"mark_read", map[string]any{"thread_id": "ms_1", "last_message_id": over128}, "argument last_message_id exceeds 128 bytes"},
+		{"doctor", map[string]any{"host": over256}, "argument host exceeds 256 bytes"},
+		{"set_presence", map[string]any{"agent_id": "ag_1", "label": over160}, "argument label exceeds 160 bytes"},
+		{"set_presence", map[string]any{"agent_id": "ag_1", "tone": over32}, "argument tone exceeds 32 bytes"},
+		{"accounts", map[string]any{"before": over1024}, "argument before exceeds 1024 bytes"},
+		{"set_account_access", map[string]any{
+			"account_id":    "ca_1",
+			"edit_revision": 1,
+			"role":          "member",
+			"disabled":      false,
+			"grants":        []any{map[string]any{"repository_id": over128, "mode": "ro"}},
+		}, "argument grants exceeds 128 bytes"},
+	} {
+		_, errText, res := mcpTool(t, h, access, tc.tool, tc.args)
+		if res["isError"] != true || !strings.Contains(errText, `"code":"bad_request"`) || !strings.Contains(errText, tc.want) {
+			t.Fatalf("%s(%v): got %s (%v), want %s", tc.tool, tc.args, errText, res, tc.want)
+		}
+	}
+	if storeCalls != 0 {
+		t.Fatalf("over-byte arguments reached store %d times, want 0", storeCalls)
 	}
 }

@@ -1019,8 +1019,9 @@ The OAuth routes, consent page and MCP endpoint (`POST /mcp`) for claude.ai and 
 flag every connector path is an unknown path, and the console's `#/connect` page says that
 connectors are off. Registered clients and their grants stay in the database either way, so
 removing the flag stops the routes but revokes nothing; `iris connector client remove` does.
-Connectors only read unless you also pass `--connector-send`, which lets each person allow their
-assistant to send mail ([connectors.md](connectors.md#sending)). It needs `--connectors`.
+With `--connectors` alone, connectors only read. Pass `--connector-send` (which needs
+`--connectors`) to let each person allow their assistant to send mail
+([connectors.md](connectors.md#sending)).
 `--connector-people`, which needs `--connector-send`, adds people to whom they may write
 ([connectors.md](connectors.md#writing-to-people)).
 Three independent switches, each requiring `--connectors` and off by default, enable console state

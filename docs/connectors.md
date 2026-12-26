@@ -188,19 +188,23 @@ assistant you sent it through.
 ## Console state changes and operator tools
 
 Three independent `iris serve` switches (all requiring `--connectors`, off by default, and
-independent of `--connector-send`) expose the remaining console operations ([ADR 053](adr/053-connector-console-tools.md)):
+independent of `--connector-send`) expose the remaining console operations
+([ADR 053](adr/053-connector-console-tools.md); `POST /v1/ui/connector/approve` requires the
+matching `allow_*` decision flag and strips any omitted or `false` scope, paired with the
+`/#/connect` consent checkboxes from ADR 053 Slice 3):
 
-- **`--connector-mark-read` (`iris.mark_read`, `30/min` per grant):** adds an unticked **Mark
-  messages as read** box on the consent page (`allow_mark_read`), granting `mark_read_to_me` for
-  members and operators and `mark_read` (with a required `last_message_id` watermark) for
-  operators. Read marks cannot be undone.
-- **`--connector-operate` (`iris.operate`, operator only, `20/min` writes per grant):** adds an
-  unticked operator box (`allow_operate`) granting `doctor`, `revoke_claim` and `set_presence`,
-  and includes claim `fence` numbers in `fleet`, `agent` and `claims` while the live account is an
-  operator and `iris.operate` is active.
-- **`--connector-access` (`iris.access`, operator only, `10/min` writes per grant):** adds an
-  unticked operator box (`allow_access`) granting `accounts` and `set_account_access`. An assistant
-  cannot modify its approving operator's own account over `/mcp`.
+- **`--connector-mark-read` (`iris.mark_read`, `30/min` per grant):** gated by `allow_mark_read`
+  (unticked **Mark messages as read** box on `/#/connect`), granting `mark_read_to_me` for members
+  and operators and `mark_read` (with a required `last_message_id` watermark) for operators. Read
+  marks cannot be undone.
+- **`--connector-operate` (`iris.operate`, operator only, `20/min` writes per grant):** gated by
+  `allow_operate` (unticked operator box on `/#/connect`), granting `doctor`, `revoke_claim` and
+  `set_presence`, and including claim `fence` numbers in `fleet`, `agent` and `claims` while the
+  live account is an operator and `iris.operate` is active.
+- **`--connector-access` (`iris.access`, operator only, `10/min` writes per grant):** gated by
+  `allow_access` (unticked operator box on `/#/connect`), granting `accounts` and
+  `set_account_access`. An assistant cannot modify its approving operator's own account over
+  `/mcp`.
 
 Non-operators never receive `iris.operate` or `iris.access`, and every state-changing call records
 `ConsoleAction.actor_connector` in the audit table. Removing a `--connector-*` flag stops that
