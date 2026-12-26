@@ -136,7 +136,7 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		if t.connector != nil && r.ConnectorIdentityOnly {
 			return t.connectorWhoAmI()
 		}
-		return t.overview()
+		return t.overviewView(r.Compact)
 	case "ui_deliveries":
 		return t.deliveries(r)
 	case "ui_threads":
@@ -245,65 +245,37 @@ const overviewAgentFilterSQL = `a.client<>'human' AND a.retired_ms IS NULL AND `
 const overviewAgentsSQL = overviewAgentIdentitySQL + `COALESCE(sent.last_sent_ms,0),COALESCE(u.n,0),a.label,a.tone FROM Agent a` + overviewLatestExecutionSQL +
 	` LEFT JOIN (SELECT se.agent_id agent_id,MAX(m.created_ms) last_sent_ms FROM Message m JOIN Execution se ON se.id=m.sender_execution_id GROUP BY se.agent_id) sent ON sent.agent_id=a.id LEFT JOIN (SELECT r.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d CROSS JOIN Delivery r ON r.id=d.id WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY r.recipient_agent_id) u ON u.agent_id=a.id WHERE ` + overviewAgentFilterSQL
 
+// overviewCompactAgentsSQL returns only active agents and agents with unread mail so the console
+// reload skips inactive mailboxes and computes last_sent only for returned rows (#778).
+const overviewCompactAgentsSQL = `WITH unread AS (SELECT r.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d CROSS JOIN Delivery r ON r.id=d.id WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY r.recipient_agent_id) ` +
+	overviewAgentIdentitySQL +
+	`COALESCE((SELECT MAX(m.created_ms) FROM Execution se JOIN Message m ON m.sender_execution_id=se.id WHERE se.agent_id=a.id),0),COALESCE(u.n,0),a.label,a.tone FROM Agent a` +
+	overviewLatestExecutionSQL +
+	` LEFT JOIN unread u ON u.agent_id=a.id WHERE ` + overviewAgentFilterSQL
+
 const overviewHumanUnreadSQL = `SELECT COUNT(*) FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE a.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
 
-func (t *transaction) overviewRepositories() ([]map[string]any, error) {
+func (t *transaction) overviewRepositories(compact bool) ([]map[string]any, error) {
 	repos := []map[string]any{}
-	repositoryScope, repositoryArgs := t.repositoryVisibleSQL("id")
-	rows, err := t.rows("SELECT id FROM Repository WHERE "+repositoryScope+" ORDER BY id", repositoryArgs...)
+	byID := map[string]int{}
+	accountID := ""
+	if t.console != nil {
+		accountID = t.console.ID
+	}
+	repositoryScope, repositoryArgs := t.repositoryVisibleSQL("r.id")
+	args := slices.Concat([]any{accountID}, repositoryArgs)
+	rows, err := t.rows("SELECT r.id,r.name,r.auto_claim_scope,COALESCE((SELECT mode FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=r.id),'') FROM Repository r WHERE "+repositoryScope+" ORDER BY r.id", args...)
 	if err != nil {
 		return nil, err
 	}
-	defer func(rows *queryRows) { _ = rows.Close() }(rows)
-	ids := []string{}
 	for rows.Next() {
-		var id string
-		rows.Scan(&id)
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		aliases := []string{}
-		var name, access, accountID, scope string
-		if t.console != nil {
-			accountID = t.console.ID
-		}
-		if err = t.row("SELECT name,auto_claim_scope,COALESCE((SELECT mode FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=Repository.id),'') FROM Repository WHERE id=?", accountID, id).Scan(&name, &scope, &access); err != nil {
-			return nil, err
-		}
-		rows, err = t.rows("SELECT alias FROM RepositoryAlias WHERE repository_id=? ORDER BY alias", id)
-		if err != nil {
-			return nil, err
-		}
-		defer func(rows *queryRows) { _ = rows.Close() }(rows)
-		kind, host := "repository", ""
-		for rows.Next() {
-			var a string
-			rows.Scan(&a)
-			aliases = append(aliases, cleanRepositoryAlias(a))
-			if rest, ok := strings.CutPrefix(a, outsidePrefix); ok {
-				kind, host = "outside", rest
-			}
-		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return nil, err
-		}
+		var id, name, scope, access string
+		rows.Scan(&id, &name, &scope, &access)
 		// The console lists a host's context of sessions outside git apart from the projects
-		// (ADR 034, decision 8).
-		repository := map[string]any{"id": id, "name": name, "aliases": aliases, "kind": kind}
-		if host != "" {
-			repository["host"] = host
-		}
-		// A host's context of sessions outside git has no claim.auto_scope in force (ADR 034).
-		// The column still exists; the console must not present that default as a policy.
-		if kind == "repository" {
-			repository["claim_auto_scope"] = scope
+		// (ADR 034, decision 8). A host's context has no claim.auto_scope in force.
+		repo := map[string]any{"id": id, "name": name, "kind": "repository", "claim_auto_scope": scope}
+		if !compact {
+			repo["aliases"] = []string{}
 		}
 		// This describes the current console controls; each mutation still checks
 		// authority in its own transaction. Legacy link sessions have no account.
@@ -311,16 +283,99 @@ func (t *transaction) overviewRepositories() ([]map[string]any, error) {
 			if t.console.Role == "operator" {
 				access = "rw"
 			}
-			repository["console_access"] = access
+			repo["console_access"] = access
 		}
-		repos = append(repos, repository)
+		byID[id] = len(repos)
+		repos = append(repos, repo)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return nil, err
+	}
+
+	aliasCount := make([]int, len(repos))
+	remotePlace := make([]string, len(repos))
+	localPlace := make([]string, len(repos))
+	aliasScope, aliasArgs := t.repositoryVisibleSQL("repository_id")
+	rows, err = t.rows("SELECT repository_id,alias FROM RepositoryAlias WHERE "+aliasScope+" ORDER BY repository_id,alias", aliasArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var repoID, raw string
+		rows.Scan(&repoID, &raw)
+		i := byID[repoID]
+		repo := repos[i]
+		cleaned := cleanRepositoryAlias(raw)
+		if rest, ok := strings.CutPrefix(cleaned, outsidePrefix); ok {
+			repo["kind"] = "outside"
+			repo["host"] = rest
+			delete(repo, "claim_auto_scope")
+		}
+		if !compact {
+			repo["aliases"] = append(repo["aliases"].([]string), cleaned)
+			continue
+		}
+		aliasCount[i]++
+		if remotePlace[i] == "" {
+			if rest, ok := strings.CutPrefix(cleaned, "remote:"); ok {
+				remotePlace[i] = rest
+			}
+		}
+		if localPlace[i] == "" {
+			if rest, ok := strings.CutPrefix(cleaned, "local:"); ok {
+				localPlace[i] = rest
+			}
+		}
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if compact {
+		for i, repo := range repos {
+			repo["alias_count"] = aliasCount[i]
+			if place := cmp.Or(remotePlace[i], localPlace[i]); place != "" {
+				repo["place"] = place
+			}
+		}
 	}
 	return repos, nil
 }
 
+// repoAliases returns one visible repository's aliases for lazy loading in the console (#778).
+// Hidden and unknown repositories both return not_found.
+func (t *transaction) repoAliases(r Request) (map[string]any, error) {
+	if err := t.consoleReadRepository(r.RepositoryID); err != nil {
+		return nil, err
+	}
+	rows, err := t.rows("SELECT alias FROM RepositoryAlias WHERE repository_id=? ORDER BY alias", r.RepositoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	aliases := []string{}
+	for rows.Next() {
+		var a string
+		rows.Scan(&a)
+		aliases = append(aliases, cleanRepositoryAlias(a))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return map[string]any{"repository_id": r.RepositoryID, "aliases": aliases}, nil
+}
+
 func (t *transaction) overview() (map[string]any, error) {
+	return t.overviewView(false)
+}
+
+func (t *transaction) overviewView(compact bool) (map[string]any, error) {
 	out := map[string]any{}
-	loadRepositories := t.overviewRepositories
+	compactView := compact && t.connector == nil
+	loadRepositories := func() ([]map[string]any, error) { return t.overviewRepositories(compactView) }
 	if t.connector != nil {
 		loadRepositories = func() ([]map[string]any, error) { return t.connectorRepositories(out, false) }
 	}
@@ -356,6 +411,8 @@ func (t *transaction) overview() (map[string]any, error) {
 	if t.connector != nil {
 		query = connectorFleetAgentsSQL(agentScope)
 		queryArgs = slices.Concat(t.connectorLiveArgs(), agentArgs, []any{connectorFleetLimit + 1})
+	} else if compactView {
+		query = overviewCompactAgentsSQL + agentScope + " AND (e.state='active' OR COALESCE(u.n,0)>0) ORDER BY a.name"
 	}
 	rows, err := t.rows(query, queryArgs...)
 	if err != nil {
@@ -389,9 +446,7 @@ func (t *transaction) overview() (map[string]any, error) {
 		}
 		putText(agent, "label", label)
 		putText(agent, "tone", tone)
-		if label != "" {
-			nameLabel[name] = label
-		}
+		nameLabel[name] = label
 		agents = append(agents, agent)
 	}
 	err = rows.Err()
@@ -399,12 +454,42 @@ func (t *transaction) overview() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if agentsCut {
+	if agentsCut || compactView {
 		var total int
 		if err = t.row(connectorAgentCountSQL+agentScope, agentArgs...).Scan(&total); err != nil {
 			return nil, err
 		}
 		out["agent_count"] = total
+		if compactView {
+			out["hidden_agents"] = total - len(agents)
+		}
+	}
+	if compactView && len(claims) > 0 {
+		var missing []any
+		for _, c := range claims {
+			holder := c["holder"].(string)
+			if _, ok := nameLabel[holder]; !ok {
+				nameLabel[holder] = ""
+				missing = append(missing, holder)
+			}
+		}
+		if len(missing) > 0 {
+			placeholders := strings.TrimRight(strings.Repeat("?,", len(missing)), ",")
+			lRows, err := t.rows("SELECT a.name,a.label FROM Agent a WHERE a.retired_ms IS NULL AND a.label<>'' AND a.name IN ("+placeholders+") AND "+agentScope, append(missing, agentArgs...)...)
+			if err != nil {
+				return nil, err
+			}
+			for lRows.Next() {
+				var name, label string
+				lRows.Scan(&name, &label)
+				nameLabel[name] = label
+			}
+			err = lRows.Err()
+			_ = lRows.Close()
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	for _, c := range claims {
 		// Global claim fence counters reveal claim volume in hidden repositories.

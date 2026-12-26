@@ -72,6 +72,8 @@ type Request struct {
 	// AgentPrefix and AgentState filter a page of agents, with Agent as the exact name.
 	AgentPrefix string `json:"-"`
 	AgentState  string `json:"-"`
+	// Compact asks ui_overview for active and unread agents only and omits repository alias lists (#778).
+	Compact bool `json:"-"`
 
 	// Connector selectors are supplied by the MCP transport after parsing its tool input.
 	ConnectorIdentityOnly    bool           `json:"-"`

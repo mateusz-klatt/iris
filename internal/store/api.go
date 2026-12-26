@@ -588,7 +588,7 @@ func (s *Store) PruneEvents(ctx context.Context, through int64) error {
 
 func isConsoleReadOperation(operation string) bool {
 	switch operation {
-	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_doctor_get", "ui_events", "ui_receipts", "ui_people", "ui_agents", "ui_agent", "ui_claims", "ui_votes", "ui_accounts":
+	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_doctor_get", "ui_events", "ui_receipts", "ui_people", "ui_agents", "ui_agent", "ui_claims", "ui_votes", "ui_accounts", "ui_repo_aliases":
 		return true
 	default:
 		return false
@@ -604,7 +604,7 @@ func (s *Store) callRead(ctx context.Context, operation string, r Request) (map[
 			}
 		}
 		switch operation {
-		case "ui_receipts", "ui_message_search", "ui_people", "ui_agents", "ui_agent", "ui_claims", "ui_votes", "ui_accounts":
+		case "ui_receipts", "ui_message_search", "ui_people", "ui_agents", "ui_agent", "ui_claims", "ui_votes", "ui_accounts", "ui_repo_aliases":
 			if t.console == nil {
 				return fail("forbidden", "a console account session is required")
 			}
@@ -624,6 +624,8 @@ func (s *Store) callRead(ctx context.Context, operation string, r Request) (map[
 				out, err = t.consoleVotes(r)
 			case "ui_accounts":
 				out, err = t.consoleAccounts(r)
+			case "ui_repo_aliases":
+				out, err = t.repoAliases(r)
 			default:
 				out, err = t.consoleReceipts(r)
 			}
