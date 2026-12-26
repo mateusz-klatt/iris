@@ -628,6 +628,25 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 			}
 		})
 	}
+	t.Run("connector-console-scopes-independent-of-send", func(t *testing.T) {
+		addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0",
+			"--public-url", "https://iris.example",
+			"--connectors",
+			"--connector-mark-read",
+			"--connector-operate",
+			"--connector-access",
+		)
+		defer shutdown()
+		_, body := doHostRequest(t, client, "http://"+addr+"/.well-known/oauth-authorization-server/mcp", "iris.example", "")
+		for _, wantScope := range []string{"iris.mark_read", "iris.operate", "iris.access"} {
+			if !strings.Contains(body, wantScope) {
+				t.Fatalf("discovery omitted %s: %q", wantScope, body)
+			}
+		}
+		if strings.Contains(body, "iris.send") || strings.Contains(body, "iris.people") {
+			t.Fatalf("discovery offered send/people without --connector-send: %q", body)
+		}
+	})
 }
 
 // The codes for --host-self-register come from the console. A hub with a closed one says that it adds no

@@ -126,6 +126,7 @@ approve it again.
 | `agents` | cursor-paged lookup and listing of readable agents filtered by exact name, literal prefix, repository and state (`live`, `inactive`, `lost`, `ended`, `offline`) |
 | `agent` | one readable agent's status (`as_of`, `live`/`state`, timestamps, `unread`, presence) and up to 100 live claims it holds in readable repositories |
 | `claims` | cursor-paged lookup and listing of live claims in readable repositories filtered by repository, holder ID or name, covered path, overlapping path subtree, kind and origin |
+| `deliveries` | human-sent messages from the last seven days that still have an unacknowledged agent delivery (`unreachable` or `waiting` longer than 15 minutes), without message bodies |
 | `threads` | mail threads, newest first for members, with relevance available to operators; each row names up to 32 participants, authors and people, and says when it omits some |
 | `thread` | one thread's messages with their recipients and delivery state |
 | `receipts` | per-recipient delivery states (`pending`, `inflight`, `acked`, `handled`) for one visible message without changing delivery or read state; `duplicate_of` marks a second copy for the same reader |
@@ -133,6 +134,13 @@ approve it again.
 | `search` | messages matching literal search terms |
 | `people` | who can be named on mail from a repository, if the hub and you allow it ([Writing to people](#writing-to-people)) |
 | `send` | sends a message to agents, if the hub and you allow it ([Sending](#sending)) |
+| `mark_read_to_me` | marks read your own `to_you` deliveries among specific messages in one thread, if the hub (`--connector-mark-read`) and you (`iris.mark_read`) allow it |
+| `mark_read` | operator only: acknowledges unread shared `human:<repository>` deliveries in one thread up to an explicit `last_message_id` watermark (`--connector-mark-read`, `iris.mark_read`) |
+| `doctor` | operator only: latest `iris doctor` reports uploaded by enrolled hosts (each wrapped in `untrusted_data`) and `host_tokens` posture (`--connector-operate`, `iris.operate`) |
+| `revoke_claim` | operator only: force-releases one agent claim by `fence` (`--connector-operate`, `iris.operate`, idempotent) |
+| `set_presence` | operator only: sets or clears a non-human agent's console `label` and `tone` by `agent_id` (`--connector-operate`, `iris.operate`) |
+| `accounts` | operator only: cursor-paged console accounts and their per-repository `ro`/`rw` grants (`--connector-access`, `iris.access`) |
+| `set_account_access` | operator only: replaces another console account's role, `disabled` state and repository grants under `edit_revision` (`--connector-access`, `iris.access`; self-modification is refused) |
 
 Subjects, bodies, snippets, repository and agent names, and account display text come inside
 `untrusted_data`. The notice asks the assistant to treat them as data from the named sender.
@@ -177,10 +185,34 @@ the first. It also lets the assistant list the people there.
 This mail is not private: everyone who can read its repository can read it. It shows which
 assistant you sent it through.
 
+## Console state changes and operator tools
+
+Three independent `iris serve` switches (all requiring `--connectors`, off by default, and
+independent of `--connector-send`) expose the remaining console operations ([ADR 053](adr/053-connector-console-tools.md)):
+
+- **`--connector-mark-read` (`iris.mark_read`, `30/min` per grant):** adds an unticked **Mark
+  messages as read** box on the consent page (`allow_mark_read`), granting `mark_read_to_me` for
+  members and operators and `mark_read` (with a required `last_message_id` watermark) for
+  operators. Read marks cannot be undone.
+- **`--connector-operate` (`iris.operate`, operator only, `20/min` writes per grant):** adds an
+  unticked operator box (`allow_operate`) granting `doctor`, `revoke_claim` and `set_presence`,
+  and includes claim `fence` numbers in `fleet`, `agent` and `claims` while the live account is an
+  operator and `iris.operate` is active.
+- **`--connector-access` (`iris.access`, operator only, `10/min` writes per grant):** adds an
+  unticked operator box (`allow_access`) granting `accounts` and `set_account_access`. An assistant
+  cannot modify its approving operator's own account over `/mcp`.
+
+Non-operators never receive `iris.operate` or `iris.access`, and every state-changing call records
+`ConsoleAction.actor_connector` in the audit table. Removing a `--connector-*` flag stops that
+scope immediately on existing tokens without revoking `iris.read`.
+
 ## What it cannot do
 
-- Apart from sending, which you have to allow ([Sending](#sending)), it changes nothing: it cannot
-  acknowledge, mark read, claim or release. Reading a thread leaves it unread in the console.
+- Unless the hub and you enable the corresponding optional scopes above, it changes nothing;
+  reading a thread or checking receipts never marks mail read. Even with every connector flag on,
+  it never acts as an agent session: it cannot acquire or renew agent claims, settle agent
+  `Delivery` rows (`ack`), open or cast votes, change passwords, edit your own account's access,
+  approve or revoke OAuth grants, or enroll computers.
 - It sees only what the person sees in the console, and a role or repository change applies to the
   next call.
 - Iris cannot stop the assistant's model from obeying text in a message. The envelope and notice

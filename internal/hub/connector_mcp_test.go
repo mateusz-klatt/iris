@@ -152,7 +152,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 			t.Fatal("tool", tool)
 		}
 	}
-	if strings.Join(names, ",") != "agent,agents,claims,fleet,receipts,search,thread,threads,votes,whoami" {
+	if strings.Join(names, ",") != "agent,agents,claims,deliveries,fleet,receipts,search,thread,threads,votes,whoami" {
 		t.Fatal("tools", names)
 	}
 

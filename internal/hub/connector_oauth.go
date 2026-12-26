@@ -31,7 +31,8 @@ const (
 )
 
 // connectorScopesSupported is what discovery offers. It leaves out what this hub does not let
-// connectors do: iris.send without --connector-send, iris.people without --connector-people.
+// connectors do: iris.send without --connector-send, iris.people without --connector-people, and
+// iris.mark_read, iris.operate and iris.access without their switches (ADR 053).
 func (h *Hub) connectorScopesSupported() []string {
 	scopes := []string{store.ConnectorScopeRead}
 	if h.connectorSend {
@@ -39,6 +40,15 @@ func (h *Hub) connectorScopesSupported() []string {
 	}
 	if h.connectorPeople {
 		scopes = append(scopes, store.ConnectorScopePeople)
+	}
+	if h.connectorMarkRead {
+		scopes = append(scopes, store.ConnectorScopeMarkRead)
+	}
+	if h.connectorOperate {
+		scopes = append(scopes, store.ConnectorScopeOperate)
+	}
+	if h.connectorAccess {
+		scopes = append(scopes, store.ConnectorScopeAccess)
 	}
 	return append(scopes, store.ConnectorScopeOffline)
 }
@@ -55,6 +65,28 @@ func (h *Hub) EnableConnectorSend() {
 func (h *Hub) EnableConnectorPeople() {
 	h.connectorPeople = true
 	h.store.EnableConnectorPeople()
+}
+
+// EnableConnectorMarkRead lets a connector ask for iris.mark_read and mark messages read (iris
+// serve --connector-mark-read, ADR 053). Call it before EnableConnectors.
+func (h *Hub) EnableConnectorMarkRead() {
+	h.connectorMarkRead = true
+	h.store.EnableConnectorMarkRead()
+}
+
+// EnableConnectorOperate lets an operator's connector ask for iris.operate and run doctor,
+// revoke_claim and set_presence (iris serve --connector-operate, ADR 053). Call it before
+// EnableConnectors.
+func (h *Hub) EnableConnectorOperate() {
+	h.connectorOperate = true
+	h.store.EnableConnectorOperate()
+}
+
+// EnableConnectorAccess lets an operator's connector ask for iris.access and run accounts and
+// set_account_access (iris serve --connector-access, ADR 053). Call it before EnableConnectors.
+func (h *Hub) EnableConnectorAccess() {
+	h.connectorAccess = true
+	h.store.EnableConnectorAccess()
 }
 
 // EnableConnectorSelfRegister lets a signed-in person register a connector client of their own in
@@ -331,14 +363,27 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = connectorDefaultScope
 	}
-	// A grant made while sending is off would gain it, without a new consent, the day the owner
-	// turns it on.
-	if !h.connectorSend && slices.Contains(strings.Split(scope, " "), store.ConnectorScopeSend) {
+	// A grant made while a capability is off would gain it, without a new consent, the day the
+	// owner turns it on.
+	requested := strings.Split(scope, " ")
+	if !h.connectorSend && slices.Contains(requested, store.ConnectorScopeSend) {
 		refuse("invalid_scope", "this hub does not let connectors send")
 		return
 	}
-	if !h.connectorPeople && slices.Contains(strings.Split(scope, " "), store.ConnectorScopePeople) {
+	if !h.connectorPeople && slices.Contains(requested, store.ConnectorScopePeople) {
 		refuse("invalid_scope", "this hub does not let connectors write to people")
+		return
+	}
+	if !h.connectorMarkRead && slices.Contains(requested, store.ConnectorScopeMarkRead) {
+		refuse("invalid_scope", "this hub does not let connectors mark messages read")
+		return
+	}
+	if !h.connectorOperate && slices.Contains(requested, store.ConnectorScopeOperate) {
+		refuse("invalid_scope", "this hub does not let connectors run operator actions")
+		return
+	}
+	if !h.connectorAccess && slices.Contains(requested, store.ConnectorScopeAccess) {
+		refuse("invalid_scope", "this hub does not let connectors manage console accounts")
 		return
 	}
 	request, err := h.store.RequestConnectorAuthorization(r.Context(), issuer, store.ConnectorAuthorization{
@@ -524,9 +569,12 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		return
 	}
 	var input struct {
-		Request     string `json:"request"`
-		AllowSend   bool   `json:"allow_send"`
-		AllowPeople bool   `json:"allow_people"`
+		Request       string `json:"request"`
+		AllowSend     bool   `json:"allow_send"`
+		AllowPeople   bool   `json:"allow_people"`
+		AllowMarkRead bool   `json:"allow_mark_read"`
+		AllowOperate  bool   `json:"allow_operate"`
+		AllowAccess   bool   `json:"allow_access"`
 	}
 	if !consoleDecode(w, r, &input) {
 		return
@@ -540,14 +588,23 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		writeJSON(w, consent)
 		return
 	}
-	// A request for iris.send or iris.people asks; only the person's own tick for each, which the
-	// consent page sends as allow_send and allow_people, grants it.
+	// Optional scopes ask; only the person's own tick for each on the consent page grants it
+	// (ADR 045, ADR 046, ADR 053).
 	var without []string
 	if !input.AllowSend {
 		without = append(without, store.ConnectorScopeSend)
 	}
 	if !input.AllowPeople {
 		without = append(without, store.ConnectorScopePeople)
+	}
+	if !input.AllowMarkRead {
+		without = append(without, store.ConnectorScopeMarkRead)
+	}
+	if !input.AllowOperate {
+		without = append(without, store.ConnectorScopeOperate)
+	}
+	if !input.AllowAccess {
+		without = append(without, store.ConnectorScopeAccess)
 	}
 	var decision store.ConnectorRedirect
 	var err error

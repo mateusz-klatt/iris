@@ -2128,7 +2128,12 @@ these paths: a Host outside the allow-list is `401 invalid_request`, an exhauste
 
 `iris.send` is advertised and accepted only with `iris serve --connector-send`. Otherwise an
 authorization request that names it is refused with `invalid_scope`. So is `iris.people`, without `--connector-people`
-([ADR 046](adr/046-mail-to-a-person.md)) or without `iris.send` beside it.
+([ADR 046](adr/046-mail-to-a-person.md)) or without `iris.send` beside it. Likewise,
+`iris.mark_read`, `iris.operate` and `iris.access` ([ADR 053](adr/053-connector-console-tools.md))
+are advertised and accepted only with `--connector-mark-read`, `--connector-operate` and
+`--connector-access` respectively (each requiring `--connectors` and independent of `--connector-send`).
+Canonical `scopes_supported` ordering is `iris.read`, `iris.send`, `iris.people`,
+`iris.mark_read`, `iris.operate`, `iris.access`, `offline_access`.
 
 ### Authorization
 
@@ -2162,9 +2167,11 @@ a signed-in session, the session CSRF token and the exact console `Origin`. Each
   `{"client_name":"...","scopes":[...],"expires_ms":...,"redirect_uri":"<registered callback>"}`.
   `redirect_uri` is the client's registered redirect URI selected by this request, including any query.
 - `POST /v1/ui/connector/approve` creates the grant and returns
-  `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`. It also takes `"allow_send":true`.
-  Without that, a grant for a request that asks for `iris.send` leaves it out. `"allow_people":true`
-  does the same for `iris.people`, and counts only beside `allow_send`.
+  `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`. It also takes `"allow_send":true`,
+  `"allow_people":true` (only beside `allow_send`), `"allow_mark_read":true`,
+  `"allow_operate":true` and `"allow_access":true`. Without the matching boolean, a grant for a
+  request that asks for an optional scope leaves it out, and `iris.operate` and `iris.access` are
+  additionally stripped whenever the approving account's current role is not `operator`.
 - `POST /v1/ui/connector/deny` returns
   `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
 
@@ -2316,16 +2323,21 @@ per account, shared by all of its grants. When either limit is reached, the hub 
 and moves to 32 seconds after the body is read. A slow upload does not shorten a tool's deadline.
 
 `send` requires `iris.send`, and `iris.people` too when it names a person. `people` requires
-`iris.read` and `iris.people`, and every other tool `iris.read`. Each call rechecks the approving
+`iris.read` and `iris.people`; `mark_read_to_me` and operator-only `mark_read` require
+`iris.mark_read`; operator-only `doctor` requires `iris.read` and `iris.operate`, while
+`revoke_claim` and `set_presence` require `iris.operate`; operator-only `accounts` requires
+`iris.read` and `iris.access`, while `set_account_access` requires `iris.access`; and every other
+tool requires `iris.read`. Each call rechecks the approving
 account and its repository grants in its own transaction.
 
 | Tool | Arguments | Result |
 |---|---|---|
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
-| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. Agents come live first, then most recently seen, then by name. The MCP projection omits message sequence and claim fence counters. |
+| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. Agents come live first, then most recently seen, then by name. The MCP projection omits message sequence counters, and omits claim `fence` counters unless the live account is `operator` with `iris.operate`. |
 | `agents` | `repository_id`, `name`, `name_prefix`, `state`, `before`, `limit` | A cursor-paged list of readable agents with `as_of`, liveness at `as_of`, stored latest execution state, heartbeat timestamps and presence, filtered before paging and without loading mail or claims |
-| `agent` | `agent_id` or `name` (exactly one required), `repository_id` | One readable agent's status (`as_of`, `live`, `state`, heartbeat/hook/watch/last-sent timestamps, `unread`, presence) and up to 100 live claims it holds in readable repositories without global fences |
-| `claims` | `repository_id`, `agent_id`, `holder`, `path`, `path_prefix`, `kind`, `origin`, `before`, `limit` | A cursor-paged list of live claims in readable repositories with `as_of` and `holder_id`, filtered before paging and omitting global claim fence counters |
+| `agent` | `agent_id` or `name` (exactly one required), `repository_id` | One readable agent's status (`as_of`, `live`, `state`, heartbeat/hook/watch/last-sent timestamps, `unread`, presence) and up to 100 live claims it holds in readable repositories (with `fence` only for an `operator` holding `iris.operate`) |
+| `claims` | `repository_id`, `agent_id`, `holder`, `path`, `path_prefix`, `kind`, `origin`, `before`, `limit` | A cursor-paged list of live claims in readable repositories with `as_of` and `holder_id`, filtered before paging (with `fence` only for an `operator` holding `iris.operate`) |
+| `deliveries` | `repository_id`, `limit` (1..200, default 50) | Human-sent messages from the last seven days with unacknowledged agent deliveries (`unreachable` or `waiting`), `more`, `window_s` and `wait_s`, without message bodies |
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `to_me`, `before`, `limit` | A page of thread summaries, each with up to 32 participants, 32 authors and, for a grant with `iris.people`, 32 people. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `receipts` | `message_id` (required), `repository_id` | Per-recipient delivery states (`pending`, `inflight`, `acked`, `handled`) and attribution for one visible message without changing delivery or read state |
@@ -2333,6 +2345,13 @@ account and its repository grants in its own transaction.
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
 | `people` | `repository_id` (required), `before`, `limit` | A page of the people who can be named on mail from a repository the account can write to |
 | `send` | `repository_id`, `to`, `body` (required), `subject`, `reply_to` | The message and thread IDs and one delivery per agent |
+| `mark_read_to_me` | `thread_id`, `message_ids` (1..100, required), `repository_id` | `{"read": <count>}` after marking the approving person's own `PersonDelivery` rows read (`30/min` per grant) |
+| `mark_read` | `thread_id`, `last_message_id` (required), `repository_id`, `message_ids` | Operator only: `{"read": <count>}` after acknowledging shared `human:<repository>` deliveries up to `last_message_id` (`30/min` per grant) |
+| `doctor` | `host` (1..256) | Operator only: enrolled host doctor reports (each wrapped wholesale in `hosts[i].untrusted_data`) and structured `host_tokens` posture |
+| `revoke_claim` | `fence` (>= 1, required) | Operator only: `{"fence": <fence>, "repository_id": "<id>", "revoked": true\|false}` (`20/min` per grant) |
+| `set_presence` | `agent_id` (required), `label`, `tone` | Operator only: `{"saved": true}` after setting or clearing a non-human agent's console label or tone (`20/min` per grant) |
+| `accounts` | `account_id`, `role`, `disabled`, `before`, `limit` | Operator only: cursor-paged console accounts and `grants` (`username` and `display_name` in `untrusted_data`, never `password_hash`, `login_key` or `auth_version`) |
+| `set_account_access` | `account_id`, `edit_revision`, `role`, `disabled`, `grants` (all required) | Operator only: `{"account": ...}` after replacing another account's access (`account_id == actor` is `forbidden`, `10/min` per grant) |
 
 `whoami`, `fleet` and `agent` include `truncated: true` when a capped or shortened list omits entries. In `threads`
 the flag appears on each affected row. When the agents list is cut, `fleet` also gives
@@ -2492,8 +2511,8 @@ under a top-level `notice`. Neither wrapper nor notice controls how a model trea
 Argument and operation refusals set `isError: true`. The only content is the error text
 `{"error":{"code":"...","message":"..."}}`, without a `notice`, `untrusted_data` or `structuredContent`.
 An `insufficient_scope` refusal also includes a Bearer challenge in
-`_meta["mcp/www_authenticate"]` with `error_description`, `resource_metadata` and
-`scope="iris.read"`, or for `send` and `people` every scope the hub offers.
+`_meta["mcp/www_authenticate"]` with `error_description` naming the missing scope, `resource_metadata` and
+`scope="iris.read"` (or every scope the hub currently offers when requesting an optional connector scope). Every accepted connector mutation (`mark_read_to_me`, `mark_read`, `revoke_claim`, `set_presence`, `set_account_access`) records the client's frozen name in `ConsoleAction.actor_connector`.
 
 ## Claim scope
 

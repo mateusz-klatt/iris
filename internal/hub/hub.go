@@ -62,6 +62,14 @@ type Hub struct {
 	connectorSend bool
 	// connectorPeople lets connectors that send name people (iris serve --connector-people).
 	connectorPeople bool
+	// connectorMarkRead lets connectors mark messages read (iris serve --connector-mark-read, ADR 053).
+	connectorMarkRead bool
+	// connectorOperate lets an operator's connector inspect doctor reports, release claims and edit
+	// agent labels (iris serve --connector-operate, ADR 053).
+	connectorOperate bool
+	// connectorAccess lets an operator's connector inspect console accounts and change other
+	// accounts' access (iris serve --connector-access, ADR 053).
+	connectorAccess bool
 	// connectorSelfRegister lets a signed-in person register a client of their own in the console
 	// (iris serve --connector-self-register).
 	connectorSelfRegister bool

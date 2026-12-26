@@ -893,9 +893,12 @@ func TestConnectorAuthorizeRefusals(t *testing.T) {
 		{"unsupported_response_type", func(q url.Values) { q.Set("response_type", "token") }},
 		{"invalid_request", func(q url.Values) { q.Set("code_challenge_method", "plain") }},
 		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.admin") }},
-		// This hub does not let connectors send, so no grant may hold iris.send (ADR 045).
+		// This hub does not let connectors send or run console mutations, so no grant may hold them (ADR 045, ADR 053).
 		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.read iris.send") }},
 		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.send") }},
+		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.read iris.mark_read") }},
+		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.read iris.operate") }},
+		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.read iris.access") }},
 		{"invalid_target", func(q url.Values) { q.Set("resource", connectorOrigin) }},
 	} {
 		w := connectorCall(h, "GET", authorizeQuery(client.ID, tc.change), "", nil)

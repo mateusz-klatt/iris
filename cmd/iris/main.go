@@ -125,6 +125,9 @@ func run(args []string) error {
 	connectors := flags.Bool("connectors", false, "serve the remote MCP connector's OAuth routes and consent page (needs --public-url; ADR 045)")
 	connectorSend := flags.Bool("connector-send", false, "let connectors send mail for a person who allows it (needs --connectors; ADR 045)")
 	connectorPeople := flags.Bool("connector-people", false, "let connectors that send also write to people (needs --connector-send; ADR 046)")
+	connectorMarkRead := flags.Bool("connector-mark-read", false, "let connectors mark messages read for a person who allows it (needs --connectors; ADR 053)")
+	connectorOperate := flags.Bool("connector-operate", false, "let an operator's connector inspect doctor reports, release claims and set agent labels (needs --connectors; ADR 053)")
+	connectorAccess := flags.Bool("connector-access", false, "let an operator's connector inspect console accounts and change other accounts' access (needs --connectors; ADR 053)")
 	connectorSelfRegister := flags.Bool("connector-self-register", false, "let a signed-in person register their own assistant in the console (needs --connectors; ADR 050)")
 	hostSelfRegister := flags.Bool("host-self-register", false, "let a signed-in person add their own computer in the console (ADR 051)")
 	limits := hub.RateLimitFlags(flags)
@@ -164,6 +167,15 @@ func run(args []string) error {
 	}
 	if *connectorPeople && !*connectorSend {
 		return errors.New("--connector-people needs --connector-send")
+	}
+	if *connectorMarkRead && !*connectors {
+		return errors.New("--connector-mark-read needs --connectors")
+	}
+	if *connectorOperate && !*connectors {
+		return errors.New("--connector-operate needs --connectors")
+	}
+	if *connectorAccess && !*connectors {
+		return errors.New("--connector-access needs --connectors")
 	}
 	if *connectorSelfRegister && !*connectors {
 		return errors.New("--connector-self-register needs --connectors")
@@ -223,6 +235,15 @@ func run(args []string) error {
 	}
 	if *connectorPeople {
 		handler.EnableConnectorPeople()
+	}
+	if *connectorMarkRead {
+		handler.EnableConnectorMarkRead()
+	}
+	if *connectorOperate {
+		handler.EnableConnectorOperate()
+	}
+	if *connectorAccess {
+		handler.EnableConnectorAccess()
 	}
 	if *connectorSelfRegister {
 		handler.EnableConnectorSelfRegister()
