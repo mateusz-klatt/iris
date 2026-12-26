@@ -592,8 +592,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const latchedViewRef = useRef<ConsoleView>("messages");
   const [showInactive, setShowInactive] = useState(initialFilters?.includeInactive ?? false);
   const [agentSearch, setAgentSearch] = useState("");
-  const [pickerInactive, setPickerInactive] = useState(false);
-  const [pickerSearch, setPickerSearch] = useState("");
+  const [composeInactive, setComposeInactive] = useState(false);
+  const [composeSearch, setComposeSearch] = useState("");
+  const [replyInactive, setReplyInactive] = useState(false);
+  const [replySearch, setReplySearch] = useState("");
   const [threadLoadError, setThreadLoadError] = useState(false);
   const [readReloadKey, setReadReloadKey] = useState<string | null>(null);
   const [markingRead, setMarkingRead] = useState(false);
@@ -611,19 +613,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const lastThreadButton = useRef<{ threadId: string; button: HTMLButtonElement } | null>(null);
   const activeView = view ?? "messages";
   const overviewAgents = useMemo(() => overview?.agents ?? [], [overview]);
-  const inactivePrefix = showInactive && activeView === "fleet" ? agentSearch : pickerSearch;
-  const inactive = useInactiveAgents(
-    showInactive || pickerInactive,
-    (overview?.hidden_agents ?? 0) > 0,
-    inactivePrefix,
-  );
-  const sessions = useMemo(() => {
-    if (inactive.agents.length === 0) {
-      return overviewAgents;
-    }
-    const seen = new Set(overviewAgents.map((item) => item.id));
-    return [...overviewAgents, ...inactive.agents.filter((item) => !seen.has(item.id))];
-  }, [inactive.agents, overviewAgents]);
   const quietById = useMemo(() => {
     const found = new Map<string, QuietAgent>();
     if (overview === null) {
@@ -634,9 +623,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     return found;
   }, [overview, silenceMinutesValue]);
-  const replyAgents = member ? sessions : noAgents;
-  const replyAgentsRef = useRef(replyAgents);
-  replyAgentsRef.current = replyAgents;
   const postReadRefresh = useRef<(() => void) | null>(null);
   // The latest load of the thread list. It never rejects.
   const mailboxLoad = useRef<Promise<void>>(Promise.resolve());
@@ -711,6 +697,44 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const editCompose = (change: Partial<Draft>) => setCompose(edited(compose, { origin: composeRepository, ...change }));
   const canCompose: boolean | null = !member ? true : overview === null ? null : writableRepositories.length > 0;
   const outsideScopes = Object.fromEntries((overview?.repositories ?? []).filter((repository) => repository.kind === "outside").map((repository) => [repository.id, recordName(repository, t)]));
+  // Absent on a hub that knows no mail to people, such as one rolled back under an open tab.
+  const hubNamesPeople = overview?.unread_to_you !== undefined;
+  // A reply from the view of every repository is sent from its parent's if it names people or a member
+  // writes it. The hub needs a repository for both.
+  const replyRepository = repositoryId !== "" ? repositoryId : thread?.messages.find((message) => message.id === reply.replyTo)?.repository_id ?? "";
+  const canReply = mayWriteIn(replyRepository);
+  const replyVisible = !member || thread?.messages.some((message) => message.id === reply.replyTo) === true;
+  const replyFormVisible = thread !== null && thread.messages.length > 0 && canReply && replyVisible;
+  const replyPickerVisible = member && replyFormVisible;
+  useEffect(() => {
+    setReplyInactive(false);
+    setReplySearch("");
+  }, [replyScope]);
+  const activeInactiveEnabled = activeView === "fleet"
+    ? showInactive
+    : activeView === "compose"
+      ? composeInactive
+      : activeView === "messages" && ((mailScope === "all" && showInactive) || (replyPickerVisible && replyInactive));
+  const inactivePrefix = activeView === "fleet"
+    ? agentSearch
+    : activeView === "compose"
+      ? composeSearch
+      : replyPickerVisible && replyInactive ? replySearch : "";
+  const inactive = useInactiveAgents(
+    activeInactiveEnabled,
+    (overview?.hidden_agents ?? 0) > 0,
+    inactivePrefix,
+  );
+  const sessions = useMemo(() => {
+    if (inactive.agents.length === 0) {
+      return overviewAgents;
+    }
+    const seen = new Set(overviewAgents.map((item) => item.id));
+    return [...overviewAgents, ...inactive.agents.filter((item) => !seen.has(item.id))];
+  }, [inactive.agents, overviewAgents]);
+  const replyAgents = member ? sessions : noAgents;
+  const replyAgentsRef = useRef(replyAgents);
+  replyAgentsRef.current = replyAgents;
   const recipientAgents = member ? sessions.filter((agent) => writableRepositories.some((repository) => repository.id === agent.repository_id)) : sessions;
   const composeRecipients = recipientsOf(compose.to);
   const replyRecipients = recipientsOf(reply.to);
@@ -720,12 +744,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return agent ? `${agent.name} (${id})` : id;
   });
   const validRecipients = (ids: readonly string[]) => ids.every((id) => (!member && id === "human") || recipientAgents.some((agent) => agent.id === id));
-  // Absent on a hub that knows no mail to people, such as one rolled back under an open tab.
-  const hubNamesPeople = overview?.unread_to_you !== undefined;
-  // A reply from the view of every repository is sent from its parent's if it names people or a member
-  // writes it. The hub needs a repository for both.
-  const replyRepository = repositoryId !== "" ? repositoryId : thread?.messages.find((message) => message.id === reply.replyTo)?.repository_id ?? "";
-  const canReply = mayWriteIn(replyRepository);
   const peopleRepository = !hubNamesPeople ? "" : activeView === "compose" ? composeCanSend ? composeRepository : ""
     : canReply && activeView === "messages" && thread !== null ? replyRepository : "";
   const { people, failed: peopleFailed } = usePeople(peopleRepository, threadRevision);
@@ -743,7 +761,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const replyOrigin = member || reply.people.length > 0 ? replyRepository : repositoryId;
   const replyFrom = sendingFrom(reply, replyOrigin);
   const composeSendable = composeCanSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients) && nameable(compose.people);
-  const replyVisible = !member || thread?.messages.some((message) => message.id === reply.replyTo) === true;
   // Keep the draft while a reopen loads, but require fresh detail to review or send it.
   const replySendable = loadedThread?.opening === openedThread && sendable(reply, replyRecipients)
     && (!member || validRecipients(replyRecipients)) && nameable(reply.people);
@@ -847,7 +864,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // The personal alert can already have supplied that message, in this overview or an earlier one.
     if (announces(unread.shared) && (newestMail?.id === undefined || newestMail.id !== alerts.personal?.id)) {
       const named = unread.shared === "new" ? newestMail : undefined;
-      const tone = mailArrivalTone(named, overview.agents);
+      const tone = mailArrivalTone(named, overview.agents, overview.recent_mail);
       if (mode === "off") {
         try {
           playNotificationTone(tone);
@@ -1751,9 +1768,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   });
   const visibleAgents = listedAgents(agentSearch, quietOnly);
   const mailAgentOptions = sessions.filter((item) => showInactive || item.state === "active" || item.name === agent);
-  const pickerInactiveProps = {
-    onInactiveChange: setPickerInactive,
-    onSearchChange: setPickerSearch,
+  const inactiveControlsProps = {
     inactiveLoading: inactive.loading,
     inactiveError: inactive.error,
     hasMoreInactive: inactive.hasMore,
@@ -2181,7 +2196,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       {thread.vote?.vote_id === message.id ? <VoteResult vote={thread.vote} /> : null}
                     </article>
                   ))}
-                  {thread.messages.length > 0 && canReply && replyVisible ? <form
+                  {replyFormVisible ? <form
                     className="search-form"
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -2191,7 +2206,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     }}
                   >
                     <h3>{t("operator.reply")}</h3>
-                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} {...pickerInactiveProps} /> : <label>
+                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
                       {t("operator.recipients")}
                       <input id="iris-reply-to" name="reply_to" aria-describedby="iris-reply-recipient-count" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
                     </label>}
@@ -2377,7 +2392,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} {...pickerInactiveProps} />
+                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
                 {hubNamesPeople ? <PeoplePicker repositoryId={composeRepository} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ people: ids })} /> : null}
                 <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length + compose.people.length} />
                 <label>

@@ -30,6 +30,21 @@ describe("mail arrival", () => {
     expect(mailArrivalTone(mail, [{ ...agent, tone: undefined }])).toBe(toneNameForAgent(agent.id));
     expect(mailArrivalTone({ ...mail, sender: "someone-else" }, [agent])).toBe("chime");
     expect(mailArrivalTone(undefined, [agent])).toBe("chime");
+    expect(mailArrivalTone(
+      { id: "ms_compact", thread_id: "ms_compact", sender: "codex-omitted" },
+      [],
+      [{ id: "ms_compact", thread_id: "ms_compact", sender: "codex-omitted", sender_id: "ag_omitted" }],
+    )).toBe(toneNameForAgent("ag_omitted"));
+    expect(mailArrivalTone(
+      { id: "ms_cross", thread_id: "ms_cross", sender: "foreign-agent" },
+      [],
+      [{ id: "ms_cross", thread_id: "ms_cross", sender: "foreign-agent" }],
+    )).toBe("chime");
+    expect(mailArrivalTone(
+      { id: "ms_other", thread_id: "ms_other", sender: "codex-omitted" },
+      [],
+      [{ id: "ms_different", thread_id: "ms_different", sender: "codex-omitted", sender_id: "ag_omitted" }],
+    )).toBe("chime");
   });
 
   it("chooses a visible message's tone from the sender and ignores the body", () => {

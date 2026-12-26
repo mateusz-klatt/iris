@@ -170,10 +170,16 @@ export function nextAlerts(alerts: MailAlerts, overview: Overview, unread: NewUn
 
 /**
  * The tone for mail addressed to the person. A chosen tone wins. Otherwise the
- * agent id picks a stable one. An unknown sender, including a cross-repository
- * envelope the account cannot match, uses the default chime.
+ * agent id picks a stable one (falling back to recent_mail.sender_id when a
+ * compact overview omitted an inactive zero-unread sender from overview.agents).
+ * An unknown sender, including a cross-repository envelope the account cannot
+ * match, uses the default chime.
  */
-export function mailArrivalTone(mail: NewestMail | undefined, agents: Agent[]): string {
+export function mailArrivalTone(
+  mail: NewestMail | undefined,
+  agents: Agent[],
+  recent: RecentMail[] = [],
+): string {
   const chosen = mail?.tone;
   if (isNotificationSoundName(chosen)) {
     return chosen;
@@ -181,6 +187,12 @@ export function mailArrivalTone(mail: NewestMail | undefined, agents: Agent[]): 
   const agent = agents.find((item) => item.name === mail?.sender);
   if (agent !== undefined) {
     return toneNameForAgent(agent.id, agent.tone);
+  }
+  const recentSenderId = mail?.id === undefined
+    ? undefined
+    : recent.find((item) => item.id === mail.id)?.sender_id;
+  if (recentSenderId) {
+    return toneNameForAgent(recentSenderId, null);
   }
   return "chime";
 }

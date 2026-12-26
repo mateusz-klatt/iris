@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "./App";
 import { RepositoryDetails } from "./RepositoryDetails";
 import type { Agent, Overview, Repository, WatchFrame } from "./api";
-import { server, sessionOverview } from "./test/server";
+import { server, sessionOverview, threadDetail } from "./test/server";
 
 function inactiveAgent(id: string, name: string, overrides: Partial<Agent> = {}): Agent {
   return {
@@ -88,6 +88,50 @@ describe("RepositoryDetails lazy aliases", () => {
     details.open = true;
     fireEvent(details, new Event("toggle"));
     expect(calls).toBe(2);
+  });
+
+  it("invalidates cached aliases when alias_count changes while closed, open, or across zero", async () => {
+    let reply = ["remote:github.com/o/a"];
+    let calls = 0;
+    server.use(
+      http.get("*/v1/ui/repositories/rp_change/aliases", () => {
+        calls++;
+        return HttpResponse.json({ repository_id: "rp_change", aliases: reply });
+      }),
+    );
+
+    const { container, rerender } = render(<RepositoryDetails repository={{ id: "rp_change", name: "change", alias_count: 1 }} />);
+    const details = container.querySelector("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(await screen.findByText("remote:github.com/o/a")).toBeVisible();
+    expect(calls).toBe(1);
+
+    // 1 -> 2 while closed: reopening fetches fresh aliases.
+    details.open = false;
+    fireEvent(details, new Event("toggle"));
+    reply = ["remote:github.com/o/a", "local:home:/work/a"];
+    rerender(<RepositoryDetails repository={{ id: "rp_change", name: "change", alias_count: 2 }} />);
+    expect(calls).toBe(1);
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(await screen.findByText("local:home:/work/a")).toBeVisible();
+    expect(calls).toBe(2);
+
+    // 2 -> 3 while open: re-fetches immediately in place.
+    reply = ["remote:github.com/o/a", "local:home:/work/a", "local:wsl:/work/a"];
+    rerender(<RepositoryDetails repository={{ id: "rp_change", name: "change", alias_count: 3 }} />);
+    expect(await screen.findByText("local:wsl:/work/a")).toBeVisible();
+    expect(calls).toBe(3);
+
+    // 3 -> 0 -> 1 while open: clears cached list at zero and fetches replacement alias at 1.
+    rerender(<RepositoryDetails repository={{ id: "rp_change", name: "change", alias_count: 0 }} />);
+    expect(screen.queryByText("remote:github.com/o/a")).toBeNull();
+    expect(calls).toBe(3);
+    reply = ["remote:github.com/o/replacement"];
+    rerender(<RepositoryDetails repository={{ id: "rp_change", name: "change", alias_count: 1 }} />);
+    expect(await screen.findByText("remote:github.com/o/replacement")).toBeVisible();
+    expect(calls).toBe(4);
   });
 
   it("ignores responses, errors, and AbortErrors after unmount or abort while loading", async () => {
@@ -271,10 +315,12 @@ describe("compact overview in the operator console", () => {
     expect(await within(fleetAgents).findByText("codex-old-1")).toBeVisible();
     expect(within(fleetAgents).getByRole("button", { name: "Load more inactive agents" })).toBeVisible();
 
-    // Search while hasMore is true triggers server prefix lookup (first fails cleanly, next duplicates page1, next adds deep archive).
+    // Search while hasMore is true triggers server prefix lookup (first fails with alert + retry, next duplicates page1, next pages deep archive).
     const searchInput = within(fleetAgents).getByRole("searchbox", { name: "Find an agent" });
     await user.type(searchInput, "z");
-    await waitFor(() => expect(agentRequests.some((r) => r.name_prefix === "z")).toBe(true));
+    expect(await within(fleetAgents).findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    await user.click(within(fleetAgents).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(within(fleetAgents).queryByRole("alert")).toBeNull());
     await user.clear(searchInput);
     await user.type(searchInput, "codex-old");
     await waitFor(() => expect(agentRequests.some((r) => r.name_prefix === "codex-old")).toBe(true));
@@ -301,6 +347,243 @@ describe("compact overview in the operator console", () => {
     currentHidden = 0;
     onWatchFrame?.({ cursor: 10, kind: "changed" });
     await waitFor(() => expect(within(fleetAgents).queryByText("claude-old-2")).toBeNull());
+  });
+
+  it("preserves pages 2+, pages name_prefix search, clears stale matches on error, and refreshes search matches on presence save", async () => {
+    const user = userEvent.setup();
+    let page2Label = "";
+    let kimi2Label = "";
+    let kimiPage2FailOnce = true;
+    let failBadSearch = true;
+    const requests: Record<string, string>[] = [];
+
+    const page1Agent = inactiveAgent("ag_p1", "codex-p1");
+    const page2Agent = inactiveAgent("ag_p2", "claude-p2");
+    const kimi1 = inactiveAgent("ag_k1", "kimi-001");
+    const kimi2 = inactiveAgent("ag_k2", "kimi-101");
+
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({
+        ...sessionOverview,
+        repositories: [{ id: "rp_iris", name: "iris", alias_count: 0 }],
+        agent_count: 150,
+        hidden_agents: 149,
+      } satisfies Overview)),
+      http.get("*/v1/ui/agents", ({ request }) => {
+        const params = Object.fromEntries(new URL(request.url).searchParams);
+        requests.push(params);
+        if (params.name_prefix === "bad") {
+          if (failBadSearch) {
+            failBadSearch = false;
+            return new HttpResponse(null, { status: 500 });
+          }
+          return HttpResponse.json({ as_of: "2026-12-26T00:00:00Z", agents: [] });
+        }
+        if (params.name_prefix === "kimi") {
+          if (params.before === "cur_kimi2") {
+            if (kimiPage2FailOnce) {
+              kimiPage2FailOnce = false;
+              return new HttpResponse(null, { status: 500 });
+            }
+            return HttpResponse.json({
+              as_of: "2026-12-26T00:00:00Z",
+              agents: [kimi2Label ? { ...kimi2, label: kimi2Label } : kimi2],
+            });
+          }
+          return HttpResponse.json({
+            as_of: "2026-12-26T00:00:00Z",
+            agents: [kimi1],
+            next: "cur_kimi2",
+          });
+        }
+        if (params.before === "cur_p2") {
+          return HttpResponse.json({
+            as_of: "2026-12-26T00:00:00Z",
+            agents: [page2Label ? { ...page2Agent, label: page2Label } : page2Agent],
+          });
+        }
+        return HttpResponse.json({
+          as_of: "2026-12-26T00:00:00Z",
+          agents: [page1Agent],
+          next: "cur_p2",
+        });
+      }),
+      http.post("*/v1/ui/agents/:id/presence", async ({ params, request }) => {
+        const body = await request.json() as { label: string };
+        if (params.id === "ag_p2") page2Label = body.label;
+        if (params.id === "ag_k2") kimi2Label = body.label;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { name: "My messages" });
+    await user.click(screen.getByRole("button", { name: /^Fleet/ }));
+    const fleetAgents = screen.getByRole("region", { name: "Agents" });
+    await user.click(document.getElementById("iris-fleet-show-inactive")!);
+    expect(await within(fleetAgents).findByText("codex-p1")).toBeVisible();
+
+    // 1. Prefix search with server pagination (page 1 -> Load more fails -> Retry loads page 2).
+    const searchInput = within(fleetAgents).getByRole("searchbox", { name: "Find an agent" });
+    await user.type(searchInput, "kimi");
+    expect(await within(fleetAgents).findByText("kimi-001")).toBeVisible();
+    await user.click(within(fleetAgents).getByRole("button", { name: "Load more inactive agents" }));
+    expect(await within(fleetAgents).findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    // Page 1 search match stays visible while page 2 failed.
+    expect(within(fleetAgents).getByText("kimi-001")).toBeVisible();
+    await user.click(within(fleetAgents).getByRole("button", { name: "Try again" }));
+    expect(await within(fleetAgents).findByText("kimi-101")).toBeVisible();
+
+    // 2. Saving presence on a search-matched agent from search page 2 refreshes search pages in place.
+    const kimi2Row = within(fleetAgents).getByText("kimi-101").closest("tr")!;
+    await user.type(within(kimi2Row).getByLabelText("Label"), "KimiUpdated");
+    await user.click(within(kimi2Row).getByRole("button", { name: "Save label and tone" }));
+    expect(await within(fleetAgents).findByText("KimiUpdated")).toBeVisible();
+
+    // 3. Failing a new prefix search clears prior searchMatches and shows error + Retry.
+    await user.clear(searchInput);
+    await user.type(searchInput, "bad");
+    expect(await within(fleetAgents).findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    expect(within(fleetAgents).queryByText("kimi-001")).toBeNull();
+    expect(within(fleetAgents).queryByText("kimi-101")).toBeNull();
+    await user.click(within(fleetAgents).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(within(fleetAgents).queryByRole("alert")).toBeNull());
+    await user.clear(searchInput);
+
+    // 4. Load unfiltered page 2, then save presence on page-2 agent -> page 2 stays loaded with new label!
+    await user.click(within(fleetAgents).getByRole("button", { name: "Load more inactive agents" }));
+    expect(await within(fleetAgents).findByText("claude-p2")).toBeVisible();
+    expect(within(fleetAgents).queryByRole("button", { name: "Load more inactive agents" })).toBeNull();
+    const p2Row = within(fleetAgents).getByText("claude-p2").closest("tr")!;
+    await user.type(within(p2Row).getByLabelText("Label"), "PageTwoKept");
+    await user.click(within(p2Row).getByRole("button", { name: "Save label and tone" }));
+    expect(await within(fleetAgents).findByText("PageTwoKept")).toBeVisible();
+    expect(within(fleetAgents).getByText("claude-p2")).toBeVisible();
+    expect(requests.some((r) => r.name_prefix === "kimi" && r.before === "cur_kimi2")).toBe(true);
+  });
+
+  it("isolates inactive toggle and search prefix across Compose, member Reply, and All activity", async () => {
+    const user = userEvent.setup();
+    const requests: Record<string, string>[] = [];
+    const oldCompose = inactiveAgent("ag_old_compose", "old-compose-agent");
+    const replyArchived = inactiveAgent("ag_reply_old", "reply-old-agent");
+
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json({
+        account: {
+          id: "ca_member",
+          username: "member-one",
+          role: "member",
+          disabled: false,
+          display_name: "Member One",
+          ui_locale: "en",
+          correspondence_locale: "en",
+          edit_revision: 1,
+        },
+        csrf: "member-csrf",
+        created_ms: 1,
+        expires_ms: 2,
+      })),
+      http.get("*/v1/ui/overview", () => HttpResponse.json({
+        ...sessionOverview,
+        repositories: [{ id: "rp_iris", name: "iris", alias_count: 0, console_access: "rw" }],
+        agent_count: 120,
+        hidden_agents: 119,
+      } satisfies Overview)),
+      http.get("*/v1/ui/threads/ms_root", () => HttpResponse.json({
+        ...threadDetail,
+        messages: [{ ...threadDetail.messages[0]!, repository_id: "rp_iris" }],
+      })),
+      http.get("*/v1/ui/agents", ({ request }) => {
+        const params = Object.fromEntries(new URL(request.url).searchParams);
+        requests.push(params);
+        if (params.name_prefix === "old") {
+          return HttpResponse.json({ as_of: "2026-12-26T00:00:00Z", agents: [oldCompose] });
+        }
+        if (params.name_prefix === "reply") {
+          return HttpResponse.json({ as_of: "2026-12-26T00:00:00Z", agents: [replyArchived] });
+        }
+        return HttpResponse.json({
+          as_of: "2026-12-26T00:00:00Z",
+          agents: [inactiveAgent("ag_base", "base-ended")],
+          next: "cur_more",
+        });
+      }),
+    );
+
+    const memberRender = render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { name: "Messages" });
+
+    // Compose: tick inactive and search "old".
+    await user.click(screen.getByRole("button", { name: /New message/ }));
+    const composeSection = document.getElementById("compose")!;
+    const composeToggle = within(composeSection).getByRole("checkbox", { name: "Include inactive agents" });
+    const composeSearch = within(composeSection).getByRole("searchbox", { name: "Find recipients" });
+    await user.click(composeToggle);
+    await user.type(composeSearch, "old");
+    expect(await within(composeSection).findByText("old-compose-agent")).toBeVisible();
+
+    // Switch to Messages and open thread -> Reply has its own unchecked RecipientPicker.
+    await user.click(screen.getByRole("button", { name: /^Messages/ }));
+    await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
+    const replyHeading = await screen.findByRole("heading", { name: "Reply" });
+    const replyForm = replyHeading.closest("form")!;
+    const replyToggle = within(replyForm).getByRole("checkbox", { name: "Include inactive agents" });
+    const replySearch = within(replyForm).getByRole("searchbox", { name: "Find recipients" });
+    expect(replyToggle).not.toBeChecked();
+    expect(replySearch).toHaveValue("");
+    await user.click(replyToggle);
+    await user.type(replySearch, "reply");
+    expect(await within(replyForm).findByText("reply-old-agent")).toBeVisible();
+    // Unchecking inactive in Reply does not wipe Compose's state.
+    await user.click(replyToggle);
+    expect(replyToggle).not.toBeChecked();
+
+    // Return to Compose: checkbox is still checked, input still reads "old", and old-compose-agent returns.
+    await user.click(screen.getByRole("button", { name: /New message/ }));
+    expect(composeToggle).toBeChecked();
+    expect(composeSearch).toHaveValue("old");
+    expect(await within(composeSection).findByText("old-compose-agent")).toBeVisible();
+    memberRender.unmount();
+
+    // Operator: searching "bob" in Compose does not leak name_prefix=bob into All activity.
+    requests.length = 0;
+    window.history.replaceState(null, "", "#/compose");
+    server.resetHandlers();
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({
+        ...sessionOverview,
+        repositories: [{ id: "rp_iris", name: "iris", alias_count: 0, console_access: "rw" }],
+        agent_count: 120,
+        hidden_agents: 119,
+      } satisfies Overview)),
+      http.get("*/v1/ui/threads/ms_root", () => HttpResponse.json({
+        ...threadDetail,
+        messages: [{ ...threadDetail.messages[0]!, repository_id: "rp_iris" }],
+      })),
+      http.get("*/v1/ui/agents", ({ request }) => {
+        const params = Object.fromEntries(new URL(request.url).searchParams);
+        requests.push(params);
+        return HttpResponse.json({
+          as_of: "2026-12-26T00:00:00Z",
+          agents: [inactiveAgent("ag_base", "base-ended")],
+          next: "cur_more",
+        });
+      }),
+    );
+
+    render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { level: 1, name: "New message" });
+    const opCompose = document.getElementById("compose")!;
+    await user.click(within(opCompose).getByRole("checkbox", { name: "Include inactive agents" }));
+    await user.type(within(opCompose).getByRole("searchbox", { name: "Find recipients" }), "bob");
+    await waitFor(() => expect(requests.some((r) => r.name_prefix === "bob")).toBe(true));
+
+    requests.length = 0;
+    await user.click(screen.getByRole("button", { name: /All activity/ }));
+    await user.click(document.getElementById("iris-mail-show-inactive")!);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(requests.some((r) => r.name_prefix === "bob")).toBe(false);
   });
 
   it("keeps a bookmarked inactive agent selected in All activity and loads inactive recipients in Compose", async () => {
