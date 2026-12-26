@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -961,23 +960,7 @@ func validHook(client string, stdout []byte, exit int) error {
 }
 
 func commandVersion(ctx context.Context, bin string, limit time.Duration) (string, error) {
-	cctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, "--version")
-	cmd.Stdin = closedStdin()
-	cmd.WaitDelay = processWaitDelay
-	out, err := cmd.Output()
-	if cctx.Err() != nil {
-		return "", cctx.Err()
-	}
-	if err != nil {
-		return "", err
-	}
-	line := strings.TrimSpace(string(out))
-	if i := strings.IndexByte(line, '\n'); i >= 0 {
-		line = strings.TrimSpace(line[:i])
-	}
-	return line, nil
+	return integrate.CommandVersion(ctx, bin, limit)
 }
 
 func canaryPayload(client, cwd string) []byte {

@@ -10,10 +10,11 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/integrate"
 )
 
 func unifiedGrokVersion(line string) bool {
-	return strings.HasPrefix(line, "grok ") || strings.Contains(line, "[unified]")
+	return integrate.UnifiedGrokVersion(line)
 }
 
 func cursorReplacementDetail(binary, version string) string {

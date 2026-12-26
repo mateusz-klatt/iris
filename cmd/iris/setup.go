@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -136,6 +137,7 @@ func setup(args []string, env setupEnv) int {
 	}
 	layout := env.layout
 	found := env.detect(layout.LookPath)
+	var cursorSkipped string
 	if strings.TrimSpace(*clientsFlag) != "" {
 		selected := map[string]bool{}
 		for _, name := range strings.Split(*clientsFlag, ",") {
@@ -147,6 +149,17 @@ func setup(args []string, env setupEnv) int {
 			}
 			selected[c.Name()] = true
 		}
+		if selected[integrate.Cursor] {
+			if repl, replaced := layout.CursorUnifiedGrok(context.Background()); replaced {
+				_, _ = fmt.Fprintf(env.errw, "cursor: %s; use --clients grok or run `iris integrate grok` instead (and `iris integrate --remove cursor` to remove old Cursor entries)\n", cursorReplacementDetail(repl))
+				return 1
+			}
+		}
+		if selected[integrate.Grok] && !slices.Contains(found, integrate.Grok) && slices.Contains(found, integrate.Cursor) {
+			if _, replaced := layout.CursorUnifiedGrok(context.Background()); replaced {
+				found = replaceCursorWithGrok(found)
+			}
+		}
 		filtered := []string{}
 		for _, name := range found {
 			if selected[name] {
@@ -154,6 +167,11 @@ func setup(args []string, env setupEnv) int {
 			}
 		}
 		found = filtered
+	} else if slices.Contains(found, integrate.Cursor) {
+		if repl, replaced := layout.CursorUnifiedGrok(context.Background()); replaced {
+			found = replaceCursorWithGrok(found)
+			cursorSkipped = fmt.Sprintf("Cursor skipped (%s; selecting grok instead; run `iris integrate --remove cursor` to remove old Cursor entries)", cursorReplacementDetail(repl))
+		}
 	}
 	foundSet := map[string]bool{}
 	var files []string
@@ -194,6 +212,9 @@ func setup(args []string, env setupEnv) int {
 		for _, f := range files {
 			_, _ = fmt.Fprintf(env.out, "  %s\n", f)
 		}
+	}
+	if cursorSkipped != "" {
+		_, _ = fmt.Fprintln(env.out, cursorSkipped)
 	}
 	configFile := resolved.ConfigFile
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
@@ -385,6 +406,22 @@ func enrollLocalHost(env setupEnv, hubURL, listen, ownerFile, tokenFile, host st
 
 func sameHub(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+}
+
+func replaceCursorWithGrok(found []string) []string {
+	present := map[string]bool{integrate.Grok: true}
+	for _, name := range found {
+		if name != integrate.Cursor {
+			present[name] = true
+		}
+	}
+	out := make([]string, 0, len(present))
+	for _, name := range integrate.Names {
+		if present[name] {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // waitForLocalHub waits for a hub that the service manager has just started. systemd and launchd
