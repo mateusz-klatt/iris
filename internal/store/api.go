@@ -12,10 +12,15 @@ import (
 
 // Call dispatches a domain operation. Writers use BEGIN IMMEDIATE under Store.mu
 // (one transaction per batch for ui_read). Pure console reads use a query_only
-// BEGIN DEFERRED snapshot without acquiring Store.mu.
+// BEGIN DEFERRED snapshot without acquiring Store.mu, and agent history/thread
+// reads check liveness in a short writer transaction before reading their snapshot
+// outside Store.mu (ADR 048).
 func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[string]any, error) {
 	if operation == "ui_read" {
 		return s.readThread(ctx, raw)
+	}
+	if operation == "history" || operation == "thread" {
+		return s.callAgentHistory(ctx, operation, raw)
 	}
 	if isConsoleReadOperation(operation) {
 		return s.callRead(ctx, operation, raw)
@@ -170,14 +175,6 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			out, err = t.readBody(r, r.Key)
 		case "read_message_body":
 			out, err = t.readMessageBody(r)
-		case "history":
-			r.Key = ""
-			out, err = t.agentHistory(r)
-		case "thread":
-			if r.Key == "" {
-				return fail("bad_request", "thread id is required")
-			}
-			out, err = t.agentHistory(r)
 		case "agents":
 			var v []map[string]any
 			if r.All {

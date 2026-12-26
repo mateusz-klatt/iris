@@ -1,11 +1,20 @@
 # 011: An agent's message history
 
-Status: accepted.
+Status: accepted. Amended by [ADR 048](048-hidden-mail-signals.md) (decision 3, issue #676) on
+search isolation and bounded batch pagination.
 
 ## Decision
 
 `history` lists the calling agent's sent and received messages and optionally searches
-their subjects and bodies through the existing FTS5 index. Search splits text on
+their subjects and bodies. Under [ADR 048](048-hidden-mail-signals.md), an agent search
+no longer queries the shared `MessageSearch` table under the writer lock: after
+verifying liveness in a short writer transaction, the hub reads bounded batches of the
+calling agent's own visible messages (up to 1,000 messages or 4 MiB of subject and body
+text per step, running at most two such searches at once across the hub and at most one
+per agent) from a read-only snapshot and matches each batch in a private `:memory:`
+FTS5 table. When a search stops at that batch limit, it returns the matches found so far
+(possibly zero messages) with `next` naming the last message scanned, so callers pass
+`next` as `before` until `next` is empty. Search splits text on
 whitespace and quotes each term literally; all terms are required. Whitespace alone
 means no filter. FTS5 tokenization still applies, so punctuation is not an exact
 substring constraint. Residual FTS query errors return `bad_request`. The console

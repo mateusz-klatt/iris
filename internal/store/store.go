@@ -214,9 +214,13 @@ func absent(err error, code, message string) error {
 }
 
 type Store struct {
-	mu     writerMutex
-	db     *sql.DB
-	readDB *sql.DB
+	mu                       writerMutex
+	db                       *sql.DB
+	readDB                   *sql.DB
+	driverName               string
+	agentSearches            agentSearchLimiter
+	agentSearchBatchMessages int
+	agentSearchBatchBytes    int
 	// Connector admission only indexes committed access-token digests. Its lock
 	// is independent of the writer and the read pool.
 	connectorAccessMu       sync.RWMutex
@@ -457,7 +461,12 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		return nil, err
 	}
 	reads, stopReads := context.WithCancel(startup)
-	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
+	s := &Store{
+		db: db, driverName: driverName, lock: lock, clock: clock,
+		changed: make(chan struct{}), reads: reads, stopReads: stopReads,
+		agentSearchBatchMessages: defaultAgentSearchMaxMessages,
+		agentSearchBatchBytes:    defaultAgentSearchMaxBytes,
+	}
 	s.connectorAccessByDigest = make(map[[32]byte]connectorAccessCandidate)
 	s.connectorAccessByGrant = make(map[string][32]byte)
 	s.connectorWriters = make(map[string]int)

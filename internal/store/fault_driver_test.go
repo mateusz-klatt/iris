@@ -122,6 +122,7 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 	f.mu.Unlock()
 	s.db = db
 	s.readDB = readDB
+	s.driverName = name
 	return f
 }
 
