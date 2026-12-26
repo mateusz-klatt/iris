@@ -670,41 +670,51 @@ func TestConsoleReadConnectionRejectsWritesAndCanceledContext(t *testing.T) {
 	}
 }
 
-type failQueryOnlyDriver struct{ err error }
+// failQueryOnlyDriver refuses PRAGMA query_only=ON once it has let it pass allow times.
+type failQueryOnlyDriver struct {
+	err   error
+	allow *atomic.Int32
+}
 
 func (d failQueryOnlyDriver) Open(name string) (driver.Conn, error) {
 	c, err := (&sqlite.Driver{}).Open(name)
 	if err != nil {
 		return nil, err
 	}
-	return failQueryOnlyConn{Conn: c, err: d.err}, nil
+	return failQueryOnlyConn{Conn: c, failQueryOnlyDriver: d}, nil
 }
 
 type failQueryOnlyConn struct {
 	driver.Conn
-	err error
+	failQueryOnlyDriver
 }
 
 func (c failQueryOnlyConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
-	if q == "PRAGMA query_only=ON" {
+	if q == "PRAGMA query_only=ON" && c.allow.Add(-1) < 0 {
 		return nil, c.err
 	}
 	return c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
 }
 
 func TestOpenFailsClosedWhenReadConnectionCannotEnableQueryOnly(t *testing.T) {
-	dbPath := t.TempDir() + "/fail-query-only.db"
-	want := errors.New("query_only refused")
-	name := fmt.Sprintf("iris-fail-query-only-%d", traceDriverSeq.Add(1))
-	sql.Register(name, failQueryOnlyDriver{err: want})
+	for passed, pool := range []string{"console reads", "token checks"} {
+		t.Run(pool, func(t *testing.T) {
+			dbPath := t.TempDir() + "/fail-query-only.db"
+			want := errors.New("query_only refused")
+			name := fmt.Sprintf("iris-fail-query-only-%d", traceDriverSeq.Add(1))
+			allow := &atomic.Int32{}
+			allow.Store(int32(passed))
+			sql.Register(name, failQueryOnlyDriver{err: want, allow: allow})
 
-	if _, err := openDatabase(dbPath, nil, name); !errors.Is(err, want) {
-		t.Fatalf("expected %v when PRAGMA query_only=ON fails, got %v", want, err)
+			if _, err := openDatabase(dbPath, nil, name); !errors.Is(err, want) {
+				t.Fatalf("expected %v when PRAGMA query_only=ON fails, got %v", want, err)
+			}
+			// Opening cleanly afterward proves the failed open closed s.db and released the file lock.
+			reopened, err := Open(dbPath, nil)
+			if err != nil {
+				t.Fatalf("expected clean reopen after failed query_only setup: %v", err)
+			}
+			_ = reopened.Close()
+		})
 	}
-	// Opening cleanly afterward proves the failed open closed s.db and released the file lock.
-	reopened, err := Open(dbPath, nil)
-	if err != nil {
-		t.Fatalf("expected clean reopen after failed query_only setup: %v", err)
-	}
-	_ = reopened.Close()
 }
