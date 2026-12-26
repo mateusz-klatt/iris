@@ -59,7 +59,7 @@ func AntigravityWakePath(configDir string) string {
 }
 
 // AntigravityWakeEnabled reports whether Antigravity wake is enabled ("on" or "default").
-// Missing, unreadable, "off" or "mcp" markers report false so the detached helper never runs
+// Missing, unreadable, "off", "mcp" or "default-mcp" markers report false so the detached helper never runs
 // alongside the background MCP waiting tool.
 func AntigravityWakeEnabled(configDir string) bool {
 	if configDir == "" {
@@ -77,14 +77,22 @@ func AntigravityWakeEnabled(configDir string) bool {
 	}
 }
 
-// AntigravityMCPWakeEnabled reports whether Antigravity's local wake marker selects the opt-in
-// background MCP waiting tool ("mcp") instead of the detached wake helper.
+// AntigravityMCPWakeEnabled reports whether Antigravity's local wake marker selects the
+// background MCP waiting tool, by choice ("mcp") or by default ("default-mcp"), instead of the detached wake helper.
 func AntigravityMCPWakeEnabled(configDir string) bool {
 	if configDir == "" {
 		return false
 	}
 	raw, err := os.ReadFile(AntigravityWakePath(configDir))
-	return err == nil && strings.TrimSpace(string(raw)) == "mcp"
+	if err != nil {
+		return false
+	}
+	switch strings.TrimSpace(string(raw)) {
+	case "mcp", "default-mcp":
+		return true
+	default:
+		return false
+	}
 }
 
 // AntigravityHelperOwner identifies one detached wake helper instance for a host agy process.

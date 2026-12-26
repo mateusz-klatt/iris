@@ -2303,11 +2303,13 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 			t.Fatalf("%q reported MCP wake enabled", val)
 		}
 	}
-	if err := os.WriteFile(AntigravityWakePath(configDir), []byte("mcp\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !AntigravityMCPWakeEnabled(configDir) || AntigravityWakeEnabled(configDir) {
-		t.Fatal("mcp marker must enable MCP wake and disable detached helper wake")
+	for _, val := range []string{"default-mcp\n", "mcp\n"} {
+		if err := os.WriteFile(AntigravityWakePath(configDir), []byte(val), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !AntigravityMCPWakeEnabled(configDir) || AntigravityWakeEnabled(configDir) {
+			t.Fatalf("%q must enable MCP wake and disable detached helper wake", val)
+		}
 	}
 
 	// PublishAntigravityWaiter, ClaimAntigravityWaitWake and ClearAntigravityWaiter contracts.

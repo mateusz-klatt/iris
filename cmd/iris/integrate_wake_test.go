@@ -665,3 +665,56 @@ func TestIntegrateAntigravityMCPWakeWarnsOnlyForOlderAgyVersions(t *testing.T) {
 		})
 	}
 }
+
+// A computer without an explicit choice moves to the waiting tool once agy can run it. Its helpers
+// stop, and the person hears once that open sessions need a restart.
+func TestIntegrateAntigravityMovesTheDefaultToTheWaitingToolOnce(t *testing.T) {
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if _, err := integrate.PlaceFake(binDir, "agy"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("APPDATA", filepath.Join(dir, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
+	t.Setenv("IRIS_STATE_DIR", filepath.Join(dir, "state"))
+	t.Setenv("IRIS_TOKEN_FILE", "")
+	t.Setenv("PATH", binDir)
+	cfg, err := integrate.Layout{}.IrisConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origLayout := integrateLayout
+	t.Cleanup(func() { integrateLayout = origLayout })
+	integrateLayout = func() integrate.Layout {
+		return integrate.Layout{PinnedConfigDir: func() (string, error) { return cfg, nil }}
+	}
+	run := func(version string) string {
+		t.Helper()
+		t.Setenv("IRIS_FAKE_STDOUT", version)
+		out, errText := capture(t, func() {
+			if code := runIntegrate([]string{"antigravity"}); code != 0 {
+				t.Fatalf("agy %s: exit %d", version, code)
+			}
+		})
+		if errText != "" {
+			t.Fatalf("agy %s: stderr %q", version, errText)
+		}
+		return out
+	}
+	if out := run("1.6.3"); strings.Contains(out, "restart") || !hook.AntigravityWakeEnabled(cfg) {
+		t.Fatalf("old agy: %q", out)
+	}
+	child, owner := startCmdTestAgyHelper(t, cfg)
+	if out := run("1.6.4"); !strings.Contains(out, antigravityMCPWakeNotice) {
+		t.Fatalf("the switch was not announced: %q", out)
+	}
+	_ = child.Wait()
+	if hook.VerifyAntigravityHelper(cfg, owner, nil) || hook.AntigravityWakeEnabled(cfg) || !hook.AntigravityMCPWakeEnabled(cfg) {
+		t.Fatal("the helper still runs beside the waiting tool")
+	}
+	if out := run("1.6.4"); strings.Contains(out, "restart") {
+		t.Fatalf("announced again without a switch: %q", out)
+	}
+}

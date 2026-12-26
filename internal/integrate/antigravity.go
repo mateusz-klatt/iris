@@ -48,14 +48,26 @@ func (c antigravityClient) Install(l Layout, _ Plugins) error {
 	configDir, _ := l.IrisConfigDir()
 	pinnedDir, err := l.pinnedConfigDir()
 	inDefault := err == nil && sameConfigDir(l.goos(), configDir, pinnedDir)
-	mcpWake := inDefault && wakeMarkerMCP(configDir)
-	if err := c.installFiles(l, mcpWake); err != nil {
+	if !inDefault {
+		return c.installFiles(l, false)
+	}
+	// Read the marker once, so that mcp_config.json and the marker always name the same mode.
+	marker := filepath.Join(configDir, antigravityWakeFile)
+	raw, _, err := readExisting(marker)
+	if err != nil {
 		return err
 	}
-	if !inDefault {
-		return nil
+	next, markerErr := defaultAntigravityWake(raw, func() (supported, known bool) {
+		_, supported, known = AntigravityMCPWakeSupport(l)
+		return supported, known
+	})
+	if err := c.installFiles(l, wakeTextMCP(next)); err != nil {
+		return err
 	}
-	return l.update(Antigravity, filepath.Join(configDir, antigravityWakeFile), defaultAntigravityWake)
+	if markerErr != nil {
+		return markerErr
+	}
+	return l.update(Antigravity, marker, func([]byte) ([]byte, error) { return next, nil })
 }
 
 func (c antigravityClient) installFiles(l Layout, mcpWake bool) error {
@@ -179,17 +191,27 @@ func agyMatched(l Layout, iris, event string) map[string]any {
 }
 
 // antigravityWakeFile is the local wake marker beside hub.token:
-// "default" (no explicit choice, detached helper active), "on" (explicit --wake, detached helper
-// active), "off" (explicit --no-wake, wake disabled), or "mcp" (explicit --mcp-wake, opt-in
-// background MCP waiting tool). A missing file is unconfigured (false).
+// "default" (no explicit choice, detached helper active), "default-mcp" (no explicit choice,
+// background MCP waiting tool active), "on" (explicit --wake, detached helper active), "off"
+// (explicit --no-wake, wake disabled), or "mcp" (explicit --mcp-wake, background MCP waiting tool).
+// A missing file is unconfigured (false).
 const (
 	antigravityWakeFile = "antigravity-wake"
 	antigravityWaitTool = "wait_for_attention"
 )
 
-func defaultAntigravityWake(existing []byte) ([]byte, error) {
-	switch strings.TrimSpace(string(existing)) {
-	case "", "default":
+// defaultAntigravityWake returns the marker of a plain install. An explicit choice stays. Without
+// one, agy's version decides between the waiting tool and the detached helper. When the version is
+// unknown, a default that is already recorded stays, so that one failed probe changes nothing, and a
+// first install gets the helper, which works with every agy.
+func defaultAntigravityWake(existing []byte, probe func() (supported, known bool)) ([]byte, error) {
+	recorded := strings.TrimSpace(string(existing))
+	switch recorded {
+	case "", "default", "default-mcp":
+		supported, known := probe()
+		if supported || !known && recorded == "default-mcp" {
+			return []byte("default-mcp\n"), nil
+		}
 		return []byte("default\n"), nil
 	case "on", "off", "mcp":
 		return existing, nil
@@ -230,7 +252,23 @@ func wakeMarkerOn(dir string) bool {
 
 func wakeMarkerMCP(dir string) bool {
 	raw, absent, err := readExisting(filepath.Join(dir, antigravityWakeFile))
-	return err == nil && !absent && strings.TrimSpace(string(raw)) == "mcp"
+	return err == nil && !absent && wakeTextMCP(raw)
+}
+
+func wakeTextMCP(raw []byte) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "mcp", "default-mcp":
+		return true
+	default:
+		return false
+	}
+}
+
+// AntigravityMCPWake reports whether the marker in the OS account's default Iris directory selects
+// the background waiting tool, by default or by choice.
+func AntigravityMCPWake(l Layout) bool {
+	dir, err := l.pinnedConfigDir()
+	return err == nil && wakeMarkerMCP(dir)
 }
 
 // AntigravityConfigDirs returns the unique Iris configuration directories whose recorded
@@ -252,9 +290,9 @@ func AntigravityConfigDirs(l Layout) ([]string, error) {
 // InstallAntigravityWake installs Antigravity and writes an explicit wake preference ("on" or
 // "off") beside hub.token. Enabling wake requires IrisConfigDir to match the OS account's pinned
 // default directory so hooks, integrate and the detached helper agree on one location; disabling
-// wake always also writes off in the pinned directory. Plain Install writes "default" when no
-// explicit "on" or "off" marker is present on the pinned directory, and settings.json never
-// receives a command(...) rule.
+// wake always also writes off in the pinned directory. Plain Install writes "default" or
+// "default-mcp" when no explicit choice is recorded in the pinned directory, and settings.json
+// never receives a command(...) rule.
 func InstallAntigravityWake(l Layout, enabled bool) error {
 	pinnedDir, pinnedErr := l.pinnedConfigDir()
 	configDir, cfgErr := l.IrisConfigDir()
@@ -293,8 +331,8 @@ func InstallAntigravityWake(l Layout, enabled bool) error {
 	return errors.Join(err, pinnedCleanupErr)
 }
 
-// InstallAntigravityMCPWake installs Antigravity in the opt-in background MCP waiting-tool mode
-// ("mcp") instead of the detached wake helper, configuring mcp_config.json with --mcp-wake,
+// InstallAntigravityMCPWake installs Antigravity in the background MCP waiting-tool mode by explicit
+// choice ("mcp") instead of the detached wake helper, configuring mcp_config.json with --mcp-wake,
 // timeoutSeconds: -1 and background: "always" for wait_for_attention. Enabling it requires
 // IrisConfigDir to match the OS account's pinned default directory.
 func InstallAntigravityMCPWake(l Layout) error {
@@ -318,7 +356,7 @@ func InstallAntigravityMCPWake(l Layout) error {
 }
 
 // AntigravityWakePreference returns the text of the wake marker in configDir, the directory of the
-// token that the hooks use: "on", "default" or "off", "" when there is no marker, or any other text
+// token that the hooks use: "on", "default", "default-mcp", "mcp" or "off", "" when there is no marker, or any other text
 // the marker holds. inDefaultDir is false, and the marker is not read, when configDir is not the OS
 // account's default Iris directory: there the hooks never ask for the helper, whatever a marker says.
 func AntigravityWakePreference(l Layout, configDir string) (preference string, inDefaultDir bool, err error) {
@@ -333,8 +371,8 @@ func AntigravityWakePreference(l Layout, configDir string) (preference string, i
 	return strings.TrimSpace(string(raw)), true, err
 }
 
-// AntigravityWake reports whether Antigravity's local wake marker enables wake ("on" or "default").
-// A missing or "off" marker reports false.
+// AntigravityWake reports whether Antigravity's local wake marker enables the detached helper
+// ("on" or "default"). A missing marker, "off" and the waiting-tool modes report false.
 func AntigravityWake(l Layout) (bool, error) {
 	configDir, err := l.IrisConfigDir()
 	if err != nil {
