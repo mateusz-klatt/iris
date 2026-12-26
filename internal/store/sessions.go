@@ -20,6 +20,8 @@ type Request struct {
 	CommonDir                string            `json:"common_dir"`
 	Status                   map[string]string `json:"status"`
 	Scope                    *ShellScope       `json:"scope,omitempty"`
+	StagedVerified           bool              `json:"staged_verified,omitempty"`
+	StagedChanged            []string          `json:"staged_changed,omitempty"`
 	ReplyTo                  string            `json:"reply_to"`
 	Q                        string            `json:"q"`
 	Sort                     string            `json:"sort,omitempty"`

@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"sort"
 )
 
@@ -119,4 +120,42 @@ func shellChanges(previous, current map[string]string, scope *ShellScope) (chang
 	}
 	sort.Strings(left)
 	return changed, left
+}
+
+// isStagedOnlyCode reports a two-byte porcelain v1 code where the index differs from HEAD and
+// the working tree matches the index (ADR 054).
+func isStagedOnlyCode(code string) bool {
+	if len(code) != 2 || code[1] != ' ' {
+		return false
+	}
+	switch code[0] {
+	case 'M', 'A', 'D', 'R', 'C':
+		return true
+	default:
+		return false
+	}
+}
+
+// filterStagedUnchanged drops newly-appearing staged-only paths that diff-index --cached proved
+// unchanged in the working tree (ADR 054). Paths already present in previous (under raw or
+// path.Clean spelling) or listed in stagedChanged remain in changed.
+func filterStagedUnchanged(previous, current map[string]string, changed, stagedChanged []string) []string {
+	prev := make(map[string]bool, len(previous)*2)
+	for raw := range previous {
+		prev[raw] = true
+		prev[path.Clean(raw)] = true
+	}
+	edited := make(map[string]bool, len(stagedChanged))
+	for _, p := range stagedChanged {
+		edited[p] = true
+	}
+	out := make([]string, 0, len(changed))
+	for _, raw := range changed {
+		clean := path.Clean(raw)
+		if !prev[raw] && !prev[clean] && isStagedOnlyCode(current[raw]) && !edited[clean] {
+			continue
+		}
+		out = append(out, raw)
+	}
+	return out
 }

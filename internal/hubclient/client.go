@@ -734,6 +734,10 @@ type ReconcileRequest struct {
 	// Branch is the one that checkout had when the status was taken. Without it the hub records
 	// the branch of the session's automatic claims there as unknown (#754).
 	Branch string `json:"branch,omitempty"`
+	// StagedVerified and StagedChanged carry ADR 054 working-tree verification on after
+	// snapshots when HEAD moved. Omitted when false/empty so older wire bytes stay identical.
+	StagedVerified bool     `json:"staged_verified,omitempty"`
+	StagedChanged  []string `json:"staged_changed,omitempty"`
 }
 
 // The two reconcile routes. A request to either is sent once; see sentOnce.
@@ -753,8 +757,10 @@ func (c *Client) Reconcile(ctx context.Context, req ReconcileRequest) (CheckResp
 // a shell hook makes one round trip, not two. A hub from before this answers it with an error.
 type ShellSessionRequest struct {
 	SessionRequest
-	Kind   string            `json:"kind"`
-	Status map[string]string `json:"status"`
+	Kind           string            `json:"kind"`
+	Status         map[string]string `json:"status"`
+	StagedVerified bool              `json:"staged_verified,omitempty"`
+	StagedChanged  []string          `json:"staged_changed,omitempty"`
 }
 
 // ShellResponse is a reconcile result with the Execution the session registered as, which the

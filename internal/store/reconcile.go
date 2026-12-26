@@ -73,6 +73,20 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	if r.Kind != "before" && r.Kind != "after" {
 		return nil, fail("bad_request", "reconciliation kind must be before or after")
 	}
+	if r.Kind == "before" && (r.StagedVerified || len(r.StagedChanged) > 0) {
+		return nil, fail("bad_request", "staged verification applies only after a shell command")
+	}
+	var stagedChanged []string
+	if len(r.StagedChanged) > 0 {
+		stagedChanged = make([]string, 0, len(r.StagedChanged))
+		for _, raw := range r.StagedChanged {
+			clean, err := cleanPath(raw, false)
+			if err != nil {
+				return nil, err
+			}
+			stagedChanged = append(stagedChanged, clean)
+		}
+	}
 	empty := map[string]any{"message": "", "conflicts": []map[string]any{}}
 	// The branch is a fact about the checkout the status was taken in. It is recorded even where
 	// nothing below may be attributed: in a checkout that several sessions share, or one that is
@@ -158,6 +172,9 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	// stashed or restored by git in this worktree, which changes nothing in a holder's worktree,
 	// so it is neither warned about nor claimed.
 	changed, left := shellChanges(previous, status, r.Scope)
+	if r.StagedVerified {
+		changed = filterStagedUnchanged(previous, status, changed, stagedChanged)
+	}
 	changed = cleanStatusPaths(changed)
 	left = cleanStatusPaths(left)
 	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, e.WorktreeKey, e.ID, "", changed)
