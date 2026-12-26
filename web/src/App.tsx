@@ -32,9 +32,12 @@ import {
 import { DeliveryProblems } from "./DeliveryProblems";
 import { ClaimScopeLine, ClaimsPanel } from "./ClaimsPanel";
 import { DraftBody, DraftReview } from "./DraftReview";
+import { InactiveAgentsControls } from "./InactiveAgentsControls";
 import { PeoplePicker } from "./PeoplePicker";
 import { personName, unreadToYou, usePeople } from "./people";
 import { RecipientPicker } from "./RecipientPicker";
+import { RepositoryDetails } from "./RepositoryDetails";
+import { useInactiveAgents } from "./useInactiveAgents";
 import { useReview } from "./review";
 import { formatWhen, loadLocale, type SupportedLocale } from "./i18n";
 import {
@@ -589,6 +592,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const latchedViewRef = useRef<ConsoleView>("messages");
   const [showInactive, setShowInactive] = useState(initialFilters?.includeInactive ?? false);
   const [agentSearch, setAgentSearch] = useState("");
+  const [pickerInactive, setPickerInactive] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
   const [threadLoadError, setThreadLoadError] = useState(false);
   const [readReloadKey, setReadReloadKey] = useState<string | null>(null);
   const [markingRead, setMarkingRead] = useState(false);
@@ -604,7 +609,21 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const returnToList = useRef(false);
   const [listFocusVersion, setListFocusVersion] = useState(0);
   const lastThreadButton = useRef<{ threadId: string; button: HTMLButtonElement } | null>(null);
-  const sessions = useMemo(() => overview?.agents ?? [], [overview]);
+  const activeView = view ?? "messages";
+  const overviewAgents = useMemo(() => overview?.agents ?? [], [overview]);
+  const inactivePrefix = showInactive && activeView === "fleet" ? agentSearch : pickerSearch;
+  const inactive = useInactiveAgents(
+    showInactive || pickerInactive,
+    (overview?.hidden_agents ?? 0) > 0,
+    inactivePrefix,
+  );
+  const sessions = useMemo(() => {
+    if (inactive.agents.length === 0) {
+      return overviewAgents;
+    }
+    const seen = new Set(overviewAgents.map((item) => item.id));
+    return [...overviewAgents, ...inactive.agents.filter((item) => !seen.has(item.id))];
+  }, [inactive.agents, overviewAgents]);
   const quietById = useMemo(() => {
     const found = new Map<string, QuietAgent>();
     if (overview === null) {
@@ -623,8 +642,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const mailboxLoad = useRef<Promise<void>>(Promise.resolve());
   const repositoryIdRef = useRef(repositoryId);
   repositoryIdRef.current = repositoryId;
-  const waiting = phase === "ready" && sessions.length === 0;
-  const activeView = view ?? "messages";
+  const totalAgents = overview === null ? 0 : (overview.agent_count ?? overview.agents.length);
+  const waiting = phase === "ready" && totalAgents === 0;
   // Mail between people has no agent among its participants, not even the shared human address.
   const participant = toYou ? "" : mailScope === "mine" && !member ? "human" : agent;
   const [query, setQuery] = useState(initialFilters?.q ?? "");
@@ -1113,11 +1132,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     const current = ++overviewRequest.current;
     const order = ++overviewOrder.current;
     try {
-      const [nextOverview, nextDoctor] = await Promise.all([getOverview(), member ? Promise.resolve(null) : getDoctor()]);
+      const [nextOverview, nextDoctor] = await Promise.all([getOverview({ compact: true }), member ? Promise.resolve(null) : getDoctor()]);
       if (current !== overviewRequest.current) {
         return;
       }
-      const latched: ConsoleView = nextOverview.agents.length === 0 && !member ? "diagnostics" : "messages";
+      const latched: ConsoleView = (nextOverview.agent_count ?? nextOverview.agents.length) === 0 && !member ? "diagnostics" : "messages";
       latchedViewRef.current = latched;
       setView((current) => current ?? latched);
       if (order > appliedOverview.current) {
@@ -1140,7 +1159,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const reloadOverview = useCallback(async () => {
     const order = ++overviewOrder.current;
     try {
-      const nextOverview = await getOverview();
+      const nextOverview = await getOverview({ compact: true });
       if (order !== overviewOrder.current) {
         return;
       }
@@ -1731,6 +1750,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return `${item.name} ${item.host} ${item.client} ${item.branch} ${repositoryName(overview!, item.repository_id, t)}`.toLowerCase().includes(needle);
   });
   const visibleAgents = listedAgents(agentSearch, quietOnly);
+  const mailAgentOptions = sessions.filter((item) => showInactive || item.state === "active" || item.name === agent);
+  const pickerInactiveProps = {
+    onInactiveChange: setPickerInactive,
+    onSearchChange: setPickerSearch,
+    inactiveLoading: inactive.loading,
+    inactiveError: inactive.error,
+    hasMoreInactive: inactive.hasMore,
+    onLoadMoreInactive: inactive.loadMore,
+    onRetryInactive: inactive.retry,
+  };
   const clearThread = (overrides?: Parameters<typeof mailFiltersFor>[0]) => {
     resetThread();
     window.history.replaceState(null, "", routeToHash("messages", mailScope, mailFiltersFor(overrides)));
@@ -2042,10 +2071,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   {mailScope === "all" ? <label>{t("operator.agent")}
                     <select id="iris-mail-agent" name="agent" value={agent} onChange={(event) => { setAgent(event.target.value); clearThread({ agent: event.target.value }); }}>
                       <option value="">{t("operator.all")}</option>
-                      {sessions.filter((item) => showInactive || item.state === "active" || item.name === agent).map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}
+                      {mailAgentOptions.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}
+                      {agent !== "" && !mailAgentOptions.some((item) => item.name === agent) ? <option value={agent}>{agent}</option> : null}
                     </select>
                   </label> : null}
                   {mailScope === "all" ? <label><input id="iris-mail-show-inactive" name="mail_show_inactive" type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />{t("console.showInactive")}</label> : null}
+                  {mailScope === "all" && showInactive ? (
+                    <InactiveAgentsControls
+                      loading={inactive.loading}
+                      error={inactive.error}
+                      hasMore={inactive.hasMore}
+                      onLoadMore={inactive.loadMore}
+                      onRetry={inactive.retry}
+                    />
+                  ) : null}
                   <button type="submit" className="primary-button">{t("search.submit")}</button>
                 </form>
                 <div className="mailbox-layout" data-reading={selectedId !== null ? "yes" : "no"}>
@@ -2152,7 +2191,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     }}
                   >
                     <h3>{t("operator.reply")}</h3>
-                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} /> : <label>
+                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} {...pickerInactiveProps} /> : <label>
                       {t("operator.recipients")}
                       <input id="iris-reply-to" name="reply_to" aria-describedby="iris-reply-recipient-count" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
                     </label>}
@@ -2241,7 +2280,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           <th scope="row">{repository.name}{projectNameCounts.get(repository.name) !== 1 ? <> · <code>{repository.id}</code></> : null}</th>
                           <td>
                             <ClaimScopeLine scope={repository.claim_auto_scope} />
-                            <details className="repository-details"><summary>{t("console.aliases")}</summary><code>{repository.id}</code><ul>{repository.aliases.map((alias) => <li key={alias}>{alias}</li>)}</ul></details>
+                            <RepositoryDetails repository={repository} />
                           </td>
                         </tr>
                       ))}
@@ -2286,7 +2325,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                             <th scope="row"><AgentName name={item.name} label={item.label} /></th>
                             <td>
                               {item.host} · {item.client} · {consoleLabel("session", item.state, t)}<br />{item.branch}
-                              {!member ? <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); }} /> : null}
+                              {!member ? <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); inactive.reload(); }} /> : null}
                             </td>
                             <td>{repositoryName(overview, item.repository_id, t)}</td>
                             <td><SessionActivity agent={item} quietMinutes={quietById.get(item.id)?.quietMinutes} /></td>
@@ -2297,6 +2336,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     </tbody>
                   </table>
                 )}
+                {showInactive ? (
+                  <InactiveAgentsControls
+                    loading={inactive.loading}
+                    error={inactive.error}
+                    hasMore={inactive.hasMore}
+                    onLoadMore={inactive.loadMore}
+                    onRetry={inactive.retry}
+                  />
+                ) : null}
               </section>
             </div>
             </div>
@@ -2329,7 +2377,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} />
+                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} {...pickerInactiveProps} />
                 {hubNamesPeople ? <PeoplePicker repositoryId={composeRepository} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ people: ids })} /> : null}
                 <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length + compose.people.length} />
                 <label>

@@ -31,7 +31,7 @@ const silentCodex = {
 
 async function serve(page: Page, overview: object, clients: object[], messages: object[] = [], onWatch: (socket: WebSocketRoute) => void = () => {}) {
   await page.routeWebSocket("**/v1/ui/watch", onWatch);
-  await page.route("**/v1/ui/overview", (route) => route.fulfill({ json: overview }));
+  await page.route("**/v1/ui/overview**", (route) => route.fulfill({ json: overview }));
   await page.route("**/v1/ui/doctor", (route) =>
     route.fulfill({ json: { hosts: [{ host: "laptop", checked_at: new Date().toISOString(), clients }] } }),
   );

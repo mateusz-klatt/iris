@@ -602,3 +602,27 @@ it("shows no unticked warning to a member when only hidden operator-only scopes 
   await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false }]);
 });
+
+it("requests compact overview and uses server-provided place when aliases are omitted", async () => {
+  const searches: string[] = [];
+  consentHandlers();
+  server.use(http.get("*/v1/ui/overview", ({ request: req }) => {
+    searches.push(new URL(req.url).search);
+    return HttpResponse.json({
+      ...sessionOverview,
+      repositories: [
+        { id: "rp_11111111aaaaaaaaaaaaaaaaaaaaaaaa", name: "memories", alias_count: 2, place: "github.com/a/memories", console_access: "rw" },
+        { id: "rp_22222222aaaaaaaaaaaaaaaaaaaaaaaa", name: "memories", alias_count: 1, place: "wsl:/tmp/x", console_access: "ro" },
+        { id: "rp_33333333aaaaaaaaaaaaaaaaaaaaaaaa", name: "memories", alias_count: 0, console_access: "ro" },
+      ],
+    });
+  }));
+  render(<App connect={() => () => {}} />);
+  await screen.findByRole("heading", { name: "Repositories it can read (3)" });
+  expect(searches).toEqual(["?compact=1"]);
+  expect(listed("Repositories it can read (3)")).toEqual([
+    "memories rp_11111111 github.com/a/memories",
+    "memories rp_22222222 wsl:/tmp/x",
+    "memories rp_33333333 ",
+  ]);
+});

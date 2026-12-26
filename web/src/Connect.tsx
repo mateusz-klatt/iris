@@ -34,8 +34,9 @@ const openListLimit = 5;
 
 /** Where a repository is, to tell it from others with its name. Hosts report it, so it proves nothing. */
 function repositoryPlace(repository: Repository): string {
+  if (repository.place !== undefined) return repository.place;
   for (const prefix of ["remote:", "local:"]) {
-    const alias = repository.aliases.find((item) => item.startsWith(prefix));
+    const alias = repository.aliases?.find((item) => item.startsWith(prefix));
     if (alias !== undefined) return alias.slice(prefix.length);
   }
   return "";
@@ -94,7 +95,7 @@ export default function Connect({ request, session, onDone }: { request: string;
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    Promise.all([getConnectorRequest(request, controller.signal), getOverview(controller.signal)]).then(
+    Promise.all([getConnectorRequest(request, controller.signal), getOverview({ compact: true, signal: controller.signal })]).then(
       ([consent, overview]) => setLoaded({ kind: "ready", consent, repositories: overview.repositories }),
       (error: unknown) => {
         if (!controller.signal.aborted) setLoaded(failure(error));

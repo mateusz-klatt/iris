@@ -9,7 +9,12 @@ export class ApiError extends Error {
 export interface Repository {
   id: string;
   name: string;
-  aliases: string[];
+  /** Full alias list on legacy or non-compact overviews; omitted when `?compact=1` is used (#778). */
+  aliases?: string[];
+  /** Count of repository aliases when `?compact=1` omits `aliases`. */
+  alias_count?: number;
+  /** First `remote:` (or else `local:`) alias with its prefix stripped, supplied in compact overview. */
+  place?: string;
   /** `outside` is a host's context of sessions outside git, which names its host (ADR 034). */
   kind?: "repository" | "outside";
   host?: string;
@@ -34,9 +39,10 @@ export interface Agent {
   last_seen: string | null;
   hook_seen?: string | null;
   watch_seen?: string | null;
-  /** When this agent last sent a message. Absent when it has not. */
+  /** When this agent last sent a message. Absent when it has not or when loaded from `/v1/ui/agents`. */
   last_sent?: string | null;
-  unread: number;
+  /** Unread delivery count from `/v1/ui/overview`; omitted by `/v1/ui/agents`. */
+  unread?: number;
   /** Plain-text console label. Omitted when the agent has not set one. */
   label?: string;
   /** One of the console tone names. Omitted when the agent has not chosen one. */
@@ -111,6 +117,10 @@ export interface NewestMail {
 export interface Overview {
   repositories: Repository[];
   agents: Agent[];
+  /** Total visible non-human, non-retired agents when `?compact=1` is requested (#778). */
+  agent_count?: number;
+  /** Count of inactive zero-unread agents omitted from `agents` when `?compact=1` is requested. */
+  hidden_agents?: number;
   claims: Claim[];
   human_unread: number;
   /** Unread mail that names this account, apart from the shared address. Absent on a hub without it. */
@@ -372,8 +382,42 @@ async function postJson(path: string, body: unknown, signal?: AbortSignal): Prom
   });
 }
 
-export function getOverview(signal?: AbortSignal): Promise<Overview> {
-  return getJson("/v1/ui/overview", signal);
+export interface OverviewOptions {
+  compact?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface AgentQuery {
+  repository_id?: string;
+  name?: string;
+  name_prefix?: string;
+  state?: "live" | "inactive" | "lost" | "ended" | "offline";
+  before?: string;
+  limit?: number;
+}
+
+export interface AgentsPage {
+  as_of: string;
+  agents: Agent[];
+  /** Present when another page follows: pass as `before` to fetch the next page. */
+  next?: string;
+}
+
+export function getOverview(options?: OverviewOptions): Promise<Overview> {
+  const path = options?.compact ? "/v1/ui/overview?compact=1" : "/v1/ui/overview";
+  return getJson(path, options?.signal);
+}
+
+export function listAgents(query: AgentQuery = {}, signal?: AbortSignal): Promise<AgentsPage> {
+  return getJson(`/v1/ui/agents${querySuffix(query)}`, signal);
+}
+
+export async function getRepositoryAliases(repositoryId: string, signal?: AbortSignal): Promise<string[]> {
+  const result = await getJson<{ repository_id: string; aliases: string[] }>(
+    `/v1/ui/repositories/${encodeURIComponent(repositoryId)}/aliases`,
+    signal,
+  );
+  return result.aliases;
 }
 
 export async function getDoctor(signal?: AbortSignal): Promise<DoctorReports | null> {
@@ -387,7 +431,7 @@ export async function getDoctor(signal?: AbortSignal): Promise<DoctorReports | n
   }
 }
 
-function threadQuerySuffix(query: ThreadQuery): string {
+function querySuffix(query: object): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== "") {
@@ -398,7 +442,7 @@ function threadQuerySuffix(query: ThreadQuery): string {
 }
 
 export function listThreads(query: ThreadQuery, signal?: AbortSignal): Promise<ThreadsPage> {
-  return getJson(`/v1/ui/threads${threadQuerySuffix(query)}`, signal);
+  return getJson(`/v1/ui/threads${querySuffix(query)}`, signal);
 }
 
 /** The human's mail in delivery trouble, sent from repositoryId's view or anywhere on the hub. */
@@ -498,10 +542,14 @@ export interface WatchOptions {
   random?: () => number;
 }
 
+function defaultWatchCheck(): Promise<Overview> {
+  return getOverview({ compact: true });
+}
+
 export function watchUi(
   onFrame: (frame: WatchFrame) => void,
   onStatus?: (status: WatchStatus) => void,
-  { check = getOverview, random = Math.random }: WatchOptions = {},
+  { check = defaultWatchCheck, random = Math.random }: WatchOptions = {},
 ): () => void {
   let closed = false;
   let socket: WebSocket | null = null;
