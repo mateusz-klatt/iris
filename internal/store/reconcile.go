@@ -25,7 +25,11 @@ func shellSession(operation string, r Request) bool {
 // the hook as seen there. The answer carries the Execution and generation for the hook to
 // remember as its next proof.
 func (t *transaction) shellSession(r *Request) (map[string]any, error) {
-	sess, err := t.session(*r)
+	// Shell reconciliation is never an initial SessionStart and never supersedes another session on
+	// the process (ADR 036, decision 1).
+	reg := *r
+	reg.SupersedeProcess = false
+	sess, err := t.session(reg)
 	if err != nil {
 		return nil, err
 	}

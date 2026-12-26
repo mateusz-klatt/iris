@@ -33,7 +33,7 @@ func hostMismatch() error {
 // until its author has decided what a member's computer may see and change there.
 var memberOperations = map[string]bool{
 	"status": true, "hooks_seen": true, "ui_doctor_put": true,
-	"sessions": true, "sessions_outside": true, "succeed": true, "bind": true, "heartbeat": true, "end": true,
+	"sessions": true, "sessions_outside": true, "sessions_end": true, "succeed": true, "bind": true, "heartbeat": true, "end": true,
 	"check": true, "reconcile": true, "reconcile_scoped": true, "touch": true, "touch_files": true,
 	"claim": true, "claim_files": true, "claim_batch": true, "release": true,
 	"delegate_invite": true, "delegate_accept": true, "delegate_release": true,
@@ -55,7 +55,7 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 		}
 		return nil
 	case "status":
-	case "sessions", "sessions_outside", "succeed":
+	case "sessions", "sessions_outside", "sessions_end", "succeed":
 		needsHost, selectsClient = true, true
 	case "bind":
 		needsHost, selectsClient, actor = true, true, r.Execution

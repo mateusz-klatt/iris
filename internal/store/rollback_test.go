@@ -18,6 +18,9 @@ func TestWriteFailuresAreAtomic(t *testing.T) {
 		{"Event", "INSERT", "messages"}, {"Delivery", "UPDATE", "messages"}, {"Operation", "INSERT", "messages"}, {"Cursor", "INSERT", "events"}, {"Delivery", "UPDATE", "inbox"},
 		{"Ack", "INSERT", "ack"}, {"HostReport", "INSERT", "ui_doctor_put"}, {"ShellSnapshot", "INSERT", "reconcile"},
 		{"Claim", "UPDATE", "ui_revoke"}, {"Agent", "INSERT", "ui_messages"}, {"Execution", "INSERT", "ui_messages"},
+		{"Execution", "UPDATE", "sessions-supersede"}, {"Delivery", "UPDATE", "sessions-supersede"}, {"Claim", "UPDATE", "sessions-supersede"},
+		{"Event", "INSERT", "sessions-supersede"}, {"Execution", "INSERT", "sessions-supersede"},
+		{"Execution", "UPDATE", "sessions_end"}, {"Claim", "UPDATE", "sessions_end"},
 	} {
 		t.Run(tc.table+"/"+tc.verb+"/"+tc.op, func(t *testing.T) {
 			s, _, _ := testStore(t)
@@ -71,6 +74,24 @@ func TestWriteFailuresAreAtomic(t *testing.T) {
 				r.Fence = number(fences[0]["fence"])
 			case "ui_messages":
 				r = Request{RepositoryID: ar["repository_id"].(string), Key: "operator", To: message.To, Body: "human"}
+			case "sessions-supersede":
+				op = "sessions"
+				oldReq := Request{Client: "kimi", Host: "host", SessionID: "rb-old", Cwd: "/repo/w1", Worktree: "/repo/w1", RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Source: "hook", ClientPID: 515, ClientPIDStartMS: 6161, SingleSession: true}
+				oldOut := call(t, s, "sessions", oldReq)
+				oldActor := Request{ExecutionID: oldOut["execution_id"].(string), Generation: 1}
+				call(t, s, "claim", claimRequest(oldActor, "rb-claim", "rb-held", "exact"))
+				rbMail := a
+				rbMail.Key, rbMail.To, rbMail.Body = "rb-mail", []string{oldOut["agent"].(map[string]any)["name"].(string)}, "inflight"
+				call(t, s, "messages", rbMail)
+				call(t, s, "inbox", oldActor)
+				r = oldReq
+				r.SessionID, r.SupersedeProcess = "rb-new", true
+			case "sessions_end":
+				endReq := Request{Client: "kimi", Host: "host", SessionID: "rb-end", Cwd: "/repo/w1", Worktree: "/repo/w1", RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Source: "hook"}
+				endOut := call(t, s, "sessions", endReq)
+				endActor := Request{ExecutionID: endOut["execution_id"].(string), Generation: 1}
+				call(t, s, "claim", claimRequest(endActor, "rb-end-claim", "rb-end-held", "exact"))
+				r = Request{Client: "kimi", Host: "host", SessionID: "rb-end"}
 			}
 			before := databaseState(t, s)
 			q := fmt.Sprintf("CREATE TRIGGER write_failure BEFORE %s ON %s BEGIN SELECT RAISE(ABORT,'injected write failure'); END", tc.verb, tc.table)

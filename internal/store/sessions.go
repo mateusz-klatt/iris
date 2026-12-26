@@ -161,6 +161,10 @@ type Request struct {
 	// succession_proof capability and classification fields (and allows bind or shim heartbeat to
 	// attach to or renew a hookless succession child).
 	SuccessionProof bool `json:"succession_proof,omitempty"`
+	// SupersedeProcess asks an initial top-level hook registration on a positively classified
+	// single-session process to end any other active session tree on that exact process in the
+	// same transaction (ADR 036).
+	SupersedeProcess bool `json:"supersede_process,omitempty"`
 
 	// Label and Tone are the calling Agent's console presence (ADR 044). A nil
 	// pointer leaves the stored value; a pointer to an empty string clears it.
@@ -695,6 +699,13 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if r.RetryGeneration > 0 && (previous.Generation < r.RetryGeneration || generation < r.RetryGeneration) {
 		return nil, fail("lost", "session history is below the retry generation floor")
 	}
+	if err := t.refuseStaleProcessSession(r); err != nil {
+		return nil, err
+	}
+	superseded, err := t.supersedeProcess(r)
+	if err != nil {
+		return nil, err
+	}
 	place, err := t.lostPlace(previous, r, outside)
 	if err != nil {
 		return nil, err
@@ -720,6 +731,12 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	agent, retired, err := t.priorAgent(r, repo)
 	if err != nil {
 		return nil, err
+	}
+	if agent == "" && !retired {
+		agent, err = t.reusableSupersededAgent(superseded, repo, r.Worktree)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if agent == "" {
 		agent, err = t.slotAgent(repo, r.Host, r.Client, r.Worktree, retired)
@@ -948,16 +965,7 @@ func (t *transaction) end(r Request) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	if _, err := t.exec("UPDATE Execution SET state='ended',recovery_deadline=NULL WHERE id=?", r.ExecutionID); err != nil {
-		return nil, err
-	}
-	if err := t.recordAgentTerminalState(r.ExecutionID, t.s.clock.Now().UnixMilli()); err != nil {
-		return nil, err
-	}
-	if err = t.requeue(r.ExecutionID); err != nil {
-		return nil, err
-	}
-	return map[string]any{}, t.expire()
+	return map[string]any{}, t.endExecutions([]string{r.ExecutionID})
 }
 
 // handOver moves from's agent's unacknowledged mail to the agent of the live Execution to, and

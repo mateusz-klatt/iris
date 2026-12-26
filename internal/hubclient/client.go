@@ -40,6 +40,7 @@ type SessionRequest struct {
 	SingleSession    bool   `json:"single_session"`
 	Source           string `json:"source"`
 	SuccessionProof  bool   `json:"succession_proof,omitempty"`
+	SupersedeProcess bool   `json:"supersede_process,omitempty"`
 	OmitSessionLists bool   `json:"-"`
 }
 
@@ -237,6 +238,34 @@ func (c *Client) TouchFiles(ctx context.Context, req TouchFilesRequest) (TouchRe
 	}
 	if resp.Action == "" {
 		return TouchResponse{}, ErrNoAction
+	}
+	return resp, nil
+}
+
+// SessionEndRequest supplies the body of POST /v1/sessions/end (ADR 036).
+type SessionEndRequest struct {
+	Client     string `json:"client"`
+	Host       string `json:"host"`
+	SessionID  string `json:"session_id"`
+	Generation int    `json:"generation"`
+}
+
+// SessionEndResponse is the atomic session-end result (ADR 036).
+type SessionEndResponse struct {
+	Ended       bool   `json:"ended"`
+	ExecutionID string `json:"execution_id,omitempty"`
+	Generation  int    `json:"generation,omitempty"`
+}
+
+// EndSession calls POST /v1/sessions/end. A hub from before ADR 036 answers so that OlderHub
+// reports it without allocating any record.
+func (c *Client) EndSession(ctx context.Context, req SessionEndRequest) (SessionEndResponse, error) {
+	var resp SessionEndResponse
+	if err := c.post(ctx, "/v1/sessions/end", req, &resp); err != nil {
+		return SessionEndResponse{}, err
+	}
+	if resp.Ended && (resp.ExecutionID == "" || resp.Generation <= 0) {
+		return SessionEndResponse{}, ErrNoExecution
 	}
 	return resp, nil
 }
