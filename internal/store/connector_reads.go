@@ -114,7 +114,7 @@ func connectorFleetAgentsSQL(scope string) string {
 	return `WITH picked AS MATERIALIZED (SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,a.label,a.tone,e.id AS latest_execution_id,` + connectorLiveSQL + ` AS live
  FROM Agent a` + overviewLatestExecutionSQL + ` WHERE ` + overviewAgentFilterSQL + scope + ` ORDER BY live DESC,e.last_seen_ms DESC,a.name LIMIT ?) ` +
 		overviewAgentIdentitySQL + `COALESCE((SELECT MAX(m.created_ms) FROM Execution se JOIN Message m ON m.sender_execution_id=se.id WHERE se.agent_id=a.id),0),
- (SELECT COUNT(*) FROM Delivery d WHERE d.recipient_agent_id=a.id AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id)),
+ (SELECT COUNT(*) FROM Delivery d WHERE d.recipient_agent_id=a.id AND d.acked=0),
  a.label,a.tone FROM picked a LEFT JOIN Execution e ON e.id=a.latest_execution_id ORDER BY a.live DESC,e.last_seen_ms DESC,a.name`
 }
 

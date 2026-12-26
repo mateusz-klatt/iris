@@ -267,5 +267,10 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < 50 {
+		if _, err := t.exec(deliveryAckedSchema); err != nil {
+			return err
+		}
+	}
 	return nil
 }

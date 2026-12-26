@@ -159,11 +159,11 @@ func TestConsoleReadQueryPlansAvoidAckSubqueryScan(t *testing.T) {
 			t.Fatalf("missing %s in ui_overview statements", label)
 		}
 		plan := strings.Join(consoleExplainLines(t, s.db, st.SQL, st.Args), "\n")
-		if strings.Contains(plan, "SCAN Ack") || strings.Contains(plan, "LIST SUBQUERY") {
-			t.Fatalf("%s plan scanned Ack or built list subquery:\n%s", label, plan)
+		if strings.Contains(plan, "Ack") || strings.Contains(plan, "LIST SUBQUERY") {
+			t.Fatalf("%s plan touched Ack or built list subquery:\n%s", label, plan)
 		}
-		if !strings.Contains(plan, "sqlite_autoindex_Ack_1") {
-			t.Fatalf("expected %s plan to use sqlite_autoindex_Ack_1:\n%s", label, plan)
+		if !strings.Contains(plan, "COVERING INDEX delivery_unacked_recipient") {
+			t.Fatalf("expected %s plan to use delivery_unacked_recipient:\n%s", label, plan)
 		}
 	}
 

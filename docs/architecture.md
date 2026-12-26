@@ -1278,7 +1278,12 @@ Changes from the reference schema:
    wakes the recipient: the mail was fetched, but nobody may have read it (gap review A10). A
    delivery also keeps `attention_seq`, the cursor of the newest `inbox_changed` event for it. A
    trigger in the database sets it as the event is inserted, so the session's attention identity
-   outlives the event, which retention deletes (ADR 017).
+   outlives the event, which retention deletes (ADR 017). Migration `050` also keeps `acked`
+   (`0` or `1`, default `0`) synchronized with `Ack` via `AFTER INSERT` and `AFTER DELETE` triggers
+   (the latter covers `sessions.go` reopening a handover duplicate copy) and indexes unacked rows in
+   the partial index `delivery_unacked_recipient(recipient_agent_id) WHERE acked=0` so overview and
+   fleet unread counts skip historical acknowledged deliveries without changing older hubs' writes
+   (`#778`).
 
    Deliveries are recovered like claims. A hub restart no longer frees them: a recovering
    Execution keeps what it fetched, can acknowledge it after reattaching, and wakes no one for
