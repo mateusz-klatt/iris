@@ -1,9 +1,11 @@
 # ADR 048: Search and event numbers that don't reveal hidden mail
 
-Status: Accepted. The first slice, the overview's number, is built. The others are not (issue #676), and
-the open questions at the end are settled before the slice that needs them. Once built, it amends [ADR 006](006-retention-and-restore.md) on the retention of events,
-[ADR 011](011-agent-history.md) on pages of history, and [ADR 017](017-wake-codex-by-queue.md) on the
-event cursor's high-water mark.
+Status: Accepted. The first slice (the overview's number) and the second slice (per-agent event
+numbers and derived streams, migration `051`) are built. Slices three through five are not
+(issue #676), and the open questions at the end are settled before the slice that needs them. This
+amends [ADR 006](006-retention-and-restore.md) on the retention of events and
+[ADR 017](017-wake-codex-by-queue.md) on the event cursor's high-water mark and stream; slice 3
+will amend [ADR 011](011-agent-history.md) on pages of history.
 
 ## Problem
 
@@ -46,23 +48,39 @@ starts a new baseline when the field returns.
 When access changes between the same two overviews, a new message and one that access reveals look
 the same, so the sound can be that of another visible sender.
 
-### 2. Event numbers for each agent
+### 2. Event numbers for each agent (built, migration `051`)
 
-`Agent` gets a counter, and `Event` a nullable `agent_seq`, unique for each agent. An event for an agent
-raises that agent's counter and takes its value. The global sequence stays inside the hub.
+`Agent` gets `event_seq` and `pruned_through` counters, and `Event` gets a nullable `agent_seq`
+with unique index `event_agent_seq(agent_id, agent_seq)`. An event for an agent raises that agent's
+counter in the same transaction (`UPDATE Agent ... RETURNING event_seq`) and takes its value;
+`repoEvent` advances every non-retired agent in the repository inside the same statement. The
+global `Event.seq` stays inside the hub.
 
 - **What uses the new numbers:** event cursors, `high_water`, the attention identity,
   `Delivery.attention_seq`, the saved cursors of monitors, and the queries for replay and freed paths.
 - **`attention_seq`:** the trigger of migration 023 writes the global number. It stays for older hubs. The
   new hub sets the agent's number itself, in the same transaction.
-- **Reset:** each agent also gets a `pruned_through` number. A client is reset when its cursor is below
-  it, above the agent's high-water mark, or from another stream. Today's rule works with the lowest event
-  left, which for one agent is often none, and would announce old mail again.
-- **Retention** compares an event with the cursors of the same agent. Otherwise one new agent with a low
-  cursor would stop the early pruning for everybody. Events without an agent go after one hour, because
-  no cursor waits for them and there are many. Events of an agent without a cursor stay for the full
-  seven days, or freed paths would leave its attention block after an hour.
+- **Per-agent stream ID:** each agent gets a deterministic UUIDv8/RFC-variant stream derived with
+  SHA-256 from `(hub stream, agent id)` (no extra column stored). Rotating the hub stream on a
+  marked restore rotates every agent's stream automatically, and moving a session to another agent
+  presents a new stream so existing clients reset cleanly without client changes.
+- **Reset:** a client is reset when its cursor is below `Agent.pruned_through`, above
+  `Agent.event_seq`, or from another stream. Today's rule works with the lowest event left, which
+  for one agent is often none, and would announce old mail again.
+- **Retention:** `Sweep` computes the active-cursor floor per agent with
+  `WITH floor(agent_id,seq) AS MATERIALIZED (...)` (preventing SQLite from turning `floor` into a
+  correlated co-routine per event), advancing `Agent.pruned_through` before deleting expired rows.
+  Otherwise one new agent with a low cursor would stop early pruning for everybody. Events without
+  an agent go after one hour, because no cursor waits for them and there are many. Events of an
+  agent without a cursor stay for the full seven days, or freed paths would leave its attention
+  block after an hour.
 - **A new agent** starts at 0.
+- **Upgrade and rollback epoch:** migration `051` initializes `FeatureEpoch('event_numbers')` in
+  pure SQL (`COALESCE((SELECT boot_epoch FROM Meta WHERE id=1), 0)`) so `migrateSchema` works when
+  `t.s == nil` during offline restore checks. On `Open`, a mismatch between `Meta.boot_epoch` and
+  `FeatureEpoch('event_numbers')` repairs every `NULL` `agent_seq` row and raises every agent's
+  `event_seq` and `pruned_through` before `boot_epoch` increments and `FeatureEpoch` is updated in
+  the same transaction.
 
 ### 3. Agents search their own mail, in bounded steps
 
@@ -157,11 +175,11 @@ Operators see all mail, so they keep the shared index and relevance.
 - **The size of the hub.** The message table and the database grow with everybody's mail.
 - **Mail that a caller may see.** A member can search everything in a repository that they may read.
 - **Operators and the owner** see all mail, so nothing is hidden from them.
-- **One session as two agents.** A client remembers what it was told for each session, not for each agent.
-  If a session continues in another worktree as another agent, mail counts as told when its number is at
-  or below the one told to the first agent, while the second agent's mark has already reached that number.
-  A stream ID for each agent would prevent it, for one repeated announcement to everybody at the upgrade
-  and at each change between an older and a newer hub. The second slice has to settle this.
+- **One session as two agents (resolved in slice 2, migration `051`).** The second slice derives a
+  per-agent UUIDv8 stream ID from `(hub stream, agent id)`. Moving a session to another agent
+  therefore presents a new stream without storing another column or changing clients, at the cost
+  of one re-announcement of pending attention at the upgrade and at each change between an older
+  and a newer hub.
 
 ## Other ways considered
 
@@ -200,8 +218,8 @@ Operators see all mail, so they keep the shared index and relevance.
 
 Each slice is its own pull request with two readers.
 
-1. The overview's number.
-2. Event numbers for each agent.
+1. The overview's number (built).
+2. Event numbers for each agent (built, migration `051`, PR #967 + compat/docs PR).
 3. The agents' search. It needs none of the tables below, and frees the writer lock.
 4. `MessageScope`, looked at together with the slow overview (#778), which asks the same question.
 5. The repositories' indexes, after the measurement below.

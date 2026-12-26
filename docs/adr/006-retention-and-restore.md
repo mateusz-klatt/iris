@@ -6,7 +6,8 @@ review D3). Decision 7 is amended below, on 2026-11-13 (a restored copy runs on 
 2026-11-22 (in-window reattachment by `iris mcp` and `iris watch`, and the restore generation floor),
 and on 2026-11-24 (morning: a strict `ended_through` floor on every hook registration and
 doctor's current end-marker scan; evening: ADR 038 stage 1a hub-side create-or-replay succession
-route, migration 029 provenance, and reverted ADR 037 schema startup refusal).
+route, migration 029 provenance, and reverted ADR 037 schema startup refusal). Decision 1 is
+amended on 2026-12-26 by ADR 048 slice 2 (migration `051`, per-agent event retention).
 
 ## Problem
 
@@ -591,3 +592,24 @@ Rehearse a pre-migration backup with zero retirements and a later pre-sweep back
 and protected records. Check mail, tombstone names, receipts, grant revocations and audit, along
 with referential integrity and the original backup bytes. Run the sweep again to verify it does
 no further Agent or repository cleanup without newly eligible records.
+
+## Amendment of 2026-12-26: per-agent event numbers and retention (ADR 048 slice 2, migration `051`)
+
+[ADR 048](048-hidden-mail-signals.md#2-event-numbers-for-each-agent-built-migration-051) slice 2
+(migration `051`) gives every `Agent` its own `event_seq` and `pruned_through` counters and every
+agent-addressed `Event` a unique `(agent_id, agent_seq)`. This amends decision 1:
+
+- **Per-agent early pruning.** The hourly `Sweep` computes active saved monitor cursor floors per
+  agent (`WITH floor(agent_id,seq) AS MATERIALIZED (...)`) so one new agent with a low cursor no
+  longer holds back early pruning of events already passed by other agents. `Agent.pruned_through`
+  advances inside the same transaction before rows are deleted.
+- **Agentless and unmonitored events.** Events without an `agent_id` are pruned after one hour
+  because no cursor waits for them. Events for an agent with no active saved monitor cursor stay for
+  the full seven days so `claim_available` entries remain visible in attention.
+- **Reset and rollback repair.** Clients reset when `after < Agent.pruned_through`,
+  `after > Agent.event_seq`, or the stream differs (each agent now carries a deterministic UUIDv8
+  stream derived from the hub's stream ID and `agent_id`, so a marked restore rotates every agent's
+  stream). `FeatureEpoch('event_numbers')` records the last `Meta.boot_epoch` written by a
+  migration-`051` hub; if an older hub ran in between, the next `Open` backfills `NULL`
+  `agent_seq` values from `Event.seq` and raises every agent's `event_seq` and `pruned_through`
+  before advancing `boot_epoch`.

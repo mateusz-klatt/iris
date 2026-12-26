@@ -334,6 +334,18 @@ place ([Retention and restore](#retention-and-restore-adr-006)). A hub from befo
 ignores the marker, so after a rollback to one the stream changes only at the next start of a
 binary with that migration.
 
+Migration 051 ([ADR 048](adr/048-hidden-mail-signals.md#2-event-numbers-for-each-agent-built-migration-051)
+slice 2) adds `Agent.event_seq`, `Agent.pruned_through`, `Event.agent_seq`, unique index
+`event_agent_seq`, and `FeatureEpoch('event_numbers')`, leaving `Meta`, `Cursor`, and the
+`delivery_attention_seq` trigger unchanged. It was verified under `make compat` against `v1.0.0`:
+the older hub continues writing `NULL` `agent_seq` rows, populates `Delivery.attention_seq` via
+the trigger, prunes and sweeps cleanly, and on return to schema `51` `Open` detects the
+`Meta.boot_epoch` / `FeatureEpoch` mismatch and repairs rows and counters before serving. Because
+each agent now carries a derived UUIDv8 stream ID, clients see one stream reset and
+re-announcement of still-pending attention on upgrade and on each switch between an older and a
+schema-`51` hub (already-acknowledged mail is not re-announced). As with every migration, keep the
+pre-deploy backup from step 3 as the primary rollback path.
+
 What this cannot do:
 
 - The checks tie the digest to the release workflow's run for the tag. They do not show that the
