@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -235,6 +236,37 @@ func TestSetupDefaultsAntigravityWakeOnAndPreservesExplicitChoices(t *testing.T)
 	}
 	if raw, err := os.ReadFile(markerPath); err != nil || string(raw) != "on\n" {
 		t.Fatalf("setup after --wake marker = %q, %v", raw, err)
+	}
+}
+
+func TestSetupMovesTheAntigravityDefaultToTheWaitingToolAndSaysSo(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "iris")
+	layout := integrate.Layout{
+		Home:            home,
+		StateDir:        filepath.Join(home, "state"),
+		Getenv:          func(string) string { return "" },
+		LookPath:        func(name string) (string, error) { return "/opt/" + name, nil },
+		CommandVersion:  func(context.Context, string, time.Duration) (string, error) { return "1.6.4", nil },
+		PinnedConfigDir: func() (string, error) { return cfgDir, nil },
+		GOOS:            "linux",
+	}
+	for _, announced := range []bool{true, false} {
+		var out bytes.Buffer
+		code := setup([]string{"--yes", "--hub", "https://hub.example"}, setupEnv{
+			out: &out, errw: &out, layout: layout,
+			detect: func(func(string) (string, error)) []string { return []string{integrate.Antigravity} },
+			runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+				return doctor.Result{HubUp: true, TokenOK: true}, nil
+			},
+			tokenFile: filepath.Join(cfgDir, "hub.token"),
+		})
+		if code != 0 || strings.Contains(out.String(), antigravityMCPWakeNotice) != announced {
+			t.Fatalf("exit %d, want announced %v: %s", code, announced, out.String())
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(cfgDir, "antigravity-wake")); err != nil || string(raw) != "default-mcp\n" {
+		t.Fatalf("marker = %q, %v", raw, err)
 	}
 }
 

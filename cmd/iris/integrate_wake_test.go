@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
+	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/integrate"
 	"github.com/mateusz-klatt/iris/internal/proc"
@@ -664,4 +666,116 @@ func TestIntegrateAntigravityMCPWakeWarnsOnlyForOlderAgyVersions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A computer without an explicit choice moves to the waiting tool once agy can run it. Its helpers
+// stop, and the person hears once that open sessions need a restart.
+func TestIntegrateAntigravityMovesTheDefaultToTheWaitingToolOnce(t *testing.T) {
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if _, err := integrate.PlaceFake(binDir, "agy"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("APPDATA", filepath.Join(dir, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
+	t.Setenv("IRIS_STATE_DIR", filepath.Join(dir, "state"))
+	t.Setenv("IRIS_TOKEN_FILE", "")
+	t.Setenv("PATH", binDir)
+	cfg, err := integrate.Layout{}.IrisConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origLayout := integrateLayout
+	t.Cleanup(func() { integrateLayout = origLayout })
+	integrateLayout = func() integrate.Layout {
+		return integrate.Layout{PinnedConfigDir: func() (string, error) { return cfg, nil }}
+	}
+	run := func(version string) string {
+		t.Helper()
+		t.Setenv("IRIS_FAKE_STDOUT", version)
+		out, errText := capture(t, func() {
+			if code := runIntegrate([]string{"antigravity"}); code != 0 {
+				t.Fatalf("agy %s: exit %d", version, code)
+			}
+		})
+		if errText != "" {
+			t.Fatalf("agy %s: stderr %q", version, errText)
+		}
+		return out
+	}
+	if out := run("1.6.3"); strings.Contains(out, "restart") || !hook.AntigravityWakeEnabled(cfg) {
+		t.Fatalf("old agy: %q", out)
+	}
+	child, owner := startCmdTestAgyHelper(t, cfg)
+	if out := run("1.6.4"); !strings.Contains(out, antigravityMCPWakeNotice) {
+		t.Fatalf("the switch was not announced: %q", out)
+	}
+	_ = child.Wait()
+	if hook.VerifyAntigravityHelper(cfg, owner, nil) || hook.AntigravityWakeEnabled(cfg) || !hook.AntigravityMCPWakeEnabled(cfg) {
+		t.Fatal("the helper still runs beside the waiting tool")
+	}
+	if out := run("1.6.4"); strings.Contains(out, "restart") {
+		t.Fatalf("announced again without a switch: %q", out)
+	}
+}
+
+// The switch is recorded even when the helpers can't be stopped, and a second run no longer sees it.
+// So the first one must say that open sessions need a restart, beside the error.
+func TestAntigravityWaitingToolSwitchIsAnnouncedWhenStoppingHelpersFails(t *testing.T) {
+	for name, run := range map[string]func(t *testing.T, layout integrate.Layout) (int, string){
+		"integrate": func(t *testing.T, layout integrate.Layout) (int, string) {
+			return runIntegrateWith(t, layout, "antigravity")
+		},
+		"integrate --mcp-wake": func(t *testing.T, layout integrate.Layout) (int, string) {
+			return runIntegrateWith(t, layout, "antigravity", "--mcp-wake")
+		},
+		"setup": func(t *testing.T, layout integrate.Layout) (int, string) {
+			var out bytes.Buffer
+			code := setup([]string{"--yes", "--hub", "https://hub.example"}, setupEnv{
+				out: &out, errw: &out, layout: layout,
+				detect: func(func(string) (string, error)) []string { return []string{integrate.Antigravity} },
+				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+					return doctor.Result{HubUp: true, TokenOK: true}, nil
+				},
+				tokenFile: filepath.Join(layout.Home, "hub.token"),
+			})
+			return code, out.String()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			cfg := filepath.Join(home, ".config", "iris")
+			layout := integrate.Layout{
+				Home:            home,
+				StateDir:        filepath.Join(home, "state"),
+				Getenv:          func(string) string { return "" },
+				LookPath:        func(name string) (string, error) { return "/opt/" + name, nil },
+				CommandVersion:  func(context.Context, string, time.Duration) (string, error) { return "1.6.4", nil },
+				PinnedConfigDir: func() (string, error) { return cfg, nil },
+				GOOS:            "linux",
+			}
+			if err := os.MkdirAll(cfg, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// A file where the helper records belong can't be listed.
+			if err := os.WriteFile(filepath.Join(cfg, "antigravity-helpers"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, out := run(t, layout)
+			if code != 1 || !strings.Contains(out, antigravityMCPWakeNotice) || !strings.Contains(out, "antigravity-helpers") {
+				t.Fatalf("exit %d: %s", code, out)
+			}
+		})
+	}
+}
+
+func runIntegrateWith(t *testing.T, layout integrate.Layout, args ...string) (code int, output string) {
+	t.Helper()
+	orig := integrateLayout
+	defer func() { integrateLayout = orig }()
+	integrateLayout = func() integrate.Layout { return layout }
+	out, errText := capture(t, func() { code = runIntegrate(args) })
+	return code, out + errText
 }

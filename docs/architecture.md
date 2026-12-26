@@ -764,10 +764,15 @@ marked single-session, and its MCP child does not run a wake worker.
 
 Antigravity passes `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` only to `run_command`
 shells, not to hooks or MCP servers (measured on 1.5.8). Fresh `iris integrate antigravity` and
-`iris setup` enable wake by default on the OS account's default Iris directory by writing `default`
-to `antigravity-wake`, while `--wake` (`on`) and `--no-wake` (`off`) record explicit choices that
-`setup` and reintegration preserve (`--wake` refuses split directories, and `--no-wake` and
-`--remove` always also disable and stop helpers in the pinned default directory). When wake is
+`iris setup` enable wake by default on the OS account's default Iris directory. They ask agy for its
+version and write `default-mcp` to `antigravity-wake` from 1.6.4 on, or `default` for an older or
+unknown one, while `--wake` (`on`), `--mcp-wake` (`mcp`) and `--no-wake` (`off`) record explicit
+choices that `setup` and reintegration preserve (`--wake` refuses split directories, and `--no-wake` and
+`--remove` always also disable and stop helpers in the pinned default directory).
+
+With `default-mcp` or `mcp`, `iris mcp` offers the read-only tool `wait_for_attention`, which agy
+runs in the background, and an idle `Stop` asks for it once if no call is waiting. It needs no
+`run_command`. The rest of this section is about the detached helper. When that is
 enabled (`default` or `on`), an idle `Stop` (`fullyIdle`, `NO_TOOL_CALL`, `executionNum == 0`,
 `!continuationActive`) on that default directory asks the model once per conversation to start a
 detached `iris watch --client antigravity --wake` helper with `BypassSandbox: true`. Iris writes no

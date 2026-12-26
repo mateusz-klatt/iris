@@ -6,10 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,68 +16,34 @@ import (
 )
 
 var (
-	integrateLayout              = func() integrate.Layout { return integrate.Layout{} }
-	integratePlugins             = func() integrate.Plugins { return integrate.ExecPlugins{} }
-	antigravityMCPWakeMinVersion = [3]uint64{1, 6, 4}
-	antigravityVersionPattern    = regexp.MustCompile(`\b([0-9]+)\.([0-9]+)\.([0-9]+)\b`)
+	integrateLayout  = func() integrate.Layout { return integrate.Layout{} }
+	integratePlugins = func() integrate.Plugins { return integrate.ExecPlugins{} }
 )
 
-const antigravityVersionTimeout = 2 * time.Second
-
-func probeAntigravityVersion() (string, error) {
-	bin, err := exec.LookPath("agy")
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), antigravityVersionTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "--version")
-	cmd.Stdin = strings.NewReader("")
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	return strings.TrimSpace(line), nil
-}
-
-func parseSemver(text string) ([3]uint64, bool) {
-	var v [3]uint64
-	parts := antigravityVersionPattern.FindStringSubmatch(text)
-	if len(parts) != 4 {
-		return v, false
-	}
-	for i := range v {
-		n, err := strconv.ParseUint(parts[i+1], 10, 64)
-		if err != nil {
-			return v, false
-		}
-		v[i] = n
-	}
-	return v, true
-}
-
-func versionOlderThan(got, min [3]uint64) bool {
-	for i := range got {
-		if got[i] != min[i] {
-			return got[i] < min[i]
-		}
-	}
-	return false
-}
-
-func antigravityMCPWakeVersionWarning() string {
-	raw, err := probeAntigravityVersion()
-	if err != nil {
-		return ""
-	}
-	ver, ok := parseSemver(raw)
-	if !ok || !versionOlderThan(ver, antigravityMCPWakeMinVersion) {
+func antigravityMCPWakeVersionWarning(layout integrate.Layout) string {
+	ver, supported, known := integrate.AntigravityMCPWakeSupport(layout)
+	if !known || supported {
 		return ""
 	}
 	return fmt.Sprintf("installed agy (%d.%d.%d) is older than 1.6.4; older versions lack per-tool background MCP waiting and may block turns on %s (upgrade agy or switch back with `iris integrate antigravity --wake`)",
 		ver[0], ver[1], ver[2], hook.AntigravityWaitTool)
+}
+
+const antigravityMCPWakeNotice = "antigravity: the background waiting tool replaces the detached wake helper; restart already-open agy sessions (for example, agy -c) to load " + hook.AntigravityWaitTool + " (requires agy 1.6.4+)"
+
+// installPlain installs c as a person without flags wants it. switched is true when that moved
+// Antigravity from the detached helper to the background waiting tool: then the helpers are stopped
+// here, and open agy sessions need a restart before new mail can wake them again. It is true also
+// when stopping them failed, because the next run finds the switch already made and says nothing.
+func installPlain(c integrate.Client, layout integrate.Layout, plugins integrate.Plugins) (switched bool, err error) {
+	before := integrate.AntigravityMCPWake(layout)
+	if err := c.Install(layout, plugins); err != nil {
+		return false, err
+	}
+	if c.Name() != integrate.Antigravity || before || !integrate.AntigravityMCPWake(layout) {
+		return false, nil
+	}
+	return true, stopAntigravityHelpers(layout)
 }
 
 func stopAntigravityHelpers(layout integrate.Layout) error {
@@ -102,7 +65,7 @@ func runIntegrate(args []string) int {
 	all := fs.Bool("all", false, "every supported client")
 	wake := fs.Bool("wake", false, "enable the native Iris wake runner for Antigravity, Codex, Cursor, Kimi or Grok")
 	noWake := fs.Bool("no-wake", false, "disable the native Iris wake runner for Antigravity, Codex, Cursor, Kimi or Grok")
-	mcpWake := fs.Bool("mcp-wake", false, "enable the opt-in Antigravity background MCP waiting tool instead of the detached wake helper")
+	mcpWake := fs.Bool("mcp-wake", false, "choose the Antigravity background MCP waiting tool instead of the detached wake helper (already the default with agy 1.6.4 or later)")
 	if err := fs.Parse(integrateFlagArgs(args)); err != nil {
 		return 2
 	}
@@ -177,6 +140,7 @@ func runIntegrate(args []string) int {
 			}
 		}
 		var err error
+		var switched bool
 		if *remove {
 			err = c.Remove(layout, plugins)
 			if name == integrate.Antigravity {
@@ -185,6 +149,7 @@ func runIntegrate(args []string) int {
 		} else if *mcpWake {
 			err = integrate.InstallAntigravityMCPWake(layout)
 			if err == nil {
+				switched = true
 				err = stopAntigravityHelpers(layout)
 			}
 		} else if wakeSet || noWakeSet {
@@ -208,10 +173,13 @@ func runIntegrate(args []string) int {
 				err = integrate.InstallCodexWake(layout, enabled)
 			}
 		} else {
-			err = c.Install(layout, plugins)
+			switched, err = installPlain(c, layout, plugins)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			if switched {
+				fmt.Println(antigravityMCPWakeNotice)
+			}
 			code = 1
 			continue
 		}
@@ -224,9 +192,9 @@ func runIntegrate(args []string) int {
 		if step := humanStep(c, layout); step != "" {
 			fmt.Printf("%s: %s\n", name, step)
 		}
-		if *mcpWake {
-			fmt.Printf("antigravity: any running detached wake helpers were stopped; restart already-open agy sessions (for example, agy -c) to load %s (requires agy 1.6.4+)\n", hook.AntigravityWaitTool)
-			if msg := antigravityMCPWakeVersionWarning(); msg != "" {
+		if switched {
+			fmt.Println(antigravityMCPWakeNotice)
+			if msg := antigravityMCPWakeVersionWarning(layout); msg != "" {
 				fmt.Fprintf(os.Stderr, "antigravity: warning: %s\n", msg)
 			}
 		}

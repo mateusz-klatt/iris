@@ -320,10 +320,12 @@ func TestDoctorNamesTheAntigravityWakePreference(t *testing.T) {
 		t.Fatalf("no marker: %s", got)
 	}
 	for text, want := range map[string]string{
-		"off\n":     "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` ",
-		"default\n": "preference default; ",
-		"on\n":      "preference on; ",
-		"PRIVATE\n": "preference unrecognized, so wake is off; ",
+		"off\n":         "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` ",
+		"default\n":     "preference default; ",
+		"on\n":          "preference on; ",
+		"mcp\n":         "preference mcp; idle wake uses the background ",
+		"default-mcp\n": "preference default-mcp; idle wake uses the background ",
+		"PRIVATE\n":     "preference unrecognized, so wake is off; ",
 	} {
 		if err := os.WriteFile(marker, []byte(text), 0o600); err != nil {
 			t.Fatal(err)

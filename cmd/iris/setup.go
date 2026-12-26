@@ -337,7 +337,11 @@ func setup(args []string, env setupEnv) int {
 		}
 		// integrate.Names is the only set that reaches this loop, and ByName resolves every one of them.
 		c, _ := integrate.ByName(name)
-		if err := c.Install(layout, env.plugins); err != nil {
+		switched, err := installPlain(c, layout, env.plugins)
+		if switched {
+			_, _ = fmt.Fprintln(env.out, antigravityMCPWakeNotice)
+		}
+		if err != nil {
 			_, _ = fmt.Fprintf(env.errw, "%s: %v\n", name, err)
 			code = 1
 			continue
