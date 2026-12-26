@@ -183,15 +183,18 @@ export interface ConnectorDecision {
 
 /** Records the person's answer and returns the assistant's callback URL to navigate to. */
 export async function decideConnectorRequest(request: string, approve: boolean, decision: ConnectorDecision): Promise<string> {
-  const result = await accessJson<{ redirect_to: string }>(`/v1/ui/connector/${approve ? "approve" : "deny"}`, "POST", {
-    request,
-    allow_send: decision.allowSend,
-    // Hubs from before ADR 046 and ADR 053 refuse fields they do not know.
-    ...(decision.allowPeople ? { allow_people: true } : {}),
-    ...(decision.allowMarkRead ? { allow_mark_read: true } : {}),
-    ...(decision.allowOperate ? { allow_operate: true } : {}),
-    ...(decision.allowAccess ? { allow_access: true } : {}),
-  });
+  const body = approve
+    ? {
+        request,
+        allow_send: decision.allowSend,
+        // Hubs from before ADR 046 and ADR 053 refuse fields they do not know.
+        ...(decision.allowPeople ? { allow_people: true } : {}),
+        ...(decision.allowMarkRead ? { allow_mark_read: true } : {}),
+        ...(decision.allowOperate ? { allow_operate: true } : {}),
+        ...(decision.allowAccess ? { allow_access: true } : {}),
+      }
+    : { request };
+  const result = await accessJson<{ redirect_to: string }>(`/v1/ui/connector/${approve ? "approve" : "deny"}`, "POST", body);
   return result.redirect_to;
 }
 

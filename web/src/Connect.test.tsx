@@ -549,6 +549,25 @@ it("omits ADR 053 allow flags when an operator leaves those boxes unticked", asy
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false }]);
 });
 
+it("sends only the request token when denying even after ticking ADR 046 and ADR 053 scopes", async () => {
+  const user = userEvent.setup();
+  const decisions: { action: unknown; body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({
+    ...consent,
+    scopes: ["iris.read", "iris.send", "iris.people", "iris.mark_read", "iris.operate", "iris.access", "offline_access"],
+  })));
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("checkbox", { name: "Send messages as you where you can send" }));
+  await user.click(screen.getByRole("checkbox", { name: "Also send messages to people, not only to agents" }));
+  await user.click(screen.getByRole("checkbox", { name: "Mark messages as read" }));
+  await user.click(screen.getByRole("checkbox", { name: "Read host doctor reports, release agent claims and edit agent labels" }));
+  await user.click(screen.getByRole("checkbox", { name: "View console accounts and change other accounts’ roles and repository access" }));
+  await user.click(screen.getByRole("button", { name: "Deny" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(deniedCallback));
+  expect(decisions).toEqual([{ action: "deny", body: { request }, csrf: operatorSession.csrf }]);
+});
+
 it("hides operator-only ADR 053 scopes from a member while keeping iris.mark_read selectable", async () => {
   const user = userEvent.setup();
   const decisions: { body: unknown }[] = [];

@@ -11,6 +11,8 @@ export function RecipientPicker({
   allowHuman = true,
   scopes = {},
   describedBy,
+  showInactive,
+  searchQuery,
   onInactiveChange,
   onSearchChange,
   inactiveLoading,
@@ -27,6 +29,8 @@ export function RecipientPicker({
   /** Labels by repository id for agents whose record is not a project, such as a host's context
    * of sessions outside git (ADR 034). */
   scopes?: Record<string, string>;
+  showInactive?: boolean;
+  searchQuery?: string;
   onInactiveChange?: (include: boolean) => void;
   onSearchChange?: (query: string) => void;
   inactiveLoading?: boolean;
@@ -36,8 +40,10 @@ export function RecipientPicker({
   onRetryInactive?: () => void;
 }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState("");
-  const [inactive, setInactive] = useState(false);
+  const [localQuery, setLocalQuery] = useState("");
+  const [localInactive, setLocalInactive] = useState(false);
+  const query = searchQuery ?? localQuery;
+  const inactive = showInactive ?? localInactive;
   const pickerId = useId();
   const search = `${pickerId}-search`;
   // Inactive agents are listed on request; an agent already chosen stays listed either way.
@@ -52,12 +58,12 @@ export function RecipientPicker({
     <label htmlFor={search}>{t("compose.recipientSearch")}</label>
     <input id={search} name="recipient_search" type="search" value={query} onChange={(event) => {
       const next = event.target.value;
-      setQuery(next);
+      setLocalQuery(next);
       onSearchChange?.(next);
     }} />
     <label><input id={`${pickerId}-inactive`} name="recipient_show_inactive" type="checkbox" checked={inactive} onChange={(event) => {
       const next = event.target.checked;
-      setInactive(next);
+      setLocalInactive(next);
       onInactiveChange?.(next);
     }} />{t("console.showInactive")}</label>
     {inactive ? (

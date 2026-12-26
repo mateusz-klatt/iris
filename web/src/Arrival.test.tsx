@@ -81,6 +81,35 @@ describe("mail addressed to the person", () => {
     expect(await screen.findByRole("heading", { name: "Rollout check" })).toBeVisible();
   });
 
+  it("plays an omitted compact sender's stable tone from recent_mail.sender_id", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "on");
+    const play = vi.spyOn(sounds, "playNotificationTone");
+    let unread = 0;
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
+      ...sessionOverview,
+      agents: [],
+      agent_count: 1,
+      hidden_agents: 1,
+      human_unread: unread,
+      visible_mail: unread,
+      ...(unread > 0
+        ? {
+            newest_mail: { id: "ms_compact_1", thread_id: "ms_root", sender: "codex-inactive" },
+            recent_mail: [{ id: "ms_compact_1", thread_id: "ms_root", sender: "codex-inactive", sender_id: "ag_inactive_tone" }],
+          }
+        : { recent_mail: [] }),
+    })));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+
+    unread = 1;
+    act(() => onFrame?.({ cursor: 2, kind: "person_mail" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("codex-inactive wrote");
+    expect(play).toHaveBeenCalledWith(sounds.toneNameForAgent("ag_inactive_tone"));
+  });
+
   it("fetches only the overview for person mail while hidden, and ignores visible mail and an unknown kind", async () => {
     const tracker = trackRequests();
     let onFrame: ((frame: WatchFrame) => void) | undefined;
