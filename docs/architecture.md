@@ -1662,10 +1662,21 @@ opaque access token resolves to a grant and the grant to the console account tha
 That resolution runs in the operation's own transaction on every call. An expired token, a
 revoked grant, and a disabled account or one without a console role are all `unauthorized`.
 The console operation matrix then applies with the account's own role and repository grants. The
-grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`, `ui_thread` and
+grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_agents`, `ui_agent`,
+`ui_claims`, `ui_deliveries`, `ui_threads`, `ui_thread`, `ui_receipts`, `ui_votes` and
 `ui_message_search`, `iris.send` adds `ui_messages` on a hub that runs with
-`--connector-send`, `iris.people` adds `ui_people` and `ui_mail` with `--connector-people`, and every other operation is
-`insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
+`--connector-send`, `iris.people` adds `ui_people` and `ui_mail` with `--connector-people`,
+`iris.mark_read` adds `ui_read_to_you` and (for operators) `ui_read` with `--connector-mark-read`,
+`iris.operate` adds operator-only `ui_doctor_get`, `ui_revoke` and `ui_presence` (plus claim
+`fence` projection in `ui_overview`, `ui_agent` and `ui_claims` when the live account is an
+operator) with `--connector-operate`, `iris.access` adds operator-only `ui_accounts` and
+`ui_access` (refusing self-modification over `/mcp`) with `--connector-access`
+([ADR 053](adr/053-connector-console-tools.md)), and every other operation is
+`insufficient_scope`. Accepted connector state changes are bounded by per-grant one-minute write
+windows (`30/min` for `iris.mark_read`, `20/min` for `iris.operate`, `10/min` for `iris.access`)
+and record the client's frozen name in `ConsoleAction.actor_connector`. A connector never acts as
+an Execution and has no machine authority: it cannot acquire claims, settle agent `Delivery` rows,
+open or cast votes, or manage OAuth grants, passwords or host enrollment. Only a
 signed-in console session approves or denies a request, and no bearer can. A connector token cannot
 do this either. The owner registers confidential clients, and any person may approve them. With
 `--connector-self-register` a signed-in person who gives their password registers clients of their
@@ -1752,7 +1763,9 @@ and text-free wake frames.
   - **Remote MCP connector.** Each successful tool result leads with a top-level `notice` and
     places all externally supplied text inside `untrusted_data`, including account display text,
     repository and agent names, clients, senders, holders, participants, branches, worktrees,
-    paths, subjects, bodies and snippets. Search hits and thread titles carry their message's
+    paths, subjects, bodies, snippets and per-host uploaded `doctor` report maps (wrapped
+    wholesale in `hosts[i].untrusted_data` so host-chosen keys cannot collide with hub field
+    names). Search hits and thread titles carry their message's
     sender attribution. Generated addressing IDs and structural fields stay outside the envelope.
     Argument and operation refusals return only error text, without a `notice` or `untrusted_data`.
   - **Local stdio MCP server (`iris mcp`).** `inbox`, `read`, `history` and `thread` put message
@@ -2449,7 +2462,12 @@ On `modernc.org/sqlite`, with real concurrency:
 - Retries cannot double-send or resurrect a claim. A key reused with a different request gets 409.
 - A failed transaction exposes nothing.
 - A connector token acts only as its approving console account, rechecked on each call. Its
-  scopes narrow the console matrix. Consent, exchange, refresh and connector calls require the
+  scopes narrow the console matrix, and removing a `--connector-*` flag immediately strips that
+  scope from issued and resolved tokens (`connectorScopesNow`). Non-operators never receive
+  `iris.operate` or `iris.access`, an operator demoted to `member` immediately loses operator
+  tools and claim `fence` visibility, `set_account_access` refuses self-modification over `/mcp`,
+  and accepted connector writes record immutable `ConsoleAction.actor_connector` attribution
+  (ADR 053). Consent, exchange, refresh and connector calls require the
   resource recorded at authorization to match the current public MCP URL. Reusing a code or a
   spent refresh token revokes the grant. Revoking a replaced access token before its original
   expiry revokes the whole grant.

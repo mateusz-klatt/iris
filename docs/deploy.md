@@ -1019,10 +1019,19 @@ The OAuth routes, consent page and MCP endpoint (`POST /mcp`) for claude.ai and 
 flag every connector path is an unknown path, and the console's `#/connect` page says that
 connectors are off. Registered clients and their grants stay in the database either way, so
 removing the flag stops the routes but revokes nothing; `iris connector client remove` does.
-Connectors only read unless you also pass `--connector-send`, which lets each person allow their
-assistant to send mail ([connectors.md](connectors.md#sending)). It needs `--connectors`.
+With `--connectors` alone, connectors only read. Pass `--connector-send` (which needs
+`--connectors`) to let each person allow their assistant to send mail
+([connectors.md](connectors.md#sending)).
 `--connector-people`, which needs `--connector-send`, adds people to whom they may write
 ([connectors.md](connectors.md#writing-to-people)).
+Three independent switches, each requiring `--connectors` and off by default, enable console state
+changes and operator inspection over `/mcp` ([ADR 053](adr/053-connector-console-tools.md),
+[connectors.md](connectors.md#console-state-changes-and-operator-tools)):
+`--connector-mark-read` (`iris.mark_read`), `--connector-operate` (`iris.operate`, operator only)
+and `--connector-access` (`iris.access`, operator only). Removing any of those switches strips its
+scope from existing grants immediately without revoking `iris.read`. Because migration `049` adds
+`ConsoleAction.actor_connector`, rolling back across this upgrade requires restoring the
+pre-upgrade database backup.
 `--connector-self-register`, which needs `--connectors`, lets every person who can sign in add up to
 ten assistants of their own on the console's Account page, with any HTTPS callback
 ([connectors.md](connectors.md#in-the-console), [ADR 050](adr/050-self-service-connector-clients.md)).
