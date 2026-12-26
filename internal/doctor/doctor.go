@@ -65,6 +65,8 @@ type ClientReport struct {
 	// missing configuration or human step, or its reason. It is not published.
 	readinessStatus string
 	readinessDetail string
+	// currentDetail keeps the offline finding separate from historical hook diagnostics.
+	currentDetail *string
 	// cursorReplacement is current binary evidence, not a historical hook grade.
 	cursorReplacement string
 	// unusable says a call of this client named a session without a usable Execution in the
@@ -690,17 +692,22 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 		if row.readinessStatus == "" {
 			row.readinessStatus, row.readinessDetail = row.Status, row.Detail
 		}
+		if row.currentDetail == nil {
+			detail := row.Detail
+			row.currentDetail = &detail
+		}
+		row.Detail = *row.currentDetail
 		n := degraded[row.Client]
 		switch {
 		case len(broken[row.Client]) > 0:
 			row.Status = StatusSilent
-			row.Detail = joinDetail(row.cursorReplacement, "hook failed open in the last 24 h; edits may have gone unclaimed: "+brokenText(broken[row.Client]))
+			row.Detail = joinDetail(row.Detail, "hook failed open in the last 24 h; edits may have gone unclaimed: "+brokenText(broken[row.Client]))
 			if slices.ContainsFunc(broken[row.Client], func(f hook.Failure) bool { return f.Error == hook.HubForbidden }) {
 				row.Detail = joinDetail(row.Detail, forbiddenDiagnostic)
 			}
 		case n > slowLimit:
 			row.Status = StatusSlow
-			row.Detail = joinDetail(row.cursorReplacement, fmt.Sprintf("%d shell reconciliations ran past their budget (%s, or %s for a hub on this machine) in 24 h, so those commands' changes went unclaimed; git status or the hub is slow here, as on a big or cold worktree, a loaded machine or a slow network", n, hook.RemoteReconcileDeadline, hook.ReconcileDeadline))
+			row.Detail = joinDetail(row.Detail, fmt.Sprintf("%d shell reconciliations ran past their budget (%s, or %s for a hub on this machine) in 24 h, so those commands' changes went unclaimed; git status or the hub is slow here, as on a big or cold worktree, a loaded machine or a slow network", n, hook.RemoteReconcileDeadline, hook.ReconcileDeadline))
 		case n > 0:
 			row.Detail = joinDetail(row.Detail, fmt.Sprintf("degraded: %d shell reconciliation(s) ran past their budget in 24 h", n))
 		}

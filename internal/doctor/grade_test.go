@@ -102,10 +102,10 @@ func TestLivePlansKeepReadinessDespiteFailureHistory(t *testing.T) {
 	broken := fmt.Sprintf(`{"time":%q,"client":"codex","event":"pre_tool","stage":"decode","error":"invalid JSON"}`+"\n", now.Format(time.RFC3339))
 	layout := integrate.Layout{LookPath: func(name string) (string, error) { return "/bin/" + name, nil }}
 	for _, history := range []struct {
-		grade, extra string
+		grade, extra, detail string
 	}{
-		{grade: StatusSlow},
-		{grade: StatusSilent, extra: broken},
+		{grade: StatusSlow, detail: "11 shell reconciliations ran past their budget"},
+		{grade: StatusSilent, extra: broken, detail: "hook failed open in the last 24 h"},
 	} {
 		for _, readiness := range []struct {
 			name, status, detail string
@@ -123,13 +123,17 @@ func TestLivePlansKeepReadinessDespiteFailureHistory(t *testing.T) {
 					t.Fatal(err)
 				}
 				res := Result{HubUp: true, TokenOK: true, Report: Report{Clients: []ClientReport{{Client: integrate.Codex, Status: readiness.status, Detail: readiness.detail}}}}
-				// Reading the same history again cannot erase the original readiness.
+				// Regrading keeps both findings once and leaves readiness available to --live.
 				for range 2 {
 					if err := applyFailures(&res, token, now); err != nil {
 						t.Fatal(err)
 					}
-					if row := res.Report.Clients[0]; row.Status != history.grade || row.Detail == "" || res.ExitCode() != 1 {
+					row := res.Report.Clients[0]
+					if row.Status != history.grade || res.ExitCode() != 1 {
 						t.Fatalf("history grade and plain exit must remain visible: %+v, exit %d", row, res.ExitCode())
+					}
+					if strings.Count(row.Detail, readiness.detail) != 1 || strings.Count(row.Detail, history.detail) != 1 {
+						t.Fatalf("missing or repeated finding: %q", row.Detail)
 					}
 					for _, only := range []string{"", integrate.Codex} {
 						plans, skipped := LivePlans(layout, res.Report.Clients, only)
