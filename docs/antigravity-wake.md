@@ -211,3 +211,10 @@ removing a live guard can admit a duplicate notification.
   - Wake depends on agy running in no job and on agy's own desktop being `<winsta>\Default`.
     Both were measured on `agy 1.5.8`; a later agy may change them. See
     [ADR 028](adr/028-antigravity-idle-wake.md) for the full design and measurements.
+- **Background MCP waiting tool (`--mcp-wake`).** Requires `agy 1.6.4+` (`"timeoutSeconds": -1` and
+  per-tool `"background": "always"`, verified live on Linux/WSL2, Windows 11, and macOS). Because
+  MCP tools are single request/response with no out-of-band re-arm inside `iris mcp`, if
+  `wait_for_attention` exits after exceeding the `150 s` reachable-hub `lost` recovery grace or its
+  `4 h` per-call timeout while `agy` cannot run a model turn (for example, when the 5-hour model
+  quota is exhausted), the waiter record is cleared without a `Stop` hook running to re-ask and the
+  session stays unwatched until the next user prompt.
