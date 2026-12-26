@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -28,6 +29,7 @@ var claimAntigravityWaitWake = hook.ClaimAntigravityWaitWake
 const (
 	defaultAntigravityWaitTimeout  = 4 * time.Hour
 	defaultAntigravityWaitRecovery = 150 * time.Second
+	defaultAntigravityWaitRPC      = 10 * time.Second
 	defaultAntigravityWaitCheck    = 5 * time.Second
 	defaultAntigravityBackoffBase  = time.Second
 	defaultAntigravityBackoffMax   = 15 * time.Second
@@ -40,6 +42,7 @@ type AntigravityWaitConfig struct {
 	Sessions      *hook.Sessions
 	Timeout       time.Duration
 	RecoveryGrace time.Duration
+	RPCTimeout    time.Duration
 	CheckInterval time.Duration
 	BackoffBase   time.Duration
 	BackoffMax    time.Duration
@@ -69,6 +72,9 @@ func newAntigravityWaiter(cfg AntigravityWaitConfig) *antigravityWaiter {
 	}
 	if cfg.RecoveryGrace <= 0 {
 		cfg.RecoveryGrace = defaultAntigravityWaitRecovery
+	}
+	if cfg.RPCTimeout <= 0 {
+		cfg.RPCTimeout = defaultAntigravityWaitRPC
 	}
 	if cfg.CheckInterval <= 0 {
 		cfg.CheckInterval = defaultAntigravityWaitCheck
@@ -161,6 +167,22 @@ func permanentWaitError(err error) bool {
 	return hubclient.IsCode(err, "client_mismatch") ||
 		hubclient.IsCode(err, "unauthorized") ||
 		hubclient.IsCode(err, "bad_request")
+}
+
+// confirmedHubLoss reports whether a reachable hub confirmed that this session's Execution is
+// gone and no replacement Execution is bound yet. Once a Resolver has observed a loss, it wraps
+// subsequent transport or 5xx retry failures in *binding.LostError; those offline retries must
+// keep waiting for hub reachability instead of consuming RecoveryGrace while hooks cannot reach
+// the hub to reattach.
+func confirmedHubLoss(err error) bool {
+	if !binding.IsCode(err, "lost") {
+		return false
+	}
+	var lostErr *binding.LostError
+	if errors.As(err, &lostErr) {
+		return binding.IsCode(lostErr.Cause, "lost") || binding.IsCode(lostErr.Cause, "unbound")
+	}
+	return true
 }
 
 func (w *antigravityWaiter) sleep(ctx context.Context, d time.Duration) bool {
@@ -262,7 +284,7 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		if permanentWaitError(err) {
 			return true, err
 		}
-		if binding.IsCode(err, "lost") {
+		if confirmedHubLoss(err) && !w.sessionSuperseded(owner.SessionID, anc, hasAnc) {
 			if lostSince.IsZero() {
 				lostSince = w.cfg.Now()
 			}
@@ -290,12 +312,14 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		if runCtx.Err() != nil {
 			return w.contextResult(ctx, waitCtx)
 		}
-		rpcCtx, rpcCancel := context.WithTimeout(runCtx, 10*time.Second)
-		if currentExec != "" {
-			_ = resolver.Heartbeat(rpcCtx, "shim")
+		if currentExec != "" && !resolver.Lost() {
+			hbCtx, hbCancel := context.WithTimeout(runCtx, w.cfg.RPCTimeout)
+			_ = resolver.Heartbeat(hbCtx, "shim")
+			hbCancel()
 		}
-		b, _, err := resolver.ResolveCall(rpcCtx, execution, "", "")
-		rpcCancel()
+		resolveCtx, resolveCancel := context.WithTimeout(runCtx, w.cfg.RPCTimeout)
+		b, _, err := resolver.ResolveCall(resolveCtx, execution, "", "")
+		resolveCancel()
 		if err != nil {
 			if stop, stopErr := handleTransient(err); stop {
 				return nil, stopErr
@@ -348,7 +372,7 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 }
 
 func (w *antigravityWaiter) readAttention(ctx context.Context, hub *hubclient.Client, b binding.Bound, after int64, stream string) (waitAttentionRead, error) {
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	rpcCtx, cancel := context.WithTimeout(ctx, w.cfg.RPCTimeout)
 	defer cancel()
 	q := url.Values{
 		"execution_id": {b.ExecutionID},

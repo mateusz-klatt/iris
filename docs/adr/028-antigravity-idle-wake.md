@@ -668,7 +668,14 @@ configured in `mcp_config.json` with `"timeoutSeconds": -1` and per-tool `"eager
     at most one `iris mcp` process waits and claims each attention wake for a conversation.
   - On Windows 11, `/exit` exited cleanly (`rc=0`) in `0.7 s` with a pending background call (vs
     `0.6 s` no-pending control) and terminated the MCP child with zero leaked processes.
-  - macOS has not been measured live for either mechanism on `agy 1.6.4`.
+  - **Live macOS verification (`darwin/amd64`, `agy 1.6.4`, Iris `1.5.0`, #924):** for the detached
+    helper (`antigravity-wake` = `default`), `Stop` requested arming and the model ran
+    `iris watch --client antigravity --wake` without a user prompt (`run_command` carried
+    `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`, while `agy` and `iris mcp` did not).
+    After switching via `iris integrate antigravity --mcp-wake` and restarting open sessions
+    (`agy -c`), `iris doctor` reported `waiting tool active` across all 4 running `agy` sessions,
+    and 4/4 consecutive idle wakes fired in `< 1 s` (including after `5m 17s` idle) and re-armed
+    without false wakes on stale deliveries.
 
 ### Opt-in design (off by default, draft pending #924 vote)
 
@@ -681,10 +688,17 @@ already recorded.
 
 - **`wait_for_attention` (Antigravity-only, read-only):** exposed by `iris mcp` only when
   `--client antigravity --mcp-wake` is set. Uses its own long wait timeout (4 hours instead of the
-  10-second RPC deadline of ordinary MCP tools), follows the session's attention stream without
-  consuming the `iris-watch` cursor, and reconnects across short hub restarts (within the 150 s
-  recovery window / transient hub outages) without waking the model. Returns only a fixed
-  content-free notice that new mail or a freed claim is waiting (never subject, body, or sender).
+  10-second RPC deadline of ordinary MCP tools), gives its reconnect `Heartbeat` and `ResolveCall`
+  separate 10-second RPC deadlines so a slow heartbeat cannot starve session resolution, follows the
+  session's attention stream without consuming the `iris-watch` cursor, and reconnects silently
+  across short hub restarts and unreachable-hub / network outages (pausing the 150 s loss recovery
+  clock while transport or HTTP 5xx errors prevent reaching the hub, and staying quiet if `/clear`
+  has already superseded the conversation). If a reachable hub confirms `lost`/`unbound`
+  continuously past the 150 s recovery grace for the active conversation, `wait_for_attention`
+  returns a `lost` error instructing the woken turn to reattach (because a Rung-3 MCP shim cannot
+  register a new generation without a hook under ADR 035/039 Choice A), check `inbox` and `claims`,
+  and call `wait_for_attention` again. Returns only a fixed content-free notice when attention is
+  waiting (never subject, body, or sender).
 - **Mutual exclusion and single `Stop` re-arm:** while `antigravity-wake` is `mcp`, `Stop` never
   requests the detached helper and any existing helper stops at its next check. When an interactive
   session reaches an idle `Stop` (`executionNum == 0`, `!continuationActive`) with no live
@@ -708,9 +722,13 @@ already recorded.
   first `Stop`, and does not prove the model acts on a queued message.
 - **Background MCP waiting tool (`mcp`):** depends on `agy 1.6.4+` supporting per-tool
   `"background": "always"` and `"timeoutSeconds": -1` (older `agy` versions would run the call
-  synchronously or time out; macOS is unmeasured); remains a request rather than enforcement (a
-  model can ignore `Stop` and leave no tool waiting, which `iris doctor` surfaces); receives no
-  `notifications/cancelled` on `/clear` (so Iris supersedes older waiters when a new call arrives
-  or `SessionStart` advances `current_session_id`, and relies on stdin EOF on exit); wakes once on
-  reaching its per-call time limit if silent for 4 hours; cannot wake a closed `agy` session or
+  synchronously or time out); remains a request rather than enforcement (a model can ignore `Stop`
+  and leave no tool waiting, which `iris doctor` surfaces); receives no `notifications/cancelled`
+  on `/clear` (so Iris supersedes older waiters when a new call arrives or `SessionStart` advances
+  `current_session_id`, and relies on stdin EOF on exit); wakes once on reaching its 4-hour
+  per-call time limit or after 150 s of confirmed reachable-hub session loss; **disarms watching if
+  either exit (`lost` past the 150 s recovery grace or the 4-hour timeout) occurs while `agy`
+  cannot run a model turn (for example, while the user's 5-hour model quota is exhausted), because
+  MCP tools are single request/response with no out-of-band re-arm inside `iris mcp` and no `Stop`
+  hook runs to re-ask until the next user-initiated turn**; cannot wake a closed `agy` session or
   before the first tool call; and does not prove the model acts on the returned notice.

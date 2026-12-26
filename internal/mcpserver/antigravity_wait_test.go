@@ -1058,6 +1058,311 @@ func TestAntigravityWaitRetriesAfterClaimErrorWithoutNewFrame(t *testing.T) {
 	}
 }
 
+func TestAntigravityWaitSeparateRPCBudgetsOfflineLossAndSupersededLoss(t *testing.T) {
+	// 1. Slow Heartbeat exhausting its own RPCTimeout does not starve ResolveCall on reconnect.
+	var (
+		hbCalls    atomic.Int32
+		wsOpens    atomic.Int32
+		mailOpen   atomic.Bool
+		budgetDone = make(chan struct{})
+	)
+	budgetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.URL.Path == "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-budget","generation":1,"repository_id":"rp-1"}`))
+		case strings.HasSuffix(req.URL.Path, "/heartbeat"):
+			hbCalls.Add(1)
+			select {
+			case <-budgetDone:
+			case <-req.Context().Done():
+			}
+		case req.URL.Path == "/v1/events":
+			var id any
+			unread := 0
+			if mailOpen.Load() {
+				id = map[string]any{"stream": "st-b", "cursor": 4}
+				unread = 1
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-b",
+				"high_water": 4,
+				"attention":  map[string]any{"unread": unread, "available": 0, "high_water": 4, "identity": id},
+			})
+		case req.URL.Path == "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			if wsOpens.Add(1) == 1 {
+				// Drop first WS immediately after setting mail so loop #2 runs Heartbeat + ResolveCall.
+				mailOpen.Store(true)
+				return
+			}
+			_, _, _ = c.Read(req.Context())
+		}
+	}))
+	defer budgetSrv.Close()
+	defer close(budgetDone)
+
+	rBudget := testResolver(budgetSrv.URL, budgetSrv.Client())
+	sessBudget := connectWithOptions(t, rBudget, WithAntigravityWait(AntigravityWaitConfig{
+		Timeout:     2 * time.Second,
+		RPCTimeout:  30 * time.Millisecond,
+		BackoffBase: 5 * time.Millisecond,
+		BackoffMax:  10 * time.Millisecond,
+	}))
+	resBudget, err := waitCall(t.Context(), sessBudget, map[string]any{}, "conv-budget")
+	if err != nil || resBudget.IsError {
+		t.Fatalf("separate RPC budgets failed: res=%+v err=%v", resBudget, err)
+	}
+	if got := decodeToolJSON(t, resBudget); got["attention"] != true || hbCalls.Load() == 0 {
+		t.Fatalf("expected wake after stalled heartbeat: got=%+v hbCalls=%d", got, hbCalls.Load())
+	}
+
+	// 2. Unreachable hub / HTTP 503 after an earlier confirmed loss (*binding.LostError{Cause: 503})
+	// does not consume RecoveryGrace while offline, and wakes once connectivity + hook rebind return.
+	var (
+		phaseMu   sync.Mutex
+		phase     = "online-1" // "online-1" -> "lost-then-offline" -> "rebound-2"
+		wsDropCh  = make(chan struct{})
+		ws1Ready  = make(chan struct{}, 1)
+		offline53 atomic.Int32
+	)
+	offlineSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		phaseMu.Lock()
+		p := phase
+		phaseMu.Unlock()
+		switch {
+		case req.URL.Path == "/v1/bind":
+			switch p {
+			case "online-1":
+				_, _ = w.Write([]byte(`{"execution_id":"ex-off-1","generation":1,"repository_id":"rp-1"}`))
+			case "lost-then-offline":
+				offline53.Add(1)
+				http.Error(w, "gateway unavailable", http.StatusServiceUnavailable)
+			case "rebound-2":
+				_, _ = w.Write([]byte(`{"execution_id":"ex-off-2","generation":2,"repository_id":"rp-1"}`))
+			}
+		case strings.HasSuffix(req.URL.Path, "/heartbeat"):
+			if p != "online-1" {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"expired"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"execution_id":"ex-off-1","generation":1}`))
+		case req.URL.Path == "/v1/events":
+			if p == "rebound-2" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"stream":     "st-off",
+					"high_water": 8,
+					"attention":  map[string]any{"unread": 1, "available": 0, "high_water": 8, "identity": map[string]any{"stream": "st-off", "cursor": 8}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-off",
+				"high_water": 1,
+				"attention":  map[string]any{"unread": 0, "available": 0, "high_water": 1, "identity": nil},
+			})
+		case req.URL.Path == "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			select {
+			case ws1Ready <- struct{}{}:
+			default:
+			}
+			select {
+			case <-wsDropCh:
+			case <-req.Context().Done():
+			}
+		}
+	}))
+	defer offlineSrv.Close()
+
+	rOffline := testResolver(offlineSrv.URL, offlineSrv.Client())
+	sessOffline := connectWithOptions(t, rOffline, WithAntigravityWait(AntigravityWaitConfig{
+		Timeout:       3 * time.Second,
+		RecoveryGrace: 15 * time.Millisecond,
+		CheckInterval: 10 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    10 * time.Millisecond,
+	}))
+	offlineDone := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		res, _ := waitCall(t.Context(), sessOffline, map[string]any{}, "conv-offline")
+		offlineDone <- res
+	}()
+	<-ws1Ready
+
+	// Confirm loss on Resolver, then keep hub returning 503 well past RecoveryGrace (15 ms).
+	phaseMu.Lock()
+	phase = "lost-then-offline"
+	phaseMu.Unlock()
+	_ = rOffline.Heartbeat(t.Context(), "shim")
+	if !rOffline.Lost() {
+		t.Fatal("expected resolver.Lost() == true before offline window")
+	}
+	close(wsDropCh)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for offline53.Load() < 5 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+	select {
+	case early := <-offlineDone:
+		t.Fatalf("waiter aborted with lost while hub was 503 offline: %+v", early)
+	default:
+	}
+
+	// Bring hub back with hook-registered generation 2 and unread mail -> wakes cleanly!
+	phaseMu.Lock()
+	phase = "rebound-2"
+	phaseMu.Unlock()
+	select {
+	case res := <-offlineDone:
+		if res == nil || res.IsError || decodeToolJSON(t, res)["attention"] != true {
+			t.Fatalf("expected clean wake after offline outage + rebind, got %+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter did not wake after hub recovered from offline loss")
+	}
+
+	// 3. Confirmed reachable-hub loss on a conversation superseded by /clear stays quiet past
+	// RecoveryGrace instead of waking the new idle conversation, until superseded by a new wait.
+	supDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(supDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		supPhase  atomic.Int32 // 0: conv-old bound, 1: conv-old ended (lost/unbound), 2: conv-new bound
+		supWSOpen = make(chan struct{}, 4)
+		supWSDrop = make(chan struct{})
+		unboundN  atomic.Int32
+	)
+	supSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		p := supPhase.Load()
+		if p == 1 {
+			if req.URL.Path == "/v1/bind" {
+				unboundN.Add(1)
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"unbound","message":"ended on clear"}}`))
+				return
+			}
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"ended on clear"}}`))
+			return
+		}
+		switch req.URL.Path {
+		case "/v1/bind":
+			if p == 2 {
+				_, _ = w.Write([]byte(`{"execution_id":"ex-sup-2","generation":1,"repository_id":"rp-1"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"execution_id":"ex-sup-1","generation":1,"repository_id":"rp-1"}`))
+		case "/v1/events":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream": "st-sup", "high_water": 1,
+				"attention": map[string]any{"unread": 0, "available": 0, "high_water": 1, "identity": nil},
+			})
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			select {
+			case supWSOpen <- struct{}{}:
+			default:
+			}
+			if p == 2 {
+				_, _, _ = c.Read(req.Context())
+				return
+			}
+			select {
+			case <-supWSDrop:
+			case <-req.Context().Done():
+			}
+		}
+	}))
+	defer supSrv.Close()
+
+	procs := map[int]proc.Snapshot{
+		420: {PID: 420, StartMS: 4200},
+		520: {PID: 520, StartMS: 5200},
+	}
+	rSup := testResolver(supSrv.URL, supSrv.Client())
+	rSup.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{PID: 420, StartMS: 4200, Name: "agy"}, nil }
+	sessSup := connectWithOptions(t, rSup, WithAntigravityWait(AntigravityWaitConfig{
+		ConfigDir:     supDir,
+		Ancestor:      rSup.Ancestor,
+		Timeout:       3 * time.Second,
+		RecoveryGrace: 15 * time.Millisecond,
+		CheckInterval: 10 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    10 * time.Millisecond,
+		SelfPID:       func() int { return 520 },
+		Lookup:        func(pid int) (proc.Snapshot, bool) { s, ok := procs[pid]; return s, ok },
+	}))
+	oldWaitCh := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		res, _ := waitCall(t.Context(), sessSup, map[string]any{}, "conv-old")
+		oldWaitCh <- res
+	}()
+	<-supWSOpen
+
+	// Simulate /clear switching to conv-new and ending conv-old's Execution on the hub.
+	_ = (hook.Runner{
+		ClientName: "antigravity",
+		EventName:  "SessionStart",
+		Stdin:      strings.NewReader(`{"conversationId":"conv-new"}`),
+		Getenv: func(k string) string {
+			if k == "IRIS_TOKEN_FILE" {
+				return filepath.Join(supDir, "hub.token")
+			}
+			return ""
+		},
+		Ancestor: rSup.Ancestor,
+	}).Run()
+	supPhase.Store(1)
+	_ = rSup.Heartbeat(t.Context(), "shim")
+	close(supWSDrop)
+
+	deadline = time.Now().Add(2 * time.Second)
+	for unboundN.Load() < 4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(35 * time.Millisecond)
+	select {
+	case early := <-oldWaitCh:
+		t.Fatalf("superseded waiter woke conv-new with lost error: %+v", early)
+	default:
+	}
+
+	// Now conv-new starts its own wait (when hub binds conv-new), cleanly stopping conv-old's waiter.
+	supPhase.Store(2)
+	newWaitCh := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		res, _ := waitCall(t.Context(), sessSup, map[string]any{}, "conv-new")
+		newWaitCh <- res
+	}()
+	select {
+	case oldRes := <-oldWaitCh:
+		if oldRes == nil || oldRes.IsError || decodeToolJSON(t, oldRes)["stopped"] != true {
+			t.Fatalf("expected stopped=true on superseded waiter, got %+v", oldRes)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("new conversation wait did not stop superseded waiter")
+	}
+	<-supWSOpen
+	_ = os.WriteFile(hook.AntigravityWakePath(supDir), []byte("off\n"), 0o600)
+	<-newWaitCh
+}
+
 func waitForReaderBlockedInSelect(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
