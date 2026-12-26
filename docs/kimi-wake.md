@@ -123,11 +123,18 @@ Kimi's default mode, `manual` ("Ask"), measured with Kimi 2.6.1:
   on any turn.
 - `/clear` ends the task, which Kimi records as killed, and starts a new session id. Kimi runs
   SessionEnd for the old session and SessionStart for the new one at once. The new session gets a
-  watcher at its next user prompt, and nothing of the old record carries over. Nothing starts a
+  watcher at its next user prompt, and nothing of the old wake record carries over. Nothing starts a
   closed session.
-- After `/clear` the session's Iris agent name can change: measured, once to a `-2` name and once back
-  to the original name. Mail addressed to the previous name can therefore reach an ended mailbox or
-  a later session.
+- Across `/clear` on a current hub with positive single-session process identity `(pid, start_ms)`,
+  the new session's initial `SessionStart` sets `supersede_process: true` and the old session's
+  `SessionEnd` calls `POST /v1/sessions/end` ([ADR 036](adr/036-single-session-clear-supersession.md)):
+  whichever commits first, the old Execution (and any active subagents) ends, its claims are
+  revoked, its unacknowledged mail is requeued, and the successor reuses the same non-retired Agent
+  slot and mailbox within `(repository, worktree)`. What this cannot do: a fresh OS process, a
+  missed or failed initial `SessionStart`, a repository or worktree change, or an older hub without
+  ADR 036 falls back to normal slot allocation (so a `-2` name can still appear while the previous
+  Execution remains active), and a keyless `send` derives its retry key from the new `session_id`
+  rather than deduplicating across `/clear`.
 - A task that ends during a busy turn opens its turn after that one ends. Empty and duplicate turns
   are possible: a freed claim stays historical and can cost one extra turn.
 - `iris doctor` shows the preference and one `kimi wake:` line per session's record: a running

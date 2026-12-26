@@ -1,10 +1,9 @@
 # ADR 036: Single-session `/clear` supersession and atomic session end
 
-Status: accepted, 2026-11-23. Assessed against `main` at `e03aa76`: **the problem remains open**.
+Status: accepted, 2026-11-23; implemented on 2026-12-26 (#838).
 This ADR amends D6, D8, D9, `POST /v1/sessions`, `POST /v1/sessions/outside`, a new
-`POST /v1/sessions/end` route, and hook `SingleSession` classification. Until the implementation
-merges, `main` keeps today's behaviour. That implementation follows ADR 035's, because both change
-registration and session end.
+`POST /v1/sessions/end` route, and hook `SingleSession` classification. That implementation follows
+ADR 035 / ADR 039 stage 1b, because both change registration and session end.
 
 ## Context
 
@@ -531,3 +530,44 @@ positive single-session classification and the Cursor IDE correction are mandato
   verified. Cursor IDE gets a concurrency test proving one chat cannot end another.
 - Any client or platform that starts a fresh process, lacks a reliable start time, or has no live
   check remains documented under Limits rather than being presented as covered.
+
+## As built
+
+Implemented on 2026-12-26 (#838, PRs #960 and Slice 2) with **zero SQLite schema migrations**:
+
+- **Store, routes and authorization (`internal/store/supersede.go`, `internal/store/sessions.go`,
+  `internal/store/reconcile.go`, `internal/store/api.go`, `internal/store/machine_authorization.go`,
+  `internal/hub/hub.go`, `internal/hubclient/client.go`):**
+  - `refuseStaleProcessSession` enforces Decision 2's monotonic `rowid` guard against active
+    top-level (`parent_id IS NULL`) `single_session = 1` Executions on the exact
+    `(host_id, client, client_pid, client_pid_start_ms)`, so an active subagent (`rowid >
+    parent.rowid`) on the same process never blocks its own parent session from re-registering.
+  - `activeExecutionClosure` selects active subagents on `(host_id, client)` through partial index
+    `execution_live` (`WHERE state = 'active' AND parent_id IS NOT NULL`) and walks upward by
+    `PRIMARY KEY (id)` with memoization. That catches active grandchildren beneath an already-ended
+    intermediate child in $O(\text{active subagents})$ without scanning historical `Execution` rows
+    or adding a `parent_id` index.
+  - `endExecutions` is the single shared helper for ending the selected Execution set, requeuing
+    unacknowledged deliveries (`t.requeue`), emitting `"end"` (`changed` notification), and running
+    `t.expire()` across `supersedeProcess`, `POST /v1/sessions/end` (`sessionEnd`), and
+    `POST /v1/executions/{id}/end` (`t.end`).
+  - Both `supersedeProcess` and `sessionEnd` enforce `t.scope.requireWrite(repo)` under ADR 051 so
+    a repository-scoped member host token on a shared host cannot end, supersede or probe an
+    Execution in an unwritable repository. `shellSession` explicitly clears
+    `SupersedeProcess = false`.
+  - `reusableSupersededAgent` requires `Agent.retired_ms IS NULL` in addition to matching
+    `(repository_id, worktree)` and zero remaining active Executions.
+- **Hook classification and session end (`internal/hook/runner.go`):**
+  - Removed `func singleSession(c Client) bool` completely so `SingleSession` comes solely from
+    `proc.SingleSession(anc, string(ev.Client))`, and sets `SupersedeProcess: true` only on an
+    initial top-level `KindSessionStart` (`generation == 0 && retry_generation == 0`) with positive
+    `anc.PID` and `anc.StartMS`.
+  - `KindSessionEnd` runs local `.ended` pre-inspection (when `session_succession` is enabled),
+    calls `POST /v1/sessions/end`, passes `resp.Generation` to `Memory.Forget` on `ended: true`,
+    leaves local proof and `.ended` untouched on `ended: false`, and falls back to legacy
+    `RegisterSession` + `EndExecution` exclusively on `hubclient.OlderHub` when captured
+    `generation > 0` (skipping legacy registration when `generation <= 0`).
+- **Send retry-key boundary across `/clear`:** keyless `iris.send` derives its 10-minute idempotency
+  key from the active `session_id` (and explicit `key` replay requires matching `session_id` across
+  generations of the same session), so across `/clear`'s new native `session_id` a keyless `send`
+  derives a fresh key and reusing an explicit pre-`/clear` `key` returns `key_reused`.

@@ -24,7 +24,10 @@ error carry the key used (gap review A9).
 
 A session can lose its lease between a send and its retry, and then has a new Execution and
 generation. `POST /v1/messages` still takes the same key with the same content as a retry, and
-answers with the first message. Another session of the same mailbox gets `key_reused`. The keys
+answers with the first message. Another session of the same mailbox gets `key_reused`. Across
+`/clear` on a single-session process (`supersede_process`), the successor registers under a new
+native `session_id`: a keyless `send` derives a fresh key under that new `session_id`, while
+reusing an explicit `key` from the cleared session answers `key_reused`. The keys
 belong to the mailbox, so a session that comes back in another one, for example in another
 worktree, sends again. An older hub answers `key_reused` to a retry from a later generation.
 
@@ -56,6 +59,30 @@ exceed 500 live claims per Execution. Older hubs and message size limits omit `d
 Registration `source` is exactly `hook`, `mcp`, `shim` or `watch`. An empty or omitted source stays
 valid as a legacy non-hook source; any other value gets `bad_request`. `retry_generation` and
 `ended_through` must not be negative.
+
+`supersede_process` (optional boolean, omitted when false) is accepted on `POST /v1/sessions` and
+`POST /v1/sessions/outside` (and ignored on combined shell reconcile) for single-session `/clear`
+supersession ([ADR 036](adr/036-single-session-clear-supersession.md)). `iris hook` sets
+`"supersede_process":true` only on an initial top-level `SessionStart` (`source:"hook"`, empty
+`parent_session_id`, `generation == 0`, `retry_generation == 0`) when `proc.SingleSession`
+positively classifies the verified client ancestor (`cursor-agent` — never Cursor IDE `cursor` —
+`antigravity`/`agy`, `kimi`/`kimi-code`, or Linux `codex exec` from `/proc/<pid>/cmdline`) with
+positive `client_pid` and `client_pid_start_ms`. Same-session renewal, recovery and floor checks
+run first, so a duplicate or hedged start renews its own Execution and ends nothing. Before any
+generation-zero creation for a top-level `source:"hook"` registration with positive single-session
+process identity, a monotonic same-process guard refuses (`409 lost` with session-scoped
+`highest_generation`) any `session_id` that already has a retained Execution on that exact
+`(host, client, client_pid, client_pid_start_ms)` whose `rowid` precedes an active top-level
+`single_session` Execution of another `session_id` on that process, whether or not
+`supersede_process` was sent. When eligible `supersede_process` finds active top-level predecessor
+roots of other `session_id`s on that exact process (requiring repository write permission on every
+matched root for repository-scoped member host tokens, ADR 051), one transaction ends the closure
+of those roots and their active recursive `parent_id` descendants (including active grandchildren
+beneath an already-ended intermediate child), requeues each ended Execution's unacknowledged
+deliveries once to its own durable recipient with attention, emits `changed`, revokes their claims
+and wakes eligible waiters, and reuses the newest superseded root's non-retired `Agent` when
+`(repository_id, worktree)` matches and holds no active Execution (never choosing a descendant's
+different `Agent` or crossing repository, worktree, host or checkout/outside boundaries).
 
 A caller that needs only the registration metadata can send the optional HTTP header
 `Iris-Omit-Session-Lists: true`. The hub skips both lists and omits the `peers` and `claims`
@@ -319,6 +346,48 @@ and the hub ignores it for Codex Executions, so a Codex Execution recovers throu
 heartbeat. v0.1.15 ignores the additional query parameter and applies its original rules
 to any process tuple in the registration body. With succession off, Iris omits that query
 and preserves the legacy heartbeat request and recovery path.
+
+`POST /v1/sessions/end` atomically ends a session by `(host, client, session_id)` without checkout
+discovery or exit-time allocation ([ADR 036](adr/036-single-session-clear-supersession.md)):
+
+```json
+{"client":"kimi","host":"...","session_id":"...","generation":3}
+```
+
+`client`, `host` and `session_id` are required and `generation` must not be negative
+(`bad_request`). Bound host credentials must match `host`, and repository-scoped member host tokens
+require write permission on the target session's repository before ending, replaying or disclosing
+generation conflicts (ADR 051). After the operation's normal expiry and stall-credit sweep, one
+transaction evaluates the exact `(host, client, session_id)`:
+- **Wrong or missing proof against an active Execution (`409 lost`):** returned with
+  `error.details.highest_generation` when an active Execution exists and `generation > 0` differs
+  from it, when the active Execution is recovering and `generation == 0`, or when a non-recovering
+  active Execution has `Generation > 1` and `generation == 0`. Nothing is ended and `iris hook`
+  never retries without its captured proof.
+- **Active end (`200 {"ended":true,"execution_id":"ex_...","generation":G}`):** when an active
+  non-recovering generation-1 Execution receives `generation == 0`, or any active Execution
+  (recovering included) receives matching `generation == G` (`G > 0`), the hub ends it through the
+  shared end helper — including its active recursive `parent_id` descendants when top-level
+  (`parent_id IS NULL`), while non-roots keep single-Execution selection — requeues each ended
+  Execution's unacknowledged deliveries once, emits `changed`, revokes claims and wakes eligible
+  waiters, and returns the ended root's actual generation `G`.
+- **Idempotent ended replay (`200 {"ended":true,"execution_id":"ex_...","generation":G}`):** when
+  no active Execution exists and a retained `ended` Execution matches exact `generation == G`
+  (`generation > 0`), or matches `generation == 1` on a proofless request (`generation == 0`, the
+  sole generation a proofless request could have ended; newer ended generations are never
+  substituted), the hub returns the newest matching row by `rowid` without any second state
+  transition, delivery requeue, claim release or event.
+- **No-op (`200 {"ended":false}`):** when no active Execution and no eligible retained `ended`
+  replay exist (never registered, already `lost`, or only ended generations above 1 on a
+  `generation == 0` call), creating zero rows or events.
+
+On `SessionEnd`, `iris hook` calls `POST /v1/sessions/end` (after local `.ended` pre-inspection when
+`session_succession` is enabled) and passes `generation` from an `ended:true` reply to
+`Memory.Forget`, leaving local proof and markers untouched on `ended:false`. Against an older hub
+that answers `hubclient.OlderHub` (`404` unknown API route), `iris hook` falls back to legacy
+`RegisterSession` plus `POST /v1/executions/{id}/end` only when its captured local `generation > 0`,
+and skips legacy registration when `generation == 0` so an older hub allocates no phantom exit
+generation.
 
 `POST /v1/executions/{id}/end` is a best-effort end of session. It takes `{"generation":1}`. With
 `"hand_over":"ex_..."` it first moves the Execution's agent's unacknowledged deliveries to the agent

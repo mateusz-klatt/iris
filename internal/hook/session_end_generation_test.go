@@ -22,6 +22,26 @@ type delayedSessionEndHub struct {
 	generations []int
 }
 
+func (h *delayedSessionEndHub) EndSession(ctx context.Context, req hubclient.SessionEndRequest) (hubclient.SessionEndResponse, error) {
+	h.generations = append(h.generations, req.Generation)
+	if before := h.before; before != nil {
+		h.before = nil
+		if err := before(hubclient.SessionRequest{Client: req.Client, Host: req.Host, SessionID: req.SessionID, Generation: req.Generation}); err != nil {
+			return hubclient.SessionEndResponse{}, err
+		}
+	}
+	resp, err := h.Client.EndSession(ctx, req)
+	if err != nil {
+		return hubclient.SessionEndResponse{}, err
+	}
+	if h.afterEnd != nil {
+		if err := h.afterEnd(); err != nil {
+			return hubclient.SessionEndResponse{}, err
+		}
+	}
+	return resp, nil
+}
+
 func (h *delayedSessionEndHub) EndExecution(ctx context.Context, id string, generation int) error {
 	if err := h.Client.EndExecution(ctx, id, generation); err != nil {
 		return err

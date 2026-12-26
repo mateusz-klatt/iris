@@ -458,11 +458,21 @@ mode also on its heartbeat tick (see below):
    wins over any inherited one.
 3. The nearest client process. A hook records `(host, pid, start time)` of its nearest
    non-shell ancestor at `SessionStart`, and the shim looks up its own parent. The walk stops
-   at the first client process; walking further bound the wrong session in a measurement. This
-   rung applies only where a process is positively known to host a single session: Cursor Agent,
-   Antigravity, Kimi and `codex exec`; or one top-level session, as Claude does, whose subagents
-   register under a parent and are not matched. Two live top-level sessions of one process are
-   ambiguous. It is skipped for Codex app-server and anything else that multiplexes sessions,
+   at the first client process; walking further bound the wrong session in a measurement. Hook
+   `single_session` classification comes solely from `proc.SingleSession` on that verified ancestor
+   ([ADR 036](adr/036-single-session-clear-supersession.md)): `cursor-agent` (excluding Cursor IDE
+   `cursor`), `antigravity`/`agy`, `kimi`/`kimi-code`, and Linux `codex exec` via
+   `/proc/<pid>/cmdline`. This rung applies to those positively identified single-session
+   processes, or to one top-level session as Claude does (`single_session: false`, whose subagents
+   register under a parent and are not matched). Two live top-level sessions of one process are
+   ambiguous. On `/clear` within a positively identified single-session process, an initial
+   top-level `SessionStart` (`supersede_process`) atomically ends any active predecessor root of
+   another `session_id` on that exact `(host, client, pid, start time)` together with its active
+   recursive `parent_id` descendants, revokes their claims, requeues each ended Execution's
+   inflight mail, and reuses the superseded root's non-retired `Agent` mailbox within the same
+   `(repository, worktree)`, leaving Rung 3 unambiguous while a monotonic same-process `rowid`
+   guard refuses stale re-registration of older session ids on that process. Rung 3 is skipped for
+   Codex app-server, Cursor IDE and anything else that multiplexes sessions,
    because a second thread that has not registered yet would bind to the first one. For Claude
    this rung is what ties an MCP server to its hooks: on `--continue` Claude Code starts the MCP
    server with another session id than its hooks get (`docs/research/clients/claude-code.md`).
@@ -925,8 +935,16 @@ while the hub's sweep keeps running on time is not credited; and the credit neve
 `recovery_deadline`, never uses wall-clock time, never credits an execution already due before
 the gap, and never revives a `lost` row.
 
-A `SessionEnd` carrying stale remembered proof is not retried without that proof: a delayed end
-must not acquire a healthy replacement generation and end it.
+A `SessionEnd` hook calls atomic `POST /v1/sessions/end` instead of registering first
+([ADR 036](adr/036-single-session-clear-supersession.md)): it never allocates on exit, ends a
+top-level root together with its active recursive `parent_id` descendants in one transaction,
+requires exact `generation` proof except for a non-recovering generation-1 Execution, replays
+idempotently across a lost response so `.ended` and matching local proof are updated from the
+returned generation without a second delivery requeue, and carrying stale remembered proof is never
+retried without that proof so a delayed end cannot end a healthy replacement generation. Against an
+older hub without `POST /v1/sessions/end`, the hook falls back to legacy register-then-end only when
+local `generation > 0`, skipping registration when proofless rather than creating a phantom exit
+generation.
 
 ### D9. Domain model and storage
 
@@ -2459,7 +2477,22 @@ On `modernc.org/sqlite`, with real concurrency:
   automatic reuse and shell release use the checkout key. A replayed tool call does not extend an
   expiry or resurrect a revoked claim.
 - Exact SessionEnd releases the ended Execution's claims and revokes its parent-release credential
-  once. Parent release requires an accepted hub-issued link and its release credential for a live
+  once. `POST /v1/sessions/end` never allocates on exit, ends a top-level root and its active
+  recursive `parent_id` descendants (including active grandchildren beneath an already-ended
+  intermediate child) in one transaction, refuses proofless ends during recovery or above
+  generation 1, replays matching retained `ended` generations (restricting proofless replay to
+  generation 1) without a second requeue, claim release or event, and enforces member host-token
+  repository write scope (ADR 036, ADR 051).
+- On a positively classified single-session process (`proc.SingleSession`: `cursor-agent` — never
+  Cursor IDE `cursor` — `antigravity`/`agy`, `kimi`/`kimi-code`, or Linux `codex exec`, with
+  positive `client_pid` and `client_pid_start_ms`), same-session renewal and recovery run before
+  supersession, a monotonic same-process `rowid` guard refuses top-level `hook` registration of any
+  `session_id` older than an active top-level session on that process, and an initial top-level
+  `SessionStart` (`supersede_process`, `generation == 0`, `retry_generation == 0`, with write
+  permission on every superseded root's repository) atomically ends active predecessor roots and
+  their active `parent_id` descendants, requeues each ended Execution's inflight mail once to its
+  own recipient, revokes all their claims without transfer, and reuses the newest superseded root's
+  non-retired `Agent` only within the same `(repository_id, worktree)` when idle (ADR 036). Parent release requires an accepted hub-issued link and its release credential for a live
   parent and active delegate. The credential loses authority when the delegate ceases to be active
   or the parent generation advances. A valid release revokes only that delegate's automatic
   claims in opted-in repositories and wakes eligible waiters.

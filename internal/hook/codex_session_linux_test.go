@@ -231,7 +231,9 @@ func TestCodexAppServerRequiresExplicitSessionIdentity(t *testing.T) {
 func TestCodexAmbiguousProcessSessionsAreNotMerged(t *testing.T) {
 	h := newCodexSessionHub(t, "exec")
 	h.start(t, "one")
-	h.start(t, "two")
+	// A non-SessionStart hook (missed initial start) never sets supersede_process
+	// (ADR 036 decision 1), leaving two live sessions on the process ambiguous.
+	assertAllow(t, ClientCodex, h.hook(t, "UserPromptSubmit.json", "UserPromptSubmit", "two"))
 	one, two := h.registered(t, "one"), h.registered(t, "two")
 	if one.ExecutionID == two.ExecutionID || one.Agent.ID == two.Agent.ID {
 		t.Fatal("distinct session ids merged")
@@ -241,6 +243,16 @@ func TestCodexAmbiguousProcessSessionsAreNotMerged(t *testing.T) {
 	}
 	if n := h.active(t, one.RepositoryID); n != 2 {
 		t.Fatalf("ambiguous sessions allocated a fallback: %d active agents", n)
+	}
+	// An eligible initial SessionStart on Linux codex exec supersedes both active
+	// predecessors, reuses the newest superseded root's Agent, and clears Rung 3.
+	h.start(t, "three")
+	three := h.registered(t, "three")
+	if three.Agent.ID != two.Agent.ID || h.active(t, one.RepositoryID) != 1 {
+		t.Fatalf("codex exec SessionStart did not supersede predecessors onto newest Agent: three=%+v two=%+v", three, two)
+	}
+	if b, err := h.mcp().Resolve(context.Background(), ""); err != nil || b.ExecutionID != three.ExecutionID || b.Rung != 3 {
+		t.Fatalf("Rung 3 after codex exec supersession: %+v %v", b, err)
 	}
 }
 

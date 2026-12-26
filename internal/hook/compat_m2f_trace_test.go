@@ -3,6 +3,7 @@
 package hook
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -28,7 +29,14 @@ import (
 type replayHookEvent struct {
 	name, client, event, cwd, payload, conversation string
 	routes                                          []string
-	wantRequests                                    int
+	wantRequests, wantCurrentRequests               int
+}
+
+func (e replayHookEvent) expectedRequests(label string) int {
+	if label != "v0.1.15" {
+		return cmp.Or(e.wantCurrentRequests, e.wantRequests)
+	}
+	return e.wantRequests
 }
 
 type replayHookResult struct {
@@ -74,13 +82,13 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 
 	var reviewedPeerOutputs, reviewedBranchEntries int
 	t.Run("session_lifecycle", func(t *testing.T) {
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15, 17)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 159, 99)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 159, 99, 105)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
@@ -110,9 +118,9 @@ func TestCompatM2fV0115ReplayCancellation(t *testing.T) {
 
 	repo := gitRepo(t)
 	event := replayHookEvent{
-		name: "Cursor sessionEnd", client: "cursor", event: "sessionEnd", cwd: repo,
-		payload: `{"session_id":"retry","conversation_id":"retry","cwd":` + quote(repo) + `}`,
-		routes:  []string{"/v1/sessions", "/end"}, wantRequests: 2,
+		name: "Cursor preToolUse", client: "cursor", event: "preToolUse", cwd: repo,
+		payload: `{"session_id":"retry","conversation_id":"retry","cwd":` + quote(repo) + `,"tool_name":"Write","tool_use_id":"t1","tool_input":{"file_path":` + quote(filepath.Join(repo, "a.go")) + `}}`,
+		routes:  []string{"/v1/sessions", "/v1/claims/touch/files"}, wantRequests: 2,
 	}
 	for _, tc := range []struct {
 		label, bin string
@@ -274,6 +282,10 @@ func replayHookLifecycle(repo, outside string) []replayHookEvent {
 		end     = "/end"
 		away    = "/v1/sessions/outside"
 	)
+	withCurrent := func(ev replayHookEvent, current int) replayHookEvent {
+		ev.wantCurrentRequests = current
+		return ev
+	}
 	return []replayHookEvent{
 		claude("start", repo, "trace", "SessionStart", "", session),
 		claude("prompt", repo, "trace", "UserPromptSubmit", `,"prompt":"hello"`, session),
@@ -287,14 +299,14 @@ func replayHookLifecycle(repo, outside string) []replayHookEvent {
 		claude("subagent_stop", repo, "trace", "SubagentStop", ""),
 		claude("stop", repo, "trace", "Stop", ""),
 		claude("unknown_event", repo, "trace", "FutureEvent", ""),
-		claude("end", repo, "trace", "SessionEnd", "", session, end),
+		withCurrent(claude("end", repo, "trace", "SessionEnd", "", session, end), 3),
 		// Forget removed generation 1, so the next registering hook may
 		// start generation 2 by presenting the end floor in its request.
 		claude("next_generation_edit", repo, "trace", "PreToolUse", `,"tool_name":"Write","tool_use_id":"write-2","tool_input":{"file_path":"a.go"}`, session, touch),
 		claude("start_after_end", repo, "trace", "SessionStart", "", session),
 		claude("outside_start", outside, "outside-trace", "SessionStart", "", away),
 		claude("outside_edit", outside, "outside-trace", "PreToolUse", `,"tool_name":"Write","tool_input":{"file_path":"a.go"}`),
-		claude("outside_end", outside, "outside-trace", "SessionEnd", "", away, end),
+		withCurrent(claude("outside_end", outside, "outside-trace", "SessionEnd", "", away, end), 3),
 	}
 }
 
@@ -406,6 +418,7 @@ func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
 		events = append(events, replayHookEvent{
 			name: name, client: client, event: argvEvent(client, file), cwd: repo, payload: payload,
 			conversation: fixtureWant[name].session, wantRequests: replayFixtureRequests[name],
+			wantCurrentRequests: replay036CurrentFixtureRequests[name],
 		})
 	}
 	slices.SortStableFunc(events, func(a, b replayHookEvent) int {
@@ -414,7 +427,70 @@ func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
 	return events
 }
 
-func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantRequests int) (reviewedPeerOutputs, reviewedBranchEntries int) {
+// Under ADR 036 decision 5, SessionEnd calls POST /v1/sessions/end first. Against v0.1.15 that
+// route answers 404 unknown API route, after which positive-proof ends fall back to legacy
+// register-then-end (3 requests) while proofless ends skip phantom allocation (1 request).
+var replay036CurrentFixtureRequests = map[string]int{
+	"claude/SessionEnd.json":                          3,
+	"codex/SessionEnd.json":                           3,
+	"copilot/sessionEnd.json":                         3,
+	"cursor/claude-plugin-SessionEnd.json":            3,
+	"cursor/claude-settings-SessionEnd-windows.json":  3,
+	"cursor/sessionEnd.json":                          3,
+	"grok/SessionEnd-subagent.json":                   1,
+	"grok/SessionEnd.json":                            3,
+}
+
+func expectReplay036SessionEnd(t *testing.T, event replayHookEvent, before []compatExchange) []compatExchange {
+	t.Helper()
+	if len(before) != 2 || !strings.HasPrefix(before[1].uri, "/v1/executions/") || !strings.HasSuffix(before[1].uri, "/end") {
+		return before
+	}
+	var reg hubclient.SessionRequest
+	if err := json.Unmarshal([]byte(before[0].body), &reg); err != nil {
+		t.Fatalf("%s: decode legacy SessionEnd registration: %v", event.name, err)
+	}
+	rawEnd, err := json.Marshal(hubclient.SessionEndRequest{
+		Client: reg.Client, Host: reg.Host, SessionID: reg.SessionID, Generation: reg.Generation,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	atomicEnd := compatExchange{
+		method: http.MethodPost,
+		uri:    "/v1/sessions/end",
+		status: http.StatusNotFound,
+		body:   string(rawEnd),
+	}
+	if reg.Generation <= 0 {
+		return []compatExchange{atomicEnd}
+	}
+	return append([]compatExchange{atomicEnd}, before...)
+}
+
+// Under ADR 036 decision 6, SingleSession comes solely from proc.SingleSession(anc, client).
+// This replay runs every hook under a synthetic "claude" parent process, so v0.1.15's former
+// per-client override ("single_session":true for antigravity, kimi and cursor) becomes false.
+func expectReplay036SingleSession(t *testing.T, event replayHookEvent, req compatExchange) string {
+	t.Helper()
+	switch event.client {
+	case "antigravity", "kimi", "cursor":
+	default:
+		return req.body
+	}
+	switch req.uri {
+	case "/v1/sessions", "/v1/sessions/outside", "/v1/shell/reconcile":
+	default:
+		return req.body
+	}
+	const oldFlag = `"single_session":true`
+	if strings.Count(req.body, oldFlag) != 1 {
+		t.Fatalf("%s: expected one %s in v0.1.15 %s body, got %s", event.name, oldFlag, req.uri, req.body)
+	}
+	return strings.Replace(req.body, oldFlag, `"single_session":false`, 1)
+}
+
+func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantLegacyRequests, wantCurrentRequests int) (reviewedPeerOutputs, reviewedBranchEntries int) {
 	t.Helper()
 	legacy := replayHookPlayer(t, "v0.1.15", old, hub, proxy, direct, db, events)
 	legacyIDs := resetReplayHub(t, direct, db)
@@ -425,10 +501,12 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 	requestIndex := 0
 	for i, event := range events {
 		before, after := legacy[i].requests, off[i].requests
-		count := min(len(before), len(after))
+		expected := expectReplay036SessionEnd(t, event, before)
+		count := min(len(expected), len(after))
 		_, reviewedBranch := replay480BranchEntries[event.name]
 		for j := range count {
-			want, got := before[j], after[j]
+			want, got := expected[j], after[j]
+			want.body = expectReplay036SingleSession(t, event, want)
 			want.body = expectReplayRetryKey(t, event, want)
 			branchEntry := reviewedBranch && j == 1
 			if branchEntry {
@@ -443,9 +521,9 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 				reviewedBranchEntries++
 			}
 		}
-		if len(before) != len(after) {
-			t.Errorf("diverging request #%d at %s (request %d)\nv0.1.15 remaining: %+v\nM2 OFF remaining: %+v",
-				requestIndex+count+1, event.name, count+1, before[count:], after[count:])
+		if len(expected) != len(after) {
+			t.Errorf("diverging request #%d at %s (request %d)\nexpected remaining: %+v\nM2 OFF remaining: %+v",
+				requestIndex+count+1, event.name, count+1, expected[count:], after[count:])
 		}
 		requestIndex += len(before)
 		if event.name == "start" || event.name == "antigravity/session_start.json" {
@@ -453,15 +531,15 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 				assertReplayRegistrationParent(t, event.name, trace, parent)
 			}
 		}
-		if len(before) != event.wantRequests {
-			t.Errorf("%s recorded %d v0.1.15 and %d M2 OFF requests, want %d per binary",
-				event.name, len(before), len(after), event.wantRequests)
+		if len(before) != event.wantRequests || len(after) != event.expectedRequests("M2 OFF") {
+			t.Errorf("%s recorded %d v0.1.15 (want %d) and %d M2 OFF (want %d) requests",
+				event.name, len(before), event.wantRequests, len(after), event.expectedRequests("M2 OFF"))
 		}
 	}
-	if err := checkReplayCounts("v0.1.15", legacy, wantEvents, wantRequests); err != nil {
+	if err := checkReplayCounts("v0.1.15", legacy, wantEvents, wantLegacyRequests); err != nil {
 		t.Error(err)
 	}
-	if err := checkReplayCounts("M2 OFF", off, wantEvents, wantRequests); err != nil {
+	if err := checkReplayCounts("M2 OFF", off, wantEvents, wantCurrentRequests); err != nil {
 		t.Error(err)
 	}
 	var m2Differences []string
@@ -720,7 +798,7 @@ func replayHookPlayer(t *testing.T, label, bin string, hub *liveCompatHub, proxy
 		// The hub can go on with a request after its hook has ended, so remove what a discarded pass
 		// left only now, after the pause.
 		resetReplayHub(t, direct, db)
-		if results, late = replayHookBinary(t, bin, hub, proxy, db, events); late != "" {
+		if results, late = replayHookBinary(t, label, bin, hub, proxy, db, events); late != "" {
 			late = label + ": " + late
 		}
 		return late
@@ -729,19 +807,20 @@ func replayHookPlayer(t *testing.T, label, bin string, hub *liveCompatHub, proxy
 }
 
 // replayHookBinary stops at a late hook and describes it, because what follows depends on it.
-func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compatTrace, db *sql.DB, events []replayHookEvent) (results []replayHookResult, late string) {
+func replayHookBinary(t *testing.T, label, bin string, hub *liveCompatHub, proxy *compatTrace, db *sql.DB, events []replayHookEvent) (results []replayHookResult, late string) {
 	t.Helper()
 	config := compatWakeConfig(t, hub, proxy.url, false)
 	offset := len(proxy.snapshot())
 	for _, event := range events {
+		wantReqs := event.expectedRequests(label)
 		result := runReplayHook(t, bin, config, event)
 		trace := proxy.settledSnapshot()
 		result.requests = trace[offset:]
 		canceled := proxy.clientCanceled(offset)
 		offset = len(trace)
-		wrong := canceled || len(result.requests) != event.wantRequests
+		wrong := canceled || len(result.requests) != wantReqs
 		run := fmt.Sprintf("the hook for %s ran for %v, sent %d of %d requests (canceled one: %v) and logged %q",
-			event.name, result.Took, len(result.requests), event.wantRequests, canceled, result.Logged)
+			event.name, result.Took, len(result.requests), wantReqs, canceled, result.Logged)
 		if result.Late(wrong) {
 			return nil, run
 		}
