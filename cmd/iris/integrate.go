@@ -29,11 +29,12 @@ func antigravityMCPWakeVersionWarning(layout integrate.Layout) string {
 		ver[0], ver[1], ver[2], hook.AntigravityWaitTool)
 }
 
-const antigravityMCPWakeNotice = "antigravity: any running detached wake helpers were stopped; restart already-open agy sessions (for example, agy -c) to load " + hook.AntigravityWaitTool + " (requires agy 1.6.4+)"
+const antigravityMCPWakeNotice = "antigravity: the background waiting tool replaces the detached wake helper; restart already-open agy sessions (for example, agy -c) to load " + hook.AntigravityWaitTool + " (requires agy 1.6.4+)"
 
 // installPlain installs c as a person without flags wants it. switched is true when that moved
 // Antigravity from the detached helper to the background waiting tool: then the helpers are stopped
-// here, and open agy sessions need a restart before new mail can wake them again.
+// here, and open agy sessions need a restart before new mail can wake them again. It is true also
+// when stopping them failed, because the next run finds the switch already made and says nothing.
 func installPlain(c integrate.Client, layout integrate.Layout, plugins integrate.Plugins) (switched bool, err error) {
 	before := integrate.AntigravityMCPWake(layout)
 	if err := c.Install(layout, plugins); err != nil {
@@ -139,7 +140,7 @@ func runIntegrate(args []string) int {
 			}
 		}
 		var err error
-		switched := *mcpWake
+		var switched bool
 		if *remove {
 			err = c.Remove(layout, plugins)
 			if name == integrate.Antigravity {
@@ -148,6 +149,7 @@ func runIntegrate(args []string) int {
 		} else if *mcpWake {
 			err = integrate.InstallAntigravityMCPWake(layout)
 			if err == nil {
+				switched = true
 				err = stopAntigravityHelpers(layout)
 			}
 		} else if wakeSet || noWakeSet {
@@ -175,6 +177,9 @@ func runIntegrate(args []string) int {
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			if switched {
+				fmt.Println(antigravityMCPWakeNotice)
+			}
 			code = 1
 			continue
 		}
