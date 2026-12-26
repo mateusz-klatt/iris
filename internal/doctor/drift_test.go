@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/integrate"
 )
@@ -114,9 +116,29 @@ func TestDriftOutsideHomeKeepsItsPath(t *testing.T) {
 	if err := os.WriteFile(config, []byte("# the mcp block is gone\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	want := "configuration differs from what iris integrate installs (" + config + "): run iris integrate codex"
 	row := doctorRow(t, layout, integrate.Codex)
-	if row.Status != StatusNeedsHuman || !strings.Contains(row.Detail, "("+config+")") {
+	if row.Status != StatusNeedsHuman || !strings.Contains(row.Detail, want) {
 		t.Fatalf("%+v", row)
+	}
+	for _, history := range []struct {
+		status, stage, failure, detail string
+		count                          int
+	}{
+		{StatusSilent, "decode", "invalid JSON at byte 1", "hook failed open in the last 24 h", 1},
+		{StatusSlow, "shell status", "shell reconciliation passed its deadline", "11 shell reconciliations ran past their budget", slowLimit + 1},
+	} {
+		t.Run(history.status, func(t *testing.T) {
+			entry := fmt.Sprintf(`{"time":%q,"client":"codex","event":"post_tool","stage":%q,"error":%q}`+"\n",
+				time.Now().Format(time.RFC3339), history.stage, history.failure)
+			if err := os.WriteFile(filepath.Join(layout.Home, "hook-failures.log"), []byte(strings.Repeat(entry, history.count)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			row := doctorRow(t, layout, integrate.Codex)
+			if row.Status != history.status || !strings.Contains(row.Detail, want+"; "+history.detail) {
+				t.Fatalf("missing current drift or failure history: %+v", row)
+			}
+		})
 	}
 }
 
