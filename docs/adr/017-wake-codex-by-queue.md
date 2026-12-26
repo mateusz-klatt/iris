@@ -574,3 +574,19 @@ the existing exec-based live probe an idle-wake test.
 See [Codex idle wake](../codex-wake.md) for the controls and their limits. Native same-thread
 delivery, hosted-model behavior and short/long-thread cost evidence remain separate measurements;
 configuration and command acceptance do not substitute for them.
+
+### Per-agent event sequences and streams, 2026-12-26 (ADR 048 slice 2, migration `051`)
+
+[ADR 048](048-hidden-mail-signals.md#2-event-numbers-for-each-agent-built-migration-051) slice 2
+(migration `051`) amends decision 4's `stream` and `high_water`:
+
+- `events`, `attention.identity`, and `attention.high_water` now use the calling agent's own
+  `event_seq` (`Agent.event_seq`) and `Delivery.attention_seq` instead of the hub-wide sequence, so
+  unrelated agents' mail and activity never move an agent's cursor or `high_water`.
+- `stream` is now a deterministic UUIDv8 derived with SHA-256 from `(hub stream, agent_id)`. A
+  marked restore still rotates every agent's stream ID automatically, and moving a session to
+  another agent now rotates the stream cleanly without storing another column or changing clients.
+- On the upgrade to schema `51` (and whenever switching between an older hub and a schema-`51`
+  hub), counters never go backwards (initialized/repaired to the global high-water mark), while
+  the stream ID change causes one re-announcement of pending attention; already-acknowledged mail
+  is not announced again.
