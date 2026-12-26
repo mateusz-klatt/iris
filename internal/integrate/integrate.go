@@ -4,6 +4,7 @@ package integrate
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
 
@@ -66,6 +68,7 @@ type Layout struct {
 	StateDir        string
 	Getenv          func(string) string
 	LookPath        func(string) (string, error)
+	CommandVersion  func(ctx context.Context, bin string, limit time.Duration) (string, error)
 	PinnedConfigDir func() (string, error)
 	GOOS            string
 	// drift, when set, makes update record what it would change instead of writing.

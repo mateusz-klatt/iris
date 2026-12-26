@@ -20,6 +20,7 @@ import (
 
 var (
 	integrateLayout              = func() integrate.Layout { return integrate.Layout{} }
+	integratePlugins             = func() integrate.Plugins { return integrate.ExecPlugins{} }
 	antigravityMCPWakeMinVersion = [3]uint64{1, 6, 4}
 	antigravityVersionPattern    = regexp.MustCompile(`\b([0-9]+)\.([0-9]+)\.([0-9]+)\b`)
 )
@@ -90,6 +91,10 @@ func stopAntigravityHelpers(layout integrate.Layout) error {
 	return err
 }
 
+func cursorReplacementDetail(r integrate.CursorReplacement) string {
+	return "Cursor CLI replaced by Grok Build (unified): " + hubclient.Sanitize(r.Binary) + " reports " + hubclient.Sanitize(r.Version)
+}
+
 func runIntegrate(args []string) int {
 	fs := flag.NewFlagSet("integrate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -153,12 +158,24 @@ func runIntegrate(args []string) int {
 		return 2
 	}
 	layout := integrateLayout()
-	plugins := integrate.ExecPlugins{}
+	plugins := integratePlugins()
 	code := 0
 	integrated := false
 	for _, name := range names {
 		// names are Canonical or integrate.Names, both of which ByName resolves.
 		c, _ := integrate.ByName(name)
+		if !*remove && name == integrate.Cursor {
+			if repl, replaced := layout.CursorUnifiedGrok(context.Background()); replaced {
+				detail := cursorReplacementDetail(repl)
+				if *all {
+					fmt.Printf("cursor: skipped (%s; integrating grok instead; run `iris integrate --remove cursor` to remove old Cursor entries)\n", detail)
+					continue
+				}
+				fmt.Fprintf(os.Stderr, "cursor: %s; run `iris integrate grok` instead (and `iris integrate --remove cursor` to remove old Cursor entries)\n", detail)
+				code = 1
+				continue
+			}
+		}
 		var err error
 		if *remove {
 			err = c.Remove(layout, plugins)
