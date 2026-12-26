@@ -5,12 +5,10 @@ import (
 	"testing"
 )
 
-// The overview gives each agent its own unread count and reads deliveries once for all of
-// them. Counted per agent, every overview read the whole Delivery table once for each agent. The one
-// read takes the ids from their index, in the order of Ack's index. Any other order reads the row of
-// every delivery and jumps about in both tables (#778).
+// The overview gives each agent its own unread count and reads only unacked deliveries once for
+// all of them via migration 050's partial index delivery_unacked_recipient (#778).
 func TestOverviewCountsUnreadMailWithOneReadOfDeliveries(t *testing.T) {
-	s, _, _ := testStore(t)
+	s, clock, _ := testStore(t)
 	a, joinedA := session(t, s, 1)
 	b, joinedB := session(t, s, 2)
 	_, joinedC := session(t, s, 3)
@@ -31,46 +29,94 @@ func TestOverviewCountsUnreadMailWithOneReadOfDeliveries(t *testing.T) {
 		}
 	}
 
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN " + overviewAgentsSQL + "1=1 ORDER BY a.name")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rows.Close() }()
-	parent, detail := map[int]int{}, map[int]string{}
-	for rows.Next() {
-		var id, up, unused int
-		var text string
-		if err := rows.Scan(&id, &up, &unused, &text); err != nil {
-			t.Fatal(err)
-		}
-		parent[id], detail[id] = up, text
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	reads := 0
-	for id, text := range detail {
-		if !strings.HasPrefix(text, "SCAN d") {
-			continue
-		}
-		reads++
-		if text != "SCAN d USING COVERING INDEX sqlite_autoindex_Delivery_1" {
-			t.Errorf("deliveries are not read by id from the index alone: %s", text)
-		}
-		for up := parent[id]; up != 0; up = parent[up] {
-			if strings.HasPrefix(detail[up], "CORRELATED") {
-				t.Errorf("deliveries are read once for each agent: %v", detail)
+	for _, tc := range []struct {
+		name  string
+		query string
+		args  []any
+	}{
+		{"full overview", overviewAgentsSQL + "1=1 ORDER BY a.name", nil},
+		{"compact overview", overviewCompactAgentsSQL + "1=1 ORDER BY a.name", nil},
+	} {
+		plan := consoleExplainLines(t, s.db, tc.query, tc.args)
+		reads := 0
+		for _, line := range plan {
+			if strings.Contains(line, "Ack") {
+				t.Errorf("%s still probes Ack:\n%s", tc.name, strings.Join(plan, "\n"))
+			}
+			if strings.Contains(line, "delivery_unacked_recipient") {
+				reads++
+				if !strings.Contains(line, "COVERING INDEX delivery_unacked_recipient") {
+					t.Errorf("%s did not cover unread count from delivery_unacked_recipient: %s", tc.name, line)
+				}
 			}
 		}
+		if reads != 1 {
+			t.Errorf("%s read delivery_unacked_recipient %d times:\n%s", tc.name, reads, strings.Join(plan, "\n"))
+		}
 	}
-	if reads != 1 {
-		t.Errorf("deliveries are read %d times in the plan: %v", reads, detail)
+
+	humanPlan := consoleExplainLines(t, s.db, overviewHumanUnreadSQL+"1=1", nil)
+	if !planHas(humanPlan, "SCAN d USING COVERING INDEX delivery_unacked_recipient") || strings.Contains(strings.Join(humanPlan, "\n"), "Ack") {
+		t.Errorf("overviewHumanUnreadSQL did not use delivery_unacked_recipient without Ack:\n%s", strings.Join(humanPlan, "\n"))
 	}
-	// Ack is asked first, so only the row of an unread delivery is read.
-	if plan := consoleExplainLines(t, s.db, overviewAgentsSQL+"1=1 ORDER BY a.name", nil); !planHas(plan,
-		"SCAN d USING COVERING INDEX sqlite_autoindex_Delivery_1",
-		"SEARCH Ack USING COVERING INDEX sqlite_autoindex_Ack_1 (delivery_id=?)",
-		"SEARCH r USING INDEX sqlite_autoindex_Delivery_1 (id=?)") {
-		t.Errorf("the row of a delivery is read before it is known to be unread:\n%s", strings.Join(plan, "\n"))
+	fleetPlan := queryPlan(t, s, connectorFleetAgentsSQL("1=1"), clock.Now().UnixMilli(), s.epoch, clock.Tick(), connectorFleetLimit+1)
+	if !planHas(fleetPlan, "SEARCH d USING COVERING INDEX delivery_unacked_recipient (recipient_agent_id=?)") || strings.Contains(strings.Join(fleetPlan, "\n"), "Ack") {
+		t.Errorf("connectorFleetAgentsSQL did not use delivery_unacked_recipient without Ack:\n%s", strings.Join(fleetPlan, "\n"))
+	}
+}
+
+func TestMigration050BackfillsAndSyncsDeliveryAckedTriggers(t *testing.T) {
+	s, clock, file := testStore(t)
+	a, _ := session(t, s, 1)
+	b, joinedB := session(t, s, 2)
+	bName := joinedB["agent"].(map[string]any)["name"].(string)
+	for _, subj := range []string{"one", "two"} {
+		call(t, s, "messages", mailTo(a, subj, bName))
+	}
+	deliveries := call(t, s, "inbox", b)["deliveries"].([]map[string]any)
+	ackedID := deliveries[0]["id"].(string)
+	openID := deliveries[1]["id"].(string)
+	call(t, s, "ack", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Attempt: number(deliveries[0]["attempt"]), Key: ackedID})
+
+	// Simulate reopening from schema 49 with existing Ack and unacked rows.
+	execAll(t, s, removeDeliveryAckedSchema, "PRAGMA user_version=49")
+	s = restart(t, s, file, clock)
+
+	var version, ackedVal, openVal int
+	if err := s.db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version),
+ (SELECT acked FROM Delivery WHERE id=?),
+ (SELECT acked FROM Delivery WHERE id=?)`, ackedID, openID).Scan(&version, &ackedVal, &openVal); err != nil {
+		t.Fatal(err)
+	}
+	if version != latestVersion || ackedVal != 1 || openVal != 0 {
+		t.Fatalf("after migration 050: version=%d acked=%d open=%d, want %d/1/0", version, ackedVal, openVal, latestVersion)
+	}
+
+	// CHECK constraint rejects values outside {0, 1}.
+	if _, err := s.db.Exec(`UPDATE Delivery SET acked=2 WHERE id=?`, openID); err == nil {
+		t.Fatal("CHECK(acked IN (0,1)) accepted acked=2")
+	}
+
+	// DELETE FROM Ack (as sessions.go does when reopening a settled duplicate copy) resets acked=0.
+	if _, err := s.db.Exec(`DELETE FROM Ack WHERE delivery_id=?`, ackedID); err != nil {
+		t.Fatal(err)
+	}
+	var reopened int
+	if err := s.db.QueryRow(`SELECT acked FROM Delivery WHERE id=?`, ackedID).Scan(&reopened); err != nil || reopened != 0 {
+		t.Fatalf("after DELETE FROM Ack: acked=%d err=%v, want 0", reopened, err)
+	}
+	agents := call(t, s, "ui_overview", Request{})["agents"].([]map[string]any)
+	for _, agent := range agents {
+		if agent["name"] == bName && agent["unread"] != 2 {
+			t.Fatalf("after DELETE FROM Ack: unread=%v, want 2", agent["unread"])
+		}
+	}
+
+	// INSERT INTO Ack sets acked=1 again.
+	if _, err := s.db.Exec(`INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms) VALUES(?,?,1,?)`, ackedID, b.ExecutionID, clock.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT acked FROM Delivery WHERE id=?`, ackedID).Scan(&reopened); err != nil || reopened != 1 {
+		t.Fatalf("after INSERT INTO Ack: acked=%d err=%v, want 1", reopened, err)
 	}
 }

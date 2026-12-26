@@ -47,7 +47,7 @@ func (t *transaction) consoleAgent(r Request) (map[string]any, error) {
 	var unread, live int
 	q := overviewAgentIdentitySQL +
 		`COALESCE((SELECT MAX(m.created_ms) FROM Execution se JOIN Message m ON m.sender_execution_id=se.id WHERE se.agent_id=a.id),0),` +
-		`(SELECT COUNT(*) FROM Delivery d WHERE d.recipient_agent_id=a.id AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id)),` +
+		`(SELECT COUNT(*) FROM Delivery d WHERE d.recipient_agent_id=a.id AND d.acked=0),` +
 		`a.label,a.tone,CASE WHEN (` + connectorLiveSQL + `) THEN 1 ELSE 0 END` +
 		` FROM Agent a` + overviewLatestExecutionSQL + ` WHERE ` + where
 	if err := t.row(q, args...).Scan(&id, &name, &client, &host, &repo, &worktree, &branch, &state, &seen, &hookSeen, &watchSeen, &lastSent, &unread, &label, &tone, &live); err != nil {

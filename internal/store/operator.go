@@ -231,11 +231,9 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 }
 
 // overviewAgentsSQL lists the console's agents with their latest Execution and unread mail;
-// the caller appends the repository scope. Unread mail is counted once for every recipient:
-// counted per agent, it read the whole Delivery table once for each one, which with 14,000
-// deliveries and 226 agents took 0.9 s of every overview. d walks the delivery ids alone, in the
-// order in which Ack keeps them, and r reads the row of an unread delivery only. Walked by
-// recipient, it read the row of every delivery and jumped about in both tables (#778).
+// the caller appends the repository scope. Unread mail is counted once for every recipient from
+// the delivery_unacked_recipient partial index maintained by Delivery.acked triggers (#778),
+// so historical acknowledged deliveries are never scanned.
 // last_sent is the same kind of single grouped read: the newest message this agent sent. The
 // silence alert uses that time and hook_seen only. A heartbeat refreshes last_seen and a
 // watch monitor refreshes watch_seen; neither is a work signal.
@@ -243,17 +241,17 @@ const overviewAgentIdentitySQL = `SELECT a.id,a.name,a.client,a.host,a.repositor
 const overviewLatestExecutionSQL = ` LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1)`
 const overviewAgentFilterSQL = `a.client<>'human' AND a.retired_ms IS NULL AND `
 const overviewAgentsSQL = overviewAgentIdentitySQL + `COALESCE(sent.last_sent_ms,0),COALESCE(u.n,0),a.label,a.tone FROM Agent a` + overviewLatestExecutionSQL +
-	` LEFT JOIN (SELECT se.agent_id agent_id,MAX(m.created_ms) last_sent_ms FROM Message m JOIN Execution se ON se.id=m.sender_execution_id GROUP BY se.agent_id) sent ON sent.agent_id=a.id LEFT JOIN (SELECT r.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d CROSS JOIN Delivery r ON r.id=d.id WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY r.recipient_agent_id) u ON u.agent_id=a.id WHERE ` + overviewAgentFilterSQL
+	` LEFT JOIN (SELECT se.agent_id agent_id,MAX(m.created_ms) last_sent_ms FROM Message m JOIN Execution se ON se.id=m.sender_execution_id GROUP BY se.agent_id) sent ON sent.agent_id=a.id LEFT JOIN (SELECT recipient_agent_id agent_id,COUNT(*) n FROM Delivery WHERE acked=0 GROUP BY recipient_agent_id) u ON u.agent_id=a.id WHERE ` + overviewAgentFilterSQL
 
 // overviewCompactAgentsSQL returns only active agents and agents with unread mail so the console
 // reload skips inactive mailboxes and computes last_sent only for returned rows (#778).
-const overviewCompactAgentsSQL = `WITH unread AS (SELECT r.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d CROSS JOIN Delivery r ON r.id=d.id WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY r.recipient_agent_id) ` +
+const overviewCompactAgentsSQL = `WITH unread AS (SELECT recipient_agent_id agent_id,COUNT(*) n FROM Delivery WHERE acked=0 GROUP BY recipient_agent_id) ` +
 	overviewAgentIdentitySQL +
 	`COALESCE((SELECT MAX(m.created_ms) FROM Execution se JOIN Message m ON m.sender_execution_id=se.id WHERE se.agent_id=a.id),0),COALESCE(u.n,0),a.label,a.tone FROM Agent a` +
 	overviewLatestExecutionSQL +
 	` LEFT JOIN unread u ON u.agent_id=a.id WHERE ` + overviewAgentFilterSQL
 
-const overviewHumanUnreadSQL = `SELECT COUNT(*) FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE a.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
+const overviewHumanUnreadSQL = `SELECT COUNT(*) FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE a.client='human' AND d.acked=0 AND `
 
 func (t *transaction) overviewRepositories(compact bool) ([]map[string]any, error) {
 	repos := []map[string]any{}

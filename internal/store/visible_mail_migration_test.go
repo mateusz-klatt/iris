@@ -29,8 +29,8 @@ var removeDuplicateCopySchema = removeVoteSchema + removeDuplicateCopyOnly
 //go:embed testdata/remove-duplicate-copy.sql
 var removeDuplicateCopyOnly string
 
-// removeVoteSchema undoes migration 048 and, before it, 049. The historical-driver tests of other
-// packages read testdata/remove-votes.sql directly, so both live there.
+// removeVoteSchema undoes migration 048 and, before it, 049 and 050. The historical-driver tests
+// of other packages read testdata/remove-votes.sql directly, so all three live there.
 //
 //go:embed testdata/remove-votes.sql
 var removeVoteSchema string
@@ -39,6 +39,13 @@ var removeVoteSchema string
 const removeConnectorActionSchema = `DROP TRIGGER IF EXISTS console_action_connector_insert;
 DROP TRIGGER IF EXISTS console_action_connector_immutable;
 ALTER TABLE ConsoleAction DROP COLUMN actor_connector;
+`
+
+// removeDeliveryAckedSchema undoes migration 050 alone (#778).
+const removeDeliveryAckedSchema = `DROP INDEX IF EXISTS delivery_unacked_recipient;
+DROP TRIGGER IF EXISTS delivery_ack_insert;
+DROP TRIGGER IF EXISTS delivery_ack_delete;
+ALTER TABLE Delivery DROP COLUMN acked;
 `
 
 // The file also undoes the mail-to-a-person migration, ConsoleRevision's other counter. The

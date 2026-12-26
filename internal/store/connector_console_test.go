@@ -47,7 +47,7 @@ func TestMigration049AddsConnectorActionAttributionAndTriggers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	execAll(t, s, removeConnectorActionSchema, "PRAGMA user_version=48")
+	execAll(t, s, removeDeliveryAckedSchema, removeConnectorActionSchema, "PRAGMA user_version=48")
 	s = restart(t, s, file, clock)
 
 	var version int

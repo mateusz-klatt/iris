@@ -545,12 +545,13 @@ func TestConsoleRevisionBurstFrameRateBeforeAndAfterMigration27(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforeTotal, beforeClaim, beforeDelivery, beforeReal := runBurst(s, "before")
-	// Before migration 027:
+	// Before migration 027 (with migration 050's Delivery.acked trigger added to the test fixture):
 	//   50 claim renewals = 50 moves
 	//   50*(inbox re-fetch + inbox_receipt) + 1 final inbox re-fetch = 101 moves
-	//   1 ui_revoke (1) + 1 ack (Ack insert + Delivery.receipt_due_ms=NULL = 2) = 3 moves
-	//   Total = 154 moves for 2 real state changes.
-	if beforeClaim != renewals || beforeDelivery != renewals*2+1 || beforeReal != 3 || beforeTotal != 154 {
+	//   1 ui_revoke (1) + 1 ack (Ack insert + Delivery.acked=1 trigger + Delivery.receipt_due_ms=NULL = 3) = 4 moves
+	//   Total = 155 moves for 2 real state changes.
+	// Real databases cannot combine schema 26's unfiltered trigger with migration 050.
+	if beforeClaim != renewals || beforeDelivery != renewals*2+1 || beforeReal != 4 || beforeTotal != 155 {
 		t.Fatalf("unexpected schema-26 burst counts: total=%d claim=%d delivery=%d real=%d", beforeTotal, beforeClaim, beforeDelivery, beforeReal)
 	}
 

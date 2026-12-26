@@ -92,6 +92,10 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 			t.Fatal(err)
 		}
 	}
+	// Today's overview and fleet unread counts read Delivery.acked (#778).
+	if _, err = db.Exec(deliveryAckedSchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +126,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = 49
+const latestVersion = 50
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()
