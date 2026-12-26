@@ -82,11 +82,12 @@ Stop sees that a monitor is running, not the command it runs. `iris integrate gr
 records an explicit off choice. See [Grok wake](docs/grok-wake.md).
 
 [Antigravity idle wake](docs/antigravity-wake.md) is enabled by default on the OS account's
-default Iris directory; `iris integrate antigravity --no-wake` records an explicit off choice. At
-Stop it asks the model once per conversation to start a detached
-`iris watch --client antigravity --wake` helper. Antigravity's permission mode and safety monitors
-decide whether to allow arming or ask for approval. The helper uses `agy agentapi send-message`
-to wake the idle conversation.
+default Iris directory; `iris integrate antigravity --no-wake` records an explicit off choice. With
+agy 1.6.4 or later the model calls the MCP tool `wait_for_attention`, which waits in the background
+and needs no approval. With an older agy, Stop asks the model once per conversation to start a
+detached `iris watch --client antigravity --wake` helper, and Antigravity's permission mode and
+safety monitors decide whether to allow it. After an update that changes the mechanism, run
+`iris integrate antigravity` and restart open agy sessions.
 
 Iris coordinates cooperating agents. It prevents and reports collisions; it is not a sandbox.
 

@@ -171,6 +171,11 @@ func stripClient(client string) stripFunc {
 		case client == Grok && filepath.Base(path) == grokWakeFile:
 			return stripWakeMarker(data)
 		case client == Antigravity && filepath.Base(path) == antigravityWakeFile:
+			// Only Iris writes the waiting-tool modes, and only Antigravity has them. A marker kept
+			// here would become off, and the next install would take that for the person's choice.
+			if wakeTextMCP(data) {
+				return nil, true, nil
+			}
 			return stripWakeMarker(data)
 		case strings.HasSuffix(path, ".toml"):
 			return stripBlock(data)

@@ -36,8 +36,8 @@ func antigravityPreference(layout integrate.Layout, configDir string) (string, s
 		return "preference off, so new mail does not wake an idle session; `iris integrate antigravity --wake` turns it on", "off", true
 	case preference == "default", preference == "on":
 		return "preference " + preference + on, preference, true
-	case preference == "mcp":
-		return "preference mcp; idle wake uses the background `" + hook.AntigravityWaitTool + "` MCP tool instead of the detached helper; delivery is unverified", "mcp", true
+	case preference == "mcp", preference == "default-mcp":
+		return "preference " + preference + "; idle wake uses the background `" + hook.AntigravityWaitTool + "` MCP tool instead of the detached helper; delivery is unverified", "mcp", true
 	default:
 		return "preference unrecognized, so wake is off; `iris integrate antigravity --wake` or `--no-wake` rewrites it", "", true
 	}

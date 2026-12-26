@@ -4,7 +4,8 @@ Status: accepted and verified live on 2026-11-13; amended on 2026-11-13 to turn 
 on the owner's direction (~20:20 UTC), on 2026-11-14 by
 [ADR 031](031-wake-only-in-interactive-sessions.md): `Stop` asks only an interactive session
 (measurement 16), and on 2026-11-21 to keep Linux idle wake working across in-place `agy` updates
-through a verified `/proc/<pid>/exe` descriptor fallback. Changes D7 for Antigravity only. Extends
+through a verified `/proc/<pid>/exe` descriptor fallback. The addendum of 2026-12-26, which makes the
+waiting tool the default, is proposed. Changes D7 for Antigravity only. Extends
 the single-wake policy of ADR 017 and ADR 023 without changing the other clients.
 
 ## Problem
@@ -677,7 +678,7 @@ configured in `mcp_config.json` with `"timeoutSeconds": -1` and per-tool `"eager
     and 4/4 consecutive idle wakes fired in `< 1 s` (including after `5m 17s` idle) and re-armed
     without false wakes on stale deliveries.
 
-### Opt-in design (off by default, draft pending #924 vote)
+### Opt-in design (the default since the addendum below)
 
 `iris integrate antigravity --mcp-wake` opts a default-directory installation into `antigravity-wake`
 mode `mcp`, stops any running detached helpers, and writes `mcp_config.json` with
@@ -732,3 +733,41 @@ already recorded.
   MCP tools are single request/response with no out-of-band re-arm inside `iris mcp` and no `Stop`
   hook runs to re-ask until the next user-initiated turn**; cannot wake a closed `agy` session or
   before the first tool call; and does not prove the model acts on the returned notice.
+
+## Addendum (2026-12-26): The waiting tool becomes the default (refs #924)
+
+**Status: Proposed.** It takes effect after the re-arm fixes of v1.6.0 have been tried in restarted
+agy sessions and the fleet has voted.
+
+### Why
+
+The owner wants new mail to wake an idle session without the model starting a program first. The
+detached helper can't give that: it needs `run_command`, which agy may put before the user or refuse,
+and on `agy 1.6.4` it can't work under `--sandbox`. The waiting tool needs none of this, and it woke
+idle sessions on Linux/WSL2, Windows 11 and macOS.
+
+### Decision
+
+- **A plain install picks the mechanism by agy's version.** `iris integrate antigravity`,
+  `iris integrate --all` and `iris setup` run `agy --version` with a limit of 2 s. From `1.6.4` on
+  they configure the waiting tool, below that the detached helper.
+- **A new marker, `default-mcp`, means "no explicit choice, waiting tool".** Writing `mcp` would make
+  a default look like the choice of a person, which the three-state rule forbids. With its own value
+  a later release can still change the default, and an agy that was downgraded gets the helper back.
+- **Explicit choices stay.** `on`, `off` and `mcp` are kept and agy isn't asked. A computer without a
+  choice that should keep the helper needs `--wake` once.
+- **An unknown version changes nothing.** If agy is missing, answers too late or prints no version, a
+  recorded default stays, and a first install gets the helper, which works with every agy.
+- **Nothing changes on its own.** An update of Iris or agy leaves the mode alone. `iris doctor`
+  reports the drift, and the next plain install makes the change, stops running helpers and says that
+  open sessions need a restart.
+
+### What this costs
+
+- **Open agy sessions lose wake until they are restarted.** Their helper stops, and their `iris mcp`
+  was started without the tool.
+- **`iris doctor` runs `agy --version`** when no explicit choice is recorded, up to 2 s.
+- **An older Iris doesn't know `default-mcp`.** It fails closed: wake is off, and a plain install
+  reports an unrecognized marker. `--wake`, `--mcp-wake` or `--no-wake` rewrites it.
+- **The limits of the waiting tool now apply by default,** above all that a session whose wait ends
+  while the model can't run a turn stays unwatched until the next prompt.
