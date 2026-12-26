@@ -529,9 +529,9 @@ func TestFreedRewindExemptsOnlyTheWorktreePair(t *testing.T) {
 		t.Fatal(got)
 	}
 	call(t, s, "release", releaseAll(holder))
-	nullEvent := newestEvent(t, s, "claim_available")
+	nullEvent := newestAgentEvent(t, s, "claim_available", legacy)
 	var eventKey sql.NullString
-	if err := s.db.QueryRow("SELECT worktree_key FROM Event WHERE seq=?", nullEvent).Scan(&eventKey); err != nil || eventKey.Valid {
+	if err := s.db.QueryRow("SELECT worktree_key FROM Event WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", legacy.ExecutionID, nullEvent).Scan(&eventKey); err != nil || eventKey.Valid {
 		t.Fatal("null-key wait recorded a key", eventKey, err)
 	}
 	call(t, s, "touch", touchRequest(other, "covers", "b.go"))
@@ -1302,7 +1302,7 @@ func TestRepositoryReplayBlocksAKeyedClaimForEveryWaiter(t *testing.T) {
 				call(t, s, "claim", claimRequest(holder, "held", "a.go", "exact"))
 				expectError(t, s, "claim", claimRequest(waiter, "blocked", "a.go", "exact"), "conflict")
 				call(t, s, "release", releaseAll(holder))
-				freed = newestEvent(t, s, "claim_available")
+				freed = newestAgentEvent(t, s, "claim_available", waiter)
 			case "auto":
 				waiter, _ = scopeSession(t, s, "", "waiter", "/repo/wt2", "dev:2", "other")
 				freed = freeFor(t, s, holder, waiter, "a", "a.go")
@@ -1311,7 +1311,7 @@ func TestRepositoryReplayBlocksAKeyedClaimForEveryWaiter(t *testing.T) {
 				freed = freeFor(t, s, holder, waiter, "a", "a.go")
 			}
 			var eventKey sql.NullString
-			if err := s.db.QueryRow("SELECT worktree_key FROM Event WHERE seq=?", freed).Scan(&eventKey); err != nil {
+			if err := s.db.QueryRow("SELECT worktree_key FROM Event WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", waiter.ExecutionID, freed).Scan(&eventKey); err != nil {
 				t.Fatal(err)
 			}
 			if kind == "auto" && !eventKey.Valid {

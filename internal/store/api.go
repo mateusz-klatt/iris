@@ -349,7 +349,7 @@ func (t *transaction) monitorCursor(r Request) (map[string]any, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if err = t.row("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='Event'),0)").Scan(&cursor); err != nil {
+	if cursor, _, err = t.eventMarks(e.AgentID); err != nil {
 		return nil, err
 	}
 	from, err := t.freedRewind(e)
@@ -379,13 +379,13 @@ func (t *transaction) monitorCursor(r Request) (map[string]any, error) {
 // pendingReplaySQL counts the agent's waiting mail as pendingDeliveriesSQL does, counts those
 // messages whose newest inbox_changed event is gone or older than the bound, and gives the oldest
 // of those newest events.
-const pendingReplaySQL = `SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM Event WHERE seq=Delivery.attention_seq AND kind='inbox_changed' AND object_id=Delivery.id AND created_ms>=?)),0),MIN(attention_seq)
+const pendingReplaySQL = `SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM Event WHERE agent_id=Delivery.recipient_agent_id AND agent_seq=Delivery.attention_seq AND kind='inbox_changed' AND object_id=Delivery.id AND created_ms>=?)),0),MIN(attention_seq)
  FROM Delivery WHERE recipient_agent_id=? AND attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)`
 
 // freedRewindSQL lists the paths freed for e within the last waitLimit, newest first,
 // with the waiter's worktree key and the repository that owned the wait. An old event
 // has a null key and stays repository-wide. An event with no repository is legacy.
-const freedRewindSQL = `SELECT seq,object_id,COALESCE(worktree_key,''),COALESCE(repository_id,'') FROM Event WHERE agent_id=? AND kind='claim_available' AND execution_id=? AND created_ms>=? ORDER BY seq DESC`
+const freedRewindSQL = `SELECT agent_seq,object_id,COALESCE(worktree_key,''),COALESCE(repository_id,'') FROM Event WHERE agent_id=? AND kind='claim_available' AND execution_id=? AND created_ms>=? ORDER BY agent_seq DESC`
 
 // freedRewind is the cursor just before the newest path freed for e that is still free, or the
 // largest cursor when there is none. Unlike freedPathsSQL, which counts every such event because
@@ -505,7 +505,7 @@ func rewindBlocked(scope, key, worktreeKey string, cs []claim) bool {
 
 // agentEventsSQL takes the condition of hostScope.mail at its one %s: mail that the token may not
 // see needs no attention either.
-const agentEventsSQL = `SELECT seq,kind,kind='inbox_changed' AND object_id NOT IN (SELECT id FROM Delivery WHERE attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)%s) FROM Event WHERE seq>? AND agent_id=? AND (execution_id IS NULL OR execution_id=?) ORDER BY seq LIMIT ?`
+const agentEventsSQL = `SELECT agent_seq,kind,kind='inbox_changed' AND object_id NOT IN (SELECT id FROM Delivery WHERE attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)%s) FROM Event WHERE agent_seq>? AND agent_id=? AND (execution_id IS NULL OR execution_id=?) ORDER BY agent_seq LIMIT ?`
 
 func (t *transaction) events(r Request) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
@@ -515,17 +515,17 @@ func (t *transaction) events(r Request) (map[string]any, error) {
 	if r.After < 0 {
 		return nil, fail("bad_request", "negative event cursor")
 	}
-	var high, low int64
-	// sqlite_sequence retains the high-water mark even when every event was pruned.
-	if err = t.row("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='Event'),0),COALESCE(MIN(seq),0) FROM Event").Scan(&high, &low); err != nil {
+	high, pruned, err := t.eventMarks(e.AgentID)
+	if err != nil {
 		return nil, err
 	}
 	pending, err := t.pendingDeliveries(e.AgentID)
 	if err != nil {
 		return nil, err
 	}
-	reset := (r.Stream != "" && r.Stream != t.s.stream) || ((low > 0 && r.After < low-1) || (low == 0 && r.After < high)) || r.After > high
-	out := map[string]any{"stream": t.s.stream, "events": []map[string]any{}, "high_water": high, "pending": pending}
+	stream := agentStream(t.s.stream, e.AgentID)
+	reset := (r.Stream != "" && r.Stream != stream) || r.After < pruned || r.After > high
+	out := map[string]any{"stream": stream, "events": []map[string]any{}, "high_water": high, "pending": pending}
 	if reset {
 		claims, err := t.claims(e.Repo)
 		if err != nil {
@@ -585,7 +585,13 @@ func (t *transaction) events(r Request) (map[string]any, error) {
 // PruneEvents removes an acknowledged retention prefix. Reconnecting clients get a
 // reset and consistent snapshot when their cursor precedes this prefix.
 func (s *Store) PruneEvents(ctx context.Context, through int64) error {
-	return s.transact(ctx, func(t *transaction) error { _, err := t.exec("DELETE FROM Event WHERE seq<=?", through); return err })
+	return s.transact(ctx, func(t *transaction) error {
+		if _, err := t.exec(prunePrefixMarksSQL, through); err != nil {
+			return err
+		}
+		_, err := t.exec("DELETE FROM Event WHERE seq<=?", through)
+		return err
+	})
 }
 
 func isConsoleReadOperation(operation string) bool {

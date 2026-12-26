@@ -44,10 +44,10 @@ func TestTheSweepKeepsWhatIsNeededAndDropsWhatIsOld(t *testing.T) {
 	call(t, s, "end", sender)
 	call(t, s, "end", recipient)
 
-	// A day later only idempotency records are old enough.
+	// A day later idempotency records and agentless changed events are old enough; agent events stay.
 	c.advance(25 * time.Hour)
 	got := sweep(t, s)
-	if got["operations"] == 0 || got["events"] != 0 || got["claims"] != 0 || got["executions"] != 0 {
+	if got["operations"] == 0 || got["claims"] != 0 || got["executions"] != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id IS NULL") != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id IS NOT NULL") == 0 {
 		t.Fatalf("after a day: %v", got)
 	}
 	// After 31 days events, the finished claim and the idle Execution go; mail and its
@@ -79,7 +79,9 @@ func TestTheSweepKeepsWhatIsNeededAndDropsWhatIsOld(t *testing.T) {
 func TestTheSweepNeverTouchesWhatALiveSessionNeeds(t *testing.T) {
 	s, c, _ := testStore(t)
 	holder, _ := session(t, s, 1)
-	waiter, _ := session(t, s, 2)
+	waiter, wo := session(t, s, 2)
+	call(t, s, "messages", mailTo(holder, "passed", agentName(wo)))
+	call(t, s, "messages", mailTo(holder, "kept", agentName(wo)))
 	call(t, s, "claim", claimRequest(holder, "held", "held", "exact"))
 	expectError(t, s, "claim", claimRequest(waiter, "wait", "held", "exact"), "conflict")
 	monitor := waiter
@@ -94,16 +96,16 @@ func TestTheSweepNeverTouchesWhatALiveSessionNeeds(t *testing.T) {
 			call(t, s, "heartbeat", hb)
 		}
 	}
-	after := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE seq>1")
+	after := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq>1", waiter.ExecutionID)
 	got := sweep(t, s)
 	if got["executions"] != 0 || got["claims"] != 0 {
 		t.Fatalf("a live session lost rows: %v", got)
 	}
-	if n := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE seq>1"); n != after {
+	if n := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq>1", waiter.ExecutionID); n != after {
 		t.Fatalf("events the monitor has not passed were removed: %d of %d left", n, after)
 	}
-	if rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE seq<=1") != 0 {
-		t.Fatal("an old event every live monitor had passed stayed")
+	if rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq<=1", waiter.ExecutionID) != 0 {
+		t.Fatal("an old event the live monitor had passed stayed")
 	}
 	for _, q := range []string{"SELECT COUNT(*) FROM Claim WHERE revoked_ms IS NULL", "SELECT COUNT(*) FROM Waiter", "SELECT COUNT(*) FROM Cursor"} {
 		if rowCount(t, s, q) != 1 {

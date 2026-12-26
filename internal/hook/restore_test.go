@@ -240,15 +240,22 @@ func TestARestoredHubTellsAttentionBelowAToldCursor(t *testing.T) {
 				t.Fatalf("nothing is pending, yet the hook said %s", said)
 			}
 			name := h.registered.Agent.Name
-			sender, other := startPeer(t, live, "sender"), startPeer(t, live, "other")
+			sender := startPeer(t, live, "sender")
+			bumperOut := storeCall(t, live, "sessions", store.Request{Client: "codex", Host: "testhost", SessionID: "bumper", Cwd: h.root, Worktree: h.root})
+			bumperID, bumperGen := bumperOut["execution_id"].(string), bumperOut["generation"].(int64)
+			bump := func(s *store.Store, key string) {
+				t.Helper()
+				storeCall(t, s, "claim", store.Request{ExecutionID: bumperID, Generation: bumperGen, Key: "c-" + key, Path: "bump-" + key, Kind: "exact"})
+				storeCall(t, s, "release", store.Request{ExecutionID: bumperID, Generation: bumperGen, All: true})
+			}
 			saved := filepath.Join(t.TempDir(), "backup.db")
 			if err := backup.Run(context.Background(), h.livePath, saved, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			// After the backup: unrelated mail, so the cursor told next is far above the
-			// backup's high-water mark, then mail for the session, which its prompt hook tells.
+			// After the backup: claim/release cycles advance the session's per-agent cursor far
+			// above the backup's high-water mark without adding unread mail (ADR 048).
 			for i := range 20 {
-				sender.send(t, live, fmt.Sprint("u", i), other.name)
+				bump(live, fmt.Sprint("u", i))
 			}
 			sender.send(t, live, "m1", name)
 			if said := h.prompt(); !strings.Contains(said, "Iris: 1 unread message.") {
@@ -258,16 +265,17 @@ func TestARestoredHubTellsAttentionBelowAToldCursor(t *testing.T) {
 
 			restored := h.restore(live, saved, marked)
 			sender.reattach(t, restored, "sender")
-			other.reattach(t, restored, "other")
+			storeCall(t, restored, "sessions", store.Request{Client: "codex", Host: "testhost", SessionID: "bumper", Cwd: h.root, Worktree: h.root, Generation: bumperGen})
+			storeCall(t, restored, "sessions", store.Request{Client: "claude", Host: h.registered.RepositoryID[:0] + "testhost", SessionID: "s1", Cwd: h.root, Worktree: h.root, Generation: int64(h.registered.Generation)})
 			high := func() int64 {
-				return storeCall(t, restored, "events", store.Request{ExecutionID: sender.id})["high_water"].(int64)
+				return storeCall(t, restored, "events", store.Request{ExecutionID: h.registered.ExecutionID})["high_water"].(int64)
 			}
 			sender.send(t, restored, "m2", name)
 			if at := high(); at > before.Cursor {
 				t.Fatalf("m2's attention, at most %d, must be at or below the told cursor %d", at, before.Cursor)
 			}
 			for i := 0; high() < before.Cursor; i++ {
-				sender.send(t, restored, fmt.Sprint("v", i), other.name)
+				bump(restored, fmt.Sprint("v", i))
 			}
 			said := h.prompt()
 			if marked && !strings.Contains(said, "Iris: 1 unread message.") {

@@ -26,9 +26,19 @@ func attentionOf(t *testing.T, s *Store, r Request) map[string]any {
 	return out
 }
 
+// agentOf returns the agent ID for r's Execution.
+func agentOf(t *testing.T, s *Store, r Request) string {
+	t.Helper()
+	var id string
+	if err := s.db.QueryRow("SELECT agent_id FROM Execution WHERE id=?", r.ExecutionID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // identityCursor is the identity's cursor, or 0 when the hub says none is pending. The identity
-// field is present either way, and any identity that is not null names this hub's stream.
-func identityCursor(t *testing.T, s *Store, block map[string]any) int64 {
+// field is present either way, and any identity that is not null names that agent's stream.
+func identityCursor(t *testing.T, s *Store, block map[string]any, agentID ...string) int64 {
 	t.Helper()
 	identity, present := block["identity"]
 	if !present {
@@ -38,17 +48,31 @@ func identityCursor(t *testing.T, s *Store, block map[string]any) int64 {
 		return 0
 	}
 	id := identity.(map[string]any)
-	if id["stream"] != s.stream {
-		t.Fatalf("an identity of another stream: %v", id)
+	if len(agentID) > 0 {
+		if want := agentStream(s.stream, agentID[0]); id["stream"] != want {
+			t.Fatalf("identity stream %v, want %s", id["stream"], want)
+		}
+	} else if id["stream"] == s.stream {
+		t.Fatalf("identity used hub stream instead of agent stream: %v", id)
 	}
 	return id["cursor"].(int64)
 }
 
-// newestEvent is the cursor of the newest event of kind.
+// newestEvent is the global cursor of the newest event of kind (used for agentless changed events).
 func newestEvent(t *testing.T, s *Store, kind string) int64 {
 	t.Helper()
 	var seq int64
 	if err := s.db.QueryRow("SELECT COALESCE(MAX(seq),0) FROM Event WHERE kind=?", kind).Scan(&seq); err != nil {
+		t.Fatal(err)
+	}
+	return seq
+}
+
+// newestAgentEvent is the per-agent cursor of the newest event of kind for r's agent.
+func newestAgentEvent(t *testing.T, s *Store, kind string, r Request) int64 {
+	t.Helper()
+	var seq int64
+	if err := s.db.QueryRow("SELECT COALESCE(MAX(agent_seq),0) FROM Event WHERE kind=? AND agent_id=(SELECT agent_id FROM Execution WHERE id=?)", kind, r.ExecutionID).Scan(&seq); err != nil {
 		t.Fatal(err)
 	}
 	return seq
@@ -84,26 +108,27 @@ func twoSessions(t *testing.T, s *Store) (a, b Request, name string) {
 func TestTheIdentityIsTheNewestPendingMail(t *testing.T) {
 	s, _, _ := testStore(t)
 	a, b, name := twoSessions(t, s)
-	if got := identityCursor(t, s, attentionOf(t, s, b)); got != 0 {
+	bAgent := agentOf(t, s, b)
+	if got := identityCursor(t, s, attentionOf(t, s, b), bAgent); got != 0 {
 		t.Fatalf("an identity with nothing pending: %d", got)
 	}
 	call(t, s, "messages", mailTo(a, "one", name))
-	first := newestEvent(t, s, "inbox_changed")
-	if got := attentionOf(t, s, b); identityCursor(t, s, got) != first || got["unread"] != 1 {
+	first := newestAgentEvent(t, s, "inbox_changed", b)
+	if got := attentionOf(t, s, b); identityCursor(t, s, got, bAgent) != first || got["unread"] != 1 {
 		t.Fatalf("%v, want cursor %d", got, first)
 	}
 	call(t, s, "messages", mailTo(a, "two", name))
-	if got := identityCursor(t, s, attentionOf(t, s, b)); got != newestEvent(t, s, "inbox_changed") || got <= first {
-		t.Fatalf("the newer mail is not the identity: %d", got)
+	if got := attentionOf(t, s, b); identityCursor(t, s, got, bAgent) != newestAgentEvent(t, s, "inbox_changed", b) || identityCursor(t, s, got, bAgent) <= first {
+		t.Fatalf("the newer mail is not the identity: %v", got)
 	}
 	for _, d := range call(t, s, "inbox", b)["deliveries"].([]map[string]any) {
 		call(t, s, "ack", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Attempt: number(d["attempt"]), Key: d["id"].(string)})
 	}
-	if got := attentionOf(t, s, b); identityCursor(t, s, got) != 0 || got["unread"] != 0 {
+	if got := attentionOf(t, s, b); identityCursor(t, s, got, bAgent) != 0 || got["unread"] != 0 {
 		t.Fatalf("an identity after everything was handled: %v", got)
 	}
 	call(t, s, "messages", mailTo(a, "three", name))
-	if got := attentionOf(t, s, b); identityCursor(t, s, got) != newestEvent(t, s, "inbox_changed") || got["unread"] != 1 {
+	if got := attentionOf(t, s, b); identityCursor(t, s, got, bAgent) != newestAgentEvent(t, s, "inbox_changed", b) || got["unread"] != 1 {
 		t.Fatalf("one handled and one new: %v", got)
 	}
 }
@@ -127,7 +152,7 @@ func TestEveryInboxChangedMovesTheIdentity(t *testing.T) {
 		if err := s.db.QueryRow("SELECT attention FROM Delivery WHERE id=?", delivery).Scan(&attention); err != nil {
 			t.Fatal(err)
 		}
-		if identityCursor(t, s, after) != newestEvent(t, s, "inbox_changed") || identityCursor(t, s, after) <= identityCursor(t, s, before) || after["unread"] != before["unread"] || attention != 1 {
+		if identityCursor(t, s, after, agentOf(t, s, b)) != newestAgentEvent(t, s, "inbox_changed", b) || identityCursor(t, s, after, agentOf(t, s, b)) <= identityCursor(t, s, before, agentOf(t, s, b)) || after["unread"] != before["unread"] || attention != 1 {
 			t.Fatalf("before %v, after %v, attention %d", before, after, attention)
 		}
 	})
@@ -137,7 +162,7 @@ func TestEveryInboxChangedMovesTheIdentity(t *testing.T) {
 		c.tick += 900001 // past the fetcher's lease
 		b := replace(t, s)
 		stamp := stampOf(t, s.db, delivery)
-		if got := identityCursor(t, s, attentionOf(t, s, b)); got != stamp.Int64 || got != newestEvent(t, s, "inbox_changed") {
+		if got := identityCursor(t, s, attentionOf(t, s, b), agentOf(t, s, b)); got != stamp.Int64 || got != newestAgentEvent(t, s, "inbox_changed", b) {
 			t.Fatalf("identity %d, stamp %v", got, stamp)
 		}
 	})
@@ -150,11 +175,14 @@ func TestEveryInboxChangedMovesTheIdentity(t *testing.T) {
 		hookAt.SessionID, hookAt.Source = "session-a", "hook"
 		stray, hook := call(t, s, "sessions", strayAt), call(t, s, "sessions", hookAt)
 		call(t, s, "messages", mailTo(sender, "m", stray["agent"].(map[string]any)["name"].(string)))
-		sent := newestEvent(t, s, "inbox_changed")
-		call(t, s, "end", Request{ExecutionID: stray["execution_id"].(string), Generation: stray["generation"].(int64), HandOver: hook["execution_id"].(string)})
+		strayReq := Request{ExecutionID: stray["execution_id"].(string), Generation: stray["generation"].(int64)}
+		strayBlock := attentionOf(t, s, strayReq)
+		strayStream := strayBlock["identity"].(map[string]any)["stream"].(string)
+		call(t, s, "end", Request{ExecutionID: strayReq.ExecutionID, Generation: strayReq.Generation, HandOver: hook["execution_id"].(string)})
 		hookReq := Request{ExecutionID: hook["execution_id"].(string), Generation: hook["generation"].(int64)}
-		if got := identityCursor(t, s, attentionOf(t, s, hookReq)); got != newestEvent(t, s, "inbox_changed") || got <= sent {
-			t.Fatalf("the handed-over mail's identity %d, sent at %d", got, sent)
+		hookBlock := attentionOf(t, s, hookReq)
+		if got := identityCursor(t, s, hookBlock, agentOf(t, s, hookReq)); got != newestAgentEvent(t, s, "inbox_changed", hookReq) || hookBlock["identity"].(map[string]any)["stream"] == strayStream {
+			t.Fatalf("handover identity mismatch: strayStream=%s hook=%v", strayStream, hookBlock)
 		}
 	})
 }
@@ -185,15 +213,15 @@ func TestAFreedPathStaysInTheIdentityUntilRetention(t *testing.T) {
 	call(t, s, "claim", claimRequest(a, "held", "f.txt", "exact"))
 	expectError(t, s, "claim", claimRequest(b, "want", "f.txt", "exact"), "conflict")
 	call(t, s, "release", Request{ExecutionID: a.ExecutionID, Generation: a.Generation, All: true})
-	freed := newestEvent(t, s, "claim_available")
-	if got := attentionOf(t, s, b); identityCursor(t, s, got) != freed || got["available"] != 1 {
+	freed := newestAgentEvent(t, s, "claim_available", b)
+	if got := attentionOf(t, s, b); identityCursor(t, s, got, agentOf(t, s, b)) != freed || got["available"] != 1 {
 		t.Fatalf("%v, want cursor %d", got, freed)
 	}
 	call(t, s, "claim", claimRequest(b, "took", "f.txt", "exact"))
 	if got := identityCursor(t, s, attentionOf(t, s, b)); got != freed {
 		t.Fatalf("taking the path changed the identity to %d", got)
 	}
-	if err := s.PruneEvents(context.Background(), freed); err != nil {
+	if err := s.PruneEvents(context.Background(), newestEvent(t, s, "claim_available")); err != nil {
 		t.Fatal(err)
 	}
 	if got := attentionOf(t, s, b); identityCursor(t, s, got) != 0 || got["available"] != 0 {
@@ -309,7 +337,7 @@ func TestTheDatabaseStampsMailAnOlderHubWakes(t *testing.T) {
 	if err := s.PruneEvents(context.Background(), created); err != nil {
 		t.Fatal(err)
 	}
-	if got := identityCursor(t, s, attentionOf(t, s, b)); got != created {
+	if got := identityCursor(t, s, attentionOf(t, s, b), agentOf(t, s, b)); got != created {
 		t.Fatalf("identity %d after retention, want %d", got, created)
 	}
 	if err := s.Close(); err != nil {
@@ -345,7 +373,8 @@ func TestARestoreShowsAsACursorAboveTheHighWaterMark(t *testing.T) {
 		call(t, s, "messages", mailTo(a, key, name))
 	}
 	told := attentionOf(t, s, b)
-	cursor := identityCursor(t, s, told)
+	bAgent := agentOf(t, s, b)
+	cursor := identityCursor(t, s, told, bAgent)
 	if high := told["high_water"].(int64); high < cursor {
 		t.Fatalf("high_water %d below the cursor %d it covers", high, cursor)
 	}
@@ -365,7 +394,7 @@ func TestARestoreShowsAsACursorAboveTheHighWaterMark(t *testing.T) {
 	}
 	defer func() { _ = restored.Close() }()
 	block := attentionOf(t, restored, register2(t, restored, b.Generation))
-	if got := identityCursor(t, restored, block); restored.stream != stream || got == 0 || got >= cursor || block["high_water"].(int64) >= cursor {
+	if got := identityCursor(t, restored, block, bAgent); restored.stream != stream || got == 0 || got >= cursor || block["high_water"].(int64) >= cursor {
 		t.Fatalf("stream %s (was %s), block %v, told cursor %d", restored.stream, stream, block, cursor)
 	}
 }
@@ -376,16 +405,17 @@ func TestReconcileAndAskingEventReadsCarryAttention(t *testing.T) {
 	s, _, _ := testStore(t)
 	a, b, name := twoSessions(t, s)
 	call(t, s, "messages", mailTo(a, "m", name))
-	want := newestEvent(t, s, "inbox_changed")
+	want := newestAgentEvent(t, s, "inbox_changed", b)
+	bAgent := agentOf(t, s, b)
 	snap := b
 	snap.Kind = "before"
 	snap.Status = map[string]string{}
-	if got := call(t, s, "reconcile", snap)["attention"].(map[string]any); identityCursor(t, s, got) != want {
+	if got := call(t, s, "reconcile", snap)["attention"].(map[string]any); identityCursor(t, s, got, bAgent) != want {
 		t.Fatalf("reconcile: %v", got)
 	}
 	asked := b
 	asked.Attention = true
-	if got := call(t, s, "events", asked)["attention"].(map[string]any); identityCursor(t, s, got) != want || got["unread"] != 1 {
+	if got := call(t, s, "events", asked)["attention"].(map[string]any); identityCursor(t, s, got, bAgent) != want || got["unread"] != 1 {
 		t.Fatalf("events: %v", got)
 	}
 	if got, present := call(t, s, "events", b)["attention"]; present {

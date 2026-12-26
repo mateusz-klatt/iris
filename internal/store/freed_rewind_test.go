@@ -16,13 +16,13 @@ func freeFor(t *testing.T, s *Store, holder, waiter Request, call1 string, path 
 		t.Fatal(out)
 	}
 	call(t, s, "release", releaseAll(holder))
-	return newestEvent(t, s, "claim_available")
+	return newestAgentEvent(t, s, "claim_available", waiter)
 }
 
-func high(t *testing.T, s *Store) int64 {
+func high(t *testing.T, s *Store, r Request) int64 {
 	t.Helper()
 	var n int64
-	if err := s.db.QueryRow("SELECT seq FROM sqlite_sequence WHERE name='Event'").Scan(&n); err != nil {
+	if err := s.db.QueryRow("SELECT event_seq FROM Agent WHERE id=(SELECT agent_id FROM Execution WHERE id=?)", r.ExecutionID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -40,8 +40,8 @@ func TestAFirstMonitorStartsBeforeAPathFreedForIt(t *testing.T) {
 	if got := call(t, s, "monitor_cursor", waiter)["cursor"]; got != freed-1 {
 		t.Fatalf("waiter starts at %v, freed at %d", got, freed)
 	}
-	if got := call(t, s, "monitor_cursor", bystander)["cursor"]; got != high(t, s) {
-		t.Fatalf("bystander starts at %v, high %d", got, high(t, s))
+	if got := call(t, s, "monitor_cursor", bystander)["cursor"]; got != high(t, s, bystander) {
+		t.Fatalf("bystander starts at %v, high %d", got, high(t, s, bystander))
 	}
 }
 
@@ -59,19 +59,19 @@ func TestAFirstMonitorSkipsAPathThatWasTakenAgain(t *testing.T) {
 		t.Fatalf("after another session took b.go: %v, want %d", got, older-1)
 	}
 	call(t, s, "touch", touchAt(waiter, "own", "a.go"))
-	if got := call(t, s, "monitor_cursor", waiter)["cursor"]; got != high(t, s) {
-		t.Fatalf("after the waiter took a.go itself: %v, want %d", got, high(t, s))
+	if got := call(t, s, "monitor_cursor", waiter)["cursor"]; got != high(t, s, waiter) {
+		t.Fatalf("after the waiter took a.go itself: %v, want %d", got, high(t, s, waiter))
 	}
 
 	other, _ := session(t, s, 4)
 	call(t, s, "touch", touchAt(holder, "in", "src/x.go"))
 	expectError(t, s, "claim", claimRequest(other, "dir", "src", "prefix"), "conflict")
 	call(t, s, "release", releaseAll(holder))
-	if got := call(t, s, "monitor_cursor", other)["cursor"]; got != newestEvent(t, s, "claim_available")-1 {
+	if got := call(t, s, "monitor_cursor", other)["cursor"]; got != newestAgentEvent(t, s, "claim_available", other)-1 {
 		t.Fatalf("the freed directory did not rewind: %v", got)
 	}
 	call(t, s, "touch", touchAt(waiter, "inside", "src/y.go"))
-	if got := call(t, s, "monitor_cursor", other)["cursor"]; got != high(t, s) {
+	if got := call(t, s, "monitor_cursor", other)["cursor"]; got != high(t, s, other) {
 		t.Fatalf("a claim inside the freed directory still rewound: %v", got)
 	}
 }
@@ -85,7 +85,7 @@ func TestAFirstMonitorSkipsAPathFreedOverAnHourAgo(t *testing.T) {
 	freed := freeFor(t, s, holder, waiter, "a", "a.go")
 	// Age the event rather than the clock, which would also expire the waiter's lease.
 	age := func(d time.Duration) {
-		if _, err := s.db.Exec("UPDATE Event SET created_ms=? WHERE seq=?", clock.Now().Add(-d).UnixMilli(), freed); err != nil {
+		if _, err := s.db.Exec("UPDATE Event SET created_ms=? WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", clock.Now().Add(-d).UnixMilli(), waiter.ExecutionID, freed); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,7 +94,7 @@ func TestAFirstMonitorSkipsAPathFreedOverAnHourAgo(t *testing.T) {
 		t.Fatalf("at exactly the limit: %v", got)
 	}
 	age(waitLimit + time.Millisecond)
-	if got := call(t, s, "monitor_cursor", waiter)["cursor"]; got != high(t, s) {
+	if got := call(t, s, "monitor_cursor", waiter)["cursor"]; got != high(t, s, waiter) {
 		t.Fatalf("past the limit: %v", got)
 	}
 }
@@ -107,23 +107,23 @@ func TestAFirstMonitorReplaysWaitingMailInsteadOfAReset(t *testing.T) {
 	holder, _ := session(t, s, 1)
 	waiter, waiterOut := session(t, s, 2)
 	call(t, s, "messages", sendTo(holder, "early", "x", agentName(waiterOut)))
-	early := newestEvent(t, s, "inbox_changed")
+	early := newestAgentEvent(t, s, "inbox_changed", waiter)
 	freed := freeFor(t, s, holder, waiter, "a", "a.go")
 	call(t, s, "messages", sendTo(holder, "late", "x", agentName(waiterOut)))
 	out := call(t, s, "monitor_cursor", waiter)
 	if out["cursor"] != early-1 || out["pending"] != 0 {
 		t.Fatalf("mail before the freed path: %v, early %d freed %d", out, early, freed)
 	}
-	if _, err := s.db.Exec("UPDATE Event SET created_ms=? WHERE seq=?", clock.Now().Add(-waitLimit-time.Millisecond).UnixMilli(), early); err != nil {
+	if _, err := s.db.Exec("UPDATE Event SET created_ms=? WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", clock.Now().Add(-waitLimit-time.Millisecond).UnixMilli(), waiter.ExecutionID, early); err != nil {
 		t.Fatal(err)
 	}
-	if out = call(t, s, "monitor_cursor", waiter); out["cursor"] != high(t, s) || out["pending"] != 2 {
+	if out = call(t, s, "monitor_cursor", waiter); out["cursor"] != high(t, s, waiter) || out["pending"] != 2 {
 		t.Fatalf("mail older than the bound: %v", out)
 	}
-	if _, err := s.db.Exec("DELETE FROM Event WHERE seq=?", early); err != nil {
+	if _, err := s.db.Exec("DELETE FROM Event WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", waiter.ExecutionID, early); err != nil {
 		t.Fatal(err)
 	}
-	if out = call(t, s, "monitor_cursor", waiter); out["cursor"] != high(t, s) || out["pending"] != 2 {
+	if out = call(t, s, "monitor_cursor", waiter); out["cursor"] != high(t, s, waiter) || out["pending"] != 2 {
 		t.Fatalf("mail whose event is gone: %v", out)
 	}
 }
@@ -174,9 +174,9 @@ func TestFreedRewindFollowsTheRepositoryThatOwnedTheWait(t *testing.T) {
 		t.Fatalf("parent waits in %q with key %q, %v", waitRepo, waitKey, err)
 	}
 	call(t, s, "release", releaseAll(holder))
-	freed := newestEvent(t, s, "claim_available")
+	freed := newestAgentEvent(t, s, "claim_available", parent)
 	var eventRepo sql.NullString
-	if err := s.db.QueryRow("SELECT repository_id FROM Event WHERE seq=?", freed).Scan(&eventRepo); err != nil || eventRepo.String != subRepo {
+	if err := s.db.QueryRow("SELECT repository_id FROM Event WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", parent.ExecutionID, freed).Scan(&eventRepo); err != nil || eventRepo.String != subRepo {
 		t.Fatalf("event repository %v, %v", eventRepo, err)
 	}
 	// Another worktree of the submodule may hold the path. That pair is exempt only
@@ -202,7 +202,7 @@ func TestFreedRewindFollowsTheRepositoryThatOwnedTheWait(t *testing.T) {
 	if got := cursor(); got != freed-1 {
 		t.Fatalf("the freed submodule path stayed blocked after both claims were released: %v", got)
 	}
-	if _, err := s.db.Exec("UPDATE Event SET repository_id=NULL WHERE seq=?", freed); err != nil {
+	if _, err := s.db.Exec("UPDATE Event SET repository_id=NULL WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", parent.ExecutionID, freed); err != nil {
 		t.Fatal(err)
 	}
 	call(t, s, "claim", claimRequest(other, "legacy-blocks", "SRC", "prefix"))
@@ -213,7 +213,7 @@ func TestFreedRewindFollowsTheRepositoryThatOwnedTheWait(t *testing.T) {
 	if got := cursor(); got != freed-1 {
 		t.Fatal("a legacy event for a globally free path failed to rewind", got)
 	}
-	if _, err := s.db.Exec("UPDATE Event SET repository_id='rp_gone' WHERE seq=?", freed); err != nil {
+	if _, err := s.db.Exec("UPDATE Event SET repository_id='rp_gone' WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?) AND agent_seq=?", parent.ExecutionID, freed); err != nil {
 		t.Fatal(err)
 	}
 	if got := cursor(); got == freed-1 {
@@ -244,9 +244,9 @@ func TestASavedMonitorCursorIgnoresFreedPaths(t *testing.T) {
 	freeFor(t, s, holder, waiter, "a", "a.go")
 	r := waiter
 	r.ConsumerID = "iris-watch"
-	r.After = high(t, s)
+	r.After = high(t, s, waiter)
 	call(t, s, "events", r)
-	if got := call(t, s, "monitor_cursor", waiter)["cursor"]; got != high(t, s) {
+	if got := call(t, s, "monitor_cursor", waiter)["cursor"]; got != high(t, s, waiter) {
 		t.Fatalf("saved cursor ignored: %v", got)
 	}
 }

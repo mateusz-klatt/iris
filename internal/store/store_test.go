@@ -476,6 +476,18 @@ func TestEventsCursorPrivacyReset(t *testing.T) {
 	if err = s.PruneEvents(context.Background(), 3); err != nil {
 		t.Fatal(err)
 	}
+	// Global seq<=3 held only agentless changed events, so b's own stream is not reset.
+	req.After = 0
+	if notReset := call(t, s, "events", req); notReset["reset"] == true {
+		t.Fatal(notReset)
+	}
+	var firstB int64
+	if err = s.db.QueryRow("SELECT MIN(seq) FROM Event WHERE agent_id=(SELECT agent_id FROM Execution WHERE id=?)", b.ExecutionID).Scan(&firstB); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PruneEvents(context.Background(), firstB); err != nil {
+		t.Fatal(err)
+	}
 	req.After = 0
 	reset := call(t, s, "events", req)
 	if reset["reset"] != true || reset["snapshot"].(map[string]any)["unread"] != 5 {
@@ -717,7 +729,9 @@ func TestAPositionThatNeedsAResetIsNotSaved(t *testing.T) {
 // outlive the monitor that first starts from it.
 func TestASavedPositionAheadOfTheLogIsReplaced(t *testing.T) {
 	s, _, _ := testStore(t)
-	a, _ := session(t, s, 1)
+	a, ao := session(t, s, 1)
+	b, _ := session(t, s, 2)
+	call(t, s, "messages", mailTo(b, "seed", ao["agent"].(map[string]any)["name"].(string)))
 	read := func(after int64) map[string]any {
 		t.Helper()
 		r := a

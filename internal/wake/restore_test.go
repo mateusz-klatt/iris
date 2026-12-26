@@ -92,6 +92,18 @@ func (w *restoredWake) send(s *store.Store, from, to binding.WakeTarget, key str
 	}
 }
 
+// bump advances every non-retired agent's per-agent event sequence in the repository via a
+// claim_released event without adding unread mail (ADR 048).
+func (w *restoredWake) bump(s *store.Store, via binding.WakeTarget, key string) {
+	w.t.Helper()
+	if _, err := s.Call(w.t.Context(), "claim", store.Request{ExecutionID: via.Bound.ExecutionID, Generation: int64(via.Bound.Generation), Key: "c-" + key, Path: "bump-" + key, Kind: "exact"}); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := s.Call(w.t.Context(), "release", store.Request{ExecutionID: via.Bound.ExecutionID, Generation: int64(via.Bound.Generation), All: true}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 func (w *restoredWake) high(s *store.Store, via binding.WakeTarget) int64 {
 	w.t.Helper()
 	out, err := s.Call(w.t.Context(), "events", store.Request{ExecutionID: via.Bound.ExecutionID})
@@ -199,11 +211,11 @@ func (w *restoredWake) restoreBelow(live *store.Store, saved string, marked bool
 		w.reattach(s)
 	}
 	w.send(restored, sender, target, "m2")
-	if at := w.high(restored, sender); at > woken.Cursor {
+	if at := w.high(restored, target); at > woken.Cursor {
 		w.t.Fatalf("m2's attention, at most %d, must be at or below the woken cursor %d", at, woken.Cursor)
 	}
-	for i := 0; w.high(restored, sender) < woken.Cursor; i++ {
-		w.send(restored, sender, other, fmt.Sprint("v", i))
+	for i := 0; w.high(restored, target) < woken.Cursor; i++ {
+		w.bump(restored, sender, fmt.Sprint("v", i))
 	}
 	return restored
 }
@@ -229,7 +241,7 @@ func (w *restoredWake) liveWake(live *store.Store, binary string) (saved string,
 		w.t.Fatal(err)
 	}
 	for i := range 20 {
-		w.send(live, sender, other, fmt.Sprint("u", i))
+		w.bump(live, sender, fmt.Sprint("u", i))
 	}
 	w.send(live, sender, target, "m1")
 	e, r, reads = w.engineOn(binary, target)

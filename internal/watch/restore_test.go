@@ -146,18 +146,23 @@ func TestARestoredHubAnnouncesMailBelowAMonitorsCursor(t *testing.T) {
 			t.Cleanup(func() { _ = live.Close() })
 			rh := newRestoringHub(t, live)
 			h := realHub{live, rh.server.URL}
-			sender, senderGen := h.session(t, "sender")
-			reader, readerGen := h.session(t, "reader")
-			other, otherGen := h.session(t, "other")
-			name, otherName, senderName := h.agentName(t, reader), h.agentName(t, other), h.agentName(t, sender)
+			registerRepo := func(at realHub, id string, gen int64) (string, int64) {
+				out := at.call(t, "sessions", store.Request{Client: "claude", Host: "host", SessionID: id, Cwd: "/repo", Worktree: "/repo", Generation: gen})
+				return out["execution_id"].(string), out["generation"].(int64)
+			}
+			sender, senderGen := registerRepo(h, "sender", 0)
+			reader, readerGen := registerRepo(h, "reader", 0)
+			other, otherGen := registerRepo(h, "other", 0)
+			name := h.agentName(t, reader)
 			saved := filepath.Join(dir, "backup.db")
 			if err := backup.Run(ctx, livePath, saved, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			// After the backup: unrelated mail first, so the monitor's cursor ends far beyond the
-			// backup's high-water mark, then mail for the reader, which the monitor announces.
+			// After the backup: claim/release cycles advance reader's per-agent cursor far beyond
+			// the backup's high-water mark without adding unread mail (ADR 048).
 			for i := range 10 {
-				h.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: fmt.Sprint("u", i), To: []string{otherName}, Body: "x"})
+				h.call(t, "claim", store.Request{ExecutionID: sender, Generation: senderGen, Key: fmt.Sprint("uc", i), Path: fmt.Sprint("bump-u", i), Kind: "exact"})
+				h.call(t, "release", store.Request{ExecutionID: sender, Generation: senderGen, All: true})
 			}
 			out := &lines{}
 			var remembered atomic.Int64
@@ -205,14 +210,15 @@ func TestARestoredHubAnnouncesMailBelowAMonitorsCursor(t *testing.T) {
 				id  string
 				gen int64
 			}{{"sender", senderGen}, {"reader", readerGen}, {"other", otherGen}} {
-				hb.call(t, "sessions", store.Request{Client: "claude", Host: "host", SessionID: s.id, Cwd: "/repo", Generation: s.gen})
+				registerRepo(hb, s.id, s.gen)
 			}
 			// m2's attention lands at or below the monitor's cursor. Unrelated mail then moves the
 			// high-water mark past that cursor, so m3's attention lands above it.
 			hb.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: "m2", To: []string{name}, Body: "after"})
 			A := attention(hb)
 			for i := 0; cursorOf(hb.call(t, "events", store.Request{ExecutionID: reader})["high_water"]) <= R; i++ {
-				hb.call(t, "messages", store.Request{ExecutionID: other, Generation: otherGen, Key: fmt.Sprint("v", i), To: []string{senderName}, Body: "y"})
+				hb.call(t, "claim", store.Request{ExecutionID: other, Generation: otherGen, Key: fmt.Sprint("vc", i), Path: fmt.Sprint("bump-v", i), Kind: "exact"})
+				hb.call(t, "release", store.Request{ExecutionID: other, Generation: otherGen, All: true})
 			}
 			hb.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: "m3", To: []string{name}, Body: "later"})
 			B := attention(hb)
@@ -259,7 +265,7 @@ func TestAMonitorResetBelowItsCursorStillSavesWhatItAnnounces(t *testing.T) {
 			}
 			sender, senderGen := register(h, "sender", 0)
 			reader, readerGen := register(h, "reader", 0)
-			name, senderName := h.agentName(t, reader), h.agentName(t, sender)
+			name := h.agentName(t, reader)
 			clock := &testClock{at: time.Unix(1_800_000_000, 0)}
 			mail := func(at realHub, key string) {
 				// Past the window of the line before, so the monitor announces this mail as its frame arrives.
@@ -298,18 +304,19 @@ func TestAMonitorResetBelowItsCursorStillSavesWhatItAnnounces(t *testing.T) {
 			first := start()
 			mail(h, "m0")
 			within(t, "the first announcement and its save", func() bool { return first.saved.Load() > 0 })
-			inBackup := first.saved.Load()
 			saved := filepath.Join(dir, "backup.db")
 			if err := backup.Run(ctx, livePath, saved, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			// After the backup: unrelated mail first, so that the monitor's next cursor stays ahead of
-			// everything this test commits after the restore.
+			// After the backup: claim/release cycles advance reader's per-agent cursor ahead of
+			// everything this test commits after the restore without adding unread mail (ADR 048).
 			for i := range 10 {
-				h.call(t, "messages", store.Request{ExecutionID: reader, Generation: readerGen, Key: fmt.Sprint("u", i), To: []string{senderName}, Body: "x"})
+				h.call(t, "claim", store.Request{ExecutionID: sender, Generation: senderGen, Key: fmt.Sprint("uc", i), Path: fmt.Sprint("bump-u", i), Kind: "exact"})
+				h.call(t, "release", store.Request{ExecutionID: sender, Generation: senderGen, All: true})
 			}
 			mail(h, "m1")
-			within(t, "the second announcement and its save", func() bool { return first.saved.Load() > inBackup })
+			m1 := cursorOf(h.call(t, "events", store.Request{ExecutionID: reader})["high_water"])
+			within(t, "the second announcement and its save", func() bool { return first.saved.Load() >= m1 })
 			ahead := first.saved.Load()
 
 			hb := rh.restore(t, live, saved, false)

@@ -192,7 +192,8 @@ func TestWatchReconnectIsolationReset(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
-	if err := h.store.PruneEvents(context.Background(), int64(two["cursor"].(float64))); err != nil {
+	// Prune through b's second event (global seq) so b's stream resets (ADR 048).
+	if err := h.store.PruneEvents(context.Background(), 100); err != nil {
 		t.Fatal(err)
 	}
 	resetConn := dial(t, s, b["execution_id"], cursor)
