@@ -131,7 +131,7 @@ func TestAntigravityPlainInstallKeepsExplicitWakeChoices(t *testing.T) {
 	}
 }
 
-func TestAntigravityWaitingToolDefaultCanBeSwitchedOffAndRemoved(t *testing.T) {
+func TestAntigravityWaitingToolDefaultCanBeSwitchedOff(t *testing.T) {
 	l, marker, mcpConfig := agyLayout(t, func() (string, error) { return "1.6.4", nil })
 	c, _ := ByName(Antigravity)
 	if err := c.Install(l, nil); err != nil {
@@ -143,25 +143,39 @@ func TestAntigravityWaitingToolDefaultCanBeSwitchedOffAndRemoved(t *testing.T) {
 	if strings.Contains(string(mustRead(t, mcpConfig)), "--mcp-wake") || string(mustRead(t, marker)) != "off\n" || AntigravityMCPWake(l) {
 		t.Fatal("--no-wake left the waiting tool on")
 	}
-	if err := c.Remove(l, nil); err != nil {
-		t.Fatal(err)
+}
+
+// Removing Iris is no choice about wake. The marker goes with it, whichever mode it names, and a new
+// install starts from the default again instead of finding an off that nobody chose.
+func TestAntigravityRemoveForgetsTheWakeModeSoThatANewInstallHasTheDefault(t *testing.T) {
+	l, marker, _ := agyLayout(t, func() (string, error) { return "1.6.4", nil })
+	c, _ := ByName(Antigravity)
+	for name, install := range map[string]func() error{
+		"default": func() error { return c.Install(l, nil) },
+		"chosen":  func() error { return InstallAntigravityMCPWake(l) },
+	} {
+		if err := install(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := c.Remove(l, nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s: --remove kept the marker: %v", name, err)
+		}
+		if err := c.Install(l, nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := string(mustRead(t, marker)); got != "default-mcp\n" {
+			t.Fatalf("%s: marker after a new install: %q", name, got)
+		}
 	}
-	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	if err := c.Install(l, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Remove(l, nil); err != nil {
-		t.Fatal(err)
-	}
-	if AntigravityMCPWake(l) {
-		t.Fatal("--remove left the waiting tool on")
-	}
-	if err := os.RemoveAll(marker); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(marker, 0o700); err != nil {
+}
+
+func TestAntigravityInstallReportsAnUnreadableWakeMarker(t *testing.T) {
+	l, marker, _ := agyLayout(t, func() (string, error) { return "1.6.4", nil })
+	c, _ := ByName(Antigravity)
+	if err := os.MkdirAll(marker, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Install(l, nil); err == nil {
