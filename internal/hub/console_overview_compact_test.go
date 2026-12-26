@@ -14,7 +14,7 @@ func TestConsoleCompactOverviewAgentsAndRepoAliasesRoutes(t *testing.T) {
 	h, server := setup(t)
 	h.console = newConsoleAuth(make([]byte, 32))
 	_, opCookie, opCSRF := routeConsoleAccount(t, h, "OverviewOp", "operator")
-	member, memberCookie, memberCSRF := routeConsoleAccount(t, h, "OverviewMember", "member")
+	member, _, _ := routeConsoleAccount(t, h, "OverviewMember", "member")
 
 	// Register two repositories and three agents: one active in repo A, one ended (0 unread) in
 	// repo A, and one ended in repo B (hidden from member).
@@ -69,8 +69,8 @@ func TestConsoleCompactOverviewAgentsAndRepoAliasesRoutes(t *testing.T) {
 	if _, err := h.store.IssueConsoleSession(context.Background(), updatedMember, h.console.mac("session", memberToken)); err != nil {
 		t.Fatal(err)
 	}
-	memberCookie = &http.Cookie{Name: consoleCookieName, Value: memberToken}
-	memberCSRF = h.console.csrf("session-csrf", memberToken)
+	memberCookie := &http.Cookie{Name: consoleCookieName, Value: memberToken}
+	memberCSRF := h.console.csrf("session-csrf", memberToken)
 
 	// Default overview remains full with aliases and all agents.
 	full := consoleRoute(t, h, server, opCookie, opCSRF, "GET", "/v1/ui/overview", "", 200)

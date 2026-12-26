@@ -38,7 +38,7 @@ func TestCompactOverviewFiltersAgentsBatchesAliasesAndKeepsClaimHolderLabels(t *
 	reqB := Request{
 		Client: "claude", SessionID: "s-b", Host: "home",
 		RootCommit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		Cwd: "/tmp/other-repo", Worktree: "/tmp/other-repo",
+		Cwd:        "/tmp/other-repo", Worktree: "/tmp/other-repo",
 	}
 	joinedB := call(t, s, "sessions", reqB)
 	repoB := joinedB["repository_id"].(string)
