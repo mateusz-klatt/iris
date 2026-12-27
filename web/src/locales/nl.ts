@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "De laatste actieve operator kan niet worden uitgeschakeld of gedegradeerd.",
     operatorHint: "Operators hebben toegang tot alle repositories.",
     operatorComputers: "Dat geldt ook voor de computers die deze persoon heeft toegevoegd.",
+    findRepository: "Een repository zoeken",
+    noRepositoryMatch: "Geen repository komt overeen met deze zoekopdracht.",
+    reach: "Huidige toegang",
   },
   admin: {
     eyebrow: "Toegangsbeheer",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Selectie wissen",
     selectAllShown: "Alles weergegeven selecteren",
     selectedCount: "{{count}} geselecteerd (maximaal {{maximum}} ontvangers)",
+    groupBy: "Groeperen op",
+    groupClient: "Client",
   },
   markdown: {
     formatting: "Opmaak",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Meer dan een dag geleden gecontroleerd, dus zegt dit nu weinig over de client.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Verouderd (>24 u)",
+    doctorComputer: "Computer",
+    doctorLastSeen: "Laatst gezien",
+    doctorLastReport: "Laatste doctor-rapport",
     hostDoctor: "Host-doctor",
     sessionActivity: "Sessieactiviteit",
     seenAt: "Gezien {{date}}",

@@ -216,6 +216,9 @@ const resources = {
         lastOperator: "The last enabled operator cannot be disabled or demoted.",
         operatorHint: "Operators have access to every repository.",
         operatorComputers: "So do the computers that this person has added.",
+        findRepository: "Find a repository",
+        noRepositoryMatch: "No repository matches this search.",
+        reach: "Can reach now",
       },
       admin: {
         eyebrow: "Access control",
@@ -253,6 +256,8 @@ const resources = {
         clearRecipients: "Clear selection",
         selectAllShown: "Select all shown",
         selectedCount: "Selected {{count}} (maximum {{maximum}})",
+        groupBy: "Group by",
+        groupClient: "Client",
       },
       markdown: {
         formatting: "Formatting",
@@ -284,6 +289,9 @@ const resources = {
         doctorUnknownHost: "A doctor too old to name its machine",
         doctorStale: "Checked more than a day ago, so this says little about the client now.",
         doctorStaleShort: "Stale (>24 h)",
+        doctorComputer: "Computer",
+        doctorLastSeen: "Last seen",
+        doctorLastReport: "Last doctor report",
         hostDoctor: "Host doctor",
         sessionActivity: "Session activity",
         seenAt: "Seen {{date}}",

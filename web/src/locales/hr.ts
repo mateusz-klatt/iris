@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Posljednjeg aktivnog operatera nije moguće onemogućiti niti mu sniziti ulogu.",
     operatorHint: "Operateri imaju pristup svim repozitorijima.",
     operatorComputers: "Imaju ga i računala koja je ta osoba dodala.",
+    findRepository: "Pronađi repozitorij",
+    noRepositoryMatch: "Nijedan repozitorij ne odgovara pretraživanju.",
+    reach: "Trenutačni pristup",
   },
   admin: {
     eyebrow: "Kontrola pristupa",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Poništi odabir",
     selectAllShown: "Odaberi sve prikazane",
     selectedCount: "Odabrano {{count}} (najviše {{maximum}} primatelja)",
+    groupBy: "Grupiraj prema",
+    groupClient: "Klijent",
   },
   markdown: {
     formatting: "Oblikovanje",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Provjereno prije više od jednog dana, pa sada malo govori o klijentu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Zastarjelo (>24 h)",
+    doctorComputer: "Računalo",
+    doctorLastSeen: "Zadnji put viđeno",
+    doctorLastReport: "Zadnje izvješće doctor",
     hostDoctor: "Doctor računala",
     sessionActivity: "Aktivnost sesije",
     seenAt: "Viđeno {{date}}",

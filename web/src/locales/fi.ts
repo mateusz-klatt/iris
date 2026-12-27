@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Viimeistä aktiivista operaattoria ei voi poistaa käytöstä tai alentaa.",
     operatorHint: "Operaattoreilla on pääsy kaikkiin tietovarastoihin.",
     operatorComputers: "Niin on myös tietokoneilla, jotka tämä henkilö on lisännyt.",
+    findRepository: "Etsi tietovarasto",
+    noRepositoryMatch: "Mikään tietovarasto ei vastaa hakua.",
+    reach: "Nykyinen pääsy",
   },
   admin: {
     eyebrow: "Käyttöoikeuksien hallinta",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Tyhjennä valinta",
     selectAllShown: "Valitse kaikki näytetyt",
     selectedCount: "Valittu {{count}} (enintään {{maximum}} vastaanottajaa)",
+    groupBy: "Ryhmittele",
+    groupClient: "Asiakasohjelma",
   },
   markdown: {
     formatting: "Muotoilu",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Tarkistettu yli päivä sitten, joten se kertoo nyt vähän asiakasohjelmasta.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Vanhentunut (>24 h)",
+    doctorComputer: "Tietokone",
+    doctorLastSeen: "Viimeksi nähty",
+    doctorLastReport: "Viimeisin doctor-raportti",
     hostDoctor: "Koneen doctor",
     sessionActivity: "Istunnon aktiivisuus",
     seenAt: "Nähty {{date}}",

@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Posledního aktivního operátora nelze zakázat ani snížit jeho roli.",
     operatorHint: "Operátoři mají přístup ke všem repozitářům.",
     operatorComputers: "Mají ho i počítače, které tato osoba přidala.",
+    findRepository: "Najít repozitář",
+    noRepositoryMatch: "Hledání neodpovídá žádný repozitář.",
+    reach: "Nyní má přístup k",
   },
   admin: {
     eyebrow: "Řízení přístupu",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Zrušit výběr",
     selectAllShown: "Vybrat vše zobrazené",
     selectedCount: "Vybráno {{count}} (nejvýše {{maximum}} příjemců)",
+    groupBy: "Seskupit podle",
+    groupClient: "Klient",
   },
   markdown: {
     formatting: "Formátování",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Kontrolováno před více než dnem, takže o klientovi teď mnoho neříká.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Zastaralé (>24 h)",
+    doctorComputer: "Počítač",
+    doctorLastSeen: "Naposledy viděn",
+    doctorLastReport: "Poslední hlášení doctor",
     hostDoctor: "Doctor hostitele",
     sessionActivity: "Aktivita relace",
     seenAt: "Viděno {{date}}",

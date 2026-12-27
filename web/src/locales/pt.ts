@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "O último operador ativo não pode ser desativado nem despromovido.",
     operatorHint: "Os operadores têm acesso a todos os repositórios.",
     operatorComputers: "Os computadores que esta pessoa adicionou também têm.",
+    findRepository: "Procurar um repositório",
+    noRepositoryMatch: "Nenhum repositório corresponde a esta pesquisa.",
+    reach: "Acesso atual",
   },
   admin: {
     eyebrow: "Controlo de acesso",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Limpar seleção",
     selectAllShown: "Selecionar todos os exibidos",
     selectedCount: "Selecionados {{count}} (máximo de {{maximum}})",
+    groupBy: "Agrupar por",
+    groupClient: "Cliente",
   },
   markdown: {
     formatting: "Formatação",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Verificado há mais de um dia, por isso diz pouco sobre o cliente agora.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Desatualizado (>24 h)",
+    doctorComputer: "Computador",
+    doctorLastSeen: "Visto pela última vez",
+    doctorLastReport: "Último relatório doctor",
     hostDoctor: "Doctor do host",
     sessionActivity: "Atividade da sessão",
     seenAt: "Visto {{date}}",

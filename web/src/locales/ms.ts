@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Pengendali aktif terakhir tidak boleh dinyahdayakan atau diturunkan peranannya.",
     operatorHint: "Pengendali mempunyai akses ke semua repositori.",
     operatorComputers: "Begitu juga komputer yang ditambah oleh orang ini.",
+    findRepository: "Cari repositori",
+    noRepositoryMatch: "Tiada repositori sepadan dengan carian ini.",
+    reach: "Akses semasa",
   },
   admin: {
     eyebrow: "Kawalan akses",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Kosongkan pilihan",
     selectAllShown: "Pilih semua yang ditunjukkan",
     selectedCount: "{{count}} penerima dipilih (maksimum {{maximum}})",
+    groupBy: "Kumpulkan mengikut",
+    groupClient: "Klien",
   },
   markdown: {
     formatting: "Pemformatan",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Disemak lebih sehari lalu, jadi laporan ini hanya memberikan sedikit maklumat tentang keadaan semasa klien.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Lapuk (>24 jam)",
+    doctorComputer: "Komputer",
+    doctorLastSeen: "Kali terakhir dilihat",
+    doctorLastReport: "Laporan doctor terakhir",
     hostDoctor: "Doctor hos",
     sessionActivity: "Aktiviti sesi",
     seenAt: "Dilihat {{date}}",

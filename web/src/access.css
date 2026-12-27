@@ -75,3 +75,34 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The saved access, apart from the form that changes it. */
+.iris-access-reach {
+  margin: .75rem 0 1rem;
+}
+
+.iris-access-reach h3 {
+  margin: 0 0 .35rem;
+  font-size: 1rem;
+}
+
+.iris-access-reach p {
+  margin: 0;
+}
+
+.iris-access-reach ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+  margin: 0;
+  padding: 0;
+  gap: .25rem 1.5rem;
+  list-style: none;
+}
+
+.iris-access-reach li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+  overflow-wrap: anywhere;
+}

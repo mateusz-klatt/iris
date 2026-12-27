@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Den sista aktiva operatören kan inte inaktiveras eller nedgraderas.",
     operatorHint: "Operatörer har åtkomst till alla kodarkiv.",
     operatorComputers: "Det har även datorerna som den här personen har lagt till.",
+    findRepository: "Hitta ett arkiv",
+    noRepositoryMatch: "Inget arkiv matchar sökningen.",
+    reach: "Nuvarande åtkomst",
   },
   admin: {
     eyebrow: "Åtkomstkontroll",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Rensa val",
     selectAllShown: "Markera alla visade",
     selectedCount: "{{count}} valda (högst {{maximum}})",
+    groupBy: "Gruppera efter",
+    groupClient: "Klient",
   },
   markdown: {
     formatting: "Formatering",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Kontrollerad för mer än en dag sedan, så den säger lite om klienten nu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Inaktuell (>24 h)",
+    doctorComputer: "Dator",
+    doctorLastSeen: "Senast sedd",
+    doctorLastReport: "Senaste doctor-rapporten",
     hostDoctor: "Värdens doctor",
     sessionActivity: "Sessionsaktivitet",
     seenAt: "Sedd {{date}}",

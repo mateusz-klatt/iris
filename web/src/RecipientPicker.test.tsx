@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { RecipientPicker } from "./RecipientPicker";
@@ -128,5 +128,39 @@ describe("recipient selection", () => {
     await user.type(search, "missing");
     expect(screen.queryByRole("button", { name: "Select all shown" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear selection" })).toBeNull();
+  });
+
+  it("groups agents by repository, computer or client and counts the chosen ones in each", async () => {
+    const first = sessionOverview.agents[0]!;
+    const agents = [
+      { ...first, id: "ag_1", name: "claude-one", host: "tower", repository_id: "rp_2" },
+      { ...first, id: "ag_2", name: "codex-two", client: "codex", host: "tower", repository_id: "rp_1" },
+      { ...first, id: "ag_3", name: "claude-three", host: "laptop", repository_id: "rp_2" },
+      { ...first, id: "ag_4", name: "claude-four", host: "laptop", repository_id: "rp_unlisted" },
+    ];
+    function Form() {
+      const [selected, setSelected] = useState<string[]>([]);
+      return <RecipientPicker agents={agents} projects={{ rp_1: "app · rp_1", rp_2: "app · rp_2" }} selected={selected} onChange={setSelected} />;
+    }
+    const user = userEvent.setup();
+    render(<Form />);
+    // The whole list is a group too: the fieldset.
+    const groups = () => screen.getAllByRole("group").slice(1).map((group) => group.querySelector("p")!.textContent);
+    expect(groups()).toEqual(["app · rp_1 0 / 1", "app · rp_2 0 / 2", "rp_unlisted 0 / 1"]);
+    await user.click(within(screen.getByRole("group", { name: /^app · rp_2/ })).getByRole("checkbox", { name: "claude-threeag_3" }));
+    expect(groups()).toEqual(["app · rp_1 0 / 1", "app · rp_2 1 / 2", "rp_unlisted 0 / 1"]);
+
+    // Outside its repository's group, an agent says which repository it works in.
+    const grouping = screen.getByRole("combobox", { name: "Group by" });
+    await user.selectOptions(grouping, "Computer");
+    expect(groups()).toEqual(["laptop 1 / 2", "tower 0 / 2"]);
+    expect(screen.getByRole("checkbox", { name: "claude-threeapp · rp_2 · ag_3" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "claude-fourag_4" })).not.toBeChecked();
+    await user.selectOptions(grouping, "Client");
+    expect(groups()).toEqual(["claude 1 / 3", "codex 0 / 1"]);
+
+    // The count is the group's, not only the search's.
+    await user.type(screen.getByRole("searchbox", { name: "Find recipients" }), "claude-one");
+    expect(groups()).toEqual(["claude 1 / 3"]);
   });
 });

@@ -171,6 +171,49 @@ describe("operator access editor", () => {
     expect(screen.getByText("rp_01234567")).toBeVisible();
   });
 
+  it("finds a repository by name or id without losing a grant that the search hides", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([operator, member]);
+    vi.mocked(updateAccess).mockResolvedValue({ ...member, edit_revision: 5 });
+    setup();
+    await chooseMember();
+    choose(accessA, "ro");
+    const search = screen.getByRole("searchbox", { name: "Find a repository" });
+    fireEvent.change(search, { target: { value: " RP_B " } });
+    expect(screen.queryByLabelText(accessA)).toBeNull();
+    choose(accessB, "rw");
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(screen.getByText("No repository matches this search.")).toBeVisible();
+    // Enter in the search does not save the form; Save does, with the hidden grants too.
+    await userEvent.type(search, "{Enter}");
+    expect(updateAccess).not.toHaveBeenCalled();
+    submit();
+    await screen.findByText(saved);
+    expect(vi.mocked(updateAccess).mock.calls[0]![1].grants).toEqual([{ repository_id: "rp_a", mode: "ro" }, { repository_id: "rp_b", mode: "rw" }]);
+  });
+
+  it("shows what an account can reach now, whatever is being edited", async () => {
+    const reader = { ...member, grants: [{ repository_id: "rp_gone", mode: "ro" as const }, { repository_id: "rp_b", mode: "rw" as const }, { repository_id: "rp_a", mode: "ro" as const }] };
+    const off = { ...reader, id: "ca_off", username: "Off", disabled: true };
+    const empty = { ...member, id: "ca_empty", username: "Empty" };
+    const none = { ...member, id: "ca_none", username: "Nobody", role: "none" };
+    vi.mocked(listAccounts).mockResolvedValue([operator, reader, off, empty, none]);
+    setup();
+    const reach = async () => within(await screen.findByRole("region", { name: "Can reach now" }));
+    expect((await reach()).getByText("Operators have access to every repository.")).toBeVisible();
+    await chooseMember();
+    const items = ["Repository A Read (ro)", "Repository B Read and send (rw)", "rp_gone Read (ro)"];
+    expect((await reach()).getAllByRole("listitem").map((item) => item.textContent)).toEqual(items);
+    choose(accessA, "rw");
+    expect((await reach()).getAllByRole("listitem").map((item) => item.textContent)).toEqual(items);
+    fireEvent.click(person(/^Off/));
+    expect((await reach()).getByText("Disabled")).toBeVisible();
+    expect((await reach()).queryByRole("listitem")).toBeNull();
+    for (const name of [/^Empty/, /^Nobody/]) {
+      fireEvent.click(person(name));
+      expect((await reach()).getByText("No grant")).toBeVisible();
+    }
+  });
+
   it("names a person by their role and state as well as their login", async () => {
     vi.mocked(listAccounts).mockResolvedValue([operator, { ...member, disabled: true }]);
     setup();

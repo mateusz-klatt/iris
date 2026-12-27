@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Վերջին ակտիվ օպերատորին չի կարելի անջատել կամ իջեցնել դերով։",
     operatorHint: "Օպերատորներին հասանելի են բոլոր շտեմարանները։",
     operatorComputers: "Դրանք հասանելի են նաև այս անձի ավելացրած համակարգիչներին։",
+    findRepository: "Գտնել պահոց",
+    noRepositoryMatch: "Այս որոնմանը ոչ մի պահոց չի համապատասխանում։",
+    reach: "Ընթացիկ հասանելիություն",
   },
   admin: {
     eyebrow: "Մուտքի կառավարում",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Մաքրել ընտրությունը",
     selectAllShown: "Ընտրել ցուցադրված բոլորը",
     selectedCount: "Ընտրված ստացողներ՝ {{count}} (առավելագույնը {{maximum}})",
+    groupBy: "Խմբավորել ըստ",
+    groupClient: "Հաճախորդ",
   },
   markdown: {
     formatting: "Ձևաչափում",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Ստուգվել է ավելի քան մեկ օր առաջ, ուստի հիմա քիչ բան է ասում կլիենտի մասին։",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Հնացած (>24 ժ)",
+    doctorComputer: "Համակարգիչ",
+    doctorLastSeen: "Վերջին անգամ տեսնվել է",
+    doctorLastReport: "Վերջին doctor հաշվետվությունը",
     hostDoctor: "Հոսթի doctor",
     sessionActivity: "Սեսիայի ակտիվություն",
     seenAt: "Տեսնվել է {{date}}",

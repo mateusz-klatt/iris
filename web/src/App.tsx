@@ -15,10 +15,7 @@ import {
   sendMessage,
   watchUi,
   type Agent,
-  type DoctorClient,
-  type DoctorReport,
   type DoctorReports,
-  type DoctorStatus,
   type OutgoingMail,
   type OutgoingMessage,
   type Overview,
@@ -31,7 +28,9 @@ import {
 } from "./api";
 import { DeliveryProblems } from "./DeliveryProblems";
 import { ClaimScopeLine, ClaimsPanel } from "./ClaimsPanel";
+import { hostDoctorOf } from "./doctorStatus";
 import { DraftBody, DraftReview } from "./DraftReview";
+import { ComputerSummaryTable, HostDoctorCell, HostReport } from "./HostReports";
 import { InactiveAgentsControls } from "./InactiveAgentsControls";
 import { PeoplePicker } from "./PeoplePicker";
 import { personName, unreadToYou, usePeople } from "./people";
@@ -295,30 +294,6 @@ function repositoryName(overview: Overview, id: string, t: TFunction): string {
   return repository === undefined ? id : recordName(repository, t);
 }
 
-function statusKey(status: DoctorStatus): `operator.${"statusOk" | "statusNotConfigured" | "statusNeedsHuman" | "statusSilent" | "statusSlow"}` {
-  switch (status) {
-    case "ok":
-      return "operator.statusOk";
-    case "not_configured":
-      return "operator.statusNotConfigured";
-    case "needs_human":
-      return "operator.statusNeedsHuman";
-    case "silent":
-      return "operator.statusSilent";
-    case "slow":
-      return "operator.statusSlow";
-  }
-}
-
-// doctorStatusKey separates a recent fail-open warning from a genuinely silent client so an
-// active host with a past 24 h timeout does not read as "no response" (docs/api.md).
-function doctorStatusKey(client: DoctorClient): ReturnType<typeof statusKey> | "operator.statusHookFailedOpen" {
-  if (client.status === "silent" && client.detail?.startsWith("hook failed open")) {
-    return "operator.statusHookFailedOpen";
-  }
-  return statusKey(client.status);
-}
-
 function recipientsOf(value: string): string[] {
   return value
     .split(",")
@@ -328,23 +303,6 @@ function recipientsOf(value: string): string[] {
 
 function humanKey(): string {
   return `human:${crypto.randomUUID()}`;
-}
-
-// hostDoctorOf is what the session's own host last reported for its client (ADR 007), together
-// with the report's checked_at timestamp so the fleet table can show age and staleness rather
-// than presenting a host doctor snapshot as current session liveness.
-function hostDoctorOf(doctor: DoctorReports | null, agent: Agent): { report: DoctorReport; client: DoctorClient } | undefined {
-  const report = doctor?.hosts.find((item) => item.host === agent.host);
-  const client = report?.clients.find((item) => item.client === agent.client);
-  return report !== undefined && client !== undefined ? { report, client } : undefined;
-}
-
-// staleAfter is how old a report may be before it says little about the client now (ADR 007).
-const staleAfter = 24 * 60 * 60 * 1000;
-
-function isReportStale(report: DoctorReport): boolean {
-  // An age that cannot be read is no fresher than an old one.
-  return report.checked_at === null || !(Date.now() - Date.parse(report.checked_at) <= staleAfter);
 }
 
 function SessionActivity({ agent, quietMinutes }: { agent: Agent; quietMinutes?: number }) {
@@ -369,59 +327,6 @@ function SessionActivity({ agent, quietMinutes }: { agent: Agent; quietMinutes?:
       {noSignal ? <span>{t("silence.noSignal")}</span> : null}
       {parts.length > 0 ? <span>{parts.join(" · ")}</span> : null}
     </div>
-  );
-}
-
-function HostDoctorCell({ entry }: { entry: { report: DoctorReport; client: DoctorClient } | undefined }) {
-  const { t, i18n } = useTranslation();
-  if (entry === undefined) {
-    return <td data-health="none">{t("operator.noHostReport")}</td>;
-  }
-  const { report, client } = entry;
-  const stale = isReportStale(report);
-  const checked = report.checked_at ? formatWhen(report.checked_at, i18n.language) : "";
-  return (
-    <td
-      className="host-doctor-cell"
-      data-health={client.status}
-      data-stale={stale ? "yes" : "no"}
-      title={client.detail || undefined}
-    >
-      <span>{t(doctorStatusKey(client))}</span>
-      {checked ? <small>{t("operator.checkedAt", { date: checked })}</small> : null}
-      {stale ? <small className="stale-note">{t("operator.doctorStaleShort")}</small> : null}
-    </td>
-  );
-}
-
-function HostReport({ report }: { report: DoctorReport }) {
-  const { t, i18n } = useTranslation();
-  const stale = isReportStale(report);
-  return (
-    <section className="host-report" data-host={report.host} data-stale={stale ? "yes" : "no"} aria-label={report.host === "unknown" ? t("operator.doctorUnknownHost") : report.host}>
-      <h2>{report.host === "unknown" ? t("operator.doctorUnknownHost") : report.host}</h2>
-      {report.checked_at !== null ? <p>{t("operator.checkedAt", { date: formatWhen(report.checked_at, i18n.language) })}</p> : null}
-      {stale ? <p className="stale-note">{t("operator.doctorStale")}</p> : null}
-      <ul className="message-list">
-        {report.clients.map((client) => (
-          <li key={client.client}>
-            <article className="message-row" data-client={client.client} data-status={client.status}>
-              <div>
-                <strong>{client.client}</strong>
-                <small>
-                  {t("operator.version")}: {client.version ? client.version : t("operator.none")}
-                </small>
-              </div>
-              <span className="status">{t(doctorStatusKey(client))}</span>
-              <p>
-                {client.status === "silent" || client.status === "slow" ? <span>{t("operator.cause")}: </span> : null}
-                {client.detail}
-              </p>
-            </article>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -696,6 +601,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const composeCanSend = mayWriteIn(composeRepository);
   const editCompose = (change: Partial<Draft>) => setCompose(edited(compose, { origin: composeRepository, ...change }));
   const canCompose: boolean | null = !member ? true : overview === null ? null : writableRepositories.length > 0;
+  const repositoryLabels = Object.fromEntries((overview?.repositories ?? []).map((repository, _, all) => [repository.id, recordChoice(repository, all, t)]));
   const outsideScopes = Object.fromEntries((overview?.repositories ?? []).filter((repository) => repository.kind === "outside").map((repository) => [repository.id, recordName(repository, t)]));
   // Absent on a hub that knows no mail to people, such as one rolled back under an open tab.
   const hubNamesPeople = overview?.unread_to_you !== undefined;
@@ -2206,7 +2112,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     }}
                   >
                     <h3>{t("operator.reply")}</h3>
-                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
+                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} projects={repositoryLabels} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
                       {t("operator.recipients")}
                       <input id="iris-reply-to" name="reply_to" aria-describedby="iris-reply-recipient-count" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
                     </label>}
@@ -2257,6 +2163,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 </button>
               </div>
               <p>{t("operator.doctorHint", { command: "iris doctor" })}</p>
+              <ComputerSummaryTable doctor={doctor} agents={overview.agents} />
               {doctor === null || doctor.hosts.length === 0 ? (
                 <p className="state-panel">{t("operator.doctorMissing", { command: "iris doctor" })}</p>
               ) : (
@@ -2397,7 +2304,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordChoice(repository, overview.repositories, t)}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
+                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} projects={repositoryLabels} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
                 {hubNamesPeople ? <PeoplePicker repositoryId={composeRepository} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ people: ids })} /> : null}
                 <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length + compose.people.length} />
                 <label>

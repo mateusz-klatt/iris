@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Ultimul operator activ nu poate fi dezactivat sau retrogradat.",
     operatorHint: "Operatorii au acces la toate depozitele.",
     operatorComputers: "Au acces și computerele adăugate de această persoană.",
+    findRepository: "Caută un depozit",
+    noRepositoryMatch: "Niciun depozit nu corespunde căutării.",
+    reach: "Acces actual",
   },
   admin: {
     eyebrow: "Controlul accesului",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Șterge selecția",
     selectAllShown: "Selectează tot ce este afișat",
     selectedCount: "S-au selectat {{count}} (maximum {{maximum}})",
+    groupBy: "Grupează după",
+    groupClient: "Client",
   },
   markdown: {
     formatting: "Formatare",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Verificat acum mai mult de o zi, deci spune puțin despre client acum.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Învechit (>24 h)",
+    doctorComputer: "Calculator",
+    doctorLastSeen: "Văzut ultima dată",
+    doctorLastReport: "Ultimul raport doctor",
     hostDoctor: "Doctor al gazdei",
     sessionActivity: "Activitatea sesiunii",
     seenAt: "Văzut {{date}}",

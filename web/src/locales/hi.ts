@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "अंतिम सक्षम ऑपरेटर को अक्षम या पदावनत नहीं किया जा सकता।",
     operatorHint: "ऑपरेटरों को सभी रिपॉज़िटरी की पहुँच होती है।",
     operatorComputers: "इस व्यक्ति के जोड़े हुए कंप्यूटरों को भी होती है।",
+    findRepository: "रिपॉज़िटरी खोजें",
+    noRepositoryMatch: "इस खोज से कोई रिपॉज़िटरी मेल नहीं खाती।",
+    reach: "वर्तमान पहुँच",
   },
   admin: {
     eyebrow: "पहुँच नियंत्रण",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "चयन साफ़ करें",
     selectAllShown: "दिखाए गए सभी चुनें",
     selectedCount: "{{count}} प्राप्तकर्ता चुने गए (अधिकतम {{maximum}})",
+    groupBy: "इसके अनुसार समूह बनाएँ",
+    groupClient: "क्लाइंट",
   },
   markdown: {
     formatting: "फ़ॉर्मेटिंग",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "एक दिन से अधिक पहले जाँचा गया, इसलिए यह अब क्लाइंट के बारे में कम बताता है।",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "पुराना (>24 घंटे)",
+    doctorComputer: "कंप्यूटर",
+    doctorLastSeen: "पिछली बार देखा गया",
+    doctorLastReport: "पिछली doctor रिपोर्ट",
     hostDoctor: "होस्ट doctor",
     sessionActivity: "सत्र गतिविधि",
     seenAt: "अंतिम बार दिखा {{date}}",

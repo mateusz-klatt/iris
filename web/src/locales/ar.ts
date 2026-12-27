@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "لا يمكن تعطيل آخر مشغّل مفعّل أو تخفيض دوره.",
     operatorHint: "يمكن للمشغّلين الوصول إلى جميع المستودعات.",
     operatorComputers: "وكذلك أجهزة الكمبيوتر التي أضافها هذا الشخص.",
+    findRepository: "ابحث عن مستودع",
+    noRepositoryMatch: "لا يوجد مستودع يطابق هذا البحث.",
+    reach: "يمكنه الوصول الآن إلى",
   },
   admin: {
     eyebrow: "التحكم في الوصول",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "مسح التحديد",
     selectAllShown: "تحديد كل الظاهرين",
     selectedCount: "تم تحديد {{count}} (الحد الأقصى {{maximum}})",
+    groupBy: "تجميع حسب",
+    groupClient: "العميل",
   },
   markdown: {
     formatting: "التنسيق",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "فُحص قبل أكثر من يوم، لذا لا يقول الكثير عن العميل الآن.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "قديم (>24 ساعة)",
+    doctorComputer: "الكمبيوتر",
+    doctorLastSeen: "آخر ظهور",
+    doctorLastReport: "آخر تقرير doctor",
     hostDoctor: "تقرير doctor للجهاز",
     sessionActivity: "نشاط الجلسة",
     seenAt: "آخر ظهور {{date}}",

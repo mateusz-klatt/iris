@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Az utolsó aktív operátor nem tiltható le és nem fokozható le.",
     operatorHint: "Az operátorok minden adattárhoz hozzáférnek.",
     operatorComputers: "Az általa hozzáadott számítógépek is hozzáférnek.",
+    findRepository: "Tároló keresése",
+    noRepositoryMatch: "Egy tároló sem felel meg a keresésnek.",
+    reach: "Jelenlegi hozzáférés",
   },
   admin: {
     eyebrow: "Hozzáférés-vezérlés",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Kijelölés törlése",
     selectAllShown: "Összes megjelenített kijelölése",
     selectedCount: "{{count}} kiválasztva (legfeljebb {{maximum}} címzett)",
+    groupBy: "Csoportosítás",
+    groupClient: "Kliens",
   },
   markdown: {
     formatting: "Formázás",
@@ -174,6 +179,9 @@ const translation = {
     doctorStale: "Több mint egy napja ellenőrizve, így most keveset mond a kliensről.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Elavult (>24 óra)",
+    doctorComputer: "Számítógép",
+    doctorLastSeen: "Utoljára látva",
+    doctorLastReport: "Utolsó doctor-jelentés",
     hostDoctor: "Gép doctor-jelentése",
     sessionActivity: "Munkamenet-aktivitás",
     seenAt: "Látva {{date}}",
