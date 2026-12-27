@@ -81,23 +81,25 @@ func TestADoctorReportSaysWhenItsHostWasLastSeen(t *testing.T) {
 	lastSeen := func(filter string) map[string]any {
 		seen := map[string]any{}
 		for _, report := range call(t, s, "ui_doctor_get", Request{Host: filter})["hosts"].([]map[string]any) {
-			seen[report["host"].(string)] = report["last_seen"]
+			if at, known := report["last_seen"]; known {
+				seen[report["host"].(string)] = at
+			}
 		}
 		return seen
 	}
-	if seen := lastSeen(""); len(seen) != 2 || seen["host"] != nil || seen["idle"] != nil {
+	if seen := lastSeen(""); len(seen) != 0 {
 		t.Fatal("a host without a session was seen", seen)
 	}
 	first, _ := session(t, s, 1)
 	second, _ := session(t, s, 2)
 	clock.advance(time.Minute)
-	call(t, s, "heartbeat", first)
+	call(t, s, "heartbeat", Request{ExecutionID: first.ExecutionID, Generation: first.Generation, Source: "shim"})
 	want := clock.Now().UTC().Format(time.RFC3339Nano)
 	clock.advance(time.Minute)
 	call(t, s, "end", first)
 	call(t, s, "end", second)
 	for _, filter := range []string{"", "host"} {
-		if seen := lastSeen(filter); seen["host"] != want || seen["idle"] != nil {
+		if seen := lastSeen(filter); len(seen) != 1 || seen["host"] != want {
 			t.Fatalf("filter %q: %v, want the first session's heartbeat at %s", filter, seen, want)
 		}
 	}

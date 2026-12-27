@@ -185,7 +185,10 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 			if err := json.Unmarshal([]byte(raw), &report); err != nil {
 				return nil, err
 			}
-			report["host"], report["last_seen"] = host, timestamp(seen)
+			report["host"] = host
+			if seen.Valid {
+				report["last_seen"] = timestamp(seen)
+			}
 			hosts = append(hosts, report)
 		}
 		if err := rows.Err(); err != nil {

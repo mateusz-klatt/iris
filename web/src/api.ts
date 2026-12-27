@@ -251,8 +251,8 @@ export interface DoctorClient {
 export interface DoctorReport {
   host: string;
   checked_at: string | null;
-  /** When the hub last heard from any session on this host, live or ended. A hub up to v1.7.2 omits it. */
-  last_seen?: string | null;
+  /** When the hub last heard from any session on this host, live or ended. Absent without one, and from a hub up to v1.7.2. */
+  last_seen?: string;
   clients: DoctorClient[];
 }
 
