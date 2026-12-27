@@ -530,11 +530,10 @@ for an already empty legacy repository when emptiness is first recorded.
 
 Keep the repository while any `Agent` row still references it through the required foreign key
 `Agent.repository_id`. A surviving `Event.agent_id` reference can keep a tombstone after all of
-its Executions are gone. Within the sweep transaction, apply the existing pruning rules first,
+its Executions are gone. Apply the existing pruning rules first,
 physically delete retired Agent rows once their last reference or retry dependency is gone, and
 only then delete eligible repositories with no Agent rows left. Defer repository deletion while
-an Agent remains. Attempting that deletion would violate the foreign key and roll back the
-whole sweep, including event pruning.
+an Agent remains. Attempting that deletion would violate the foreign key and end the sweep.
 
 Keep the repository while an Execution, claim, waiter or outstanding idempotency record still
 references it. Claims and waiters can name a repository from an Execution in another one
@@ -543,8 +542,8 @@ rules for console grants, including revoking affected sessions and advancing acc
 in the same transaction. A later checkout can acquire a new id through ordinary discovery.
 Old id-based addresses can fail, and old grants confer no access on that new id.
 
-Apply the eligibility checks, retirement, deletion and console change notification in one writer
-transaction (D9 and §5). A registration or incoming delivery that commits first can block
+Apply the eligibility checks of a retirement or a deletion, the change itself and its console
+notification in one writer transaction (D9 and §5; the steps are in the amendment of 2026-12-27). A registration or incoming delivery that commits first can block
 retirement. A send to a mailbox retired first gets the usual unknown-recipient response. Report
 Agent retirements and repository removals in the sweep log. A failing transaction publishes
 neither a partial cleanup nor a change notification. The sweep cannot tell a probe from a real
@@ -625,15 +624,22 @@ waiting for up to 18 seconds. The sweep now commits in steps, and the writer is 
 
 1. **History:** events with `pruned_through`, retry records, finished claims and the saved clocks,
    in one transaction. A clock that cannot be saved still deletes nothing (ADR 047).
-2. **Executions:** listed once on a read-only connection, then deleted one per transaction with their
-   cursors, waiters, shell snapshots and events. Each transaction checks again that nothing names
-   the Execution, because a session can have started to use it since.
-3. **Mailboxes and repositories:** decisions 8 to 10 in one transaction, with the console's
-   notification. A failure here publishes neither a partial cleanup nor a notification, but it no
-   longer undoes steps 1 and 2.
-4. **Connector credentials** in batches, as before (ADR 045).
+2. **Mailboxes:** retirement (decision 8), the contacts it clears, the dates of repositories it
+   leaves empty and the console's notification, in one transaction. This comes before step 3: a
+   session that registers in between is still refused by its ended Execution. In the other order
+   it would take over the mailbox that is due for retirement.
+3. **Executions:** listed once on a read-only connection, then deleted one per transaction with their
+   cursors, waiters, shell snapshots and events. Each transaction checks again that no mail, claim or
+   other Execution names it, because a session can have started to use it since. A claim delegation
+   doesn't keep an Execution. It goes with it, as before.
+4. **Repositories:** retired mailboxes that nothing refers to, then empty repositories (decision 10)
+   with their grants, aliases and the console's notification, in one transaction.
+5. **Connector credentials** in batches, as before (ADR 045).
 
-A step that fails ends the sweep with an error, and the next sweep continues with what is left. No
-index was added: it would cost every ack and claim a write, and would need a migration. One
+Each step reads the clock after it gets the writer, so a repository is never dated empty earlier than
+it was. A step that fails publishes none of its own changes and ends the sweep with an error. The
+steps before it stay, though the log doesn't give their counts, and the next sweep continues.
+
+No index was added: it would cost every ack and claim a write, and would need a migration. One
 deletion still reads the unindexed tables, so the time the writer is held for one Execution grows with
 the history. This doesn't change the wait when many sessions start at once.

@@ -37,24 +37,28 @@ func TestTheSweepKeepsAnExecutionThatSomethingNames(t *testing.T) {
 						retentionWrite(t, s, write)
 					}
 				}
-				ctx := t.Context()
+				locks, want := 0, 5
 				if listed {
-					locks := 0
-					ctx = withLockObserver(ctx, lockObserver{
-						beforeLock: func() {
-							// The first lock is the history's, the second the first Execution's.
-							if locks++; locks == 2 {
-								refer()
-							}
-						},
-						afterUnlock: func(time.Duration, time.Duration) {},
-					})
+					want = 6
 				} else {
 					refer()
 				}
+				ctx := withLockObserver(t.Context(), lockObserver{
+					beforeLock: func() {
+						// The history and the mailboxes come first, then the first Execution.
+						if locks++; listed && locks == 3 {
+							refer()
+						}
+					},
+					afterUnlock: func(time.Duration, time.Duration) {},
+				})
 				removed, err := s.Sweep(ctx)
 				if err != nil || removed["executions"] != 1 {
 					t.Fatalf("want only the unnamed Execution removed: %v %v", removed, err)
+				}
+				// One that was named before the list takes no transaction of its own.
+				if locks != want {
+					t.Fatalf("the sweep took the writer %d times, want %d", locks, want)
 				}
 				if rowCount(t, s, "SELECT COUNT(*) FROM Execution x JOIN Cursor c ON c.execution_id=x.id WHERE x.session_id='old'") != 1 {
 					t.Fatal("the named Execution lost its row or its cursor")
@@ -81,8 +85,8 @@ func TestTheSweepRemovesEachExecutionInItsOwnTransaction(t *testing.T) {
 	if removed, err := s.Sweep(ctx); err != nil || removed["executions"] != 3 {
 		t.Fatal(removed, err)
 	}
-	// The history, three Executions, the mailboxes, one batch of connector credentials.
-	want := []int{3, 2, 1, 0, 0, 0}
+	// The history, the mailboxes, three Executions, the repositories, one batch of connector credentials.
+	want := []int{3, 3, 2, 1, 0, 0, 0}
 	if len(left) != len(want) {
 		t.Fatalf("Executions left after each transaction: %v, want %v", left, want)
 	}
@@ -93,8 +97,64 @@ func TestTheSweepRemovesEachExecutionInItsOwnTransaction(t *testing.T) {
 	}
 }
 
-// Whichever statement fails, the sweep reports it, leaves no Execution half removed and no
-// mailbox retired without its repository step, and the next sweep finishes the work.
+// Whenever an ended session asks to register again during a sweep, it is refused or gets a new
+// mailbox. The one the sweep retires is never taken over.
+func TestARegistrationBetweenSweepStepsNeverRevivesTheOldMailbox(t *testing.T) {
+	for at, refused := range []bool{true, true, true, false, false} {
+		s, clock, _ := testStore(t)
+		_, old := ended(t, s, "again")
+		agent := old["agent"].(map[string]any)["id"]
+		clock.advance(finishedHorizon + time.Millisecond)
+		locks := 0
+		var out map[string]any
+		var registerErr error
+		ctx := withLockObserver(t.Context(), lockObserver{
+			beforeLock: func() {
+				if locks++; locks == at+1 {
+					out, registerErr = s.Call(t.Context(), "sessions", Request{Client: "codex", Host: "probe", SessionID: "again", Cwd: "/again", RemoteURL: "https://again.example/r.git"})
+				}
+			},
+			afterUnlock: func(time.Duration, time.Duration) {},
+		})
+		if removed, err := s.Sweep(ctx); err != nil || removed["agents"] != 1 || locks != 5 {
+			t.Fatalf("before transaction %d: %v %v, %d transactions", at+1, removed, err, locks)
+		}
+		var refusal *Error
+		if refused {
+			if !errors.As(registerErr, &refusal) || refusal.Code != "lost" {
+				t.Fatalf("before transaction %d the ended session was not refused: %v %v", at+1, out, registerErr)
+			}
+		} else if registerErr != nil || out["agent"].(map[string]any)["id"] == agent {
+			t.Fatalf("before transaction %d the session took over the old mailbox: %v %v", at+1, out, registerErr)
+		}
+		if rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NULL", agent) != 0 {
+			t.Fatalf("before transaction %d the registration kept the old mailbox", at+1)
+		}
+	}
+}
+
+// A repository counts as empty from the moment the sweep has the writer, not from when it began
+// to wait for it.
+func TestARepositoryIsNotEmptyBeforeTheSweepSeesIt(t *testing.T) {
+	s, clock, _ := testStore(t)
+	ended(t, s, "slow")
+	clock.advance(finishedHorizon + time.Millisecond)
+	ctx := withLockObserver(t.Context(), lockObserver{
+		beforeLock:  func() { clock.advance(time.Minute) },
+		afterUnlock: func(time.Duration, time.Duration) {},
+	})
+	start := clock.Now()
+	if removed, err := s.Sweep(ctx); err != nil || removed["agents"] != 1 {
+		t.Fatal(removed, err)
+	}
+	// The second transaction retires the mailbox.
+	if rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE empty_since_ms=?", start.Add(2*time.Minute).UnixMilli()) != 1 {
+		t.Fatal("the repository's empty time is not when its last mailbox retired")
+	}
+}
+
+// Whichever statement fails, the sweep reports it, leaves no step half done and no
+// Execution removed before its mailbox retired, and the next sweep finishes the work.
 func TestASweepThatFailsAnywhereIsFinishedByTheNext(t *testing.T) {
 	for at := 1; ; at++ {
 		s, clock, file := testStore(t)
@@ -103,6 +163,7 @@ func TestASweepThatFailsAnywhereIsFinishedByTheNext(t *testing.T) {
 		retentionWrite(t, s, "INSERT INTO Cursor(consumer_id,execution_id,seq) SELECT session_id,id,0 FROM Execution")
 		clock.advance(finishedHorizon + time.Millisecond)
 		retentionWrite(t, s, "INSERT INTO Repository(id,root_commit,empty_since_ms) VALUES('empty','',?)", clock.Now().Add(-finishedHorizon).UnixMilli())
+		retentionWrite(t, s, "INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT 'claim_changed',id,'o',0,1000 FROM Agent")
 		f := installFaultDriver(t, s, file)
 		f.at = at
 		removed, err := s.Sweep(t.Context())
@@ -119,10 +180,16 @@ func TestASweepThatFailsAnywhereIsFinishedByTheNext(t *testing.T) {
 		if rowCount(t, s, "SELECT COUNT(*) FROM Execution") != rowCount(t, s, "SELECT COUNT(*) FROM Cursor") {
 			t.Fatalf("fault %d left an Execution half removed", at)
 		}
+		if n := rowCount(t, s, "SELECT COUNT(*) FROM Agent a WHERE (a.pruned_through=1000)=EXISTS(SELECT 1 FROM Event WHERE agent_id=a.id)"); n != 0 {
+			t.Fatalf("fault %d split an event's removal from its mark for %d mailboxes", at, n)
+		}
 		live := rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE retired_ms IS NULL")
-		empty := rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id='empty'")
-		if live != 2*empty {
-			t.Fatalf("fault %d split the mailbox step: %d live mailboxes, %d empty repositories", at, live, empty)
+		dated := rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id<>'empty' AND empty_since_ms IS NOT NULL")
+		if live+dated != 2 || (live != 0 && dated != 0) {
+			t.Fatalf("fault %d split the retirement: %d live mailboxes, %d repositories dated empty", at, live, dated)
+		}
+		if live != 0 && (rowCount(t, s, "SELECT COUNT(*) FROM Execution") != 2 || rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id='empty'") != 1) {
+			t.Fatalf("fault %d let a later step run before the mailboxes retired", at)
 		}
 		if _, err = s.Sweep(t.Context()); err != nil {
 			t.Fatalf("the sweep after fault %d: %v", at, err)

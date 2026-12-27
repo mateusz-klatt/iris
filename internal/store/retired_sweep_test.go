@@ -322,34 +322,37 @@ func TestSweepSerializesWithRegistrationAndIncomingMail(t *testing.T) {
 	}
 }
 
-func TestFailedRepositorySweepPublishesNeitherCleanupNorNotification(t *testing.T) {
+func TestAFailedCleanupStepPublishesNeitherItsChangesNorANotification(t *testing.T) {
 	s, clock, _ := testStore(t)
 	_, registered := ended(t, s, "retention-failure")
 	agent := registered["agent"].(map[string]any)["id"]
 	clock.advance(finishedHorizon)
 	// A second already empty repository reaches its deadline during the same sweep.
 	retentionWrite(t, s, "INSERT INTO Repository(id,root_commit,empty_since_ms) VALUES('empty','',?)", clock.Now().Add(-finishedHorizon).UnixMilli())
-	// Events, claims and Executions go in transactions of their own, so a first failed sweep
-	// commits what is old enough there. The later ones have only the mailboxes and repositories left to do.
-	retentionWrite(t, s, "CREATE TRIGGER reject_retention BEFORE DELETE ON Repository BEGIN SELECT RAISE(ABORT,'retention write refused'); END")
-	if counts, err := s.Sweep(context.Background()); err == nil || len(counts) != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Event") != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NULL", agent) != 1 {
-		t.Fatal("a failed mailbox step undid the committed steps or kept its own", counts, err)
+	retired := func() int {
+		return rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NOT NULL", agent)
 	}
-	retentionWrite(t, s, "DROP TRIGGER reject_retention")
-	before, changes := databaseState(t, s), s.Changes()
-	for _, mutation := range []string{"DELETE ON Repository", "INSERT ON Event"} {
-		retentionWrite(t, s, "CREATE TRIGGER reject_retention BEFORE "+mutation+" BEGIN SELECT RAISE(ABORT,'retention write refused'); END")
+	for _, step := range []struct {
+		mutation string
+		retired  int
+	}{{"INSERT ON Event", 0}, {"DELETE ON Repository", 1}} {
+		retentionWrite(t, s, "CREATE TRIGGER reject_retention BEFORE "+step.mutation+" BEGIN SELECT RAISE(ABORT,'retention write refused'); END")
+		// The first failure commits the steps before it, which the next sweep has no work for.
+		if counts, err := s.Sweep(context.Background()); err == nil || len(counts) != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id IS NOT NULL") != 0 || retired() != step.retired {
+			t.Fatal("a failed step undid the committed ones or kept its own", step.mutation, counts, err)
+		}
+		before, changes := databaseState(t, s), s.Changes()
 		if counts, err := s.Sweep(context.Background()); err == nil || len(counts) != 0 || databaseState(t, s) != before {
-			t.Fatal("a failed sweep exposed partial counts or cleanup", mutation, counts, err)
+			t.Fatal("a failed sweep exposed partial counts or cleanup", step.mutation, counts, err)
 		}
 		select {
 		case <-changes:
-			t.Fatal("a failed sweep notified streams", mutation)
+			t.Fatal("a failed sweep notified streams", step.mutation)
 		default:
 		}
 		retentionWrite(t, s, "DROP TRIGGER reject_retention")
 	}
-	if counts := sweep(t, s); counts["agents"] != 1 || counts["repositories"] != 1 || rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NOT NULL", agent) != 1 {
+	if counts := sweep(t, s); counts["agents"] != 0 || counts["repositories"] != 1 || retired() != 1 {
 		t.Fatal("retry did not complete both cleanup phases", counts)
 	}
 }
