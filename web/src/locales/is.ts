@@ -271,7 +271,7 @@ const translation = {
     linkUnavailable: "Þessi hlekkur er ekki tiltækur.",
     emptyThreads: "Engir þræðir í þessu yfirliti.",
     emptyUnread: "Engir ólesnir þræðir í þessu yfirliti.",
-    unreadOnly: "Aðeins ólesið",
+    unreadOnly: "Aðeins ólesnir",
     lastFrom: "síðustu: {{name}}",
     olderThreads: "Eldri þræðir",
     unread: "{{count}} ólesin",

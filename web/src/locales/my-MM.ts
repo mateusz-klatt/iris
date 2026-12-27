@@ -419,10 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "မဲပေးခြင်း",
-    list: "မဲပေးမှုများ",
-    loading: "မဲပေးမှုများကို ဖွင့်နေသည်…",
-    empty: "မဲပေးမှု မရှိသေးပါ။",
-    older: "ယခင် မဲပေးမှုများ",
+    list: "မဲဆန္ဒကောက်ယူမှုများ",
+    loading: "မဲဆန္ဒကောက်ယူမှုများကို ရယူနေသည်…",
+    empty: "မဲဆန္ဒကောက်ယူမှု မရှိသေးပါ။",
+    older: "ယခင် မဲဆန္ဒကောက်ယူမှုများ",
     open: "{{date}} အထိ ဖွင့်ထားသည်",
     closed: "ပိတ်ပြီး",
     voted: "{{voters}} ဦးအနက် {{voted}} ဦး မဲပေးပြီး",

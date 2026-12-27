@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "./App";
 import type { ListedVote, Overview, ThreadSummary, WatchFrame } from "./api";
-import { operatorSession, server, sessionOverview, threadsPage } from "./test/server";
+import { operatorSession, server, sessionOverview, threadDetail, threadsPage } from "./test/server";
 
 const vote: ListedVote = {
   vote_id: "ms_root", thread_id: "ms_root", subject: "Release tonight?", asked_at: "2026-11-06T10:00:00Z", repository_id: "rp_iris",
@@ -85,6 +85,38 @@ describe("the page of votes", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Votes" })).toBeVisible();
   });
 
+  it("reads a vote's conversation anew when it was open in one repository's view", async () => {
+    // That view leaves out the messages of others, so it must not stand in for the whole conversation.
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    server.use(http.get("*/v1/ui/threads/ms_root", async ({ request }) => {
+      if (new URL(request.url).searchParams.has("repository_id")) {
+        return HttpResponse.json(threadDetail);
+      }
+      await held;
+      return HttpResponse.json({ ...threadDetail, messages: [{ ...threadDetail.messages[0]!, body: "The whole conversation." }] });
+    }));
+    const user = userEvent.setup();
+    open("#/messages?repository_id=rp_iris");
+    await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
+    expect(await screen.findByText("All checks passed.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Votes1" }));
+    await user.click(await screen.findByRole("button", { name: "Release tonight?" }));
+    await hashIs("#/activity/thread/ms_root");
+    expect(screen.queryByText("All checks passed.")).toBeNull();
+    answer();
+    expect(await screen.findByText("The whole conversation.")).toBeVisible();
+  });
+
+  it("gives the focus to the list after a vote's conversation, since the question is on a hidden page", async () => {
+    const user = userEvent.setup();
+    open("#/votes");
+    await user.click(await screen.findByRole("button", { name: "Release tonight?" }));
+    expect(await screen.findByRole("heading", { name: "Rollout check" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Threads" })).toHaveFocus());
+  });
+
   it("opens a member's vote in their one mailbox", async () => {
     signInAsMember();
     const user = userEvent.setup();
@@ -155,6 +187,18 @@ describe("a hub that lists no votes", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "All activity" })).toBeVisible();
     await hashIs("#/activity");
     await waitFor(() => expect(hub.listed.at(-1)!.has("unread")).toBe(false));
+  });
+
+  it("closes the open conversation when the address of the votes is followed", async () => {
+    open("#/activity/thread/ms_root");
+    expect(await screen.findByText("All checks passed.")).toBeVisible();
+    act(() => {
+      window.history.pushState(null, "", "/#/votes");
+      window.dispatchEvent(new Event("popstate"));
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: "My messages" })).toBeVisible();
+    await hashIs("#/messages");
+    expect(screen.queryByText("All checks passed.")).toBeNull();
   });
 
   it("does so too when the address is followed later", async () => {

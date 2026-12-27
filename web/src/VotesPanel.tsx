@@ -24,12 +24,13 @@ export function VotesPanel({ active, repositories, revision, onOpenThread }: Pro
   const read = useCallback(async (signal: AbortSignal) => {
     try {
       // Every read walks all the opened pages from the start, because a vote moves when it closes. One
-      // that closes between two pages is on both, and the later page has its newer state.
+      // that closes between two pages is on both, and the later page has its newer state and place.
       const votes = new Map<string, ListedVote>();
       let before = "";
       for (let page = 0; page < pages && (page === 0 || before !== ""); page++) {
         const answer = await listVotes({ before }, signal);
         for (const vote of answer.votes) {
+          votes.delete(vote.vote_id);
           votes.set(vote.vote_id, vote);
         }
         before = answer.next;

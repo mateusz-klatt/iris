@@ -271,7 +271,7 @@ const translation = {
     linkUnavailable: "הקישור הזה אינו זמין.",
     emptyThreads: "אין שרשורים בתצוגה הזו.",
     emptyUnread: "אין שרשורים שלא נקראו בתצוגה הזו.",
-    unreadOnly: "רק שלא נקראו",
+    unreadOnly: "רק שרשורים שלא נקראו",
     lastFrom: "אחרונה: {{name}}",
     olderThreads: "שרשורים ישנים יותר",
     unread: "לא נקראו: {{count}}",

@@ -271,7 +271,7 @@ const translation = {
     linkUnavailable: "Tento odkaz není dostupný.",
     emptyThreads: "V tomto zobrazení nejsou žádná vlákna.",
     emptyUnread: "V tomto zobrazení nejsou žádná nepřečtená vlákna.",
-    unreadOnly: "Jen nepřečtené",
+    unreadOnly: "Jen nepřečtená",
     lastFrom: "poslední: {{name}}",
     olderThreads: "Starší vlákna",
     unread: "Nepřečteno: {{count}}",
