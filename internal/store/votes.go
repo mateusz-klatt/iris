@@ -198,7 +198,7 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 		if err = t.replayDeliveries(out, "unknown vote"); err != nil {
 			return nil, err
 		}
-		out["vote"], err = t.voteResult(e.AgentID, r.VoteID)
+		out["vote"], err = t.voteResult(e.AgentID, r.VoteID, t.s.clock.Now())
 		return out, err
 	}
 	v, err := t.voteOf(e.AgentID, r.VoteID)
@@ -213,7 +213,7 @@ func (t *transaction) castBallot(r Request) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	if out["vote"], err = t.voteResult(e.AgentID, v.id); err != nil {
+	if out["vote"], err = t.voteResult(e.AgentID, v.id, t.s.clock.Now()); err != nil {
 		return nil, err
 	}
 	return out, t.remember(e, r.Key, "vote_cast", r, out)
@@ -279,7 +279,7 @@ func (t *transaction) votes(r Request) (map[string]any, error) {
 	}
 	visible, args := t.scope.sql("m.repository_id", false)
 	return t.votePage(r, e.AgentID, "v.message_id IN (SELECT message_id FROM Vote WHERE opener_id=? UNION SELECT vote_id FROM VoteBallot WHERE agent_id=?) AND "+visible,
-		append([]any{e.AgentID, e.AgentID}, args...), func(id string) (map[string]any, error) { return t.voteResult(e.AgentID, id) })
+		append([]any{e.AgentID, e.AgentID}, args...), func(id string, now time.Time) (map[string]any, error) { return t.voteResult(e.AgentID, id, now) })
 }
 
 // consoleVotes lists the votes whose question an account may read, or gives the one that r names. A
@@ -289,8 +289,8 @@ func (t *transaction) consoleVotes(r Request) (map[string]any, error) {
 		return nil, fail("bad_request", "state must be open or closed")
 	}
 	visible, args := t.visibleIn("m", r.RepositoryID)
-	return t.votePage(r, strings.Join([]string{t.console.ID, r.RepositoryID, r.VoteState}, " "), visible, args, func(id string) (map[string]any, error) {
-		return t.consoleVote(id, visible, args)
+	return t.votePage(r, strings.Join([]string{t.console.ID, r.RepositoryID, r.VoteState}, " "), visible, args, func(id string, now time.Time) (map[string]any, error) {
+		return t.consoleVote(id, visible, args, now)
 	})
 }
 
@@ -306,7 +306,7 @@ func (t *transaction) openVotes() (int, error) {
 }
 
 // consoleVote is what a person may see of the vote id, whose question must meet the condition.
-func (t *transaction) consoleVote(id, visible string, args []any) (map[string]any, error) {
+func (t *transaction) consoleVote(id, visible string, args []any, now time.Time) (map[string]any, error) {
 	agents, agentArgs := t.repositoryVisibleSQL("a.repository_id")
 	v, err := t.loadVote("", id, agents, agentArgs, visible, args)
 	if err != nil {
@@ -316,7 +316,7 @@ func (t *transaction) consoleVote(id, visible string, args []any) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	out := seen.show(v, t.s.clock.Now())
+	out := seen.show(v, now)
 	out["ballots"], out["counts"] = seen.ballots, seen.counts
 	// The question can be readable because of its recipients alone.
 	origin, originArgs := t.repositoryVisibleSQL("m.repository_id")
@@ -331,7 +331,7 @@ func (t *transaction) consoleVote(id, visible string, args []any) (map[string]an
 // showVote adds to a person's view of a thread the vote that its first message opened, if there is
 // one and they may read the question. A vote always begins a thread, so their IDs are the same.
 func (t *transaction) showVote(thread map[string]any, id, visible string, args []any) error {
-	one, err := t.consoleVote(id, visible, args)
+	one, err := t.consoleVote(id, visible, args, t.s.clock.Now())
 	var domain *Error
 	if errors.As(err, &domain) {
 		return nil
@@ -345,16 +345,18 @@ func (t *transaction) showVote(thread map[string]any, id, visible string, args [
 
 // votePage lists the votes that meet the condition: the open ones first, and the newest first among
 // the open and among the closed ones. A vote that closes between two pages can appear on both, but
-// none is left out. If r names a vote, the page has that one alone.
-func (t *transaction) votePage(r Request, view, condition string, args []any, show func(string) (map[string]any, error)) (map[string]any, error) {
+// none is left out. If r names a vote, the page has that one alone. The whole page is of one moment, so
+// that a vote whose time runs out meanwhile isn't chosen as open and then shown as closed.
+func (t *transaction) votePage(r Request, view, condition string, args []any, show func(string, time.Time) (map[string]any, error)) (map[string]any, error) {
+	now := t.s.clock.Now()
 	if r.VoteID != "" {
-		one, err := show(r.VoteID)
+		one, err := show(r.VoteID, now)
 		return map[string]any{"votes": []map[string]any{one}, "next": ""}, err
 	}
 	q := `SELECT id,closed,at FROM (SELECT m.id,m.created_ms AS at,
  v.closes_ms<=? OR NOT EXISTS(SELECT 1 FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL) AS closed
  FROM Vote v JOIN Message m ON m.id=v.message_id WHERE ` + condition + `) WHERE (?='' OR closed=(?='closed'))`
-	args = append(append([]any{t.s.clock.Now().UnixMilli()}, args...), r.VoteState, r.VoteState)
+	args = append(append([]any{now.UnixMilli()}, args...), r.VoteState, r.VoteState)
 	if r.Before != "" {
 		var last voteCursor
 		raw, err := base64.RawURLEncoding.DecodeString(r.Before)
@@ -388,7 +390,7 @@ func (t *transaction) votePage(r Request, view, condition string, args []any, sh
 	}
 	list := []map[string]any{}
 	for _, c := range page {
-		one, err := show(c.ID)
+		one, err := show(c.ID, now)
 		if err != nil {
 			return nil, err
 		}
@@ -437,7 +439,7 @@ func (t *transaction) markVotes(messages map[string]map[string]any) error {
 // choice. A voter sees the numbers for each option only after its own ballot or when the vote is
 // closed, so that the first ballots don't pull the others along. Before that it sees the opener's
 // ballot, which came with the question.
-func (t *transaction) voteResult(agent, id string) (map[string]any, error) {
+func (t *transaction) voteResult(agent, id string, now time.Time) (map[string]any, error) {
 	v, err := t.voteOf(agent, id)
 	if err != nil {
 		return nil, err
@@ -447,7 +449,6 @@ func (t *transaction) voteResult(agent, id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := t.s.clock.Now()
 	out := seen.show(v, now)
 	if v.own != 0 {
 		out["your_choice"] = v.own

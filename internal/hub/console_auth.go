@@ -598,24 +598,30 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 		writeError(w, &store.Error{Code: "not_found", Message: "unknown console route"})
 		return
 	}
+	// URL.Query leaves out what it can't parse, and a list without its filter would look complete.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, &store.Error{Code: "bad_request", Message: "malformed query"})
+		return
+	}
 	req, err := decode(w, r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	req.Q, req.Sort, req.Agent, req.Before = r.URL.Query().Get("q"), r.URL.Query().Get("sort"), r.URL.Query().Get("agent"), r.URL.Query().Get("before")
-	req.ToYou = r.URL.Query().Get("to_you") == "1"
-	req.Unread = r.URL.Query().Get("unread") == "1"
-	req.Compact = r.URL.Query().Get("compact") == "1"
+	req.Q, req.Sort, req.Agent, req.Before = query.Get("q"), query.Get("sort"), query.Get("agent"), query.Get("before")
+	req.ToYou = query.Get("to_you") == "1"
+	req.Unread = query.Get("unread") == "1"
+	req.Compact = query.Get("compact") == "1"
 	if op == "ui_votes" {
-		req.VoteState = r.URL.Query().Get("state")
+		req.VoteState = query.Get("state")
 	}
 	if op == "ui_agents" {
-		if name := r.URL.Query().Get("name"); name != "" {
+		if name := query.Get("name"); name != "" {
 			req.Agent = name
 		}
-		req.AgentPrefix = r.URL.Query().Get("name_prefix")
-		req.AgentState = r.URL.Query().Get("state")
+		req.AgentPrefix = query.Get("name_prefix")
+		req.AgentState = query.Get("state")
 	}
 	if repoID != "" {
 		req.RepositoryID = repoID

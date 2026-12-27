@@ -696,6 +696,34 @@ func TestVotesAreListedOpenOnesFirst(t *testing.T) {
 	}
 }
 
+// tickingClock moves on at every reading, as time does while the hub writes an answer.
+type tickingClock struct{ *fakeClock }
+
+func (c tickingClock) Now() time.Time {
+	c.advance(time.Millisecond)
+	return c.wall
+}
+
+func TestAPageOfVotesIsOfOneMoment(t *testing.T) {
+	b := newBallotBox(t)
+	b.ask(t, b.question("k"))
+	closes := b.clock.Now().Add(usualVoteMinutes * time.Minute)
+	b.clock.advance(usualVoteMinutes*time.Minute - time.Second)
+	operator := readConsolePrincipal(t, b.s, createTestConsoleAccount(t, b.s, "operator", "operator"))
+	b.s.clock = tickingClock{b.clock}
+	// One of these reads passes the deadline between choosing the vote and showing it.
+	for ms := range 30 {
+		for state, closed := range map[string]bool{"open": false, "closed": true} {
+			b.clock.wall = closes.Add(-time.Duration(ms) * time.Millisecond)
+			for _, one := range accountRead(t, b.s, operator, "ui_votes", Request{VoteState: state})["votes"].([]map[string]any) {
+				if one["closed"] != closed {
+					t.Fatalf("%d ms before the deadline, state=%s lists a vote with closed=%v", ms, state, one["closed"])
+				}
+			}
+		}
+	}
+}
+
 // Mail shows the options with the question and the choice with the ballot that counts.
 func TestMailShowsWhatBelongsToAVote(t *testing.T) {
 	b := newBallotBox(t)

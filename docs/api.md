@@ -1341,6 +1341,7 @@ Browser routes below require named account authentication. The sole machine
 exception is authenticated `PUT /v1/ui/doctor`, which works even while the console
 is closed. Agents use their machine APIs. `/v1/ui/links` and `/ui/login` return
 404. The retired cookie and machine bearers cannot establish browser sessions.
+A request whose query string can't be parsed is a `bad_request`, so that no filter is lost unnoticed.
 
 Open the hub's URL in a browser (`http://127.0.0.1:7878/` by default for a local
 hub). The root serves the embedded sign-in UI. Public named
@@ -1505,9 +1506,10 @@ with the same filters for the next
 page. It continues after that thread in the same order, so threads whose last messages share a
 millisecond are neither skipped nor repeated. If the cursor's thread gets new mail between two
 requests, it moves to the top, and the next page lists again the threads that were between it and
-the top. Mail can repeat a thread across pages in this way, but it never leaves a gap. A `before`
-that names no thread is read as a millisecond timestamp and returns the threads whose last message
-is older.
+the top. Mail can repeat a thread across pages in this way, but it never leaves a gap. A number as
+`before` is read as a millisecond timestamp and returns the threads whose last message is older.
+Any other `before` that names no thread in this view, for example because retention has deleted it, is
+`not_found`: begin again without it.
 
 `GET /v1/ui/message-search?repository_id=...&agent=...&q=...&before=...&limit=50` returns one
 hit per visible matching message. It uses the same literal FTS5 terms and repository and thread
@@ -1543,6 +1545,7 @@ question, and nobody can vote there.
 
 `GET /v1/ui/votes?repository_id=...&state=...&before=...&limit=20` lists every such vote whose question
 the account may read, the open ones first and each part newest first, with the same fields.
+`repository_id` keeps the votes whose question was sent from that repository or to an agent in it.
 `state` keeps only `open` or `closed` ones, and any other value is a `bad_request`. `limit` is 20 by
 default and 50 at most. `next` is empty on the last page. Otherwise pass it as `before` with the same
 filters. `open_votes` in `GET /v1/ui/overview` is how many of them are open. A hub that leaves it out

@@ -11,12 +11,15 @@ func TestTheConsoleListsTheVotesThatItsAccountMayRead(t *testing.T) {
 	_, cookie, csrf := routeConsoleAccount(t, h, "Olga", "operator")
 	_, otherCookie, otherCSRF := routeConsoleAccount(t, h, "Nobody", "member")
 	asking, asked := register(t, s, 1), register(t, s, 2)
+	elsewhere := request(t, s, "POST", "/v1/sessions", map[string]any{"client": "codex", "session_id": "3", "host": "host", "cwd": "/other", "worktree": "/other", "remote_url": "https://example.com/other.git", "root_commit": "other", "source": "hook"}, 200)
 	question := authority(asking)
 	question["key"], question["to"], question["subject"], question["body"] = "k", []any{asked["agent"].(map[string]any)["name"]}, "Colour", "Which one?"
 	question["options"] = []any{"red", "green"}
 	first := request(t, s, "POST", "/v1/votes", question, 200)["vote_id"].(string)
 	question["key"] = "k2"
 	second := request(t, s, "POST", "/v1/votes", question, 200)["vote_id"].(string)
+	question["execution_id"], question["generation"] = elsewhere["execution_id"], elsewhere["generation"]
+	third := request(t, s, "POST", "/v1/votes", question, 200)["vote_id"].(string)
 	ballot := authority(asked)
 	ballot["key"], ballot["choice"] = "b", 2
 	request(t, s, "POST", "/v1/votes/"+second+"/ballots", ballot, 200)
@@ -32,24 +35,26 @@ func TestTheConsoleListsTheVotesThatItsAccountMayRead(t *testing.T) {
 		}
 		return out
 	}
-	repo := asking["repository_id"].(string)
+	repo, other := asking["repository_id"].(string), elsewhere["repository_id"].(string)
 	for query, want := range map[string]string{
-		"":                       first + " " + second + " ", // the open one comes first, though it is older
-		"?state=closed":          second + " ",
-		"?repository_id=" + repo: first + " " + second + " ",
+		"":                        third + " " + first + " " + second + " ", // the open ones come first, though one is older
+		"?state=closed":           second + " ",
+		"?repository_id=" + repo:  third + " " + first + " " + second + " ", // the first of them came from the other one
+		"?repository_id=" + other: third + " ",
+		"?repository_id=" + other + "&state=closed": "",
 	} {
 		if got := ids(list(query)); got != want {
 			t.Errorf("%q lists %q, want %q", query, got, want)
 		}
 	}
-	page := list("?limit=1")
-	if rest := list("?limit=1&before=" + page["next"].(string)); ids(page)+ids(rest) != first+" "+second+" " || rest["next"] != "" {
+	page := list("?limit=2")
+	if rest := list("?limit=2&before=" + page["next"].(string)); ids(page)+ids(rest) != third+" "+first+" "+second+" " || rest["next"] != "" {
 		t.Errorf("pages: %v, then %v", page, rest)
 	}
 	if vote := list("?state=closed")["votes"].([]any)[0].(map[string]any); vote["subject"] != "Colour" || vote["repository_id"] != repo || fmt.Sprint(vote["counts"], vote["leading"]) != "[0 1] [2]" {
 		t.Errorf("the closed vote: %v", vote)
 	}
-	if overview := consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/overview?compact=1", "", 200); overview["open_votes"] != float64(1) {
+	if overview := consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/overview?compact=1", "", 200); overview["open_votes"] != float64(2) {
 		t.Errorf("open votes: %v", overview["open_votes"])
 	}
 
@@ -58,5 +63,9 @@ func TestTheConsoleListsTheVotesThatItsAccountMayRead(t *testing.T) {
 	}
 	consoleRoute(t, h, s, otherCookie, otherCSRF, "GET", "/v1/ui/votes?repository_id="+repo, "", 404)
 	consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/votes?state=undecided", "", 400)
+	// A filter that can't be parsed is refused. Without it the answer would look like the whole list.
+	for _, list := range []string{"votes", "threads", "agents"} {
+		consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/"+list+"?repository_id=%ZZ", "", 400)
+	}
 	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/votes", "{}", 404) // people don't vote
 }
