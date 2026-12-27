@@ -1686,10 +1686,11 @@ nothing. After `iris admin merge`, the repository that counts is the one merged 
 A `PUT` carries `host`, the machine's name as its hooks give it, and replaces that host's report
 only. One from a doctor too old to send `host` is kept under `unknown`, so it never replaces a real
 host's. A host that never reported is absent from `hosts`. The console greys a report checked more than
-24 hours ago. `last_seen` comes from the hub, not from the report: when it last heard from any session
-on that host, live or ended, by a heartbeat, a hook or a watch. It is absent when the hub has none.
-Running doctor doesn't change it. `unreported` lists the hosts that have sessions, live or ended, and
-no report. An assistant's `doctor` tool leaves that list out.
+24 hours ago. `last_seen` comes from the hub, not from the report. It is the newest time that the hub
+recorded for any session on that host, live or ended: a heartbeat, a hook that counts for
+`GET /v1/hooks/seen`, or a watch. A session's end records none. `last_seen` is absent when the hub has
+no session of the host, and running doctor doesn't change it. `unreported` lists the hosts that have
+sessions, live or ended, and no report. An assistant's `doctor` tool leaves that list out.
 
 `status` is `ok`, `not_configured`, `needs_human`, `silent` or `slow`. `silent` includes a failed
 hook check or a hook that failed open in the last 24 hours; `detail` says which. A recent fail-open
