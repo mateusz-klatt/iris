@@ -636,10 +636,11 @@ waiting for up to 18 seconds. The sweep now commits in steps, and the writer is 
    with their grants, aliases and the console's notification, in one transaction.
 5. **Connector credentials** in batches, as before (ADR 045).
 
-The clock is read after a step gets the writer, so a repository is never dated empty earlier than it
-was. Step 3 uses the 30-day limit of step 2: with a later one, it could remove the last Execution of a
-session whose mailbox was just too young to retire. A step that fails publishes none of its own changes and ends the sweep with an error. The
-steps before it stay, though the log doesn't give their counts, and the next sweep continues.
+The clock is read once in a step, after it gets the writer, so a repository is never dated empty
+earlier than it was. Step 3 uses the 30-day limit of step 2: with a later one, it could remove the
+last Execution of a session whose mailbox was just too young to retire. A step that fails publishes
+none of its own changes and ends the sweep with an error. The steps before it stay, though the log
+doesn't give their counts, and the next sweep continues.
 
 No index was added: it would cost every ack and claim a write, and would need a migration. One
 deletion still reads the unindexed tables, so the time the writer is held for one Execution grows with

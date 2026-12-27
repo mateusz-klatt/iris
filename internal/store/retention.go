@@ -102,25 +102,25 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	return removed, nil
 }
 
-// ago is the wall time d before now. Steps that date or age rows read it with the writer in hand: the wait for the
-// writer can be long, and a time from before it could precede what the step then finds.
-func (t *transaction) ago(d time.Duration) int64 { return t.s.clock.Now().Add(-d).UnixMilli() }
-
 // sweepHistory prunes events, retry records and finished claims, and saves the clocks.
 func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) error {
 	return s.transact(ctx, func(t *transaction) error {
+		// One reading serves the whole step. With two, an event that came of age in between
+		// would be deleted without its mark, and a monitor would miss it without a reset.
+		now := t.s.clock.Now()
+		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
 		retryCutoff := t.retryNow() - operationHorizon.Milliseconds()
-		if _, err := t.exec(sweepPruneMarksSQL, t.ago(eventHorizon), t.ago(eventSettled)); err != nil {
+		if _, err := t.exec(sweepPruneMarksSQL, ms(eventHorizon), ms(eventSettled)); err != nil {
 			return err
 		}
 		steps := []struct {
 			name, query string
 			args        []any
 		}{
-			{"events", sweepDeleteEventsSQL, []any{t.ago(eventHorizon), t.ago(eventSettled)}},
+			{"events", sweepDeleteEventsSQL, []any{ms(eventHorizon), ms(eventSettled)}},
 			{"operations", expireOperations, []any{retryCutoff}},
 			{"operations", expireConsoleOperations, []any{retryCutoff}},
-			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{t.ago(finishedHorizon)}},
+			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
 		}
 		for _, step := range steps {
 			res, err := t.exec(step.query, step.args...)
@@ -141,7 +141,9 @@ func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) erro
 // that commits first keeps its mailbox. It returns the time by which a session had to end.
 func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (cutoff int64, err error) {
 	err = s.transact(ctx, func(t *transaction) error {
-		now := t.ago(0)
+		// Read with the writer in hand: after a long wait, an earlier time could precede the
+		// moment a repository became empty.
+		now := t.s.clock.Now().UnixMilli()
 		cutoff = now - finishedHorizon.Milliseconds()
 		res, err := t.exec(retireAgents, now, cutoff)
 		if err != nil {
@@ -228,7 +230,7 @@ func (s *Store) sweepRepositories(ctx context.Context, removed map[string]int64)
 		}
 		// Grant and alias removal does not change eligibility. The same set is
 		// therefore safe to use until the final repository delete.
-		repos := set{removableRepositories, []any{t.ago(finishedHorizon)}}
+		repos := set{removableRepositories, []any{t.s.clock.Now().Add(-finishedHorizon).UnixMilli()}}
 		if err := t.revokeRepositoryConsoleAccess(repos); err != nil {
 			return err
 		}

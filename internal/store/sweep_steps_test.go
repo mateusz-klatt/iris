@@ -163,6 +163,46 @@ func TestTheSweepKeepsTheExecutionOfAMailboxItDidNotRetire(t *testing.T) {
 	}
 }
 
+// restlessClock moves on a minute with every reading.
+type restlessClock struct{ *fakeClock }
+
+func (c restlessClock) Now() time.Time {
+	now := c.wall
+	c.advance(time.Minute)
+	return now
+}
+
+// Events come of age while the sweep runs. Each one it deletes must be behind its agent's mark, or
+// a monitor would miss it without a reset.
+func TestTheSweepMarksEveryEventItDeletes(t *testing.T) {
+	s, clock, _ := testStore(t)
+	ended(t, s, "marks")
+	retentionWrite(t, s, `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<19)
+ INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT 'claim_changed',a.id,'aging',?+i*30000,1000+i FROM n,Agent a`, clock.Now().Add(-eventHorizon-time.Minute).UnixMilli())
+	s.clock = restlessClock{clock}
+	sweep(t, s)
+	left := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE object_id='aging'")
+	if left == 0 || left == 20 {
+		t.Fatal("want some of the events aged and some not, left:", left)
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM Agent a WHERE pruned_through+1=(SELECT MIN(agent_seq) FROM Event WHERE agent_id=a.id AND object_id='aging')") != 1 {
+		t.Fatal("the mark does not stand right before the first event left")
+	}
+}
+
+// SQLite allows NULL in a TEXT primary key. Such a row is left alone and stops nothing.
+func TestTheSweepPassesOverAnExecutionWithoutAnID(t *testing.T) {
+	s, clock, _ := testStore(t)
+	ended(t, s, "none")
+	ended(t, s, "valid")
+	retentionWrite(t, s, "DELETE FROM Event")
+	retentionWrite(t, s, "UPDATE Execution SET id=NULL WHERE session_id='none'")
+	clock.advance(finishedHorizon + time.Millisecond)
+	if removed := sweep(t, s); removed["executions"] != 1 || rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE session_id='none'") != 1 || rowCount(t, s, "SELECT COUNT(*) FROM Execution") != 1 {
+		t.Fatal("want only the valid Execution removed", removed)
+	}
+}
+
 // A repository counts as empty from the moment the sweep has the writer, not from when it began
 // to wait for it.
 func TestARepositoryIsNotEmptyBeforeTheSweepSeesIt(t *testing.T) {
