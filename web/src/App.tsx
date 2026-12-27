@@ -626,10 +626,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     : activeView === "compose"
       ? composeSearch
       : replyPickerVisible && replyInactive ? replySearch : "";
+  const chosenAgents = useMemo(() => [compose, ...Object.values(replies)].flatMap((draft) => recipientsOf(draft.to)), [compose, replies]);
   const inactive = useInactiveAgents(
     activeInactiveEnabled,
     (overview?.hidden_agents ?? 0) > 0,
     inactivePrefix,
+    chosenAgents,
   );
   const sessions = useMemo(() => {
     if (inactive.agents.length === 0) {

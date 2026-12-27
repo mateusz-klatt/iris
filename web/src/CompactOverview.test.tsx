@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
 import { RepositoryDetails } from "./RepositoryDetails";
-import type { Agent, Overview, Repository, WatchFrame } from "./api";
+import type { Agent, OutgoingMessage, Overview, Repository, WatchFrame } from "./api";
 import { server, sessionOverview, threadDetail } from "./test/server";
 
 function inactiveAgent(id: string, name: string, overrides: Partial<Agent> = {}): Agent {
@@ -620,6 +620,66 @@ describe("compact overview in the operator console", () => {
     expect(await within(composeSection).findByText("codex-archive")).toBeVisible();
     await user.type(within(composeSection).getByRole("searchbox", { name: "Find recipients" }), "archive");
     expect(within(composeSection).getByText("codex-archive")).toBeVisible();
+  });
+
+  it("keeps an inactive recipient that a search found when the search ends", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "#/compose");
+    const sent: OutgoingMessage[] = [];
+    let hidden = 120;
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({
+        ...sessionOverview,
+        repositories: [{ id: "rp_iris", name: "iris", alias_count: 0 }],
+        agent_count: hidden + 1,
+        hidden_agents: hidden,
+      } satisfies Overview)),
+      http.get("*/v1/ui/agents", ({ request }) => {
+        const prefix = new URL(request.url).searchParams.get("name_prefix");
+        const found = prefix === null ? [inactiveAgent("ag_base", "base-ended")] : [inactiveAgent(`ag_${prefix}`, `${prefix}-archived`)];
+        return HttpResponse.json({ as_of: "2026-12-27T00:00:00Z", agents: found, ...(prefix === null ? { next: "cur_more" } : {}) });
+      }),
+      http.post("*/v1/ui/messages", async ({ request }) => {
+        sent.push(await request.json() as OutgoingMessage);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    let onWatchFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App refreshGap={0} connect={(onFrame) => { onWatchFrame = onFrame; return () => {}; }} />);
+    await screen.findByRole("heading", { level: 1, name: "New message" });
+    const form = within(document.getElementById("compose")!);
+    const listed = (name: string) => form.queryByRole("checkbox", { name: new RegExp(`^${name}`) });
+    await user.click(form.getByRole("checkbox", { name: "Include inactive agents" }));
+    const search = form.getByRole("searchbox", { name: "Find recipients" });
+    for (const prefix of ["kimi", "codex"]) {
+      await user.clear(search);
+      await user.type(search, prefix);
+      await user.click(await form.findByRole("checkbox", { name: new RegExp(`^${prefix}-archived`) }));
+    }
+    await user.clear(search);
+    await waitFor(() => expect(listed("base-ended")).toBeVisible());
+    expect(listed("kimi-archived")).toBeChecked();
+    expect(listed("codex-archived")).toBeChecked();
+    // One that is no longer chosen goes with its search.
+    await user.click(listed("codex-archived")!);
+    await waitFor(() => expect(listed("codex-archived")).toBeNull());
+    // Without inactive agents listed, the chosen one stays, and it can be sent to.
+    await user.click(form.getByRole("checkbox", { name: "Include inactive agents" }));
+    expect(listed("kimi-archived")).toBeChecked();
+    expect(form.queryByRole("alert")).toBeNull();
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "Archive");
+    await user.type(form.getByRole("textbox", { name: "Message" }), "Where is it?");
+    await user.click(form.getByRole("button", { name: "Review" }));
+    await user.click(form.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent.map((message) => message.to)).toEqual([["ag_kimi"]]));
+
+    // An agent that has left the hub is not kept.
+    await user.click(form.getByRole("checkbox", { name: "Include inactive agents" }));
+    await user.type(search, "kimi");
+    await user.click(await form.findByRole("checkbox", { name: /^kimi-archived/ }));
+    hidden = 0;
+    onWatchFrame?.({ cursor: 11, kind: "changed" });
+    expect(await form.findByRole("alert")).toHaveTextContent("ag_kimi");
   });
 
   it("handles abort and unmount during in-flight inactive agent page and prefix search fetches", async () => {

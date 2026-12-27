@@ -98,8 +98,9 @@ export interface InactiveAgentsState {
  * Loads omitted inactive agents on demand from `GET /v1/ui/agents?state=inactive` (#778).
  * When more pages remain on the hub, also queries and pages by `name_prefix` for the active
  * search term so large fleets stay searchable without fetching every page upfront.
+ * An agent in `chosen`, the recipients of the drafts, stays known when the search that found it ends.
  */
-export function useInactiveAgents(enabled: boolean, hasHidden: boolean, searchQuery: string): InactiveAgentsState {
+export function useInactiveAgents(enabled: boolean, hasHidden: boolean, searchQuery: string, chosen: readonly string[]): InactiveAgentsState {
   const [pages, setPages] = useState<Agent[]>([]);
   const [next, setNext] = useState<string | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
@@ -217,7 +218,13 @@ export function useInactiveAgents(enabled: boolean, hasHidden: boolean, searchQu
     }
   }, [canSearchServer, fetchPages, fetchSearch, loaded, trimmedSearch]);
 
-  const agents = useMemo(() => mergeAgents(pages, searchMatches), [pages, searchMatches]);
+  const kept = useRef<Agent[]>([]);
+  const agents = useMemo(() => {
+    const listed = mergeAgents(pages, searchMatches);
+    // Without hidden agents the overview has them all, so one that it lacks is gone from the hub.
+    kept.current = hasHidden ? mergeAgents(listed, kept.current).filter((agent) => chosen.includes(agent.id)) : [];
+    return mergeAgents(listed, kept.current);
+  }, [chosen, hasHidden, pages, searchMatches]);
 
   return {
     agents,
