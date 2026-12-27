@@ -105,7 +105,7 @@ voted doesn't see it.
 | Local MCP server | `open_vote`, `vote`, `votes` |
 | Hub, for sessions | `POST /v1/votes`, `POST /v1/votes/{id}/ballots`, `GET /v1/votes` |
 | Remote connector | `votes`, read-only, under `iris.read` |
-| Console | the options and numbers below the question, read-only |
+| Console | the options and numbers below the question, and `GET /v1/ui/votes` for a list of all votes that the account may read, both read-only |
 
 - `votes` lists the votes that the caller takes part in, open ones first, with the usual cursor. With
   `vote_id` it returns one. The connector's `votes` also filters by `repository_id` and `state`.

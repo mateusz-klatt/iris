@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Den sidste aktive operatør kan ikke deaktiveres eller nedgraderes.",
     operatorHint: "Operatører har adgang til alle repositories.",
     operatorComputers: "Det har de computere, som personen har tilføjet, også.",
+    findRepository: "Find et repositorium",
+    noRepositoryMatch: "Intet repositorium matcher søgningen.",
+    reach: "Adgang ved seneste indlæsning",
   },
   admin: {
     eyebrow: "Adgangsstyring",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Ryd valget",
     selectAllShown: "Vælg alle viste",
     selectedCount: "{{count}} valgt (højst {{maximum}} modtagere)",
+    groupBy: "Gruppér efter",
+    groupClient: "Klient",
   },
   markdown: {
     formatting: "Formatering",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Tjekket for mere end en dag siden, så den siger ikke meget om klienten nu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Forældet (>24 t)",
+    doctorComputer: "Computer",
+    doctorLastSeen: "Sidst set",
+    doctorLastReport: "Seneste doctor-rapport",
+    doctorDateUnknown: "Dato ukendt",
     hostDoctor: "Værts-doctor",
     sessionActivity: "Sessionsaktivitet",
     seenAt: "Set {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Linket kunne ikke kopieres.",
     linkUnavailable: "Dette link er ikke tilgængeligt.",
     emptyThreads: "Ingen tråde i denne visning.",
+    emptyUnread: "Ingen ulæste tråde i denne visning.",
+    unreadOnly: "Kun ulæste",
+    lastFrom: "seneste: {{name}}",
     olderThreads: "Ældre tråde",
     unread: "Ulæste: {{count}}",
     markAsRead: "Marker som læst",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Afstemning",
+    list: "Afstemninger",
+    loading: "Indlæser afstemninger…",
+    empty: "Ingen afstemninger endnu.",
+    older: "Ældre afstemninger",
     open: "Åben indtil {{date}}",
     closed: "Lukket",
     voted: "{{voted}} af {{voters}} har stemt",

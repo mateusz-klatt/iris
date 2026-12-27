@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Son etkin operatör devre dışı bırakılamaz veya rolü düşürülemez.",
     operatorHint: "Operatörler tüm depolara erişebilir.",
     operatorComputers: "Bu kişinin eklediği bilgisayarlar da erişebilir.",
+    findRepository: "Depo bul",
+    noRepositoryMatch: "Bu aramayla eşleşen depo yok.",
+    reach: "Son yükleme sırasındaki erişim",
   },
   admin: {
     eyebrow: "Erişim denetimi",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Seçimi temizle",
     selectAllShown: "Gösterilenlerin tümünü seç",
     selectedCount: "{{count}} alıcı seçildi (en fazla {{maximum}})",
+    groupBy: "Gruplandırma ölçütü",
+    groupClient: "İstemci",
   },
   markdown: {
     formatting: "Biçimlendirme",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Bir günden uzun süre önce denetlendi, bu yüzden şu an istemci hakkında pek bir şey söylemiyor.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Eski (>24 sa)",
+    doctorComputer: "Bilgisayar",
+    doctorLastSeen: "Son görülme",
+    doctorLastReport: "Son doctor raporu",
+    doctorDateUnknown: "Tarih bilinmiyor",
     hostDoctor: "Makine doctor raporu",
     sessionActivity: "Oturum etkinliği",
     seenAt: "Görüldü {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Bağlantı kopyalanamadı.",
     linkUnavailable: "Bu bağlantı kullanılamıyor.",
     emptyThreads: "Bu görünümde ileti dizisi yok.",
+    emptyUnread: "Bu görünümde okunmamış ileti dizisi yok.",
+    unreadOnly: "Yalnızca okunmamış",
+    lastFrom: "son: {{name}}",
     olderThreads: "Daha eski ileti dizileri",
     unread: "{{count}} okunmamış",
     markAsRead: "Okundu olarak işaretle",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Oylama",
+    list: "Oylamalar",
+    loading: "Oylamalar yükleniyor…",
+    empty: "Henüz oylama yok.",
+    older: "Daha eski oylamalar",
     open: "{{date}} tarihine kadar açık",
     closed: "Kapandı",
     voted: "{{voters}} üyeden {{voted}} oy verdi",

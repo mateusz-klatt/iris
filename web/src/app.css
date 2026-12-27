@@ -2884,8 +2884,22 @@ html[data-flag-polyfill="true"] select {
 }
 
 .recipient-options {
-  max-height: 15rem;
+  max-height: 22rem;
   overflow-y: auto;
+}
+
+/* A choice stands beside its text, here and in the list below. */
+.recipient-picker > label:has(> input[type="checkbox"]) {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.recipient-picker > label > input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+  flex: 0 0 auto;
 }
 
 .recipient-picker .recipient-option {
@@ -2907,4 +2921,45 @@ html[data-flag-polyfill="true"] select {
 
 .recipient-option small {
   display: block;
+}
+
+/* Recipients in groups by project, computer or client. */
+.recipient-group {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+}
+
+.recipient-group-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.recipient-group-title[data-chosen="yes"] {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.recipient-group-title > span {
+  flex: 0 0 auto;
+}
+
+/* The computers' summary above their reports. */
+.computer-summary .computer-stale {
+  display: block;
+}
+
+@media (max-width: 640px) {
+  /* Without the header row two dates look alike, so each says what it is. */
+  .computer-summary td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--muted);
+    /* A label from right to left doesn't reorder the parts of the date after it. */
+    unicode-bidi: isolate;
+  }
 }

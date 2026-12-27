@@ -521,9 +521,9 @@ describe("mail to you", () => {
     const mine = await screen.findByRole("button", { name: "My messages5" });
     const toYou = screen.getByRole("button", { name: "Mail to you2" });
     const row = await screen.findByRole("button", { name: /Lunch/ });
-    expect(row).toHaveTextContent("To: Anna, bob");
-    expect(isolated(within(row).getByText(sentence(/To: Anna, bob$/)))).toEqual(["Anna", "bob"]);
-    expect(row).toHaveTextContent("To you: 2 unread0 unread");
+    expect(isolated(within(row).getByText(sentence("Anna, bob")))).toEqual(["Anna", "bob"]);
+    expect(within(row).getByText("To you: 2 unread")).toBeVisible();
+    expect(row).not.toHaveTextContent("0 unread");
     expect(row).toHaveAttribute("data-unread", "yes");
     expect(hub.listed.at(-1)!.get("agent")).toBe("human");
     expect(hub.listed.at(-1)!.has("to_you")).toBe(false);
@@ -551,7 +551,7 @@ describe("mail to you", () => {
     open("#/messages?to_you=1");
     expect(await screen.findByRole("heading", { name: "Mail to you", level: 1 })).toBeVisible();
     const row = await screen.findByRole("button", { name: /Lunch/ });
-    expect(row).toHaveTextContent("To you: 0 unread");
+    expect(within(row).getByText("To you")).toBeVisible();
     expect(row).toHaveAttribute("data-unread", "no");
     act(() => {
       window.history.replaceState(null, "", "/#/messages");

@@ -232,6 +232,7 @@ func TestConnectorDeliveriesDoctorRevokePresenceAndFenceVisibility(t *testing.T)
 	if err != nil || len(allHosts["hosts"].([]map[string]any)) != 2 || allHosts["host_tokens"] == nil {
 		t.Fatalf("all doctor hosts: %v %v", allHosts, err)
 	}
+	expectNone(t, allHosts, "unreported") // the console's list of hosts without a report
 	oneHost, err := s.CallAuthorized(t.Context(), opP, "ui_doctor_get", Request{Host: "beta"})
 	if err != nil || len(oneHost["hosts"].([]map[string]any)) != 1 || oneHost["hosts"].([]map[string]any)[0]["host"] != "beta" {
 		t.Fatalf("filtered doctor host: %v %v", oneHost, err)

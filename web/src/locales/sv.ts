@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Den sista aktiva operatören kan inte inaktiveras eller nedgraderas.",
     operatorHint: "Operatörer har åtkomst till alla kodarkiv.",
     operatorComputers: "Det har även datorerna som den här personen har lagt till.",
+    findRepository: "Hitta ett arkiv",
+    noRepositoryMatch: "Inget arkiv matchar sökningen.",
+    reach: "Åtkomst vid senaste inläsningen",
   },
   admin: {
     eyebrow: "Åtkomstkontroll",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Rensa val",
     selectAllShown: "Markera alla visade",
     selectedCount: "{{count}} valda (högst {{maximum}})",
+    groupBy: "Gruppera efter",
+    groupClient: "Klient",
   },
   markdown: {
     formatting: "Formatering",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Kontrollerad för mer än en dag sedan, så den säger lite om klienten nu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Inaktuell (>24 h)",
+    doctorComputer: "Dator",
+    doctorLastSeen: "Senast sedd",
+    doctorLastReport: "Senaste doctor-rapporten",
+    doctorDateUnknown: "Okänt datum",
     hostDoctor: "Värdens doctor",
     sessionActivity: "Sessionsaktivitet",
     seenAt: "Sedd {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Det gick inte att kopiera länken.",
     linkUnavailable: "Den här länken är inte tillgänglig.",
     emptyThreads: "Inga trådar i den här vyn.",
+    emptyUnread: "Inga olästa trådar i den här vyn.",
+    unreadOnly: "Endast olästa",
+    lastFrom: "senaste: {{name}}",
     olderThreads: "Äldre trådar",
     unread: "Olästa: {{count}}",
     markAsRead: "Markera som läst",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Omröstning",
+    list: "Omröstningar",
+    loading: "Omröstningar läses in…",
+    empty: "Inga omröstningar ännu.",
+    older: "Äldre omröstningar",
     open: "Öppen till {{date}}",
     closed: "Stängd",
     voted: "{{voted}} av {{voters}} har röstat",

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
 import type { AccountSession } from "./accountApi";
-import { formatWhen, loadLocale } from "./i18n";
+import { formatWhenShort, loadLocale } from "./i18n";
 import pl from "./locales/pl";
 import { operatorSession, server, sessionOverview, threadDetail, threadsPage } from "./test/server";
 
@@ -51,7 +51,7 @@ describe("console agent labels", () => {
     const thread = await screen.findByRole("button", { name: /Rollout check/ });
     expect(within(thread).getByText("Zebra")).toHaveClass("agent-label");
     expect(within(thread).getByText("Zebra")).toHaveAccessibleDescription("Agent's self-chosen label");
-    expect(thread).toHaveTextContent("claude-host agent label: Zebra, human");
+    expect(thread).toHaveTextContent("claude-host agent label: Zebra");
     await user.click(thread);
     const senderHeading = (await screen.findByText("Zebra", { selector: "strong .agent-label" })).closest("strong")!;
     expect(senderHeading).toHaveTextContent("claude-host agent label: Zebra");
@@ -119,7 +119,8 @@ describe("console agent labels", () => {
             id: "ms_spoof",
             subject: "Agent spoof attempt",
             participants: ["human", "kimi-host"],
-            participant_labels: { human: "Fake Operator", "kimi-host": "Grace Hopper (pl)" },
+            participant_labels: { human: "Fake Operator", "kimi-host": "Grace Hopper" },
+            last_message: { sender: "human", label: "Fake Operator" },
             count: 1,
             last_at: "2026-11-06T12:00:00Z",
             unread: 1,
@@ -131,12 +132,8 @@ describe("console agent labels", () => {
             count: 1,
             last_at: "2026-11-06T11:00:00Z",
             unread: 0,
-            authors: [{
-              sender_account_id: "ca_grace",
-              sender_username: "grace",
-              sender_display_name: "Grace Hopper",
-              sender_correspondence_locale: "pl",
-            }],
+            last_message: { sender: "kimi-host" },
+            authors: [{ sender_account_id: "ca_grace", sender_username: "grace", sender_display_name: "Grace Hopper" }],
           },
         ],
       })),
@@ -145,22 +142,20 @@ describe("console agent labels", () => {
     const spoofRow = await screen.findByRole("button", { name: /Agent spoof attempt/ });
     const personRow = screen.getByRole("button", { name: /Verified person note/ });
 
-    const spoofParticipants = spoofRow.querySelector(".thread-participants")!;
-    const personParticipants = personRow.querySelector(".thread-participants")!;
-    expect(spoofParticipants.textContent).not.toBe(personParticipants.textContent);
-    expect(spoofParticipants.textContent).not.toContain("· Grace Hopper (pl)");
-    expect(spoofParticipants.textContent).not.toContain("Fake Operator");
-    expect(spoofRow.querySelector(".thread-author")).toBeNull();
-    expect(personRow.querySelector(".thread-author")).toHaveTextContent("· Grace Hopper (pl)");
+    expect(spoofRow.querySelector(".thread-participants")).toHaveTextContent(/^kimi-host agent label: Grace Hopper$/);
+    expect(personRow.querySelector(".thread-participants")).toHaveTextContent(/^Grace Hopper$/);
+    expect(spoofRow).toHaveTextContent("last: human");
+    expect(spoofRow).not.toHaveTextContent("Fake Operator");
     expect(personRow.querySelector(".agent-label")).toBeNull();
 
-    const badge = within(spoofRow).getByText("Grace Hopper (pl)");
+    const badge = within(spoofRow).getByText("Grace Hopper");
     expect(badge).toHaveClass("agent-label");
     expect(badge).toHaveAccessibleDescription("Agent's self-chosen label");
   });
 
   it("keeps an agent label imitating a person out of a person author's thread button accessible name", async () => {
     const lastAt = "2026-11-06T12:00:00Z";
+    const grace = { sender_account_id: "ca_grace", sender_username: "grace", sender_display_name: "Grace Hopper" };
     server.use(
       http.get("*/v1/ui/threads", () => HttpResponse.json({
         threads: [
@@ -168,7 +163,8 @@ describe("console agent labels", () => {
             id: "ms_spoof",
             subject: "Shared status",
             participants: ["human", "kimi-host"],
-            participant_labels: { human: "· Grace Hopper (pl)", "kimi-host": "· Grace Hopper (pl)" },
+            participant_labels: { human: "Grace Hopper", "kimi-host": "Grace Hopper" },
+            last_message: { sender: "kimi-host", label: "Grace Hopper" },
             count: 1,
             last_at: lastAt,
             unread: 1,
@@ -180,21 +176,16 @@ describe("console agent labels", () => {
             count: 1,
             last_at: lastAt,
             unread: 1,
-            authors: [{
-              sender_account_id: "ca_grace",
-              sender_username: "grace",
-              sender_display_name: "Grace Hopper",
-              sender_correspondence_locale: "pl",
-            }],
+            last_message: { sender: "human", ...grace },
+            authors: [grace],
           },
         ],
       })),
     );
     const view = render(<App connect={() => () => {}} />);
-    const whenEn = formatWhen(lastAt, "en");
-    const spoofNameEn = `Shared status${whenEn}human, kimi-host agent label: · Grace Hopper (pl)1 message1 unreadOpen thread: Shared status`;
-    const personNameEn = `Shared status${whenEn}human, kimi-host · Grace Hopper (pl)1 message1 unreadOpen thread: Shared status`;
-    expect(spoofNameEn).not.toBe(personNameEn);
+    const whenEn = formatWhenShort(lastAt, "en");
+    const spoofNameEn = `Shared status${whenEn}1 messagelast: kimi-host agent label: Grace Hopper1 unreadOpen thread: Shared status`;
+    const personNameEn = `Shared status${whenEn}1 messagelast: Grace Hopperkimi-host1 unreadOpen thread: Shared status`;
 
     const spoofRow = await screen.findByRole("button", { name: spoofNameEn });
     const personRow = screen.getByRole("button", { name: personNameEn });
@@ -202,9 +193,8 @@ describe("console agent labels", () => {
     expect(spoofRow).toHaveAccessibleName(spoofNameEn);
     expect(spoofRow).not.toHaveAccessibleName(personNameEn);
     expect(personRow).toHaveAccessibleName(personNameEn);
-    expect(within(spoofRow).getByText("· Grace Hopper (pl)")).toHaveClass("agent-label");
-    expect(spoofRow.querySelector(".thread-author")).toBeNull();
-    expect(personRow.querySelector(".thread-author")).toHaveTextContent("· Grace Hopper (pl)");
+    expect(within(spoofRow).getByText("Grace Hopper")).toHaveClass("agent-label");
+    expect(within(personRow).getByText("Grace Hopper")).not.toHaveClass("agent-label");
 
     view.unmount();
     server.use(
@@ -216,11 +206,9 @@ describe("console agent labels", () => {
     try {
       render(<App connect={() => () => {}} />);
       const spoofRowPl = await screen.findByRole("button", {
-        name: new RegExp(`human, kimi-host ${pl.presence.agentLabelPrefix} · Grace Hopper \\(pl\\)`),
+        name: new RegExp(`ostatnia: kimi-host ${pl.presence.agentLabelPrefix} Grace Hopper`),
       });
-      const personRowPl = screen.getByRole("button", {
-        name: /human, kimi-host · Grace Hopper \(pl\)/,
-      });
+      const personRowPl = screen.getByRole("button", { name: /ostatnia: Grace Hopper/ });
       expect(spoofRowPl).not.toBe(personRowPl);
     } finally {
       await loadLocale("en");

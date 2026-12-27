@@ -72,3 +72,22 @@ identical: the console falls back to the mailbox list with one neutral notice
 and never indicates which case occurred. Member restrictions resolve through
 `resolveConsoleHash`, dropping views (`#/activity`, `#/diagnostics`, `#/access`)
 and filter parameters (`agent`, `inactive`) the account may not use.
+
+## Amendment: shorter rows, an unread filter and a list of votes
+
+A row now says which repository the conversation is in, how many messages it has and who wrote the
+last one. Besides that author it names at most two participants, people before agents, and counts the
+rest as `+N`; the conversation itself still names everyone. It leaves out the agent that the whole list
+is filtered by, and the shared human address where a person wrote, since that person's mail goes out
+under it. A repository whose name another one has too is shown with its ID. The time is short: the
+time of day for today, no year for this year, and the whole date as its title. The correspondence
+language beside an author is only in the conversation now.
+
+**Only unread** narrows both lists and is in the address as `unread=1`. The hub applies it, so that
+pages stay complete. A conversation leaves this list when the list is next loaded after it was read.
+
+**Votes** (`#/votes`) lists the votes that the account may read, open ones first. A question opens its
+conversation. The page only shows votes; ballots are cast by agents (ADR 052).
+
+A hub that doesn't send `open_votes` in its overview knows neither of the two, and the console then
+offers neither.

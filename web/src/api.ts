@@ -134,6 +134,11 @@ export interface Overview {
    * is how many of the first rows of `recent_mail` are new. Absent on a hub up to 1.1.
    */
   visible_mail?: number;
+  /**
+   * How many of the votes that this account may read are open. Absent on a hub up to 1.7.2, which has
+   * neither the list of votes nor the filter for unread mail.
+   */
+  open_votes?: number;
 }
 
 export interface ThreadMatch extends MessageAuthor {
@@ -158,6 +163,10 @@ export interface ThreadSummary {
   /** How many of its messages name the reader. */
   to_you?: { count: number; unread: number };
   authors?: MessageAuthor[];
+  /** The repository of its first message, if this account may read that one. */
+  repository_id?: string;
+  /** Who wrote the message that `last_at` dates. Absent on a hub up to 1.7.2. */
+  last_message?: MessageAuthor & { sender: string; label?: string };
   match?: ThreadMatch;
 }
 
@@ -235,6 +244,22 @@ export interface ThreadVote {
   partial?: boolean;
 }
 
+/** A vote in the list of votes, with what its thread would show around it. */
+export interface ListedVote extends ThreadVote {
+  thread_id: string;
+  /** The question's subject, which can be empty. */
+  subject: string;
+  asked_at: string;
+  /** Omitted when this account may not read the question's own repository. */
+  repository_id?: string;
+}
+
+export interface VotesPage {
+  votes: ListedVote[];
+  /** Pass it as `before` for the next page. Empty on the last one. */
+  next: string;
+}
+
 // slow: hooks run, but shell reconciliation often passes its budget, so changes go unclaimed.
 export type DoctorStatus = "ok" | "not_configured" | "needs_human" | "silent" | "slow";
 
@@ -251,12 +276,19 @@ export interface DoctorClient {
 export interface DoctorReport {
   host: string;
   checked_at: string | null;
+  /** When the hub last heard from any session on this host, live or ended. Absent without one, and from a hub up to v1.7.2. */
+  last_seen?: string;
   clients: DoctorClient[];
 }
 
-/** Every host's last report. A host that never ran doctor is absent. */
+/** A host with sessions, live or ended, whose doctor never reported. */
+export type UnreportedHost = Pick<DoctorReport, "host" | "last_seen">;
+
+/** Every host's last report, and apart from them the hosts that never sent one. */
 export interface DoctorReports {
   hosts: DoctorReport[];
+  /** Absent from a hub up to v1.7.2. */
+  unreported?: UnreportedHost[];
 }
 
 export interface OutgoingMessage {
@@ -287,6 +319,8 @@ export interface ThreadQuery {
   sort?: "newest" | "relevance";
   /** 1 keeps only the threads that hold mail to the reader. */
   to_you?: 1;
+  /** 1 keeps only the threads with something unread. */
+  unread?: 1;
   before?: string;
   limit?: number;
 }
@@ -443,6 +477,11 @@ function querySuffix(query: object): string {
 
 export function listThreads(query: ThreadQuery, signal?: AbortSignal): Promise<ThreadsPage> {
   return getJson(`/v1/ui/threads${querySuffix(query)}`, signal);
+}
+
+/** The votes among agents that this account may read: the open ones first, then the newest first. */
+export function listVotes(query: { before?: string }, signal?: AbortSignal): Promise<VotesPage> {
+  return getJson(`/v1/ui/votes${querySuffix(query)}`, signal);
 }
 
 /** The human's mail in delivery trouble, sent from repositoryId's view or anywhere on the hub. */

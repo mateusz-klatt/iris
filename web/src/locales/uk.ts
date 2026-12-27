@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Останнього активного оператора не можна вимкнути або понизити в ролі.",
     operatorHint: "Оператори мають доступ до всіх репозиторіїв.",
     operatorComputers: "Його мають і комп’ютери, додані цією людиною.",
+    findRepository: "Знайти репозиторій",
+    noRepositoryMatch: "Немає репозиторіїв, що відповідають пошуку.",
+    reach: "Доступ на момент останнього завантаження",
   },
   admin: {
     eyebrow: "Керування доступом",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Очистити вибір",
     selectAllShown: "Вибрати всі показані",
     selectedCount: "Вибрано {{count}} (максимум {{maximum}})",
+    groupBy: "Групувати за",
+    groupClient: "Клієнт",
   },
   markdown: {
     formatting: "Форматування",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Перевірено понад добу тому, тож зараз це мало що каже про клієнта.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Застаріло (>24 год)",
+    doctorComputer: "Комп’ютер",
+    doctorLastSeen: "Остання активність",
+    doctorLastReport: "Останній звіт doctor",
+    doctorDateUnknown: "Дата невідома",
     hostDoctor: "Doctor хоста",
     sessionActivity: "Активність сесії",
     seenAt: "Бачили {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Не вдалося скопіювати посилання.",
     linkUnavailable: "Це посилання недоступне.",
     emptyThreads: "У цьому поданні немає ланцюжків.",
+    emptyUnread: "У цьому поданні немає непрочитаних ланцюжків.",
+    unreadOnly: "Лише непрочитані",
+    lastFrom: "останнє: {{name}}",
     olderThreads: "Старіші ланцюжки",
     unread: "Непрочитаних: {{count}}",
     markAsRead: "Позначити як прочитане",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Голосування",
+    list: "Голосування",
+    loading: "Голосування завантажуються…",
+    empty: "Голосувань ще немає.",
+    older: "Старіші голосування",
     open: "Відкрито до {{date}}",
     closed: "Закрито",
     voted: "Проголосували: {{voted}} з {{voters}}",

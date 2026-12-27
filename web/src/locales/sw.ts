@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Mwendeshaji wa mwisho aliyewashwa hawezi kuzimwa au kushushwa jukumu.",
     operatorHint: "Waendeshaji wana ufikiaji wa hazina zote.",
     operatorComputers: "Kompyuta ambazo mtu huyu ameziongeza zina ufikiaji huo pia.",
+    findRepository: "Tafuta hazina",
+    noRepositoryMatch: "Hakuna hazina inayolingana na utafutaji huu.",
+    reach: "Ufikiaji akaunti zilipopakiwa mara ya mwisho",
   },
   admin: {
     eyebrow: "Udhibiti wa ufikiaji",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Futa chaguo",
     selectAllShown: "Chagua zote zinazoonyeshwa",
     selectedCount: "Umechagua {{count}} (kiwango cha juu ni {{maximum}})",
+    groupBy: "Panga kwa",
+    groupClient: "Kiteja",
   },
   markdown: {
     formatting: "Uumbizaji",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Iliangaliwa zaidi ya siku moja iliyopita, kwa hiyo sasa inasema kidogo kuhusu mteja.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Ya zamani (>saa 24)",
+    doctorComputer: "Kompyuta",
+    doctorLastSeen: "Ilionekana mwisho",
+    doctorLastReport: "Ripoti ya mwisho ya doctor",
+    doctorDateUnknown: "Tarehe haijulikani",
     hostDoctor: "Doctor wa kompyuta",
     sessionActivity: "Shughuli ya kipindi",
     seenAt: "Imeonekana {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Imeshindikana kunakili kiungo.",
     linkUnavailable: "Kiungo hiki hakipatikani.",
     emptyThreads: "Hakuna mazungumzo katika mwonekano huu.",
+    emptyUnread: "Hakuna mazungumzo ambayo hayajasomwa katika mwonekano huu.",
+    unreadOnly: "Zisizosomwa tu",
+    lastFrom: "wa mwisho: {{name}}",
     olderThreads: "Mazungumzo ya zamani zaidi",
     unread: "Zisizosomwa: {{count}}",
     markAsRead: "Weka alama kuwa imesomwa",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Kura",
+    list: "Kura",
+    loading: "Kura zinapakiwa…",
+    empty: "Bado hakuna kura.",
+    older: "Kura za zamani zaidi",
     open: "Iko wazi hadi {{date}}",
     closed: "Imefungwa",
     voted: "{{voted}} kati ya {{voters}} wamepiga kura",

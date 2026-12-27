@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "No se puede deshabilitar ni degradar al último operador habilitado.",
     operatorHint: "Los operadores tienen acceso a todos los repositorios.",
     operatorComputers: "También lo tienen los ordenadores que esta persona ha añadido.",
+    findRepository: "Buscar un repositorio",
+    noRepositoryMatch: "Ningún repositorio coincide con esta búsqueda.",
+    reach: "Acceso en la última carga",
   },
   admin: {
     eyebrow: "Control de acceso",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Borrar la selección",
     selectAllShown: "Seleccionar todos los mostrados",
     selectedCount: "Se han seleccionado {{count}} (máximo {{maximum}} destinatarios)",
+    groupBy: "Agrupar por",
+    groupClient: "Cliente",
   },
   markdown: {
     formatting: "Formato",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Comprobado hace más de un día, así que dice poco sobre el cliente ahora.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Antiguo (>24 h)",
+    doctorComputer: "Ordenador",
+    doctorLastSeen: "Visto por última vez",
+    doctorLastReport: "Último informe de doctor",
+    doctorDateUnknown: "Fecha desconocida",
     hostDoctor: "Doctor del equipo",
     sessionActivity: "Actividad de la sesión",
     seenAt: "Visto {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "No se pudo copiar el enlace.",
     linkUnavailable: "Este enlace no está disponible.",
     emptyThreads: "No hay hilos en esta vista.",
+    emptyUnread: "No hay hilos sin leer en esta vista.",
+    unreadOnly: "Solo sin leer",
+    lastFrom: "último: {{name}}",
     olderThreads: "Hilos anteriores",
     unread: "{{count}} sin leer",
     markAsRead: "Marcar como leído",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Votación",
+    list: "Votaciones",
+    loading: "Cargando votaciones…",
+    empty: "Aún no hay votaciones.",
+    older: "Votaciones anteriores",
     open: "Abierta hasta {{date}}",
     closed: "Cerrada",
     voted: "Han votado {{voted}} de {{voters}}",

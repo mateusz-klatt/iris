@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Ostatniego aktywnego operatora nie można wyłączyć ani zdegradować.",
     operatorHint: "Operatorzy mają dostęp do wszystkich repozytoriów.",
     operatorComputers: "Mają go też komputery dodane przez tę osobę.",
+    findRepository: "Znajdź repozytorium",
+    noRepositoryMatch: "Żadne repozytorium nie pasuje do wyszukiwania.",
+    reach: "Dostęp w chwili ostatniego wczytania",
   },
   admin: {
     eyebrow: "Kontrola dostępu",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Wyczyść wybór",
     selectAllShown: "Zaznacz wszystkie widoczne",
     selectedCount: "Wybrano {{count}} (maksymalnie {{maximum}} odbiorców)",
+    groupBy: "Grupuj według",
+    groupClient: "Klient",
   },
   markdown: {
     formatting: "Formatowanie",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Sprawdzono ponad dzień temu, więc niewiele mówi o kliencie teraz.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Nieaktualny (>24 h)",
+    doctorComputer: "Komputer",
+    doctorLastSeen: "Ostatnio widziany",
+    doctorLastReport: "Ostatni raport doctor",
+    doctorDateUnknown: "Data nieznana",
     hostDoctor: "Doctor hosta",
     sessionActivity: "Aktywność sesji",
     seenAt: "Widziano {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Nie udało się skopiować linku.",
     linkUnavailable: "Ten link jest niedostępny.",
     emptyThreads: "Brak wątków w tym widoku.",
+    emptyUnread: "Brak nieprzeczytanych wątków w tym widoku.",
+    unreadOnly: "Tylko nieprzeczytane",
+    lastFrom: "ostatnia: {{name}}",
     olderThreads: "Starsze wątki",
     unread: "Nieprzeczytane: {{count}}",
     markAsRead: "Oznacz jako przeczytane",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Głosowanie",
+    list: "Głosowania",
+    loading: "Wczytywanie głosowań…",
+    empty: "Nie ma jeszcze głosowań.",
+    older: "Starsze głosowania",
     open: "Otwarte do {{date}}",
     closed: "Zamknięte",
     voted: "Oddane głosy: {{voted}} z {{voters}}",

@@ -730,3 +730,85 @@ test("thread search shows best match snippet, switches to relevance sort, and sc
   await expect(page).toHaveURL(/#\/messages\?q=release\+decision&sort=relevance$/);
   await expect(page.getByRole("button", { name: /Open thread: Release decision/ })).toBeFocused();
 });
+
+test("rows of mail stay low, the unread filter asks the hub, and a vote opens its thread", async ({ page }) => {
+  const forks = ["rp_0011223344556677aabbccddeeff0011", "rp_99887766554433221100ffeeddccbbaa"];
+  const agents = ["claude-holzera-iris-511ed2ba", "claude-home-iris-6c4c7489", "codex-macbook-a-rather-long-host-name-77aa88bb"];
+  const asked = new Date().toISOString();
+  const thread = (fields: object) => ({
+    id: "ms_vote", subject: "Release tonight?", participants: ["human", ...agents], count: 14, last_at: asked, unread: 0, repository_id: forks[0],
+    last_message: { sender: agents[1], label: "The seat at home with a long label" }, ...fields,
+  });
+  const vote = (fields: object) => ({
+    vote_id: "ms_vote", thread_id: "ms_vote", subject: "Release tonight?", asked_at: asked, repository_id: forks[1],
+    options: ["Tonight", "Tomorrow, after everyone has read the long description of what changes"], counts: [2, 1], ballots: [],
+    voted: 3, voters: 4, closed: false, closes_at: asked, ...fields,
+  });
+  await serve(page, {
+    repositories: forks.map((id) => ({ id, name: "hestia", aliases: [], console_access: "rw" })),
+    agents: [], claims: [], human_unread: 2, unread_to_you: 1, open_votes: 1,
+  }, []);
+  const queries: URLSearchParams[] = [];
+  await page.route("**/v1/ui/threads**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("ms_vote")) {
+      return route.fulfill({ json: { id: "ms_vote", messages: [{ id: "ms_vote", sender: agents[0], recipients: [], subject: "Release tonight?", body: "Which one?", created_at: asked }] } });
+    }
+    queries.push(url.searchParams);
+    return route.fulfill({ json: { threads: [
+      thread({ id: "ms_you", subject: "Lunch", unread: 2, to_you: { count: 3, unread: 1 } }),
+      thread({ id: "ms_long", subject: "A long but valid subject for the review. ".repeat(12).trim(), unread: 2 }),
+      thread({}),
+    ] } });
+  });
+  await page.route("**/v1/ui/votes**", (route) => route.fulfill({ json: {
+    votes: [vote({}), vote({ vote_id: "ms_old", subject: "a-question-without-any-space-".repeat(8), closed: true, leading: [1], partial: true })], next: "more",
+  } }));
+  await page.goto("/#/activity");
+  const rows = page.locator(".thread-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("To you: 1 unread");
+
+  const measure = () => rows.evaluateAll((elements) => elements.map((row) => {
+    const inside = row.getBoundingClientRect();
+    const [subject, time] = [row.querySelector("strong")!, row.querySelector("time")!].map((part) => part.getBoundingClientRect());
+    return {
+      height: inside.height,
+      timeBesideSubject: time!.top < subject!.top + 20 && (time!.left >= subject!.right || time!.right <= subject!.left),
+      outside: [...row.querySelectorAll(".thread-row-top > *, .thread-origin > *, .thread-row-bottom > *")]
+        .filter((part) => part.getBoundingClientRect().left < inside.left - 1 || part.getBoundingClientRect().right > inside.right + 1).length,
+    };
+  }));
+  for (const dir of ["ltr", "rtl"]) {
+    await page.evaluate((next) => { document.documentElement.dir = next; }, dir);
+    const [toYou, long, plain] = await measure();
+    // A line of the subject is about 20 pixels, and so is each of the two lines below it.
+    expect(plain!.height).toBeLessThanOrEqual(95);
+    expect(toYou!.height).toBeLessThanOrEqual(120);
+    expect(long!.height).toBeLessThanOrEqual(115);
+    for (const row of [toYou, long, plain]) {
+      expect(row).toMatchObject({ timeBesideSubject: true, outside: 0 });
+    }
+    await expectLayoutToFit(page);
+  }
+  await page.evaluate(() => { document.documentElement.dir = "ltr"; });
+
+  await page.getByRole("checkbox", { name: "Only unread" }).check();
+  await expect(page).toHaveURL(/#\/activity\?unread=1$/);
+  await expect.poll(() => queries.at(-1)?.get("unread")).toBe("1");
+
+  await page.getByRole("navigation").getByRole("button", { name: /^Votes/ }).click();
+  await expect(page.getByRole("heading", { name: "Votes", exact: true })).toBeVisible();
+  const question = page.getByRole("button", { name: "Release tonight?" });
+  await expect(question).toBeVisible();
+  for (const dir of ["rtl", "ltr"]) {
+    await page.evaluate((next) => { document.documentElement.dir = next; }, dir);
+    await expectLayoutToFit(page);
+    expect(await page.locator(".vote-row").evaluateAll((elements) => elements.filter((row) => row.scrollWidth > row.clientWidth + 1).length)).toBe(0);
+  }
+  await question.click();
+  await expect(page.locator("#thread-title")).toHaveText("Release tonight?");
+  await expect(page).toHaveURL(/#\/activity\/thread\/ms_vote\?unread=1$/);
+  await page.goBack();
+  await expect(question).toBeVisible();
+});

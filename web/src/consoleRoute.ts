@@ -1,4 +1,4 @@
-export type ConsoleView = "messages" | "fleet" | "claims" | "diagnostics" | "compose" | "account" | "access";
+export type ConsoleView = "messages" | "fleet" | "claims" | "votes" | "diagnostics" | "compose" | "account" | "access";
 export type MailScope = "mine" | "all";
 export type SearchSort = "newest" | "relevance";
 
@@ -14,6 +14,8 @@ export interface MailFilters {
   sort?: "relevance";
   /** Only mail that names the reader. */
   toYou?: boolean;
+  /** Only conversations with something unread. */
+  unread?: boolean;
   includeInactive?: boolean;
 }
 
@@ -35,6 +37,7 @@ const routes = new Map<string, ConsoleRoute>([
   ["activity", { view: "messages", mailScope: "all" }],
   ["fleet", { view: "fleet", mailScope: "mine" }],
   ["claims", { view: "claims", mailScope: "mine" }],
+  ["votes", { view: "votes", mailScope: "mine" }],
   ["diagnostics", { view: "diagnostics", mailScope: "mine" }],
   ["compose", { view: "compose", mailScope: "mine" }],
   ["account", { view: "account", mailScope: "mine" }],
@@ -62,6 +65,9 @@ function serializeMailFilters(mailScope: MailScope, filters?: MailFilters): stri
   }
   if (mailScope === "mine" && filters.toYou === true) {
     params.set("to_you", "1");
+  }
+  if (filters.unread === true) {
+    params.set("unread", "1");
   }
   if (mailScope === "all" && filters.includeInactive === true) {
     params.set("inactive", "1");
@@ -136,6 +142,9 @@ function parseMailFilters(queryPart: string, mailScope: MailScope, member: boole
   }
   if (mailScope === "mine" && params.get("to_you") === "1") {
     filters.toYou = true;
+  }
+  if (params.get("unread") === "1") {
+    filters.unread = true;
   }
   if (mailScope === "all" && !member) {
     const agent = params.get("agent");

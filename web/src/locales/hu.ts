@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Az utolsó aktív operátor nem tiltható le és nem fokozható le.",
     operatorHint: "Az operátorok minden adattárhoz hozzáférnek.",
     operatorComputers: "Az általa hozzáadott számítógépek is hozzáférnek.",
+    findRepository: "Tároló keresése",
+    noRepositoryMatch: "Egy tároló sem felel meg a keresésnek.",
+    reach: "Hozzáférés a legutóbbi betöltéskor",
   },
   admin: {
     eyebrow: "Hozzáférés-vezérlés",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Kijelölés törlése",
     selectAllShown: "Összes megjelenített kijelölése",
     selectedCount: "{{count}} kiválasztva (legfeljebb {{maximum}} címzett)",
+    groupBy: "Csoportosítás",
+    groupClient: "Kliens",
   },
   markdown: {
     formatting: "Formázás",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Több mint egy napja ellenőrizve, így most keveset mond a kliensről.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Elavult (>24 óra)",
+    doctorComputer: "Számítógép",
+    doctorLastSeen: "Utoljára látva",
+    doctorLastReport: "Utolsó doctor-jelentés",
+    doctorDateUnknown: "Ismeretlen dátum",
     hostDoctor: "Gép doctor-jelentése",
     sessionActivity: "Munkamenet-aktivitás",
     seenAt: "Látva {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Nem sikerült másolni a hivatkozást.",
     linkUnavailable: "Ez a hivatkozás nem érhető el.",
     emptyThreads: "Ebben a nézetben nincsenek szálak.",
+    emptyUnread: "Ebben a nézetben nincsenek olvasatlan szálak.",
+    unreadOnly: "Csak olvasatlan",
+    lastFrom: "utolsó: {{name}}",
     olderThreads: "Régebbi szálak",
     unread: "{{count}} olvasatlan",
     markAsRead: "Megjelölés olvasottként",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Szavazás",
+    list: "Szavazások",
+    loading: "Szavazások betöltése…",
+    empty: "Még nincsenek szavazások.",
+    older: "Régebbi szavazások",
     open: "Nyitva eddig: {{date}}",
     closed: "Lezárva",
     voted: "{{voters}} közül {{voted}} szavazott",

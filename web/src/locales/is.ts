@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Ekki er hægt að gera síðasta virka rekstraraðilann óvirkan eða lækka réttindi hans.",
     operatorHint: "Rekstraraðilar hafa aðgang að öllum kóðasöfnum.",
     operatorComputers: "Það hafa líka tölvurnar sem þessi einstaklingur hefur bætt við.",
+    findRepository: "Finna geymslu",
+    noRepositoryMatch: "Engin geymsla passar við leitina.",
+    reach: "Aðgangur við síðustu hleðslu",
   },
   admin: {
     eyebrow: "Aðgangsstýring",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Hreinsa val",
     selectAllShown: "Velja alla sýnda",
     selectedCount: "Valið {{count}} (að hámarki {{maximum}} viðtakendur)",
+    groupBy: "Flokka eftir",
+    groupClient: "Biðlari",
   },
   markdown: {
     formatting: "Sniðmótun",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Athugað fyrir meira en degi, svo það segir lítið um biðlarann núna.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Úrelt (>24 klst.)",
+    doctorComputer: "Tölva",
+    doctorLastSeen: "Síðast séð",
+    doctorLastReport: "Síðasta doctor-skýrsla",
+    doctorDateUnknown: "Dagsetning óþekkt",
     hostDoctor: "Doctor vélar",
     sessionActivity: "Virkni lotu",
     seenAt: "Sást {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Ekki tókst að afrita hlekkinn.",
     linkUnavailable: "Þessi hlekkur er ekki tiltækur.",
     emptyThreads: "Engir þræðir í þessu yfirliti.",
+    emptyUnread: "Engir ólesnir þræðir í þessu yfirliti.",
+    unreadOnly: "Aðeins ólesið",
+    lastFrom: "síðustu: {{name}}",
     olderThreads: "Eldri þræðir",
     unread: "{{count}} ólesin",
     markAsRead: "Merkja sem lesið",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Atkvæðagreiðsla",
+    list: "Atkvæðagreiðslur",
+    loading: "Hleð atkvæðagreiðslum…",
+    empty: "Engar atkvæðagreiðslur enn.",
+    older: "Eldri atkvæðagreiðslur",
     open: "Opin til {{date}}",
     closed: "Lokið",
     voted: "{{voted}} af {{voters}} hafa kosið",

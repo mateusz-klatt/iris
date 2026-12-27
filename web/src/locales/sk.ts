@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Posledného aktívneho operátora nemožno zakázať ani znížiť jeho rolu.",
     operatorHint: "Operátori majú prístup ku všetkým repozitárom.",
     operatorComputers: "Majú ho aj počítače, ktoré táto osoba pridala.",
+    findRepository: "Nájsť repozitár",
+    noRepositoryMatch: "Hľadaniu nezodpovedá žiadny repozitár.",
+    reach: "Prístup pri poslednom načítaní",
   },
   admin: {
     eyebrow: "Riadenie prístupu",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Vymazať výber",
     selectAllShown: "Vybrať všetky zobrazené",
     selectedCount: "Vybraných {{count}} (najviac {{maximum}})",
+    groupBy: "Zoskupiť podľa",
+    groupClient: "Klient",
   },
   markdown: {
     formatting: "Formátovanie",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Skontrolované pred viac ako dňom, takže teraz o klientovi veľa nehovorí.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Zastarané (>24 h)",
+    doctorComputer: "Počítač",
+    doctorLastSeen: "Naposledy videný",
+    doctorLastReport: "Posledné hlásenie doctor",
+    doctorDateUnknown: "Dátum neznámy",
     hostDoctor: "Doctor hostiteľa",
     sessionActivity: "Aktivita relácie",
     seenAt: "Videné {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Odkaz sa nepodarilo skopírovať.",
     linkUnavailable: "Tento odkaz nie je dostupný.",
     emptyThreads: "V tomto zobrazení nie sú žiadne vlákna.",
+    emptyUnread: "V tomto zobrazení nie sú žiadne neprečítané vlákna.",
+    unreadOnly: "Iba neprečítané",
+    lastFrom: "posledná: {{name}}",
     olderThreads: "Staršie vlákna",
     unread: "Neprečítané: {{count}}",
     markAsRead: "Označiť ako prečítané",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Hlasovanie",
+    list: "Hlasovania",
+    loading: "Hlasovania sa načítavajú…",
+    empty: "Zatiaľ žiadne hlasovania.",
+    older: "Staršie hlasovania",
     open: "Otvorené do {{date}}",
     closed: "Uzavreté",
     voted: "Hlasovalo {{voted}} z {{voters}}",

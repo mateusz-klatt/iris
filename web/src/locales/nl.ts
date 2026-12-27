@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "De laatste actieve operator kan niet worden uitgeschakeld of gedegradeerd.",
     operatorHint: "Operators hebben toegang tot alle repositories.",
     operatorComputers: "Dat geldt ook voor de computers die deze persoon heeft toegevoegd.",
+    findRepository: "Een repository zoeken",
+    noRepositoryMatch: "Geen repository komt overeen met deze zoekopdracht.",
+    reach: "Toegang bij de laatste keer laden",
   },
   admin: {
     eyebrow: "Toegangsbeheer",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Selectie wissen",
     selectAllShown: "Alles weergegeven selecteren",
     selectedCount: "{{count}} geselecteerd (maximaal {{maximum}} ontvangers)",
+    groupBy: "Groeperen op",
+    groupClient: "Client",
   },
   markdown: {
     formatting: "Opmaak",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Meer dan een dag geleden gecontroleerd, dus zegt dit nu weinig over de client.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Verouderd (>24 u)",
+    doctorComputer: "Computer",
+    doctorLastSeen: "Laatst gezien",
+    doctorLastReport: "Laatste doctor-rapport",
+    doctorDateUnknown: "Datum onbekend",
     hostDoctor: "Host-doctor",
     sessionActivity: "Sessieactiviteit",
     seenAt: "Gezien {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "De link kon niet worden gekopieerd.",
     linkUnavailable: "Deze link is niet beschikbaar.",
     emptyThreads: "Geen gesprekken in deze weergave.",
+    emptyUnread: "Geen ongelezen gesprekken in deze weergave.",
+    unreadOnly: "Alleen ongelezen",
+    lastFrom: "laatste: {{name}}",
     olderThreads: "Oudere gesprekken",
     unread: "{{count}} ongelezen",
     markAsRead: "Markeren als gelezen",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Stemming",
+    list: "Stemmingen",
+    loading: "Stemmingen worden geladen…",
+    empty: "Nog geen stemmingen.",
+    older: "Oudere stemmingen",
     open: "Open tot {{date}}",
     closed: "Gesloten",
     voted: "{{voted}} van {{voters}} hebben gestemd",

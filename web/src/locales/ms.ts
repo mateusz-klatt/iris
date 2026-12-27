@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Pengendali aktif terakhir tidak boleh dinyahdayakan atau diturunkan peranannya.",
     operatorHint: "Pengendali mempunyai akses ke semua repositori.",
     operatorComputers: "Begitu juga komputer yang ditambah oleh orang ini.",
+    findRepository: "Cari repositori",
+    noRepositoryMatch: "Tiada repositori sepadan dengan carian ini.",
+    reach: "Akses semasa kali terakhir dimuatkan",
   },
   admin: {
     eyebrow: "Kawalan akses",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Kosongkan pilihan",
     selectAllShown: "Pilih semua yang ditunjukkan",
     selectedCount: "{{count}} penerima dipilih (maksimum {{maximum}})",
+    groupBy: "Kumpulkan mengikut",
+    groupClient: "Klien",
   },
   markdown: {
     formatting: "Pemformatan",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Disemak lebih sehari lalu, jadi laporan ini hanya memberikan sedikit maklumat tentang keadaan semasa klien.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Lapuk (>24 jam)",
+    doctorComputer: "Komputer",
+    doctorLastSeen: "Kali terakhir dilihat",
+    doctorLastReport: "Laporan doctor terakhir",
+    doctorDateUnknown: "Tarikh tidak diketahui",
     hostDoctor: "Doctor hos",
     sessionActivity: "Aktiviti sesi",
     seenAt: "Dilihat {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Pautan tidak dapat disalin.",
     linkUnavailable: "Pautan ini tidak tersedia.",
     emptyThreads: "Tiada bebenang dalam paparan ini.",
+    emptyUnread: "Tiada bebenang yang belum dibaca dalam paparan ini.",
+    unreadOnly: "Belum dibaca sahaja",
+    lastFrom: "terakhir: {{name}}",
     olderThreads: "Bebenang lebih lama",
     unread: "{{count}} belum dibaca",
     markAsRead: "Tandakan sebagai dibaca",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Undian",
+    list: "Undian",
+    loading: "Memuatkan undian…",
+    empty: "Belum ada undian.",
+    older: "Undian lebih lama",
     open: "Dibuka hingga {{date}}",
     closed: "Ditutup",
     voted: "{{voted}} daripada {{voters}} telah mengundi",

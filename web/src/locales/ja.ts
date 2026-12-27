@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "最後の有効なオペレーターは無効化または降格できません。",
     operatorHint: "オペレーターはすべてのリポジトリにアクセスできます。",
     operatorComputers: "このユーザーが追加したコンピューターも同じです。",
+    findRepository: "リポジトリを検索",
+    noRepositoryMatch: "この検索に一致するリポジトリはありません。",
+    reach: "最終読み込み時のアクセス権",
   },
   admin: {
     eyebrow: "アクセス制御",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "選択を解除",
     selectAllShown: "表示されているすべてを選択",
     selectedCount: "受信者を{{count}}人選択（上限{{maximum}}人）",
+    groupBy: "グループ分け",
+    groupClient: "クライアント",
   },
   markdown: {
     formatting: "書式設定",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "確認後 1 日を過ぎているため、現在のクライアントの状態はほとんどわかりません。",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "古いレポート（24時間超）",
+    doctorComputer: "コンピューター",
+    doctorLastSeen: "最終確認",
+    doctorLastReport: "最新の doctor レポート",
+    doctorDateUnknown: "日付不明",
     hostDoctor: "ホスト doctor",
     sessionActivity: "セッション活動",
     seenAt: "最終確認 {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "リンクをコピーできませんでした。",
     linkUnavailable: "このリンクは利用できません。",
     emptyThreads: "このビューにはスレッドがありません。",
+    emptyUnread: "このビューには未読のスレッドがありません。",
+    unreadOnly: "未読のみ",
+    lastFrom: "最新: {{name}}",
     olderThreads: "以前のスレッド",
     unread: "未読 {{count}} 件",
     markAsRead: "既読にする",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "投票",
+    list: "投票",
+    loading: "投票を読み込んでいます…",
+    empty: "まだ投票はありません。",
+    older: "以前の投票",
     open: "{{date}} まで受付中",
     closed: "終了",
     voted: "{{voters}} 中 {{voted}} が投票済み",

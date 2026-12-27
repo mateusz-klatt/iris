@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "آخرین اپراتور فعال را نمی‌توان غیرفعال یا تنزل نقش داد.",
     operatorHint: "اپراتورها به همهٔ مخزن‌ها دسترسی دارند.",
     operatorComputers: "رایانه‌هایی که این شخص افزوده است نیز همین دسترسی را دارند.",
+    findRepository: "یافتن مخزن",
+    noRepositoryMatch: "هیچ مخزنی با این جستجو مطابقت ندارد.",
+    reach: "دسترسی در زمان آخرین بارگیری",
   },
   admin: {
     eyebrow: "کنترل دسترسی",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "پاک کردن انتخاب",
     selectAllShown: "انتخاب همه موارد نمایش‌داده‌شده",
     selectedCount: "{{count}} گیرنده انتخاب شد (حداکثر {{maximum}})",
+    groupBy: "گروه‌بندی بر اساس",
+    groupClient: "کلاینت",
   },
   markdown: {
     formatting: "قالب‌بندی",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "بیش از یک روز پیش بررسی شده، پس اکنون چیز زیادی دربارهٔ کلاینت نمی‌گوید.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "قدیمی (>24 ساعت)",
+    doctorComputer: "رایانه",
+    doctorLastSeen: "آخرین بازدید",
+    doctorLastReport: "آخرین گزارش doctor",
+    doctorDateUnknown: "تاریخ نامشخص",
     hostDoctor: "گزارش doctor میزبان",
     sessionActivity: "فعالیت نشست",
     seenAt: "آخرین مشاهده {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "پیوند کپی نشد.",
     linkUnavailable: "این پیوند در دسترس نیست.",
     emptyThreads: "در این نما رشته‌ای نیست.",
+    emptyUnread: "در این نما رشتهٔ خوانده‌نشده‌ای نیست.",
+    unreadOnly: "فقط خوانده‌نشده‌ها",
+    lastFrom: "آخرین: {{name}}",
     olderThreads: "رشته‌های قدیمی‌تر",
     unread: "{{count}} خوانده‌نشده",
     markAsRead: "علامت‌گذاری به‌عنوان خوانده‌شده",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "رأی‌گیری",
+    list: "رأی‌گیری‌ها",
+    loading: "در حال بارگذاری رأی‌گیری‌ها…",
+    empty: "هنوز رأی‌گیری‌ای نیست.",
+    older: "رأی‌گیری‌های قدیمی‌تر",
     open: "باز تا {{date}}",
     closed: "بسته",
     voted: "{{voted}} از {{voters}} رأی داده‌اند",

@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Posljednji aktivni operater ne može biti onemogućen niti mu se može sniziti uloga.",
     operatorHint: "Operateri imaju pristup svim repozitorijima.",
     operatorComputers: "Imaju ga i računari koje je ova osoba dodala.",
+    findRepository: "Pronađi repozitorij",
+    noRepositoryMatch: "Nijedan repozitorij ne odgovara pretrazi.",
+    reach: "Pristup pri posljednjem učitavanju",
   },
   admin: {
     eyebrow: "Kontrola pristupa",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Poništi odabir",
     selectAllShown: "Odaberi sve prikazane",
     selectedCount: "Odabrano {{count}} (najviše {{maximum}} primalaca)",
+    groupBy: "Grupiši po",
+    groupClient: "Klijent",
   },
   markdown: {
     formatting: "Oblikovanje",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Provjereno prije više od jednog dana, pa sada malo govori o klijentu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Zastarjelo (>24 h)",
+    doctorComputer: "Računar",
+    doctorLastSeen: "Posljednji put viđen",
+    doctorLastReport: "Posljednji izvještaj doctor",
+    doctorDateUnknown: "Datum nepoznat",
     hostDoctor: "Doctor računara",
     sessionActivity: "Aktivnost sesije",
     seenAt: "Viđeno {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Link nije bilo moguće kopirati.",
     linkUnavailable: "Ovaj link nije dostupan.",
     emptyThreads: "Nema niti u ovom prikazu.",
+    emptyUnread: "Nema nepročitanih niti u ovom prikazu.",
+    unreadOnly: "Samo nepročitano",
+    lastFrom: "posljednja: {{name}}",
     olderThreads: "Starije niti",
     unread: "Nepročitano: {{count}}",
     markAsRead: "Označi kao pročitano",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Glasanje",
+    list: "Glasanja",
+    loading: "Učitavanje glasanja…",
+    empty: "Još nema glasanja.",
+    older: "Starija glasanja",
     open: "Otvoreno do {{date}}",
     closed: "Zatvoreno",
     voted: "Glasalo: {{voted}} od {{voters}}",

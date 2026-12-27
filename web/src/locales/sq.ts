@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Operatori i fundit aktiv nuk mund të çaktivizohet ose të ulet në rol.",
     operatorHint: "Operatorët kanë qasje në çdo depo.",
     operatorComputers: "Kështu edhe kompjuterët që ka shtuar ky person.",
+    findRepository: "Gjej një depo",
+    noRepositoryMatch: "Asnjë depo nuk përputhet me këtë kërkim.",
+    reach: "Qasja në çastin e ngarkimit të fundit",
   },
   admin: {
     eyebrow: "Kontrolli i aksesit",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Pastro përzgjedhjen",
     selectAllShown: "Zgjidh të gjitha të shfaqurat",
     selectedCount: "Zgjedhur {{count}} (maksimumi {{maximum}})",
+    groupBy: "Grupo sipas",
+    groupClient: "Klienti",
   },
   markdown: {
     formatting: "Formatimi",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Kontrolluar më shumë se një ditë më parë, ndaj tani thotë pak për klientin.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "I vjetruar (>24 orë)",
+    doctorComputer: "Kompjuteri",
+    doctorLastSeen: "Parë së fundi",
+    doctorLastReport: "Raporti i fundit doctor",
+    doctorDateUnknown: "Datë e panjohur",
     hostDoctor: "Doctor i kompjuterit",
     sessionActivity: "Aktiviteti i sesionit",
     seenAt: "Parë {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Lidhja nuk u kopjua dot.",
     linkUnavailable: "Kjo lidhje nuk është e disponueshme.",
     emptyThreads: "Nuk ka biseda në këtë pamje.",
+    emptyUnread: "Nuk ka biseda të palexuara në këtë pamje.",
+    unreadOnly: "Vetëm të palexuarat",
+    lastFrom: "i fundit: {{name}}",
     olderThreads: "Biseda më të vjetra",
     unread: "Të palexuara: {{count}}",
     markAsRead: "Shëno si të lexuar",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Votim",
+    list: "Votimet",
+    loading: "Po ngarkohen votimet…",
+    empty: "Ende nuk ka votime.",
+    older: "Votime më të vjetra",
     open: "I hapur deri më {{date}}",
     closed: "I mbyllur",
     voted: "Kanë votuar {{voted}} nga {{voters}}",

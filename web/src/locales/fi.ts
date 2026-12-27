@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Viimeistä aktiivista operaattoria ei voi poistaa käytöstä tai alentaa.",
     operatorHint: "Operaattoreilla on pääsy kaikkiin tietovarastoihin.",
     operatorComputers: "Niin on myös tietokoneilla, jotka tämä henkilö on lisännyt.",
+    findRepository: "Etsi tietovarasto",
+    noRepositoryMatch: "Mikään tietovarasto ei vastaa hakua.",
+    reach: "Käyttöoikeudet viimeisimmän latauksen aikaan",
   },
   admin: {
     eyebrow: "Käyttöoikeuksien hallinta",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Tyhjennä valinta",
     selectAllShown: "Valitse kaikki näytetyt",
     selectedCount: "Valittu {{count}} (enintään {{maximum}} vastaanottajaa)",
+    groupBy: "Ryhmittele",
+    groupClient: "Asiakasohjelma",
   },
   markdown: {
     formatting: "Muotoilu",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Tarkistettu yli päivä sitten, joten se kertoo nyt vähän asiakasohjelmasta.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Vanhentunut (>24 h)",
+    doctorComputer: "Tietokone",
+    doctorLastSeen: "Viimeksi nähty",
+    doctorLastReport: "Viimeisin doctor-raportti",
+    doctorDateUnknown: "Päivämäärä tuntematon",
     hostDoctor: "Koneen doctor",
     sessionActivity: "Istunnon aktiivisuus",
     seenAt: "Nähty {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Linkkiä ei voitu kopioida.",
     linkUnavailable: "Tämä linkki ei ole käytettävissä.",
     emptyThreads: "Tässä näkymässä ei ole ketjuja.",
+    emptyUnread: "Tässä näkymässä ei ole lukemattomia ketjuja.",
+    unreadOnly: "Vain lukemattomat",
+    lastFrom: "viimeisin: {{name}}",
     olderThreads: "Vanhemmat ketjut",
     unread: "Lukemattomia: {{count}}",
     markAsRead: "Merkitse luetuksi",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Äänestys",
+    list: "Äänestykset",
+    loading: "Ladataan äänestyksiä…",
+    empty: "Ei vielä äänestyksiä.",
+    older: "Vanhemmat äänestykset",
     open: "Avoinna {{date}} asti",
     closed: "Suljettu",
     voted: "Äänestäneitä {{voted}}/{{voters}}",

@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "마지막 활성 운영자를 비활성화하거나 강등할 수 없습니다.",
     operatorHint: "운영자는 모든 저장소에 접근할 수 있습니다.",
     operatorComputers: "이 사람이 추가한 컴퓨터도 마찬가지입니다.",
+    findRepository: "저장소 찾기",
+    noRepositoryMatch: "이 검색과 일치하는 저장소가 없습니다.",
+    reach: "마지막으로 불러왔을 때의 접근 권한",
   },
   admin: {
     eyebrow: "접근 제어",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "선택 지우기",
     selectAllShown: "표시된 항목 모두 선택",
     selectedCount: "받는 사람 {{count}}명 선택됨 (최대 {{maximum}}명)",
+    groupBy: "그룹 기준",
+    groupClient: "클라이언트",
   },
   markdown: {
     formatting: "서식",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "확인한 지 하루가 넘어 현재 클라이언트의 상태를 거의 알 수 없습니다.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "오래됨 (>24시간)",
+    doctorComputer: "컴퓨터",
+    doctorLastSeen: "마지막 확인",
+    doctorLastReport: "마지막 doctor 보고서",
+    doctorDateUnknown: "날짜를 알 수 없음",
     hostDoctor: "호스트 doctor",
     sessionActivity: "세션 활동",
     seenAt: "마지막 확인 {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "링크를 복사하지 못했습니다.",
     linkUnavailable: "이 링크는 사용할 수 없습니다.",
     emptyThreads: "이 보기에 스레드가 없습니다.",
+    emptyUnread: "이 보기에 읽지 않은 스레드가 없습니다.",
+    unreadOnly: "읽지 않은 항목만",
+    lastFrom: "마지막: {{name}}",
     olderThreads: "이전 스레드",
     unread: "읽지 않음 {{count}}개",
     markAsRead: "읽음으로 표시",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "투표",
+    list: "투표",
+    loading: "투표를 불러오는 중…",
+    empty: "아직 투표가 없습니다.",
+    older: "이전 투표",
     open: "{{date}}까지 진행",
     closed: "종료됨",
     voted: "{{voters}} 중 {{voted}} 투표함",

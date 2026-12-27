@@ -15,10 +15,7 @@ import {
   sendMessage,
   watchUi,
   type Agent,
-  type DoctorClient,
-  type DoctorReport,
   type DoctorReports,
-  type DoctorStatus,
   type OutgoingMail,
   type OutgoingMessage,
   type Overview,
@@ -31,7 +28,9 @@ import {
 } from "./api";
 import { DeliveryProblems } from "./DeliveryProblems";
 import { ClaimScopeLine, ClaimsPanel } from "./ClaimsPanel";
+import { hostDoctorOf } from "./doctorStatus";
 import { DraftBody, DraftReview } from "./DraftReview";
+import { ComputerSummaryTable, HostDoctorCell, HostReport } from "./HostReports";
 import { InactiveAgentsControls } from "./InactiveAgentsControls";
 import { PeoplePicker } from "./PeoplePicker";
 import { personName, unreadToYou, usePeople } from "./people";
@@ -39,7 +38,7 @@ import { RecipientPicker } from "./RecipientPicker";
 import { RepositoryDetails } from "./RepositoryDetails";
 import { useInactiveAgents } from "./useInactiveAgents";
 import { useReview } from "./review";
-import { formatWhen, loadLocale, type SupportedLocale } from "./i18n";
+import { formatWhen, formatWhenShort, loadLocale, type SupportedLocale } from "./i18n";
 import {
   canonicalRouteHash,
   connectRequestFromHash,
@@ -94,7 +93,9 @@ import { emptyToneThrottle, planTones } from "./toneThrottle";
 import { recordChoice, recordName } from "./recordName";
 import { Isolated, SharedAuthor } from "./SharedAuthor";
 import { consoleLabel, replySubject } from "./consoleText";
+import { ThreadRow } from "./ThreadRow";
 import { VoteResult } from "./VoteResult";
+import { VotesPanel } from "./VotesPanel";
 import "./app.css";
 import "./console.css";
 
@@ -276,8 +277,8 @@ function edited(draft: Draft, change: Partial<Draft>): Draft {
 }
 
 // threadFilters names the filters a thread list was opened under.
-function threadFilters(repositoryId: string, agent: string, query: string, sort: SearchSort, toYou: boolean): string {
-  return JSON.stringify([repositoryId, agent, query, sort, toYou]);
+function threadFilters(repositoryId: string, agent: string, query: string, sort: SearchSort, toYou: boolean, unread: boolean): string {
+  return JSON.stringify([repositoryId, agent, query, sort, toYou, unread]);
 }
 
 function scrollIntoViewIfSupported(element: HTMLElement | null) {
@@ -290,33 +291,10 @@ function isAbort(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
+// repositoryName tells a repository from another one of the same name, too.
 function repositoryName(overview: Overview, id: string, t: TFunction): string {
   const repository = overview.repositories.find((item) => item.id === id);
-  return repository === undefined ? id : recordName(repository, t);
-}
-
-function statusKey(status: DoctorStatus): `operator.${"statusOk" | "statusNotConfigured" | "statusNeedsHuman" | "statusSilent" | "statusSlow"}` {
-  switch (status) {
-    case "ok":
-      return "operator.statusOk";
-    case "not_configured":
-      return "operator.statusNotConfigured";
-    case "needs_human":
-      return "operator.statusNeedsHuman";
-    case "silent":
-      return "operator.statusSilent";
-    case "slow":
-      return "operator.statusSlow";
-  }
-}
-
-// doctorStatusKey separates a recent fail-open warning from a genuinely silent client so an
-// active host with a past 24 h timeout does not read as "no response" (docs/api.md).
-function doctorStatusKey(client: DoctorClient): ReturnType<typeof statusKey> | "operator.statusHookFailedOpen" {
-  if (client.status === "silent" && client.detail?.startsWith("hook failed open")) {
-    return "operator.statusHookFailedOpen";
-  }
-  return statusKey(client.status);
+  return repository === undefined ? id : recordChoice(repository, overview.repositories, t);
 }
 
 function recipientsOf(value: string): string[] {
@@ -330,98 +308,25 @@ function humanKey(): string {
   return `human:${crypto.randomUUID()}`;
 }
 
-// hostDoctorOf is what the session's own host last reported for its client (ADR 007), together
-// with the report's checked_at timestamp so the fleet table can show age and staleness rather
-// than presenting a host doctor snapshot as current session liveness.
-function hostDoctorOf(doctor: DoctorReports | null, agent: Agent): { report: DoctorReport; client: DoctorClient } | undefined {
-  const report = doctor?.hosts.find((item) => item.host === agent.host);
-  const client = report?.clients.find((item) => item.client === agent.client);
-  return report !== undefined && client !== undefined ? { report, client } : undefined;
-}
-
-// staleAfter is how old a report may be before it says little about the client now (ADR 007).
-const staleAfter = 24 * 60 * 60 * 1000;
-
-function isReportStale(report: DoctorReport): boolean {
-  // An age that cannot be read is no fresher than an old one.
-  return report.checked_at === null || !(Date.now() - Date.parse(report.checked_at) <= staleAfter);
-}
-
 function SessionActivity({ agent, quietMinutes }: { agent: Agent; quietMinutes?: number }) {
   const { t, i18n } = useTranslation();
-  const parts: string[] = [];
-  if (agent.last_seen) {
-    parts.push(t("operator.seenAt", { date: formatWhen(agent.last_seen, i18n.language) }));
-  }
-  if (agent.hook_seen) {
-    parts.push(t("operator.hookSeenAt", { date: formatWhen(agent.hook_seen, i18n.language) }));
-  }
-  if (agent.watch_seen) {
-    parts.push(t("operator.watchSeenAt", { date: formatWhen(agent.watch_seen, i18n.language) }));
-  }
+  // The dates of a live session are today's, so the cell shows the hours. Its title has the whole dates.
+  const signals = (format: typeof formatWhen) => [
+    agent.last_seen ? t("operator.seenAt", { date: format(agent.last_seen, i18n.language) }) : "",
+    agent.hook_seen ? t("operator.hookSeenAt", { date: format(agent.hook_seen, i18n.language) }) : "",
+    agent.watch_seen ? t("operator.watchSeenAt", { date: format(agent.watch_seen, i18n.language) }) : "",
+  ].filter((part) => part !== "").join(" · ");
+  const seen = signals(formatWhenShort);
   const noSignal = agent.state === "active" && activityMs(agent) === null;
-  if (quietMinutes === undefined && !noSignal && parts.length === 0) {
+  if (quietMinutes === undefined && !noSignal && seen === "") {
     return <>{t("operator.noActivity")}</>;
   }
   return (
     <div className="session-activity">
       {quietMinutes !== undefined ? <span className="quiet-for">{t("silence.quietFor", { minutes: quietMinutes })}</span> : null}
       {noSignal ? <span>{t("silence.noSignal")}</span> : null}
-      {parts.length > 0 ? <span>{parts.join(" · ")}</span> : null}
+      {seen !== "" ? <span title={signals(formatWhen)}>{seen}</span> : null}
     </div>
-  );
-}
-
-function HostDoctorCell({ entry }: { entry: { report: DoctorReport; client: DoctorClient } | undefined }) {
-  const { t, i18n } = useTranslation();
-  if (entry === undefined) {
-    return <td data-health="none">{t("operator.noHostReport")}</td>;
-  }
-  const { report, client } = entry;
-  const stale = isReportStale(report);
-  const checked = report.checked_at ? formatWhen(report.checked_at, i18n.language) : "";
-  return (
-    <td
-      className="host-doctor-cell"
-      data-health={client.status}
-      data-stale={stale ? "yes" : "no"}
-      title={client.detail || undefined}
-    >
-      <span>{t(doctorStatusKey(client))}</span>
-      {checked ? <small>{t("operator.checkedAt", { date: checked })}</small> : null}
-      {stale ? <small className="stale-note">{t("operator.doctorStaleShort")}</small> : null}
-    </td>
-  );
-}
-
-function HostReport({ report }: { report: DoctorReport }) {
-  const { t, i18n } = useTranslation();
-  const stale = isReportStale(report);
-  return (
-    <section className="host-report" data-host={report.host} data-stale={stale ? "yes" : "no"} aria-label={report.host === "unknown" ? t("operator.doctorUnknownHost") : report.host}>
-      <h2>{report.host === "unknown" ? t("operator.doctorUnknownHost") : report.host}</h2>
-      {report.checked_at !== null ? <p>{t("operator.checkedAt", { date: formatWhen(report.checked_at, i18n.language) })}</p> : null}
-      {stale ? <p className="stale-note">{t("operator.doctorStale")}</p> : null}
-      <ul className="message-list">
-        {report.clients.map((client) => (
-          <li key={client.client}>
-            <article className="message-row" data-client={client.client} data-status={client.status}>
-              <div>
-                <strong>{client.client}</strong>
-                <small>
-                  {t("operator.version")}: {client.version ? client.version : t("operator.none")}
-                </small>
-              </div>
-              <span className="status">{t(doctorStatusKey(client))}</span>
-              <p>
-                {client.status === "silent" || client.status === "slow" ? <span>{t("operator.cause")}: </span> : null}
-                {client.detail}
-              </p>
-            </article>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -589,6 +494,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     initialRoute.kind === "none" ? "mine" : initialRoute.route.mailScope,
   );
   const [toYou, setToYou] = useState(initialFilters?.toYou ?? false);
+  const [unreadOnly, setUnreadOnly] = useState(initialFilters?.unread ?? false);
   const latchedViewRef = useRef<ConsoleView>("messages");
   const [showInactive, setShowInactive] = useState(initialFilters?.includeInactive ?? false);
   const [agentSearch, setAgentSearch] = useState("");
@@ -637,7 +543,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [searchSort, setSearchSort] = useState<SearchSort>(initialFilters?.sort ?? "newest");
   const isSearch = query.trim() !== "";
   const effectiveSort: SearchSort = isSearch ? searchSort : "newest";
-  const filters = threadFilters(repositoryId, participant, query, effectiveSort, toYou);
+  const filters = threadFilters(repositoryId, participant, query, effectiveSort, toYou, unreadOnly);
   const [loadedMailbox, setMailbox] = useState<MailboxList | null>(null);
   // Wait until the current filters have an answer, so neither the empty state nor another view's
   // threads flash before the first response arrives.
@@ -696,6 +602,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const composeCanSend = mayWriteIn(composeRepository);
   const editCompose = (change: Partial<Draft>) => setCompose(edited(compose, { origin: composeRepository, ...change }));
   const canCompose: boolean | null = !member ? true : overview === null ? null : writableRepositories.length > 0;
+  const repositoryLabels = Object.fromEntries((overview?.repositories ?? []).map((repository, _, all) => [repository.id, recordChoice(repository, all, t)]));
   const outsideScopes = Object.fromEntries((overview?.repositories ?? []).filter((repository) => repository.kind === "outside").map((repository) => [repository.id, recordName(repository, t)]));
   // Absent on a hub that knows no mail to people, such as one rolled back under an open tab.
   const hubNamesPeople = overview?.unread_to_you !== undefined;
@@ -753,6 +660,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       setToYou(false);
     }
   }, [hubNamesPeople, overview, toYou]);
+  // Likewise the filter for unread mail and the list of votes, which came to the hub together.
+  const hubListsVotes = overview?.open_votes !== undefined;
+  useEffect(() => {
+    if (overview !== null && !hubListsVotes) {
+      setUnreadOnly(false);
+      setView((current) => current === "votes" ? "messages" : current);
+    }
+  }, [hubListsVotes, overview, unreadOnly, view]);
   const peopleRef = useRef(people);
   peopleRef.current = people;
   const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
@@ -1008,6 +923,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     sort?: SearchSort;
     includeInactive?: boolean;
     toYou?: boolean;
+    unread?: boolean;
   } = {}): MailFilters => {
     const scope = overrides.mailScope ?? mailScope;
     const nextRepo = overrides.repositoryId ?? repositoryId;
@@ -1033,6 +949,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     if (overrides.toYou ?? toYou) {
       next.toYou = true;
+    }
+    if (overrides.unread ?? unreadOnly) {
+      next.unread = true;
     }
     return next;
   };
@@ -1096,7 +1015,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (current.kind !== "allowed" || window.location.hash !== desired) {
       window.history.replaceState(null, "", desired);
     }
-  }, [activeView, agent, canCompose, isOperator, mailScope, member, compose.origin, openedThread, query, repositoryId, searchSort, showInactive, toYou, view, writableRepositories]);
+  }, [activeView, agent, canCompose, isOperator, mailScope, member, compose.origin, openedThread, query, repositoryId, searchSort, showInactive, toYou, unreadOnly, view, writableRepositories]);
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -1128,6 +1047,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         setSearchSort(nextSort);
         setShowInactive(nextInactive);
         setToYou(nextFilters.toYou ?? false);
+        setUnreadOnly(nextFilters.unread ?? false);
         restoreLinkedThread(target.messageTarget, nextRepo);
       }
       const desired = canonicalRouteHash(target);
@@ -1451,7 +1371,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         if (page > 0 && document.visibilityState === "hidden") {
           return null;
         }
-        const next = await listThreads({ repository_id: repositoryId, agent: participant, q: query, sort, to_you: toYou ? 1 : undefined, before, limit: 50 });
+        const next = await listThreads({ repository_id: repositoryId, agent: participant, q: query, sort, to_you: toYou ? 1 : undefined, unread: unreadOnly ? 1 : undefined, before, limit: 50 });
         for (const item of next.threads) {
           if (!seen.has(item.id)) {
             items.push(item);
@@ -1471,7 +1391,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           if (effectiveSort === "relevance" && result.items.length > 0 && !result.items.some((item) => item.match !== undefined)) {
             setSearchSort("newest");
             setNotice(translationRef.current("operator.sortRelevanceUnavailable"));
-            setMailbox({ ...result, filters: threadFilters(repositoryId, participant, query, "newest", toYou) });
+            setMailbox({ ...result, filters: threadFilters(repositoryId, participant, query, "newest", toYou, unreadOnly) });
             setThreadsErrorFilters(null);
             return;
           }
@@ -1491,7 +1411,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return () => {
       ignore = true;
     };
-  }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, threadRevision, toYou]);
+  }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, threadRevision, toYou, unreadOnly]);
 
   const applyReplySuggestion = useCallback((messages: ThreadMessage[], scope: string, agents: Agent[]) => {
     const fresh = resolveReplySuggestion(messages, member, agents, me, peopleRef.current ?? [], translationRef.current);
@@ -1795,12 +1715,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       window.history.pushState(null, "", targetHash);
     }
   };
-  const openListedThread = (id: string, trigger: HTMLButtonElement, link?: MessageTarget, nextRepositoryId = repositoryId) => {
+  const openListedThread = (id: string, trigger: HTMLButtonElement, link?: MessageTarget, filters: Parameters<typeof mailFiltersFor>[0] = {}) => {
     returnToList.current = false;
     lastThreadButton.current = { threadId: id, button: trigger };
     setView("messages");
     setNotice("");
-    const targetHash = messageTargetToHash(link ?? { threadId: id }, mailScope, mailFiltersFor({ repositoryId: nextRepositoryId }));
+    const targetHash = messageTargetToHash(link ?? { threadId: id }, filters.mailScope ?? mailScope, mailFiltersFor(filters));
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, "", targetHash);
     }
@@ -1833,7 +1753,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const openArrivalThread = (id: string, trigger: HTMLButtonElement, repository = "") => {
     repositoryIdRef.current = repository;
     setRepositoryId(repository);
-    openListedThread(id, trigger, undefined, repository);
+    openListedThread(id, trigger, undefined, { repositoryId: repository });
+  };
+  // A vote is mail between agents. An operator finds it among all activity, and a member has one mailbox.
+  const openVoteThread = (id: string, trigger: HTMLButtonElement) => {
+    const scope = member ? "mine" : "all";
+    repositoryIdRef.current = "";
+    setRepositoryId("");
+    setMailScope(scope);
+    setToYou(false);
+    openListedThread(id, trigger, undefined, { mailScope: scope, repositoryId: "", toYou: false });
   };
   const openSearchTarget = (target: MessageTarget, trigger: HTMLButtonElement) => openListedThread(target.threadId, trigger, target);
   const openMailbox = (scope: "mine" | "all", onlyToYou = false) => {
@@ -1919,6 +1848,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const title = activeView === "messages" ? t(toYou ? "people.mail" : mailScope === "mine" ? "console.myMessages" : "console.allActivity")
     : activeView === "fleet" ? t("console.fleet")
     : activeView === "claims" ? t("console.reservations")
+    : activeView === "votes" ? t("vote.list")
     : activeView === "diagnostics" ? t("console.diagnostics") : activeView === "account" ? t("accountUi.account") : activeView === "access" ? t("access.title") : t("operator.compose");
 
   return (
@@ -1967,6 +1897,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               {!member ? <button type="button" className="console-nav-item" aria-current={activeView === "messages" && mailScope === "all" ? "page" : undefined} onClick={() => openMailbox("all")}>{t("console.allActivity")}</button> : null}
               <button type="button" className="console-nav-item" aria-current={activeView === "fleet" ? "page" : undefined} onClick={() => chooseView("fleet")}>{t("console.fleet")}<span className="nav-count">{activeAgents.length}</span></button>
               <button type="button" className="console-nav-item" aria-current={activeView === "claims" ? "page" : undefined} onClick={() => chooseView("claims")}>{t("operator.claims")}<span className="nav-count">{overview.claims.length}</span></button>
+              {hubListsVotes ? <button type="button" className="console-nav-item" aria-current={activeView === "votes" ? "page" : undefined} onClick={() => chooseView("votes")}>{t("vote.list")}<span className="nav-count">{overview.open_votes}</span></button> : null}
               {!member ? <button type="button" className="console-nav-item" aria-current={activeView === "diagnostics" ? "page" : undefined} onClick={() => chooseView("diagnostics")}>{t("console.diagnostics")}</button> : null}
               <button type="button" className="console-nav-item" aria-current={activeView === "account" ? "page" : undefined} onClick={() => chooseView("account")}>{t("accountUi.account")}</button>
               {session.account.role === "operator" ? <button type="button" className="console-nav-item" aria-current={activeView === "access" ? "page" : undefined} onClick={() => chooseView("access")}>{t("access.title")}</button> : null}
@@ -1999,7 +1930,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           <>
             {activeView !== "account" && activeView !== "access" ? <header className="console-heading">
               <div><p className="console-kicker">{t("appName")}</p><h1>{member && activeView === "messages" && !toYou ? t("accountUi.messages") : title}</h1>
-                <p>{activeView === "messages" ? t(toYou ? "people.notPrivate" : "accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : null}</p>
+                <p>{activeView === "messages" ? t(toYou ? "people.notPrivate" : "accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : activeView === "votes" ? t("vote.note") : null}</p>
               </div>
               {activeView === "fleet" ? (
                 <>
@@ -2072,6 +2003,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       {overview.repositories.map((repository) => <option key={repository.id} value={repository.id}>{recordChoice(repository, overview.repositories, t)}</option>)}
                     </select>
                   </label>
+                  {hubListsVotes ? <label><input id="iris-mail-unread" name="unread" type="checkbox" checked={unreadOnly} onChange={(event) => { setUnreadOnly(event.target.checked); clearThread({ unread: event.target.checked }); }} />{t("operator.unreadOnly")}</label> : null}
                   {isSearch ? <label>{t("operator.searchSort")}
                     <select id="iris-mail-sort" name="sort" value={searchSort} onChange={(event) => {
                       const nextSort = event.target.value as SearchSort;
@@ -2111,30 +2043,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     <div className="thread-list" aria-busy={loadingMailbox} aria-live={isSearch ? "polite" : undefined}>
                       {mailbox === null ? null : (
                         <>
-                          {mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(isSearch ? "operator.emptyMessageSearch" : mailScope === "mine" && !toYou && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3>{!isSearch && !toYou ? <p>{t("console.emptyHint")}</p> : null}</div> : (
+                          {mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(isSearch ? "operator.emptyMessageSearch" : unreadOnly ? "operator.emptyUnread" : mailScope === "mine" && !toYou && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3>{!isSearch && !toYou && !unreadOnly ? <p>{t("console.emptyHint")}</p> : null}</div> : (
                             <ul className="message-list">
                               {mailbox.items.map((item) => <li key={item.id}>
-                                <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 || item.to_you?.unread ? "yes" : "no"} onClick={(event) => {
+                                <ThreadRow item={item} repositories={overview.repositories} participant={participant} selected={item.id === selectedId} onOpen={(trigger) => {
                                   if (!isSearch) {
-                                    openThread(item.id, event.currentTarget);
+                                    openThread(item.id, trigger);
                                   } else {
-                                    openSearchTarget(item.match !== undefined ? { threadId: item.id, messageId: item.match.message_id } : { threadId: item.id }, event.currentTarget);
+                                    openSearchTarget(item.match !== undefined ? { threadId: item.id, messageId: item.match.message_id } : { threadId: item.id }, trigger);
                                   }
-                                }}>
-                                  <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                                  <span className="thread-participants">{item.participants.map((name, index) => <Fragment key={name}>{index > 0 ? ", " : null}<AgentName name={name} label={item.participant_labels?.[name]} /></Fragment>)}{item.authors?.map((author) => <Fragment key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}>{" "}<span className="thread-author">· <bdi>{author.sender_display_name || author.sender_username}</bdi>{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span></Fragment>)}{item.people === undefined ? null : <span className="thread-people"> · {t("message.to")}: {item.people.map((person, index) => <Fragment key={person.id}>{index > 0 ? ", " : null}<bdi>{personName(person)}</bdi></Fragment>)}</span>}</span>
-                                  {item.match !== undefined ? (
-                                    <span className="thread-match">
-                                      <span className="thread-match-meta">
-                                        <span>{item.match.sender_account_id ? <SharedAuthor person={item.match.sender_display_name || item.match.sender_username} sender={item.match.sender_connector ?? item.match.sender} locale={item.match.sender_correspondence_locale} /> : <AgentName name={item.match.sender} label={item.participant_labels?.[item.match.sender]} />}</span>
-                                        <time dateTime={item.match.created_at}>{formatWhen(item.match.created_at, i18n.language)}</time>
-                                      </span>
-                                      <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
-                                    </span>
-                                  ) : null}
-                                  <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span>{item.to_you === undefined ? null : <span data-unread={item.to_you.unread > 0 ? "yes" : "no"}>{t("people.toYou")}: {t("operator.unread", { count: item.to_you.unread })}</span>}<span data-unread={item.unread > 0 ? "yes" : "no"}>{t("operator.unread", { count: item.unread })}</span></span>
-                                  <span className="sr-only">{t("operator.openThread", { subject: item.subject })}</span>
-                                </button>
+                                }} />
                               </li>)}
                             </ul>
                           )}
@@ -2206,7 +2124,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     }}
                   >
                     <h3>{t("operator.reply")}</h3>
-                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
+                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} projects={repositoryLabels} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
                       {t("operator.recipients")}
                       <input id="iris-reply-to" name="reply_to" aria-describedby="iris-reply-recipient-count" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
                     </label>}
@@ -2257,6 +2175,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 </button>
               </div>
               <p>{t("operator.doctorHint", { command: "iris doctor" })}</p>
+              <ComputerSummaryTable doctor={doctor} agents={overview.agents} />
               {doctor === null || doctor.hosts.length === 0 ? (
                 <p className="state-panel">{t("operator.doctorMissing", { command: "iris doctor" })}</p>
               ) : (
@@ -2310,15 +2229,18 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           <tr key={item.id}>
                             <th scope="row"><AgentName name={item.name} label={item.label} /></th>
                             <td>
-                              {item.host} · {item.client} · {consoleLabel("session", item.state, t)}<br />{item.branch}
-                              {!member ? (
-                                <details className="agent-presence-details">
-                                  <summary aria-label={`${t("presence.label")}, ${t("presence.tone")}: ${item.name}`}>{t("presence.label")} · {t("presence.tone")}</summary>
-                                  <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); inactive.reload(); }} />
-                                </details>
-                              ) : null}
+                              {item.host} · {item.client} · {consoleLabel("session", item.state, t)}
+                              <div className="agent-branch">
+                                <span>{item.branch}</span>
+                                {!member ? (
+                                  <details className="agent-presence-details">
+                                    <summary aria-label={`${t("presence.label")}, ${t("presence.tone")}: ${item.name}`}>{t("presence.label")} · {t("presence.tone")}</summary>
+                                    <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); inactive.reload(); }} />
+                                  </details>
+                                ) : null}
+                              </div>
                             </td>
-                            <td>{repositoryName(overview, item.repository_id, t)}</td>
+                            <td className="agent-repository" title={repositoryName(overview, item.repository_id, t)}>{repositoryName(overview, item.repository_id, t)}</td>
                             <td><SessionActivity agent={item} quietMinutes={quietById.get(item.id)?.quietMinutes} /></td>
                             {!member ? <HostDoctorCell entry={hostDoctor} /> : null}
                           </tr>
@@ -2378,6 +2300,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               />
 
             </div>
+            {hubListsVotes ? <div hidden={activeView !== "votes"} className="console-view">
+              <VotesPanel active={activeView === "votes"} repositories={overview.repositories} revision={threadRevision} onOpenThread={openVoteThread} />
+            </div> : null}
             {canCompose ? <section id="compose" hidden={activeView !== "compose"} className="panel console-view" aria-labelledby="compose-title">
               <div className="panel-heading">
                 <h2 id="compose-title">{t("operator.compose")}</h2>
@@ -2397,7 +2322,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordChoice(repository, overview.repositories, t)}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
+                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} projects={repositoryLabels} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
                 {hubNamesPeople ? <PeoplePicker repositoryId={composeRepository} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ people: ids })} /> : null}
                 <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length + compose.people.length} />
                 <label>

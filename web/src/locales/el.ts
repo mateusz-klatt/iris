@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Ο τελευταίος ενεργός χειριστής δεν μπορεί να απενεργοποιηθεί ή να υποβιβαστεί.",
     operatorHint: "Οι χειριστές έχουν πρόσβαση σε όλα τα αποθετήρια.",
     operatorComputers: "Το ίδιο ισχύει για τους υπολογιστές που έχει προσθέσει αυτό το άτομο.",
+    findRepository: "Εύρεση αποθετηρίου",
+    noRepositoryMatch: "Κανένα αποθετήριο δεν ταιριάζει με την αναζήτηση.",
+    reach: "Πρόσβαση κατά την τελευταία φόρτωση",
   },
   admin: {
     eyebrow: "Έλεγχος πρόσβασης",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Εκκαθάριση επιλογής",
     selectAllShown: "Επιλογή όλων των εμφανιζόμενων",
     selectedCount: "Επιλέχθηκαν {{count}} (έως {{maximum}} παραλήπτες)",
+    groupBy: "Ομαδοποίηση κατά",
+    groupClient: "Πελάτης",
   },
   markdown: {
     formatting: "Μορφοποίηση",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Ελέγχθηκε πριν από περισσότερο από μία ημέρα, οπότε λέει λίγα για τον πελάτη τώρα.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Παλιό (>24 ώρες)",
+    doctorComputer: "Υπολογιστής",
+    doctorLastSeen: "Τελευταία εμφάνιση",
+    doctorLastReport: "Τελευταία αναφορά doctor",
+    doctorDateUnknown: "Άγνωστη ημερομηνία",
     hostDoctor: "Doctor υπολογιστή",
     sessionActivity: "Δραστηριότητα συνεδρίας",
     seenAt: "Εμφανίστηκε {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Δεν ήταν δυνατή η αντιγραφή του συνδέσμου.",
     linkUnavailable: "Αυτός ο σύνδεσμος δεν είναι διαθέσιμος.",
     emptyThreads: "Δεν υπάρχουν νήματα σε αυτή την προβολή.",
+    emptyUnread: "Δεν υπάρχουν μη αναγνωσμένα νήματα σε αυτή την προβολή.",
+    unreadOnly: "Μόνο μη αναγνωσμένα",
+    lastFrom: "τελευταίο: {{name}}",
     olderThreads: "Παλαιότερα νήματα",
     unread: "Μη αναγνωσμένα: {{count}}",
     markAsRead: "Σήμανση ως αναγνωσμένο",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Ψηφοφορία",
+    list: "Ψηφοφορίες",
+    loading: "Φόρτωση ψηφοφοριών…",
+    empty: "Δεν υπάρχουν ακόμη ψηφοφορίες.",
+    older: "Παλαιότερες ψηφοφορίες",
     open: "Ανοιχτή έως {{date}}",
     closed: "Κλειστή",
     voted: "Ψήφισαν {{voted}} από {{voters}}",

@@ -696,6 +696,34 @@ func TestVotesAreListedOpenOnesFirst(t *testing.T) {
 	}
 }
 
+// tickingClock moves on at every reading, as time does while the hub writes an answer.
+type tickingClock struct{ *fakeClock }
+
+func (c tickingClock) Now() time.Time {
+	c.advance(time.Millisecond)
+	return c.wall
+}
+
+func TestAPageOfVotesIsOfOneMoment(t *testing.T) {
+	b := newBallotBox(t)
+	b.ask(t, b.question("k"))
+	closes := b.clock.Now().Add(usualVoteMinutes * time.Minute)
+	b.clock.advance(usualVoteMinutes*time.Minute - time.Second)
+	operator := readConsolePrincipal(t, b.s, createTestConsoleAccount(t, b.s, "operator", "operator"))
+	b.s.clock = tickingClock{b.clock}
+	// One of these reads passes the deadline between choosing the vote and showing it.
+	for ms := range 30 {
+		for state, closed := range map[string]bool{"open": false, "closed": true} {
+			b.clock.wall = closes.Add(-time.Duration(ms) * time.Millisecond)
+			for _, one := range accountRead(t, b.s, operator, "ui_votes", Request{VoteState: state})["votes"].([]map[string]any) {
+				if one["closed"] != closed {
+					t.Fatalf("%d ms before the deadline, state=%s lists a vote with closed=%v", ms, state, one["closed"])
+				}
+			}
+		}
+	}
+}
+
 // Mail shows the options with the question and the choice with the ballot that counts.
 func TestMailShowsWhatBelongsToAVote(t *testing.T) {
 	b := newBallotBox(t)
@@ -740,7 +768,7 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 	repoA, repoB := ao["repository_id"].(string), bo["repository_id"].(string)
 	ask := func(from Request, key string, to ...map[string]any) string {
 		question := sendTo(from, key, "Which one?")
-		question.Subject, question.Options = key, []string{"yes", "no"}
+		question.Subject, question.Options, question.ClosesInMinutes = key, []string{"yes", "no"}, 30
 		for _, voter := range to {
 			question.To = append(question.To, agentName(voter))
 		}
@@ -780,6 +808,16 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 	same(list(operator, Request{VoteState: "open", Limit: 1}), hidden, inbound)
 	same(list(operator, Request{VoteState: "closed"}), mixed)
 	same(list(reader, Request{}), mixed, inbound)
+	open := func(p Principal, want int) {
+		t.Helper()
+		for _, compact := range []bool{false, true} {
+			if got := accountRead(t, s, p, "ui_overview", Request{Compact: compact})["open_votes"]; got != want || len(list(p, Request{VoteState: "open"})) != want {
+				t.Fatalf("the overview counts %v open votes, want %d as in the list", got, want)
+			}
+		}
+	}
+	open(operator, 2)
+	open(reader, 1)
 
 	one := func(p Principal, id string) map[string]any {
 		t.Helper()
@@ -816,6 +854,10 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 		_, err := s.CallConsole(t.Context(), reader, "ui_votes", *r)
 		consoleError(t, err, code)
 	}
+
+	s.clock.(*fakeClock).advance(30 * time.Minute) // the deadline
+	open(operator, 0)
+	open(reader, 0)
 }
 
 // When a handover moves a vote's opener to a repository that a reader cannot read, the vote omits

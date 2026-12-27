@@ -14,6 +14,7 @@ describe("consoleRoute", () => {
     expect(routeToHash("messages", "all")).toBe("#/activity");
     expect(routeToHash("fleet", "mine")).toBe("#/fleet");
     expect(routeToHash("claims", "mine")).toBe("#/claims");
+    expect(routeToHash("votes", "mine")).toBe("#/votes");
     expect(routeToHash("diagnostics", "mine")).toBe("#/diagnostics");
     expect(routeToHash("compose", "mine")).toBe("#/compose");
     expect(routeToHash("account", "mine")).toBe("#/account");
@@ -31,6 +32,7 @@ describe("consoleRoute", () => {
     expect(resolveConsoleHash("#/activity", operator)).toEqual({ kind: "allowed", route: { view: "messages", mailScope: "all" } });
     expect(resolveConsoleHash("#fleet", operator)).toEqual({ kind: "allowed", route: { view: "fleet", mailScope: "mine" } });
     expect(resolveConsoleHash("#/claims", operator)).toEqual({ kind: "allowed", route: { view: "claims", mailScope: "mine" } });
+    expect(resolveConsoleHash("#/votes", operator)).toEqual({ kind: "allowed", route: { view: "votes", mailScope: "mine" } });
     expect(resolveConsoleHash("#/diagnostics", operator)).toEqual({ kind: "allowed", route: { view: "diagnostics", mailScope: "mine" } });
     expect(resolveConsoleHash("#/compose", operator)).toEqual({ kind: "allowed", route: { view: "compose", mailScope: "mine" } });
     expect(resolveConsoleHash("#/account", operator)).toEqual({ kind: "allowed", route: { view: "account", mailScope: "mine" } });
@@ -53,6 +55,7 @@ describe("consoleRoute", () => {
     expect(resolveConsoleHash("#/compose", memberWritable)).toEqual({ kind: "allowed", route: { view: "compose", mailScope: "mine" } });
     expect(resolveConsoleHash("#/access", nonOperatorMember)).toEqual({ kind: "fallback", route: fallbackRoute });
     expect(resolveConsoleHash("#/fleet", memberReadOnly)).toEqual({ kind: "allowed", route: { view: "fleet", mailScope: "mine" } });
+    expect(resolveConsoleHash("#/votes", memberReadOnly)).toEqual({ kind: "allowed", route: { view: "votes", mailScope: "mine" } });
   });
 
   it("round-trips shared thread and message links for operators and members", () => {
@@ -142,6 +145,14 @@ describe("consoleRoute", () => {
       kind: "allowed",
       route: { view: "messages", mailScope: "mine", filters: { repositoryId: "rp_iris", q: "release" } },
     });
+
+    // Everyone can keep to what is unread, together with the other filters and with an open thread.
+    const unread = { toYou: true, unread: true };
+    expect(routeToHash("messages", "mine", unread)).toBe("#/messages?to_you=1&unread=1");
+    expect(resolveConsoleHash("#/messages?to_you=1&unread=1", memberReadOnly)).toEqual({ kind: "allowed", route: { view: "messages", mailScope: "mine", filters: unread } });
+    expect(messageTargetToHash({ threadId: "ms_root" }, "all", { unread: true })).toBe("#/activity/thread/ms_root?unread=1");
+    expect(resolveConsoleHash("#/activity?unread=1", operator)).toEqual({ kind: "allowed", route: { view: "messages", mailScope: "all", filters: { unread: true } } });
+    expect(resolveConsoleHash("#/activity?unread=yes", operator)).toEqual({ kind: "allowed", route: { view: "messages", mailScope: "all" } });
 
     // Orphan sort without q, invalid sort, invalid repository IDs, whitespace-only queries, NULs, and control-char agent names are dropped.
     expect(resolveConsoleHash("#/activity?repository_id=bad/id&agent=a%00b&q=%20%20&sort=relevance&inactive=0&unknown=1", operator)).toEqual({

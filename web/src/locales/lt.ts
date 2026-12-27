@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Paskutinio aktyvaus operatoriaus negalima išjungti ar pažeminti.",
     operatorHint: "Operatoriai turi prieigą prie visų saugyklų.",
     operatorComputers: "Ją turi ir šio asmens pridėti kompiuteriai.",
+    findRepository: "Rasti saugyklą",
+    noRepositoryMatch: "Paieškos neatitinka jokia saugykla.",
+    reach: "Prieiga paskutinio įkėlimo metu",
   },
   admin: {
     eyebrow: "Prieigos valdymas",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Išvalyti pasirinkimą",
     selectAllShown: "Pasirinkti visus rodomus",
     selectedCount: "Pasirinkta {{count}} (daugiausia {{maximum}} gavėjų)",
+    groupBy: "Grupuoti pagal",
+    groupClient: "Klientas",
   },
   markdown: {
     formatting: "Formatavimas",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Patikrinta daugiau nei prieš dieną, todėl dabar mažai ką sako apie klientą.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Pasenęs (>24 val.)",
+    doctorComputer: "Kompiuteris",
+    doctorLastSeen: "Paskutinį kartą matytas",
+    doctorLastReport: "Paskutinė doctor ataskaita",
+    doctorDateUnknown: "Data nežinoma",
     hostDoctor: "Kompiuterio doctor",
     sessionActivity: "Sesijos aktyvumas",
     seenAt: "Matyta {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Nepavyko nukopijuoti nuorodos.",
     linkUnavailable: "Ši nuoroda nepasiekiama.",
     emptyThreads: "Šiame rodinyje gijų nėra.",
+    emptyUnread: "Šiame rodinyje neskaitytų gijų nėra.",
+    unreadOnly: "Tik neskaitytos",
+    lastFrom: "paskutinis: {{name}}",
     olderThreads: "Senesnės gijos",
     unread: "Neskaityta: {{count}}",
     markAsRead: "Pažymėti kaip skaitytą",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Balsavimas",
+    list: "Balsavimai",
+    loading: "Įkeliami balsavimai…",
+    empty: "Balsavimų dar nėra.",
+    older: "Senesni balsavimai",
     open: "Atvira iki {{date}}",
     closed: "Uždaryta",
     voted: "Balsavo {{voted}} iš {{voters}}",

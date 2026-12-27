@@ -164,26 +164,34 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		return out, t.released(repo, r.Key)
 	case "ui_doctor_get":
 		// Every host's last report (ADR 007), or one host's when r.Host names it (ADR 053). A host
-		// that never reported is absent, rather than shown as healthy.
-		query, args := "SELECT host,report FROM HostReport ORDER BY host", []any(nil)
-		if r.Host != "" {
-			query, args = "SELECT host,report FROM HostReport WHERE host=? ORDER BY host", []any{r.Host}
-		}
-		rows, err := t.rows(query, args...)
+		// that never reported is not among them, rather than shown as healthy: the console gets those
+		// apart.
+		rows, err := t.rows(doctorHostsSQL, r.Host, r.Host)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = rows.Close() }()
-		hosts := []map[string]any{}
+		hosts, unreported := []map[string]any{}, []map[string]any{}
 		for rows.Next() {
-			var host, raw string
-			rows.Scan(&host, &raw)
-			report := map[string]any{}
-			if err := json.Unmarshal([]byte(raw), &report); err != nil {
-				return nil, err
+			var host string
+			var raw sql.NullString
+			var seen sql.NullInt64
+			rows.Scan(&host, &raw, &seen)
+			entry := map[string]any{}
+			if raw.Valid {
+				if err := json.Unmarshal([]byte(raw.String), &entry); err != nil {
+					return nil, err
+				}
 			}
-			report["host"] = host
-			hosts = append(hosts, report)
+			entry["host"] = host
+			if seen.Valid {
+				entry["last_seen"] = timestamp(seen)
+			}
+			if raw.Valid {
+				hosts = append(hosts, entry)
+			} else {
+				unreported = append(unreported, entry)
+			}
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -192,7 +200,11 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"hosts": hosts, "host_tokens": diagnostics}, nil
+		out := map[string]any{"hosts": hosts, "host_tokens": diagnostics}
+		if t.connector == nil {
+			out["unreported"] = unreported
+		}
+		return out, nil
 	case "ui_doctor_put":
 		for _, c := range r.Clients {
 			switch c["status"] {
@@ -229,6 +241,14 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 	}
 	return nil, fail("not_found", "unknown operator operation")
 }
+
+// doctorHostsSQL lists every host with a report or with a session that the hub remembers, and when the
+// hub last heard from any session there, live or ended: a report says nothing about the time after its
+// doctor. A hook moves only hook_seen_ms and a watch only watch_seen_ms. A person's Execution is on no
+// computer.
+const doctorHostsSQL = `SELECT host,report,(SELECT NULLIF(MAX(MAX(last_seen_ms,hook_seen_ms,watch_seen_ms)),0) FROM Execution WHERE host_id=known.host AND client<>'human')
+ FROM (SELECT host,report FROM HostReport UNION ALL SELECT DISTINCT host_id,NULL FROM Execution WHERE client<>'human' AND host_id NOT IN (SELECT host FROM HostReport)) known
+ WHERE ?='' OR host=? ORDER BY host`
 
 // overviewAgentsSQL lists the console's agents with their latest Execution and unread mail;
 // the caller appends the repository scope. Unread mail is counted once for every recipient from
@@ -545,6 +565,10 @@ func (t *transaction) overviewView(compact bool) (map[string]any, error) {
 			return nil, err
 		}
 		out["visible_mail"] = visible
+		// An older hub leaves this out, so it also tells the console that there is a list of votes.
+		if out["open_votes"], err = t.openVotes(); err != nil {
+			return nil, err
+		}
 	}
 	byID := map[string]map[string]any{}
 	for _, mail := range recent {
@@ -664,7 +688,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	if err := t.validateConsoleThreadFilters(r); err != nil {
 		return nil, err
 	}
-	if r.ToYou && t.console == nil {
+	if (r.ToYou || r.Unread) && t.console == nil {
 		return nil, fail("forbidden", "a console account session is required")
 	}
 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
@@ -695,6 +719,11 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if r.ToYou {
 			q += threadsToYouSQL
 			args = append(args, t.console.ID, r.RepositoryID, r.RepositoryID)
+		}
+		if r.Unread {
+			unread, unreadArgs := t.threadsUnreadSQL(r)
+			q += unread
+			args = append(args, unreadArgs...)
 		}
 		q += " GROUP BY m.thread_id"
 		if r.Before != "" {
@@ -774,13 +803,15 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	}
 	recipientScope, recipientArgs := t.repositoryVisibleSQL("ar.repository_id")
 	for _, th := range out {
-		var subject, sender, accountID, username, displayName, correspondence, connector string
+		var subject, origin, sender, accountID, username, displayName, correspondence, connector string
 		// A thread is titled by its earliest message visible here, because its first message
-		// may belong to another repository's view, or have been removed by forget.
-		if err := t.row(`SELECT m.subject,`+mailAgentLabel+`,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
+		// may belong to another repository's view, or have been removed by forget. The message can
+		// be visible because of its recipients alone, and then its repository is not named.
+		originScope, originArgs := t.repositoryVisibleSQL("m.repository_id")
+		if err := t.row(`SELECT m.subject,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,`+mailAgentLabel+`,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
  FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id
- WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append([]any{th["id"]}, visibleArgs...)...).
-			Scan(&subject, &sender, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
+ WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append(append(originArgs, th["id"]), visibleArgs...)...).
+			Scan(&subject, &origin, &sender, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
 			return nil, err
 		}
 		th["subject"] = subject
@@ -825,6 +856,12 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if err = t.threadAuthors(th, visible, visibleArgs); err != nil {
 			return nil, err
 		}
+		if t.connector == nil {
+			putText(th, "repository_id", origin)
+			if err = t.threadLastMessage(th, visible, visibleArgs); err != nil {
+				return nil, err
+			}
+		}
 		if match != "" {
 			if err = t.threadMatch(th, match, r.RepositoryID, canRank); err != nil {
 				return nil, err
@@ -832,6 +869,24 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		}
 	}
 	return page, t.markThreadPeople(out, r)
+}
+
+// threadLastMessage adds who wrote the thread's last message among those visible here. It is the one
+// whose time the row gives as last_at.
+func (t *transaction) threadLastMessage(thread map[string]any, visible string, visibleArgs []any) error {
+	labels, args := t.repositoryVisibleSQL("a.repository_id")
+	var sender, label, accountID, username, displayName, correspondence, connector string
+	if err := t.row(`SELECT `+mailAgentLabel+`,CASE WHEN `+labels+` THEN a.label ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
+ FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id
+ WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms DESC,m.rowid DESC LIMIT 1`, append(append(args, thread["id"]), visibleArgs...)...).
+		Scan(&sender, &label, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
+		return err
+	}
+	last := map[string]any{"sender": sender}
+	putText(last, "label", label)
+	messageAttribution(accountID, username, displayName, correspondence, connector, last)
+	thread["last_message"] = last
+	return nil
 }
 
 func (t *transaction) threadsByRelevance(r Request, match, visible string, visibleArgs []any, limit int) ([]map[string]any, string, error) {
@@ -842,6 +897,9 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	scope := []string{"ui-threads-relevance", accountID, r.RepositoryID, r.Agent, r.Q}
 	if r.ToYou {
 		scope = append(scope, "to-you")
+	}
+	if r.Unread {
+		scope = append(scope, "unread")
 	}
 	rawScope, _ := json.Marshal(scope)
 	cursor := threadRelevanceCursor{Version: 1, Scope: sha256.Sum256(rawScope)}
@@ -867,6 +925,11 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	if r.ToYou {
 		q += threadsToYouSQL
 		args = append(args, t.console.ID, r.RepositoryID, r.RepositoryID)
+	}
+	if r.Unread {
+		unread, unreadArgs := t.threadsUnreadSQL(r)
+		q += unread
+		args = append(args, unreadArgs...)
 	}
 	q += " GROUP BY m.thread_id,matched.score"
 	if r.Before != "" {

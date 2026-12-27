@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Der letzte aktive Operator kann nicht deaktiviert oder herabgestuft werden.",
     operatorHint: "Operatoren haben Zugriff auf alle Repositorys.",
     operatorComputers: "Das gilt auch für die Computer, die diese Person hinzugefügt hat.",
+    findRepository: "Repository suchen",
+    noRepositoryMatch: "Kein Repository passt zu dieser Suche.",
+    reach: "Zugriff beim letzten Laden",
   },
   admin: {
     eyebrow: "Zugriffssteuerung",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Auswahl aufheben",
     selectAllShown: "Alle angezeigten auswählen",
     selectedCount: "{{count}} ausgewählt (höchstens {{maximum}} Empfänger)",
+    groupBy: "Gruppieren nach",
+    groupClient: "Client",
   },
   markdown: {
     formatting: "Formatierung",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Vor mehr als einem Tag geprüft, daher sagt dieser Bericht wenig über den aktuellen Zustand des Clients aus.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Veraltet (>24 Std.)",
+    doctorComputer: "Computer",
+    doctorLastSeen: "Zuletzt gesehen",
+    doctorLastReport: "Letzter doctor-Bericht",
+    doctorDateUnknown: "Datum unbekannt",
     hostDoctor: "Host-Doctor",
     sessionActivity: "Sitzungsaktivität",
     seenAt: "Gesehen {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Der Link konnte nicht kopiert werden.",
     linkUnavailable: "Dieser Link ist nicht verfügbar.",
     emptyThreads: "Keine Threads in dieser Ansicht.",
+    emptyUnread: "Keine ungelesenen Threads in dieser Ansicht.",
+    unreadOnly: "Nur ungelesene",
+    lastFrom: "letzte: {{name}}",
     olderThreads: "Ältere Threads",
     unread: "{{count}} ungelesen",
     markAsRead: "Als gelesen markieren",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Abstimmung",
+    list: "Abstimmungen",
+    loading: "Abstimmungen werden geladen…",
+    empty: "Noch keine Abstimmungen.",
+    older: "Ältere Abstimmungen",
     open: "Offen bis {{date}}",
     closed: "Geschlossen",
     voted: "{{voted}} von {{voters}} haben abgestimmt",

@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Operator aktif terakhir tidak dapat dinonaktifkan atau diturunkan perannya.",
     operatorHint: "Operator memiliki akses ke semua repositori.",
     operatorComputers: "Begitu juga komputer yang ditambahkan orang ini.",
+    findRepository: "Cari repositori",
+    noRepositoryMatch: "Tidak ada repositori yang cocok dengan pencarian ini.",
+    reach: "Akses saat terakhir dimuat",
   },
   admin: {
     eyebrow: "Kontrol akses",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Hapus pilihan",
     selectAllShown: "Pilih semua yang ditampilkan",
     selectedCount: "{{count}} penerima dipilih (maksimum {{maximum}})",
+    groupBy: "Kelompokkan menurut",
+    groupClient: "Klien",
   },
   markdown: {
     formatting: "Pemformatan",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Diperiksa lebih dari sehari lalu, jadi kini hanya sedikit menggambarkan klien.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Kedaluwarsa (>24 jam)",
+    doctorComputer: "Komputer",
+    doctorLastSeen: "Terakhir terlihat",
+    doctorLastReport: "Laporan doctor terakhir",
+    doctorDateUnknown: "Tanggal tidak diketahui",
     hostDoctor: "Doctor host",
     sessionActivity: "Aktivitas sesi",
     seenAt: "Terlihat {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Tautan tidak dapat disalin.",
     linkUnavailable: "Tautan ini tidak tersedia.",
     emptyThreads: "Tidak ada utas dalam tampilan ini.",
+    emptyUnread: "Tidak ada utas yang belum dibaca dalam tampilan ini.",
+    unreadOnly: "Hanya yang belum dibaca",
+    lastFrom: "terakhir: {{name}}",
     olderThreads: "Utas lebih lama",
     unread: "{{count}} belum dibaca",
     markAsRead: "Tandai telah dibaca",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Pemungutan suara",
+    list: "Pemungutan suara",
+    loading: "Memuat pemungutan suara…",
+    empty: "Belum ada pemungutan suara.",
+    older: "Pemungutan suara lebih lama",
     open: "Dibuka sampai {{date}}",
     closed: "Ditutup",
     voted: "{{voted}} dari {{voters}} sudah memilih",

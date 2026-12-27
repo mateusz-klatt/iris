@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Le dernier opérateur actif ne peut être ni désactivé ni rétrogradé.",
     operatorHint: "Les opérateurs ont accès à tous les dépôts.",
     operatorComputers: "Les ordinateurs que cette personne a ajoutés y ont accès aussi.",
+    findRepository: "Rechercher un dépôt",
+    noRepositoryMatch: "Aucun dépôt ne correspond à cette recherche.",
+    reach: "Accès lors du dernier chargement",
   },
   admin: {
     eyebrow: "Contrôle des accès",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Effacer la sélection",
     selectAllShown: "Tout sélectionner (affichés)",
     selectedCount: "Sélection de {{count}} ({{maximum}} destinataires au maximum)",
+    groupBy: "Regrouper par",
+    groupClient: "Client",
   },
   markdown: {
     formatting: "Mise en forme",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Vérifié il y a plus d'un jour : cela dit peu de chose du client aujourd'hui.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Ancien (>24 h)",
+    doctorComputer: "Ordinateur",
+    doctorLastSeen: "Vu pour la dernière fois",
+    doctorLastReport: "Dernier rapport doctor",
+    doctorDateUnknown: "Date inconnue",
     hostDoctor: "Doctor de la machine",
     sessionActivity: "Activité de session",
     seenAt: "Vu {{date}}",
@@ -261,6 +270,9 @@ const translation = {
     linkCopyFailed: "Impossible de copier le lien.",
     linkUnavailable: "Ce lien est indisponible.",
     emptyThreads: "Aucun fil dans cette vue.",
+    emptyUnread: "Aucun fil non lu dans cette vue.",
+    unreadOnly: "Non lus uniquement",
+    lastFrom: "dernier : {{name}}",
     olderThreads: "Fils plus anciens",
     unread: "Non lus : {{count}}",
     markAsRead: "Marquer comme lu",
@@ -407,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Vote",
+    list: "Votes",
+    loading: "Chargement des votes…",
+    empty: "Aucun vote pour l'instant.",
+    older: "Votes plus anciens",
     open: "Ouvert jusqu'au {{date}}",
     closed: "Clos",
     voted: "{{voted}} sur {{voters}} ont voté",

@@ -4,6 +4,7 @@ import i18n, {
   canonicalLocale,
   englishTranslation,
   formatWhen,
+  formatWhenShort,
   loadLocale,
   localeMetadata,
   supportedLocales,
@@ -190,5 +191,19 @@ describe("Iris locale catalog contract", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("leaves out of a short date what the reader can tell without it", () => {
+    const now = new Date(2026, 11, 27, 18, 40);
+    const thisMorning = new Date(2026, 11, 27, 9, 5).toISOString();
+    const lastNight = new Date(2026, 11, 26, 23, 59).toISOString();
+    const lastYear = new Date(2025, 11, 27, 9, 5).toISOString();
+    expect(formatWhenShort(thisMorning, "en", now)).toMatch(/^9:05\sAM$/);
+    expect(formatWhenShort(thisMorning, "pl", now)).toMatch(/^0?9:05$/);
+    expect(formatWhenShort(lastNight, "en", now)).toMatch(/^Dec 26, 11:59\sPM$/);
+    expect(formatWhenShort(lastNight, "pl", now)).toBe("26 gru, 23:59");
+    expect(formatWhenShort(lastYear, "en", now)).toBe(formatWhen(lastYear, "en"));
+    expect(formatWhenShort("", "en", now)).toBe("");
+    expect(formatWhenShort("soon", "en", now)).toBe("soon");
   });
 });
