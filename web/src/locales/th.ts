@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "คัดลอกลิงก์ไม่สำเร็จ",
     linkUnavailable: "ลิงก์นี้ใช้ไม่ได้",
     emptyThreads: "ไม่มีเธรดในมุมมองนี้",
+    emptyUnread: "ไม่มีเธรดที่ยังไม่ได้อ่านในมุมมองนี้",
+    unreadOnly: "เฉพาะที่ยังไม่ได้อ่าน",
+    lastFrom: "ล่าสุด: {{name}}",
     olderThreads: "เธรดที่เก่ากว่า",
     unread: "ยังไม่ได้อ่าน {{count}} รายการ",
     markAsRead: "ทำเครื่องหมายว่าอ่านแล้ว",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "การลงคะแนน",
+    list: "การลงคะแนน",
+    loading: "กำลังโหลดการลงคะแนน…",
+    empty: "ยังไม่มีการลงคะแนน",
+    older: "การลงคะแนนที่เก่ากว่า",
     open: "เปิดถึง {{date}}",
     closed: "ปิดแล้ว",
     voted: "ลงคะแนนแล้ว {{voted}} จาก {{voters}}",

@@ -2888,6 +2888,20 @@ html[data-flag-polyfill="true"] select {
   overflow-y: auto;
 }
 
+/* A choice stands beside its text, here and in the list below. */
+.recipient-picker > label:has(> input[type="checkbox"]) {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.recipient-picker > label > input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+  flex: 0 0 auto;
+}
+
 .recipient-picker .recipient-option {
   display: flex;
   align-items: center;
@@ -2945,5 +2959,7 @@ html[data-flag-polyfill="true"] select {
   .computer-summary td[data-label]::before {
     content: attr(data-label) ": ";
     color: var(--muted);
+    /* A label from right to left doesn't reorder the parts of the date after it. */
+    unicode-bidi: isolate;
   }
 }

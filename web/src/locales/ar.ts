@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "تعذّر نسخ الرابط.",
     linkUnavailable: "هذا الرابط غير متاح.",
     emptyThreads: "لا توجد سلاسل رسائل في هذا العرض.",
+    emptyUnread: "لا توجد سلاسل رسائل غير مقروءة في هذا العرض.",
+    unreadOnly: "غير المقروءة فقط",
+    lastFrom: "الأخيرة: {{name}}",
     olderThreads: "سلاسل رسائل أقدم",
     unread: "غير المقروءة: {{count}}",
     markAsRead: "وضع علامة مقروء",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "تصويت",
+    list: "عمليات التصويت",
+    loading: "جارٍ تحميل عمليات التصويت…",
+    empty: "لا توجد عمليات تصويت بعد.",
+    older: "عمليات تصويت أقدم",
     open: "مفتوح حتى {{date}}",
     closed: "مغلق",
     voted: "صوّت {{voted}} من {{voters}}",

@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Nie udało się skopiować linku.",
     linkUnavailable: "Ten link jest niedostępny.",
     emptyThreads: "Brak wątków w tym widoku.",
+    emptyUnread: "Brak nieprzeczytanych wątków w tym widoku.",
+    unreadOnly: "Tylko nieprzeczytane",
+    lastFrom: "ostatnia: {{name}}",
     olderThreads: "Starsze wątki",
     unread: "Nieprzeczytane: {{count}}",
     markAsRead: "Oznacz jako przeczytane",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Głosowanie",
+    list: "Głosowania",
+    loading: "Wczytywanie głosowań…",
+    empty: "Nie ma jeszcze głosowań.",
+    older: "Starsze głosowania",
     open: "Otwarte do {{date}}",
     closed: "Zamknięte",
     voted: "Oddane głosy: {{voted}} z {{voters}}",

@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "De link kon niet worden gekopieerd.",
     linkUnavailable: "Deze link is niet beschikbaar.",
     emptyThreads: "Geen gesprekken in deze weergave.",
+    emptyUnread: "Geen ongelezen gesprekken in deze weergave.",
+    unreadOnly: "Alleen ongelezen",
+    lastFrom: "laatste: {{name}}",
     olderThreads: "Oudere gesprekken",
     unread: "{{count}} ongelezen",
     markAsRead: "Markeren als gelezen",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Stemming",
+    list: "Stemmingen",
+    loading: "Stemmingen worden geladen…",
+    empty: "Nog geen stemmingen.",
+    older: "Oudere stemmingen",
     open: "Open tot {{date}}",
     closed: "Gesloten",
     voted: "{{voted}} van {{voters}} hebben gestemd",

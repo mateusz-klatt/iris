@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Det gick inte att kopiera länken.",
     linkUnavailable: "Den här länken är inte tillgänglig.",
     emptyThreads: "Inga trådar i den här vyn.",
+    emptyUnread: "Inga olästa trådar i den här vyn.",
+    unreadOnly: "Endast olästa",
+    lastFrom: "senaste: {{name}}",
     olderThreads: "Äldre trådar",
     unread: "Olästa: {{count}}",
     markAsRead: "Markera som läst",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Omröstning",
+    list: "Omröstningar",
+    loading: "Omröstningar läses in…",
+    empty: "Inga omröstningar ännu.",
+    older: "Äldre omröstningar",
     open: "Öppen till {{date}}",
     closed: "Stängd",
     voted: "{{voted}} av {{voters}} har röstat",

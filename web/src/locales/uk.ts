@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Не вдалося скопіювати посилання.",
     linkUnavailable: "Це посилання недоступне.",
     emptyThreads: "У цьому поданні немає ланцюжків.",
+    emptyUnread: "У цьому поданні немає непрочитаних ланцюжків.",
+    unreadOnly: "Лише непрочитані",
+    lastFrom: "останнє: {{name}}",
     olderThreads: "Старіші ланцюжки",
     unread: "Непрочитаних: {{count}}",
     markAsRead: "Позначити як прочитане",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Голосування",
+    list: "Голосування",
+    loading: "Голосування завантажуються…",
+    empty: "Голосувань ще немає.",
+    older: "Старіші голосування",
     open: "Відкрито до {{date}}",
     closed: "Закрито",
     voted: "Проголосували: {{voted}} з {{voters}}",

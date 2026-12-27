@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Tautan tidak dapat disalin.",
     linkUnavailable: "Tautan ini tidak tersedia.",
     emptyThreads: "Tidak ada utas dalam tampilan ini.",
+    emptyUnread: "Tidak ada utas yang belum dibaca dalam tampilan ini.",
+    unreadOnly: "Hanya yang belum dibaca",
+    lastFrom: "terakhir: {{name}}",
     olderThreads: "Utas lebih lama",
     unread: "{{count}} belum dibaca",
     markAsRead: "Tandai telah dibaca",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Pemungutan suara",
+    list: "Pemungutan suara",
+    loading: "Memuat pemungutan suara…",
+    empty: "Belum ada pemungutan suara.",
+    older: "Pemungutan suara lebih lama",
     open: "Dibuka sampai {{date}}",
     closed: "Ditutup",
     voted: "{{voted}} dari {{voters}} sudah memilih",

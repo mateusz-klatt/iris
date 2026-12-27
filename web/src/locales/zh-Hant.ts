@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "無法複製連結。",
     linkUnavailable: "此連結無法使用。",
     emptyThreads: "此檢視中沒有討論串。",
+    emptyUnread: "此檢視中沒有未讀的討論串。",
+    unreadOnly: "僅顯示未讀",
+    lastFrom: "最後一則：{{name}}",
     olderThreads: "較早的討論串",
     unread: "{{count}} 則未讀",
     markAsRead: "標記為已讀",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "投票",
+    list: "投票",
+    loading: "正在載入投票…",
+    empty: "尚無投票。",
+    older: "較早的投票",
     open: "開放至 {{date}}",
     closed: "已結束",
     voted: "{{voters}} 個中已有 {{voted}} 個投票",

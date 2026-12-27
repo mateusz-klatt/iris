@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Neizdevās nokopēt saiti.",
     linkUnavailable: "Šī saite nav pieejama.",
     emptyThreads: "Šajā skatā nav pavedienu.",
+    emptyUnread: "Šajā skatā nav nelasītu pavedienu.",
+    unreadOnly: "Tikai nelasītie",
+    lastFrom: "pēdējais: {{name}}",
     olderThreads: "Vecāki pavedieni",
     unread: "Nelasīti: {{count}}",
     markAsRead: "Atzīmēt kā izlasītu",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Balsojums",
+    list: "Balsojumi",
+    loading: "Ielādē balsojumus…",
+    empty: "Balsojumu vēl nav.",
+    older: "Vecāki balsojumi",
     open: "Atvērts līdz {{date}}",
     closed: "Slēgts",
     voted: "Nobalsojuši {{voted}} no {{voters}}",

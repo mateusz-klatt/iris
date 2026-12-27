@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Linket kunne ikke kopieres.",
     linkUnavailable: "Dette link er ikke tilgængeligt.",
     emptyThreads: "Ingen tråde i denne visning.",
+    emptyUnread: "Ingen ulæste tråde i denne visning.",
+    unreadOnly: "Kun ulæste",
+    lastFrom: "seneste: {{name}}",
     olderThreads: "Ældre tråde",
     unread: "Ulæste: {{count}}",
     markAsRead: "Marker som læst",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Afstemning",
+    list: "Afstemninger",
+    loading: "Indlæser afstemninger…",
+    empty: "Ingen afstemninger endnu.",
+    older: "Ældre afstemninger",
     open: "Åben indtil {{date}}",
     closed: "Lukket",
     voted: "{{voted}} af {{voters}} har stemt",

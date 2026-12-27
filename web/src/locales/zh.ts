@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "无法复制链接。",
     linkUnavailable: "此链接不可用。",
     emptyThreads: "此视图中没有会话。",
+    emptyUnread: "此视图中没有未读的会话。",
+    unreadOnly: "仅显示未读",
+    lastFrom: "最后一条：{{name}}",
     olderThreads: "更早的会话",
     unread: "{{count}} 条未读",
     markAsRead: "标记为已读",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "投票",
+    list: "投票",
+    loading: "正在加载投票…",
+    empty: "暂无投票。",
+    older: "更早的投票",
     open: "开放至 {{date}}",
     closed: "已结束",
     voted: "{{voters}} 个中已有 {{voted}} 个投票",

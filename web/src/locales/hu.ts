@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Nem sikerült másolni a hivatkozást.",
     linkUnavailable: "Ez a hivatkozás nem érhető el.",
     emptyThreads: "Ebben a nézetben nincsenek szálak.",
+    emptyUnread: "Ebben a nézetben nincsenek olvasatlan szálak.",
+    unreadOnly: "Csak olvasatlan",
+    lastFrom: "utolsó: {{name}}",
     olderThreads: "Régebbi szálak",
     unread: "{{count}} olvasatlan",
     markAsRead: "Megjelölés olvasottként",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Szavazás",
+    list: "Szavazások",
+    loading: "Szavazások betöltése…",
+    empty: "Még nincsenek szavazások.",
+    older: "Régebbi szavazások",
     open: "Nyitva eddig: {{date}}",
     closed: "Lezárva",
     voted: "{{voters}} közül {{voted}} szavazott",

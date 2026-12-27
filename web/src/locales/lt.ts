@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Nepavyko nukopijuoti nuorodos.",
     linkUnavailable: "Ši nuoroda nepasiekiama.",
     emptyThreads: "Šiame rodinyje gijų nėra.",
+    emptyUnread: "Šiame rodinyje neskaitytų gijų nėra.",
+    unreadOnly: "Tik neskaitytos",
+    lastFrom: "paskutinis: {{name}}",
     olderThreads: "Senesnės gijos",
     unread: "Neskaityta: {{count}}",
     markAsRead: "Pažymėti kaip skaitytą",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Balsavimas",
+    list: "Balsavimai",
+    loading: "Įkeliami balsavimai…",
+    empty: "Balsavimų dar nėra.",
+    older: "Senesni balsavimai",
     open: "Atvira iki {{date}}",
     closed: "Uždaryta",
     voted: "Balsavo {{voted}} iš {{voters}}",

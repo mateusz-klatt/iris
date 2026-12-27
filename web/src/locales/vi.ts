@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Không thể sao chép liên kết.",
     linkUnavailable: "Liên kết này không khả dụng.",
     emptyThreads: "Không có chuỗi thư nào trong chế độ xem này.",
+    emptyUnread: "Không có chuỗi thư chưa đọc nào trong chế độ xem này.",
+    unreadOnly: "Chỉ chưa đọc",
+    lastFrom: "mới nhất: {{name}}",
     olderThreads: "Chuỗi thư cũ hơn",
     unread: "{{count}} chưa đọc",
     markAsRead: "Đánh dấu đã đọc",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Bỏ phiếu",
+    list: "Các cuộc bỏ phiếu",
+    loading: "Đang tải các cuộc bỏ phiếu…",
+    empty: "Chưa có cuộc bỏ phiếu nào.",
+    older: "Các cuộc bỏ phiếu cũ hơn",
     open: "Mở đến {{date}}",
     closed: "Đã đóng",
     voted: "{{voted}} trên {{voters}} đã bỏ phiếu",

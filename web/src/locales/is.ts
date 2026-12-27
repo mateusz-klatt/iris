@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Ekki tókst að afrita hlekkinn.",
     linkUnavailable: "Þessi hlekkur er ekki tiltækur.",
     emptyThreads: "Engir þræðir í þessu yfirliti.",
+    emptyUnread: "Engir ólesnir þræðir í þessu yfirliti.",
+    unreadOnly: "Aðeins ólesið",
+    lastFrom: "síðustu: {{name}}",
     olderThreads: "Eldri þræðir",
     unread: "{{count}} ólesin",
     markAsRead: "Merkja sem lesið",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Atkvæðagreiðsla",
+    list: "Atkvæðagreiðslur",
+    loading: "Hleð atkvæðagreiðslum…",
+    empty: "Engar atkvæðagreiðslur enn.",
+    older: "Eldri atkvæðagreiðslur",
     open: "Opin til {{date}}",
     closed: "Lokið",
     voted: "{{voted}} af {{voters}} hafa kosið",

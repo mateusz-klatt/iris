@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Imeshindikana kunakili kiungo.",
     linkUnavailable: "Kiungo hiki hakipatikani.",
     emptyThreads: "Hakuna mazungumzo katika mwonekano huu.",
+    emptyUnread: "Hakuna mazungumzo ambayo hayajasomwa katika mwonekano huu.",
+    unreadOnly: "Zisizosomwa tu",
+    lastFrom: "wa mwisho: {{name}}",
     olderThreads: "Mazungumzo ya zamani zaidi",
     unread: "Zisizosomwa: {{count}}",
     markAsRead: "Weka alama kuwa imesomwa",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Kura",
+    list: "Kura",
+    loading: "Kura zinapakiwa…",
+    empty: "Bado hakuna kura.",
+    older: "Kura za zamani zaidi",
     open: "Iko wazi hadi {{date}}",
     closed: "Imefungwa",
     voted: "{{voted}} kati ya {{voters}} wamepiga kura",

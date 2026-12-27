@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "လင့်ခ်ကို ကူးယူ၍ မရပါ။",
     linkUnavailable: "ဤလင့်ခ်ကို ဖွင့်၍ မရပါ။",
     emptyThreads: "ဤမြင်ကွင်းတွင် thread မရှိပါ။",
+    emptyUnread: "ဤမြင်ကွင်းတွင် မဖတ်ရသေးသော thread မရှိပါ။",
+    unreadOnly: "မဖတ်ရသေးသည်များသာ",
+    lastFrom: "နောက်ဆုံး: {{name}}",
     olderThreads: "ယခင် thread များ",
     unread: "မဖတ်ရသေးသော {{count}} ခု",
     markAsRead: "ဖတ်ပြီးကြောင်း မှတ်သားမည်",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "မဲပေးခြင်း",
+    list: "မဲပေးမှုများ",
+    loading: "မဲပေးမှုများကို ဖွင့်နေသည်…",
+    empty: "မဲပေးမှု မရှိသေးပါ။",
+    older: "ယခင် မဲပေးမှုများ",
     open: "{{date}} အထိ ဖွင့်ထားသည်",
     closed: "ပိတ်ပြီး",
     voted: "{{voters}} ဦးအနက် {{voted}} ဦး မဲပေးပြီး",

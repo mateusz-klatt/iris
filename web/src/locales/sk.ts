@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Odkaz sa nepodarilo skopírovať.",
     linkUnavailable: "Tento odkaz nie je dostupný.",
     emptyThreads: "V tomto zobrazení nie sú žiadne vlákna.",
+    emptyUnread: "V tomto zobrazení nie sú žiadne neprečítané vlákna.",
+    unreadOnly: "Iba neprečítané",
+    lastFrom: "posledná: {{name}}",
     olderThreads: "Staršie vlákna",
     unread: "Neprečítané: {{count}}",
     markAsRead: "Označiť ako prečítané",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Hlasovanie",
+    list: "Hlasovania",
+    loading: "Hlasovania sa načítavajú…",
+    empty: "Zatiaľ žiadne hlasovania.",
+    older: "Staršie hlasovania",
     open: "Otvorené do {{date}}",
     closed: "Uzavreté",
     voted: "Hlasovalo {{voted}} z {{voters}}",

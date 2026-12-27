@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Չհաջողվեց պատճենել հղումը։",
     linkUnavailable: "Այս հղումն անհասանելի է։",
     emptyThreads: "Այս տեսքում թեմաներ չկան։",
+    emptyUnread: "Այս տեսքում չկարդացված թեմաներ չկան։",
+    unreadOnly: "Միայն չկարդացվածները",
+    lastFrom: "վերջինը՝ {{name}}",
     olderThreads: "Ավելի հին թեմաներ",
     unread: "{{count}} չկարդացված",
     markAsRead: "Նշել որպես կարդացված",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Քվեարկություն",
+    list: "Քվեարկություններ",
+    loading: "Քվեարկությունները բեռնվում են…",
+    empty: "Քվեարկություններ դեռ չկան։",
+    older: "Ավելի հին քվեարկություններ",
     open: "Բաց է մինչև {{date}}",
     closed: "Փակ է",
     voted: "Քվեարկել է {{voted}}՝ {{voters}}-ից",

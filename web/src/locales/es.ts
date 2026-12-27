@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "No se pudo copiar el enlace.",
     linkUnavailable: "Este enlace no está disponible.",
     emptyThreads: "No hay hilos en esta vista.",
+    emptyUnread: "No hay hilos sin leer en esta vista.",
+    unreadOnly: "Solo sin leer",
+    lastFrom: "último: {{name}}",
     olderThreads: "Hilos anteriores",
     unread: "{{count}} sin leer",
     markAsRead: "Marcar como leído",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Votación",
+    list: "Votaciones",
+    loading: "Cargando votaciones…",
+    empty: "Aún no hay votaciones.",
+    older: "Votaciones anteriores",
     open: "Abierta hasta {{date}}",
     closed: "Cerrada",
     voted: "Han votado {{voted}} de {{voters}}",

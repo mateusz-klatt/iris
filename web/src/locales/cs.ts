@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Odkaz se nepodařilo zkopírovat.",
     linkUnavailable: "Tento odkaz není dostupný.",
     emptyThreads: "V tomto zobrazení nejsou žádná vlákna.",
+    emptyUnread: "V tomto zobrazení nejsou žádná nepřečtená vlákna.",
+    unreadOnly: "Jen nepřečtené",
+    lastFrom: "poslední: {{name}}",
     olderThreads: "Starší vlákna",
     unread: "Nepřečteno: {{count}}",
     markAsRead: "Označit jako přečtené",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Hlasování",
+    list: "Hlasování",
+    loading: "Načítání hlasování…",
+    empty: "Zatím žádná hlasování.",
+    older: "Starší hlasování",
     open: "Otevřeno do {{date}}",
     closed: "Uzavřeno",
     voted: "Hlasovalo {{voted}} z {{voters}}",

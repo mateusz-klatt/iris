@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "링크를 복사하지 못했습니다.",
     linkUnavailable: "이 링크는 사용할 수 없습니다.",
     emptyThreads: "이 보기에 스레드가 없습니다.",
+    emptyUnread: "이 보기에 읽지 않은 스레드가 없습니다.",
+    unreadOnly: "읽지 않은 항목만",
+    lastFrom: "마지막: {{name}}",
     olderThreads: "이전 스레드",
     unread: "읽지 않음 {{count}}개",
     markAsRead: "읽음으로 표시",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "투표",
+    list: "투표",
+    loading: "투표를 불러오는 중…",
+    empty: "아직 투표가 없습니다.",
+    older: "이전 투표",
     open: "{{date}}까지 진행",
     closed: "종료됨",
     voted: "{{voters}} 중 {{voted}} 투표함",

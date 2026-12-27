@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Níorbh fhéidir an nasc a chóipeáil.",
     linkUnavailable: "Níl an nasc seo ar fáil.",
     emptyThreads: "Níl aon snáitheanna san amharc seo.",
+    emptyUnread: "Níl aon snáitheanna gan léamh san amharc seo.",
+    unreadOnly: "Gan léamh amháin",
+    lastFrom: "an ceann deireanach: {{name}}",
     olderThreads: "Snáitheanna níos sine",
     unread: "{{count}} gan léamh",
     markAsRead: "Marcáil mar léite",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Vóta",
+    list: "Vótálacha",
+    loading: "Vótálacha á lódáil…",
+    empty: "Níl aon vótáil ann fós.",
+    older: "Vótálacha níos sine",
     open: "Oscailte go dtí {{date}}",
     closed: "Dúnta",
     voted: "Vótáil {{voted}} as {{voters}}",

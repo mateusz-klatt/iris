@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Link nije bilo moguće kopirati.",
     linkUnavailable: "Ovaj link nije dostupan.",
     emptyThreads: "Nema niti u ovom prikazu.",
+    emptyUnread: "Nema nepročitanih niti u ovom prikazu.",
+    unreadOnly: "Samo nepročitano",
+    lastFrom: "posljednja: {{name}}",
     olderThreads: "Starije niti",
     unread: "Nepročitano: {{count}}",
     markAsRead: "Označi kao pročitano",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Glasanje",
+    list: "Glasanja",
+    loading: "Učitavanje glasanja…",
+    empty: "Još nema glasanja.",
+    older: "Starija glasanja",
     open: "Otvoreno do {{date}}",
     closed: "Zatvoreno",
     voted: "Glasalo: {{voted}} od {{voters}}",

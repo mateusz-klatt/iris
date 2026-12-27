@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Nu s-a putut copia linkul.",
     linkUnavailable: "Acest link nu este disponibil.",
     emptyThreads: "Nu există fire în această vizualizare.",
+    emptyUnread: "Nu există fire necitite în această vizualizare.",
+    unreadOnly: "Doar necitite",
+    lastFrom: "ultimul: {{name}}",
     olderThreads: "Fire mai vechi",
     unread: "Necitite: {{count}}",
     markAsRead: "Marchează ca citit",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Vot",
+    list: "Votări",
+    loading: "Se încarcă votările…",
+    empty: "Nu există încă votări.",
+    older: "Votări mai vechi",
     open: "Deschis până la {{date}}",
     closed: "Închis",
     voted: "Au votat {{voted}} din {{voters}}",

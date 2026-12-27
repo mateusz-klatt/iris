@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Hindi makopya ang link.",
     linkUnavailable: "Hindi magagamit ang link na ito.",
     emptyThreads: "Walang thread sa view na ito.",
+    emptyUnread: "Walang hindi pa nababasang thread sa view na ito.",
+    unreadOnly: "Mga hindi pa nababasa lang",
+    lastFrom: "huli: {{name}}",
     olderThreads: "Mas lumang mga thread",
     unread: "{{count}} hindi pa nababasa",
     markAsRead: "Markahan bilang nabasa",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Botohan",
+    list: "Mga botohan",
+    loading: "Nilo-load ang mga botohan…",
+    empty: "Wala pang botohan.",
+    older: "Mas lumang mga botohan",
     open: "Bukas hanggang {{date}}",
     closed: "Sarado na",
     voted: "{{voted}} sa {{voters}} ang bumoto na",

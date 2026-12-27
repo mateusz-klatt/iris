@@ -380,6 +380,9 @@ const resources = {
         loadError: "Iris could not load this view.",
         readReload: "Reload the console to mark this thread read.",
         emptyThreads: "No threads in this view.",
+        emptyUnread: "No unread threads in this view.",
+        unreadOnly: "Only unread",
+        lastFrom: "last: {{name}}",
         olderThreads: "Older threads",
         unread: "{{count}} unread",
         markAsRead: "Mark as read",
@@ -522,6 +525,10 @@ const resources = {
       },
       vote: {
         title: "Vote",
+        list: "Votes",
+        loading: "Loading votes…",
+        empty: "No votes yet.",
+        older: "Older votes",
         open: "Open until {{date}}",
         closed: "Closed",
         voted: "{{voted}} of {{voters}} have voted",
@@ -700,26 +707,43 @@ export async function loadLocale(locale: SupportedLocale): Promise<void> {
 }
 
 const defaultLocale: SupportedLocale = "en";
-const whenFormatters = new Map<SupportedLocale, Intl.DateTimeFormat>();
+
+const whenStyles = {
+  full: { dateStyle: "medium", timeStyle: "short" },
+  thisYear: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
+  today: { timeStyle: "short" },
+} satisfies Record<string, Intl.DateTimeFormatOptions>;
+const whenFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatDate(date: Date, locale: string, style: keyof typeof whenStyles): string {
+  const resolvedLocale = canonicalLocale(locale) ?? defaultLocale;
+  const key = `${resolvedLocale} ${style}`;
+  let formatter = whenFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(resolvedLocale, whenStyles[style]);
+    whenFormatters.set(key, formatter);
+  }
+  return formatter.format(date);
+}
 
 export function formatWhen(value: string, locale: string): string {
   if (value.length === 0) {
     return "";
   }
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
+  return Number.isNaN(date.getTime()) ? value : formatDate(date, locale, "full");
+}
+
+/**
+ * formatWhen for a narrow place: without the date if it is today, and without the year if it is this
+ * one. Give the whole date in a title beside it.
+ */
+export function formatWhenShort(value: string, locale: string, now = new Date()): string {
+  const date = new Date(value);
+  if (date.getFullYear() !== now.getFullYear()) {
+    return formatWhen(value, locale);
   }
-  const resolvedLocale = canonicalLocale(locale) ?? defaultLocale;
-  let formatter = whenFormatters.get(resolvedLocale);
-  if (formatter === undefined) {
-    formatter = new Intl.DateTimeFormat(resolvedLocale, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-    whenFormatters.set(resolvedLocale, formatter);
-  }
-  return formatter.format(date);
+  return formatDate(date, locale, date.toDateString() === now.toDateString() ? "today" : "thisYear");
 }
 
 void i18n.use(initReactI18next).init({

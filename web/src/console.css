@@ -230,22 +230,39 @@
 }
 
 .operator-console .mail-filters {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: end;
   margin-block: 0.75rem;
-}
-
-.operator-console .mail-filters:has(label:nth-of-type(3)) {
-  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)) auto;
 }
 
 .operator-console .mail-filters label {
   display: grid;
   min-width: 0;
+  flex: 1 1 9rem;
   gap: 0.35rem;
   color: var(--console-muted);
   font-size: 0.75rem;
   font-weight: 650;
+}
+
+.operator-console .mail-filters label:first-child {
+  flex: 2 1 12rem;
+}
+
+/* A choice stands beside its text, and takes no more room than that. */
+.operator-console .mail-filters label:has(> input[type="checkbox"]) {
+  display: flex;
+  min-height: 40px;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.operator-console .mail-filters input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+  flex: 0 0 auto;
 }
 
 .operator-console .delivery-disclosure > summary {
@@ -322,12 +339,13 @@
   display: grid;
   width: 100%;
   min-width: 0;
-  gap: 0.55rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.3rem;
   border: 0;
   border-bottom: 1px solid #eceef4;
   border-inline-start: 3px solid transparent;
   border-radius: 0;
-  padding: 1rem;
+  padding: 0.7rem 0.9rem;
   color: var(--ink);
   background: var(--panel);
   text-align: start;
@@ -371,11 +389,11 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
 }
 
 .operator-console .thread-row-top time {
-  max-width: 7.5rem;
+  max-width: 8rem;
   color: var(--console-muted);
   font-size: 0.68rem;
   line-height: 1.5;
@@ -383,16 +401,46 @@
   overflow-wrap: anywhere;
 }
 
+/* Names are cut to keep a row low. The counts beside them never are. */
+.operator-console .thread-origin,
 .operator-console .thread-participants {
-  display: -webkit-box;
+  display: flex;
   min-width: 0;
-  overflow: hidden;
+  gap: 0.6rem;
   color: var(--console-muted);
   font-size: 0.75rem;
   line-height: 1.5;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  white-space: nowrap;
+}
+
+.operator-console .thread-origin > *,
+.operator-console .thread-participants > * {
+  flex: 0 0 auto;
+}
+
+.operator-console .thread-origin > .thread-repository,
+.operator-console .thread-origin > .thread-last,
+.operator-console .thread-participants > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.operator-console .thread-origin > .thread-last,
+.operator-console .thread-participants > :first-child {
+  flex: 0 1 auto;
+}
+
+/* A short name stays whole, and a long one leaves room for the author's. */
+.operator-console .thread-repository {
+  max-width: 35%;
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.operator-console .thread-participants {
+  flex: 1 1 9rem;
+  gap: 0.35rem;
 }
 
 .operator-console .thread-match {
@@ -423,8 +471,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.3rem 0.65rem;
+  justify-content: flex-end;
+  gap: 0.2rem 0.65rem;
   color: var(--console-muted);
   font-size: 0.7rem;
 }
@@ -435,6 +483,14 @@
   color: #443589;
   background: #e9e4fa;
   font-weight: 750;
+}
+
+/* Mail to the reader is marked whether or not it is read. */
+.operator-console .thread-to-you {
+  border: 1px solid #b9aeea;
+  border-radius: 5px;
+  padding: 0.05rem 0.4rem;
+  color: #443589;
 }
 
 .operator-console .thread-reader {
@@ -535,6 +591,85 @@
   display: block;
 }
 
+.operator-console .vote-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.operator-console .vote-row {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.3rem;
+  border-bottom: 1px solid var(--console-border);
+  padding: 0.8rem 1rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.operator-console .vote-row:last-child {
+  border-bottom: 0;
+}
+
+.operator-console .vote-row > div {
+  display: flex;
+  min-width: 0;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.operator-console .vote-row time {
+  flex: 0 0 auto;
+  color: var(--console-muted);
+  font-size: 0.75rem;
+}
+
+.operator-console .vote-question {
+  min-width: 0;
+  min-height: 24px;
+  border: 0;
+  padding: 0;
+  color: var(--console-accent);
+  background: transparent;
+  font-weight: 700;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.operator-console .vote-question:hover {
+  text-decoration: underline;
+}
+
+.operator-console .vote-row[data-closed="no"] p strong {
+  color: var(--ink);
+}
+
+.operator-console .vote-row p {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0 0.9rem;
+  margin: 0;
+  color: var(--console-muted);
+  overflow-wrap: anywhere;
+}
+
+.operator-console .vote-row ol {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.operator-console .vote-row li {
+  overflow-wrap: anywhere;
+}
+
+.operator-console .votes-panel > .back-link {
+  margin: 0.6rem 1rem;
+}
+
 .operator-console .thread-reader .thread-message > header .back-link {
   margin-inline-start: auto;
 }
@@ -620,6 +755,10 @@
   align-items: end;
   gap: 0.75rem 1rem;
   margin-bottom: 1.25rem;
+}
+
+.operator-console .panel > .fleet-toolbar {
+  margin: 0.9rem 1rem;
 }
 
 .operator-console .fleet-toolbar > label {
@@ -735,6 +874,31 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* The branch and the form's switch share a line until the form is open. */
+.operator-console .agent-branch {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.9rem;
+}
+
+.operator-console .agent-branch > span {
+  min-width: 0;
+}
+
+.operator-console .agent-branch > details[open] {
+  flex: 1 1 100%;
+}
+
+/* Only a repeated name carries its ID here. Its first digits tell the two apart, the title has them all. */
+.operator-console .agent-repository {
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Agent and branch names may break anywhere. The other columns keep room for their longest word. */
 .operator-console .agents-table tbody th,
 .operator-console .agents-table td:nth-child(2) {
@@ -843,16 +1007,6 @@
 
   .operator-console .mailbox-layout {
     grid-template-columns: minmax(265px, 42%) minmax(0, 1fr);
-  }
-
-  .operator-console .thread-row-top {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.25rem;
-  }
-
-  .operator-console .thread-row-top time {
-    max-width: none;
-    text-align: start;
   }
 }
 
@@ -1031,6 +1185,15 @@
     font-size: 0.75rem;
   }
 
+  .operator-console .agent-repository {
+    max-width: none;
+    white-space: normal;
+  }
+
+  .operator-console .vote-question {
+    min-height: 44px;
+  }
+
   .operator-console .console-content {
     padding: 0.75rem;
   }
@@ -1074,14 +1237,9 @@
     font-size: 1rem;
   }
 
-  .operator-console .mail-filters,
-  .operator-console .mail-filters:has(label:nth-of-type(3)) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .operator-console .mail-filters label:first-child,
-  .operator-console .mail-filters:has(label:nth-of-type(3)) > button {
-    grid-column: 1 / -1;
+  .operator-console .mail-filters > button {
+    flex: 1 1 100%;
   }
 
   .operator-console .mailbox-layout {
@@ -1121,16 +1279,6 @@
   .operator-console .thread-reader .thread-message,
   .operator-console .thread-reader > .search-form {
     margin: 0.75rem;
-  }
-
-  .operator-console .thread-row-top {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0.5rem;
-  }
-
-  .operator-console .thread-row-top time {
-    max-width: 6.5rem;
-    text-align: end;
   }
 }
 

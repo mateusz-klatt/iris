@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Pautan tidak dapat disalin.",
     linkUnavailable: "Pautan ini tidak tersedia.",
     emptyThreads: "Tiada bebenang dalam paparan ini.",
+    emptyUnread: "Tiada bebenang yang belum dibaca dalam paparan ini.",
+    unreadOnly: "Belum dibaca sahaja",
+    lastFrom: "terakhir: {{name}}",
     olderThreads: "Bebenang lebih lama",
     unread: "{{count}} belum dibaca",
     markAsRead: "Tandakan sebagai dibaca",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Undian",
+    list: "Undian",
+    loading: "Memuatkan undian…",
+    empty: "Belum ada undian.",
+    older: "Undian lebih lama",
     open: "Dibuka hingga {{date}}",
     closed: "Ditutup",
     voted: "{{voted}} daripada {{voters}} telah mengundi",

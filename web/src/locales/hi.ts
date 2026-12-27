@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "लिंक कॉपी नहीं हो सका।",
     linkUnavailable: "यह लिंक उपलब्ध नहीं है।",
     emptyThreads: "इस दृश्य में कोई थ्रेड नहीं है।",
+    emptyUnread: "इस दृश्य में कोई अपठित थ्रेड नहीं है।",
+    unreadOnly: "केवल अपठित",
+    lastFrom: "अंतिम: {{name}}",
     olderThreads: "पुराने थ्रेड",
     unread: "{{count}} अपठित",
     markAsRead: "पठित के रूप में चिह्नित करें",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "मतदान",
+    list: "मतदान",
+    loading: "मतदान लोड हो रहे हैं…",
+    empty: "अभी कोई मतदान नहीं है।",
+    older: "पुराने मतदान",
     open: "{{date}} तक खुला",
     closed: "बंद",
     voted: "{{voters}} में से {{voted}} ने वोट दिया",

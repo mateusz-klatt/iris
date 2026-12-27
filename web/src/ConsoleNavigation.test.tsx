@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { AccountSession } from "./accountApi";
 import type { DeliveryProblems, WatchFrame } from "./api";
-import i18n, { englishTranslation } from "./i18n";
+import i18n, { englishTranslation, formatWhenShort } from "./i18n";
 import { doctorReport, emptyOverview, operatorSession, server, sessionOverview, threadDetail, threadsPage } from "./test/server";
 
 beforeEach(async () => { await i18n.changeLanguage("en"); });
@@ -628,8 +628,9 @@ describe("console timestamp locale", () => {
     render(<App connect={() => () => {}} />);
     await waitFor(() => expect(document.documentElement.lang).toBe("pl"));
     const row = await screen.findByRole("button", { name: /Rollout check/ });
-    expect(within(row).getByText(expectedPl)).toBeVisible();
-    expect(screen.queryByText(expectedEn)).toBeNull();
+    // A narrow place shows a shorter date, and has the whole one as its title.
+    expect(within(row).getByTitle(expectedPl).textContent).toBe(formatWhenShort(createdAt, "pl"));
+    expect(screen.queryByTitle(expectedEn)).toBeNull();
 
     // Delivery problem timestamp is in Polish.
     const deliverySection = screen.getByRole("region", { name: "Problemy z dostarczaniem" });
@@ -644,7 +645,8 @@ describe("console timestamp locale", () => {
     // Fleet session activity & host doctor timestamps are in Polish.
     await user.click(screen.getByRole("button", { name: /^Flota/ }));
     const agentsTable = screen.getByRole("table", { name: "Agenci" });
-    expect(within(agentsTable).getAllByText(new RegExp(expectedPl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).length).toBeGreaterThanOrEqual(2);
+    expect(within(agentsTable).getByTitle(`Widziano ${expectedPl}`).textContent).toBe(`Widziano ${formatWhenShort(createdAt, "pl")}`);
+    expect(within(agentsTable).getByText(new RegExp(expectedPl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeVisible();
 
     // Diagnostics host report timestamp is in Polish.
     await user.click(screen.getByRole("button", { name: "Diagnostyka" }));
@@ -657,7 +659,7 @@ describe("console timestamp locale", () => {
     expect(within(screen.getByRole("region", { name: "local" })).getByText(new RegExp(expectedEn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeVisible();
     await user.click(screen.getByRole("button", { name: /^My messages/ }));
     const rowEn = await screen.findByRole("button", { name: /Rollout check/ });
-    expect(within(rowEn).getByText(expectedEn)).toBeVisible();
+    expect(within(rowEn).getByTitle(expectedEn).textContent).toBe(formatWhenShort(createdAt, "en"));
   }, 30000);
 });
 

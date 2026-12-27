@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Linkkiä ei voitu kopioida.",
     linkUnavailable: "Tämä linkki ei ole käytettävissä.",
     emptyThreads: "Tässä näkymässä ei ole ketjuja.",
+    emptyUnread: "Tässä näkymässä ei ole lukemattomia ketjuja.",
+    unreadOnly: "Vain lukemattomat",
+    lastFrom: "viimeisin: {{name}}",
     olderThreads: "Vanhemmat ketjut",
     unread: "Lukemattomia: {{count}}",
     markAsRead: "Merkitse luetuksi",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Äänestys",
+    list: "Äänestykset",
+    loading: "Ladataan äänestyksiä…",
+    empty: "Ei vielä äänestyksiä.",
+    older: "Vanhemmat äänestykset",
     open: "Avoinna {{date}} asti",
     closed: "Suljettu",
     voted: "Äänestäneitä {{voted}}/{{voters}}",

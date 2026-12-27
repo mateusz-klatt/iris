@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Bağlantı kopyalanamadı.",
     linkUnavailable: "Bu bağlantı kullanılamıyor.",
     emptyThreads: "Bu görünümde ileti dizisi yok.",
+    emptyUnread: "Bu görünümde okunmamış ileti dizisi yok.",
+    unreadOnly: "Yalnızca okunmamış",
+    lastFrom: "son: {{name}}",
     olderThreads: "Daha eski ileti dizileri",
     unread: "{{count}} okunmamış",
     markAsRead: "Okundu olarak işaretle",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Oylama",
+    list: "Oylamalar",
+    loading: "Oylamalar yükleniyor…",
+    empty: "Henüz oylama yok.",
+    older: "Daha eski oylamalar",
     open: "{{date}} tarihine kadar açık",
     closed: "Kapandı",
     voted: "{{voters}} üyeden {{voted}} oy verdi",

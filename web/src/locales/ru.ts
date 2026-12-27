@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Не удалось скопировать ссылку.",
     linkUnavailable: "Эта ссылка недоступна.",
     emptyThreads: "В этом представлении нет цепочек.",
+    emptyUnread: "В этом представлении нет непрочитанных цепочек.",
+    unreadOnly: "Только непрочитанные",
+    lastFrom: "последнее: {{name}}",
     olderThreads: "Более старые цепочки",
     unread: "Непрочитанных: {{count}}",
     markAsRead: "Отметить как прочитанное",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Голосование",
+    list: "Голосования",
+    loading: "Загрузка голосований…",
+    empty: "Голосований пока нет.",
+    older: "Более старые голосования",
     open: "Открыто до {{date}}",
     closed: "Закрыто",
     voted: "Проголосовали: {{voted}} из {{voters}}",

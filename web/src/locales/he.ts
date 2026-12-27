@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "לא ניתן להעתיק את הקישור.",
     linkUnavailable: "הקישור הזה אינו זמין.",
     emptyThreads: "אין שרשורים בתצוגה הזו.",
+    emptyUnread: "אין שרשורים שלא נקראו בתצוגה הזו.",
+    unreadOnly: "רק שלא נקראו",
+    lastFrom: "אחרונה: {{name}}",
     olderThreads: "שרשורים ישנים יותר",
     unread: "לא נקראו: {{count}}",
     markAsRead: "סימון כנקרא",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "הצבעה",
+    list: "הצבעות",
+    loading: "ההצבעות נטענות…",
+    empty: "עדיין אין הצבעות.",
+    older: "הצבעות ישנות יותר",
     open: "פתוחה עד {{date}}",
     closed: "סגורה",
     voted: "הצביעו {{voted}} מתוך {{voters}}",

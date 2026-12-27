@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "লিংক কপি করা যায়নি।",
     linkUnavailable: "এই লিংকটি পাওয়া যাচ্ছে না।",
     emptyThreads: "এই ভিউতে কোনো থ্রেড নেই।",
+    emptyUnread: "এই ভিউতে কোনো অপঠিত থ্রেড নেই।",
+    unreadOnly: "শুধু অপঠিত",
+    lastFrom: "সর্বশেষ: {{name}}",
     olderThreads: "পুরোনো থ্রেড",
     unread: "{{count}}টি অপঠিত",
     markAsRead: "পঠিত হিসেবে চিহ্নিত করুন",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "ভোট",
+    list: "ভোটগুলো",
+    loading: "ভোটগুলো লোড হচ্ছে…",
+    empty: "এখনো কোনো ভোট নেই।",
+    older: "পুরোনো ভোট",
     open: "{{date}} পর্যন্ত খোলা",
     closed: "বন্ধ",
     voted: "{{voters}} জনের মধ্যে {{voted}} জন ভোট দিয়েছে",

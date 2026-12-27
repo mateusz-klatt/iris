@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "پیوند کپی نشد.",
     linkUnavailable: "این پیوند در دسترس نیست.",
     emptyThreads: "در این نما رشته‌ای نیست.",
+    emptyUnread: "در این نما رشتهٔ خوانده‌نشده‌ای نیست.",
+    unreadOnly: "فقط خوانده‌نشده‌ها",
+    lastFrom: "آخرین: {{name}}",
     olderThreads: "رشته‌های قدیمی‌تر",
     unread: "{{count}} خوانده‌نشده",
     markAsRead: "علامت‌گذاری به‌عنوان خوانده‌شده",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "رأی‌گیری",
+    list: "رأی‌گیری‌ها",
+    loading: "در حال بارگذاری رأی‌گیری‌ها…",
+    empty: "هنوز رأی‌گیری‌ای نیست.",
+    older: "رأی‌گیری‌های قدیمی‌تر",
     open: "باز تا {{date}}",
     closed: "بسته",
     voted: "{{voted}} از {{voters}} رأی داده‌اند",

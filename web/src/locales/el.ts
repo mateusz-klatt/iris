@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "Δεν ήταν δυνατή η αντιγραφή του συνδέσμου.",
     linkUnavailable: "Αυτός ο σύνδεσμος δεν είναι διαθέσιμος.",
     emptyThreads: "Δεν υπάρχουν νήματα σε αυτή την προβολή.",
+    emptyUnread: "Δεν υπάρχουν μη αναγνωσμένα νήματα σε αυτή την προβολή.",
+    unreadOnly: "Μόνο μη αναγνωσμένα",
+    lastFrom: "τελευταίο: {{name}}",
     olderThreads: "Παλαιότερα νήματα",
     unread: "Μη αναγνωσμένα: {{count}}",
     markAsRead: "Σήμανση ως αναγνωσμένο",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "Ψηφοφορία",
+    list: "Ψηφοφορίες",
+    loading: "Φόρτωση ψηφοφοριών…",
+    empty: "Δεν υπάρχουν ακόμη ψηφοφορίες.",
+    older: "Παλαιότερες ψηφοφορίες",
     open: "Ανοιχτή έως {{date}}",
     closed: "Κλειστή",
     voted: "Ψήφισαν {{voted}} από {{voters}}",

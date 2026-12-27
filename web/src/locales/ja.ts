@@ -270,6 +270,9 @@ const translation = {
     linkCopyFailed: "リンクをコピーできませんでした。",
     linkUnavailable: "このリンクは利用できません。",
     emptyThreads: "このビューにはスレッドがありません。",
+    emptyUnread: "このビューには未読のスレッドがありません。",
+    unreadOnly: "未読のみ",
+    lastFrom: "最新: {{name}}",
     olderThreads: "以前のスレッド",
     unread: "未読 {{count}} 件",
     markAsRead: "既読にする",
@@ -416,6 +419,10 @@ const translation = {
   vote: {
     // Machine-translated by Claude on 2026-12-24; not yet reviewed by a native speaker.
     title: "投票",
+    list: "投票",
+    loading: "投票を読み込んでいます…",
+    empty: "まだ投票はありません。",
+    older: "以前の投票",
     open: "{{date}} まで受付中",
     closed: "終了",
     voted: "{{voters}} 中 {{voted}} が投票済み",
