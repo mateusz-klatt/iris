@@ -5,7 +5,7 @@ import type { TFunction } from "i18next";
 
 import { ApiError, type Repository } from "./api";
 import { getSession, listAccounts, updateAccess, type AccountSession, type ConsoleAccessAccount, type ConsoleGrant } from "./accountApi";
-import { recordName } from "./recordName";
+import { recordChoice, recordName } from "./recordName";
 import "./access.css";
 
 interface AccessProps {
@@ -16,7 +16,8 @@ interface AccessProps {
 
 type AccessInput = Parameters<typeof updateAccess>[1];
 
-// Names are not unique and can be empty, so a grant is always offered against the id.
+// Names are not unique, can be empty and can look the same without being equal, so a grant is always
+// labelled with the id. The row shows its beginning beside the name, as the consent page does.
 function repositoryLabel(repository: Repository, t: TFunction): string {
   const name = recordName(repository, t);
   return name === "" ? repository.id : `${name} · ${repository.id}`;
@@ -206,7 +207,9 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
       {role === "operator" ? <p>{t("access.operatorHint")}{account.role === "member" ? <> {t("access.operatorComputers")}</> : null}</p> : null}
       {role === "member" ? <fieldset disabled={saving} className="iris-access-grants"><legend>{t("operator.repositories")}</legend>
         {repositories.length === 0 ? <p>{t("operator.none")}</p> : repositories.map((repository) => <label key={repository.id}>
-          <span>{repositoryLabel(repository, t)}</span>
+          <span>{recordChoice(repository, repositories, t) === recordName(repository, t)
+            ? <><bdi>{recordName(repository, t)}</bdi> <small><code>{repository.id.slice(0, 11)}</code></small></>
+            : recordChoice(repository, repositories, t)}</span>
           <select id={`iris-access-grant-${repository.id}`} name={`grant-${repository.id}`} aria-label={t("access.assignment", { repository: repositoryLabel(repository, t) })} value={grants.find((grant) => grant.repository_id === repository.id)?.mode ?? ""}
             onChange={(event) => {
               const remaining = grants.filter((grant) => grant.repository_id !== repository.id);

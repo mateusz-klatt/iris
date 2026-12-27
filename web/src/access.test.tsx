@@ -163,6 +163,14 @@ describe("operator access editor", () => {
     expect(screen.getByText("rp_3")).toBeVisible();
   });
 
+  it("shows a unique name with the beginning of its id and keeps the whole id in the label", async () => {
+    setup(session, [{ id: "rp_0123456789abcdef", name: "app", aliases: [] }]);
+    await chooseMember();
+    expect(screen.getByLabelText("app · rp_0123456789abcdef access")).toBeVisible();
+    expect(screen.getByText("app")).toBeVisible();
+    expect(screen.getByText("rp_01234567")).toBeVisible();
+  });
+
   it("names a person by their role and state as well as their login", async () => {
     vi.mocked(listAccounts).mockResolvedValue([operator, { ...member, disabled: true }]);
     setup();
