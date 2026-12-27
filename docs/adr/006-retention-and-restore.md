@@ -617,17 +617,20 @@ agent-addressed `Event` a unique `(agent_id, agent_seq)`. This amends decision 1
 ## Amendment of 2026-12-27: the sweep commits in steps (#974)
 
 The sweep ran in one transaction. SQLite looks for references to a deleted Execution in every table
-that can name it. `Ack.execution_id`, `Claim.execution_id` and `Execution.parent_id` have no index that
-serves this, so each deletion reads those tables whole. The list of removable Executions was also
-worked out six times. On the production hub a sweep that removed 25 Executions kept heartbeats
-waiting for up to 18 seconds. The sweep now commits in steps, and the writer is free between them:
+that can name it. The `execution_id` of `Ack`, `Claim`, `Event` and `Cursor` and
+`Execution.parent_id` have no index that serves this, so each deletion reads those tables whole. The
+list of removable Executions was also worked out six times. On the production hub a sweep that
+removed 25 Executions kept heartbeats waiting for up to 18 seconds. The sweep now commits in steps,
+and the writer is free between them:
 
 1. **History:** events with `pruned_through`, retry records, finished claims and the saved clocks,
    in one transaction. A clock that cannot be saved still deletes nothing (ADR 047).
 2. **Mailboxes:** retirement (decision 8), the contacts it clears, the dates of repositories it
-   leaves empty and the console's notification, in one transaction. This comes before step 3: a
-   session that registers in between is still refused by its ended Execution. In the other order
-   it would take over the mailbox that is due for retirement.
+   leaves empty and the console's notification, in one transaction. This comes before step 3. A
+   session that registers in between without a hook is still refused by its ended Execution, and one
+   that registers from a hook gets a new mailbox. In the other order it would take over the mailbox
+   that is due for retirement. The new mailbox's name can carry a suffix, because the retired one
+   keeps its name until step 4.
 3. **Executions:** listed once on a read-only connection, then deleted one per transaction with their
    cursors, waiters, shell snapshots and events. Each transaction checks again that no mail, claim or
    other Execution names it, because a session can have started to use it since. A claim delegation
@@ -638,9 +641,12 @@ waiting for up to 18 seconds. The sweep now commits in steps, and the writer is 
 
 The clock is read once in a step, after it gets the writer, so a repository is never dated empty
 earlier than it was. Step 3 uses the 30-day limit of step 2: with a later one, it could remove the
-last Execution of a session whose mailbox was just too young to retire. A step that fails publishes
-none of its own changes and ends the sweep with an error. The steps before it stay, though the log
-doesn't give their counts, and the next sweep continues.
+last Execution of a session whose mailbox was just too young to retire. This doesn't cover every
+such session. An Execution ages from its last sign of life and a mailbox from its end, so a session
+that ended some time after its last sign of life can still lose its Execution a sweep or more before
+its mailbox retires, as it could before. A step that fails publishes none of its own changes and
+ends the sweep with an error. The steps before it stay, though the log doesn't give their counts,
+and the next sweep continues.
 
 No index was added: it would cost every ack and claim a write, and would need a migration. One
 deletion still reads the unindexed tables, so the time the writer is held for one Execution grows with

@@ -178,6 +178,8 @@ func (t *transaction) announceCleanup(n int64) error {
 //
 // The cutoff is the one the mailboxes retired by. A later one could remove the last Execution of
 // a session whose mailbox was just too young to retire, and leave that mailbox to be taken over.
+// An Execution ages from its last sign of life and a mailbox from its end, so a session that ended
+// some time after its last sign of life can still lose the Execution first.
 func (s *Store) sweepExecutions(ctx context.Context, cutoff int64, removed map[string]int64) error {
 	var gone []string
 	err := s.readTransact(ctx, func(t *transaction) error {
