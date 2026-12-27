@@ -1362,7 +1362,9 @@ holding agent is omitted from `agents`.
 
 `GET /v1/ui/agents` returns one cursor-paged slice of visible agents (`as_of`, `agents`, optional
 `next`), with optional `repository_id`, `name`, `name_prefix`, `state` (`live`, `inactive`, `lost`,
-`ended` or `offline`), `before` and `limit` (1 to 100, default 50).
+`ended` or `offline`), `id`, `before` and `limit` (1 to 100, default 50). `id` takes up to 100 agent
+IDs with commas between them and keeps only those agents. More than 100 answer `bad_request`, and an ID
+that matches no visible agent is left out. A hub up to 1.8.1 ignores `id` and lists other agents.
 
 `GET /v1/ui/repositories/{id}/aliases` returns `{"repository_id":"...","aliases":["..."]}` for a
 visible repository, or `404 not_found` when the repository is hidden or unknown.

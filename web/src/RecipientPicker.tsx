@@ -8,6 +8,7 @@ type Grouping = "project" | "host" | "client";
 
 export function RecipientPicker({
   agents,
+  awaited = [],
   selected,
   onChange,
   allowHuman = true,
@@ -25,6 +26,8 @@ export function RecipientPicker({
   onRetryInactive,
 }: {
   agents: Agent[];
+  /** Selected agents that the hub has yet to answer about. They aren't missing before it did. */
+  awaited?: string[];
   selected: string[];
   onChange: (ids: string[]) => void;
   allowHuman?: boolean;
@@ -57,7 +60,7 @@ export function RecipientPicker({
   const found = (text: string) => text.toLowerCase().includes(query.toLowerCase().trim());
   const matches = listed.filter((agent) => found(`${agent.name} ${agent.client} ${agent.host}`));
   const showHuman = allowHuman && found("human");
-  const missing = selected.filter((id) => !(allowHuman && id === "human") && !listed.some((agent) => agent.id === id));
+  const missing = selected.filter((id) => !(allowHuman && id === "human") && !awaited.includes(id) && !listed.some((agent) => agent.id === id));
   // A group is keyed by repository id, because two repositories can have the same name.
   const keyOf = (agent: Agent) => grouping === "project" ? agent.repository_id : agent[grouping];
   const titleOf = (key: string) => grouping === "project" ? projects[key] ?? key : key;

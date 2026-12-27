@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 
-import type { Claim, DeliveryProblems, DoctorReport, DoctorReports, Overview, ThreadDetail, ThreadsPage } from "../api";
+import type { Agent, AgentsPage, Claim, DeliveryProblems, DoctorReport, DoctorReports, Overview, ThreadDetail, ThreadsPage } from "../api";
 import type { AccountSession } from "../accountApi";
 
 export const operatorSession: AccountSession = {
@@ -143,6 +143,25 @@ function overview(): Overview {
   };
 }
 
+/** GET /v1/ui/agents as the hub answers it, from the agents that it has when it answers. */
+export function agentsRoute(agents: (query: URLSearchParams) => Agent[] | Promise<Agent[]>, asked: URLSearchParams[] = [], longestPage = 100) {
+  return http.get("*/v1/ui/agents", async ({ request }) => {
+    const query = new URL(request.url).searchParams;
+    asked.push(query);
+    const ids = query.get("id")?.split(",");
+    const found = (await agents(query)).filter((agent) => (ids === undefined || ids.includes(agent.id))
+      && (query.get("state") !== "inactive" || agent.state !== "active")
+      && agent.name.startsWith(query.get("name_prefix") ?? ""));
+    const start = Number(query.get("before") ?? 0);
+    const end = start + Math.min(Number(query.get("limit") ?? 50), longestPage);
+    return HttpResponse.json({
+      as_of: "2026-11-06T10:00:00Z",
+      agents: found.slice(start, end),
+      ...(found.length > end ? { next: String(end) } : {}),
+    } satisfies AgentsPage);
+  });
+}
+
 export const server = setupServer(
   http.get("*/v1/ui/session", () => HttpResponse.json({ ...operatorSession, account: profile })),
   http.patch("*/v1/ui/profile", async ({ request }) => {
@@ -154,6 +173,7 @@ export const server = setupServer(
   http.get("*/v1/ui/connector/clients", () => HttpResponse.json({ clients: [] })),
   http.get("*/v1/ui/hosts", () => HttpResponse.json({ hosts: [], enrollments: [] })),
   http.get("*/v1/ui/overview", () => HttpResponse.json(overview())),
+  agentsRoute(() => sessionOverview.agents),
   http.get("*/v1/ui/doctor", () => HttpResponse.json({ hosts: [doctorReport] } satisfies DoctorReports)),
   http.get("*/v1/ui/deliveries", () => HttpResponse.json({ messages: [], more: false, window_s: 604800, wait_s: 900 } satisfies DeliveryProblems)),
   http.get("*/v1/ui/threads", ({ request }) => {

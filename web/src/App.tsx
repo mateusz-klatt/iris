@@ -36,6 +36,7 @@ import { PeoplePicker } from "./PeoplePicker";
 import { personName, unreadToYou, usePeople } from "./people";
 import { RecipientPicker } from "./RecipientPicker";
 import { RepositoryDetails } from "./RepositoryDetails";
+import { useChosenAgents } from "./useChosenAgents";
 import { useInactiveAgents } from "./useInactiveAgents";
 import { useReview } from "./review";
 import { formatWhen, formatWhenShort, loadLocale, type SupportedLocale } from "./i18n";
@@ -642,12 +643,18 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const replyAgents = member ? sessions : noAgents;
   const replyAgentsRef = useRef(replyAgents);
   replyAgentsRef.current = replyAgents;
-  const recipientAgents = member ? sessions.filter((agent) => writableRepositories.some((repository) => repository.id === agent.repository_id)) : sessions;
   const composeRecipients = recipientsOf(compose.to);
   const replyRecipients = recipientsOf(reply.to);
+  const chosen = useChosenAgents(
+    activeView === "compose" ? composeRecipients : activeView === "messages" && replyPickerVisible ? replyRecipients : [],
+    sessions,
+    overviewAgents,
+    shown?.order ?? 0,
+  );
+  const recipientAgents = member ? chosen.agents.filter((agent) => writableRepositories.some((repository) => repository.id === agent.repository_id)) : chosen.agents;
   // A review shows an agent chosen by its ID with its name.
   const namedRecipients = (ids: readonly string[]) => ids.map((id) => {
-    const agent = sessions.find((entry) => entry.id === id);
+    const agent = chosen.agents.find((entry) => entry.id === id);
     return agent ? `${agent.name} (${id})` : id;
   });
   const validRecipients = (ids: readonly string[]) => ids.every((id) => (!member && id === "human") || recipientAgents.some((agent) => agent.id === id));
@@ -2127,7 +2134,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     }}
                   >
                     <h3>{t("operator.reply")}</h3>
-                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} projects={repositoryLabels} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
+                    {member ? <RecipientPicker agents={recipientAgents} awaited={chosen.awaited} scopes={outsideScopes} projects={repositoryLabels} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
                       {t("operator.recipients")}
                       <input id="iris-reply-to" name="reply_to" aria-describedby="iris-reply-recipient-count" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
                     </label>}
@@ -2325,7 +2332,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordChoice(repository, overview.repositories, t)}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} projects={repositoryLabels} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
+                <RecipientPicker agents={recipientAgents} awaited={chosen.awaited} scopes={outsideScopes} projects={repositoryLabels} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
                 {hubNamesPeople ? <PeoplePicker repositoryId={composeRepository} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ people: ids })} /> : null}
                 <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length + compose.people.length} />
                 <label>

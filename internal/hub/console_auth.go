@@ -622,6 +622,9 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 		}
 		req.AgentPrefix = query.Get("name_prefix")
 		req.AgentState = query.Get("state")
+		if ids := query.Get("id"); ids != "" {
+			req.AgentIDs = strings.Split(ids, ",")
+		}
 	}
 	if repoID != "" {
 		req.RepositoryID = repoID

@@ -71,9 +71,11 @@ type Request struct {
 	// OmitSessionLists is the caller's HTTP response preference, independent of registration.
 	OmitSessionLists bool `json:"-"`
 
-	// AgentPrefix and AgentState filter a page of agents, with Agent as the exact name.
-	AgentPrefix string `json:"-"`
-	AgentState  string `json:"-"`
+	// AgentPrefix and AgentState filter a page of agents, with Agent as the exact name. AgentIDs, if
+	// there are any, keep only those agents.
+	AgentPrefix string   `json:"-"`
+	AgentState  string   `json:"-"`
+	AgentIDs    []string `json:"-"`
 	// Compact asks ui_overview for active and unread agents only and omits repository alias lists (#778).
 	Compact bool `json:"-"`
 

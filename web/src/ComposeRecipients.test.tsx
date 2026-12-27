@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { expect, it } from "vitest";
 import { App } from "./App";
 import type { OutgoingMessage, WatchFrame } from "./api";
-import { server, sessionOverview } from "./test/server";
+import { agentsRoute, server, sessionOverview } from "./test/server";
 
 it("requires a new selection when a reviewed recipient is recreated under the same name", async () => {
   let directory = sessionOverview;
@@ -12,6 +12,7 @@ it("requires a new selection when a reviewed recipient is recreated under the sa
   const sent: OutgoingMessage[] = [];
   server.use(
     http.get("*/v1/ui/overview", () => HttpResponse.json(directory)),
+    agentsRoute(() => directory.agents),
     http.post("*/v1/ui/messages", async ({ request }) => {
       sent.push(await request.json() as OutgoingMessage);
       return new HttpResponse(null, { status: 204 });
