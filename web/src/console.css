@@ -735,8 +735,9 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.operator-console .agents-table th,
-.operator-console .agents-table td {
+/* Agent and branch names may break anywhere. The other columns keep room for their longest word. */
+.operator-console .agents-table tbody th,
+.operator-console .agents-table td:nth-child(2) {
   overflow-wrap: anywhere;
 }
 
