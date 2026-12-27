@@ -422,6 +422,8 @@ export interface OverviewOptions {
 }
 
 export interface AgentQuery {
+  /** Only these agents: up to 100 IDs with commas between them. A hub up to 1.8.1 ignores it. */
+  id?: string;
   repository_id?: string;
   name?: string;
   name_prefix?: string;

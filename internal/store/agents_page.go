@@ -57,7 +57,10 @@ func prefixUpperBound(prefix string) (string, bool) {
 	return "", false
 }
 
-// agentsPage lists agents with exact/prefix name and state filters applied before keyset cursor
+// maxAgentIDs is how many agents one request can ask for by ID. The longest page has room for them all.
+const maxAgentIDs = 100
+
+// agentsPage lists agents with ID, exact/prefix name and state filters applied before keyset cursor
 // paging: live ones first, then the latest time of list.seen, then by name. It touches no Message,
 // Delivery or Claim row. next is empty on the last page.
 func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent, next string, err error) {
@@ -75,7 +78,12 @@ func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent,
 		return nil, "", fail("bad_request", "invalid agent state filter: use live, inactive, lost, ended or offline")
 	}
 
-	scope, _ := json.Marshal(append(slices.Clone(list.name), r.Agent, r.AgentPrefix, r.AgentState))
+	if len(r.AgentIDs) > maxAgentIDs {
+		return nil, "", fail("bad_request", "ask for at most 100 agents by id")
+	}
+
+	// A list that isn't filtered by ID keeps the scope that it had before that filter existed.
+	scope, _ := json.Marshal(slices.Concat(list.name, []string{r.Agent, r.AgentPrefix, r.AgentState}, r.AgentIDs))
 	cursor := agentsCursor{Version: 1, Scope: sha256.Sum256(scope)}
 	if r.Before != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(r.Before)
@@ -103,6 +111,12 @@ func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent,
 			matched += " AND a.name<?"
 			args = append(args, upper)
 		}
+	}
+
+	if len(r.AgentIDs) > 0 {
+		ids, _ := json.Marshal(r.AgentIDs)
+		matched += " AND a.id IN (SELECT value FROM json_each(?))"
+		args = append(args, string(ids))
 	}
 
 	limit := boundedLimit(r.Limit, 50, 100)

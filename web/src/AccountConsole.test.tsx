@@ -294,7 +294,7 @@ describe("named console", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_iris");
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
     const reply = (await screen.findByRole("heading", { name: "Reply" })).closest("form")!;
-    expect(within(reply).getByRole("alert")).toHaveTextContent("outside-directory");
+    expect(await within(reply).findByRole("alert")).toHaveTextContent("outside-directory");
     fireEvent.change(within(reply).getByRole("textbox", { name: "Message" }), { target: { value: "A reply" } });
     expect(within(reply).getByRole("button", { name: "Review" })).toBeDisabled();
     fireEvent.submit(reply);
