@@ -271,7 +271,7 @@ const translation = {
     linkUnavailable: "Ова веза није доступна.",
     emptyThreads: "У овом приказу нема нити.",
     emptyUnread: "У овом приказу нема непрочитаних нити.",
-    unreadOnly: "Само непрочитано",
+    unreadOnly: "Само непрочитане",
     lastFrom: "последња: {{name}}",
     olderThreads: "Старије нити",
     unread: "Непрочитано: {{count}}",
