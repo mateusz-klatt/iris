@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // ADR 007: each host keeps its own report. A report replaces only its host's, and one from a
@@ -66,6 +67,38 @@ func TestDoctorReportsPersistOptionalMarkerHealth(t *testing.T) {
 	for _, field := range []string{"current_damaged_end_markers", "end_marker_scan_incomplete"} {
 		if value, ok := byHost["legacy"][field]; ok {
 			t.Fatalf("legacy report gained %s = %v", field, value)
+		}
+	}
+}
+
+// A report is as old as its doctor run, so the hub says apart from it when it last heard from the
+// host: from any of its sessions, also after they ended, and never from another host's.
+func TestADoctorReportSaysWhenItsHostWasLastSeen(t *testing.T) {
+	s, clock, _ := testStore(t)
+	for _, host := range []string{"host", "idle"} {
+		call(t, s, "ui_doctor_put", Request{Host: host, CheckedAt: "2026-11-08T00:00:00Z"})
+	}
+	lastSeen := func(filter string) map[string]any {
+		seen := map[string]any{}
+		for _, report := range call(t, s, "ui_doctor_get", Request{Host: filter})["hosts"].([]map[string]any) {
+			seen[report["host"].(string)] = report["last_seen"]
+		}
+		return seen
+	}
+	if seen := lastSeen(""); len(seen) != 2 || seen["host"] != nil || seen["idle"] != nil {
+		t.Fatal("a host without a session was seen", seen)
+	}
+	first, _ := session(t, s, 1)
+	second, _ := session(t, s, 2)
+	clock.advance(time.Minute)
+	call(t, s, "heartbeat", first)
+	want := clock.Now().UTC().Format(time.RFC3339Nano)
+	clock.advance(time.Minute)
+	call(t, s, "end", first)
+	call(t, s, "end", second)
+	for _, filter := range []string{"", "host"} {
+		if seen := lastSeen(filter); seen["host"] != want || seen["idle"] != nil {
+			t.Fatalf("filter %q: %v, want the first session's heartbeat at %s", filter, seen, want)
 		}
 	}
 }

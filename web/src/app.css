@@ -2884,7 +2884,7 @@ html[data-flag-polyfill="true"] select {
 }
 
 .recipient-options {
-  max-height: 15rem;
+  max-height: 22rem;
   overflow-y: auto;
 }
 
@@ -2940,7 +2940,7 @@ html[data-flag-polyfill="true"] select {
   display: block;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 640px) {
   /* Without the header row two dates look alike, so each says what it is. */
   .computer-summary td[data-label]::before {
     content: attr(data-label) ": ";

@@ -1678,14 +1678,15 @@ nothing. After `iris admin merge`, the repository that counts is the one merged 
 (ADR 007):
 
 ```json
-{"hosts":[{"host":"mac","checked_at":"...","clients":[{"client":"codex","version":"...",
+{"hosts":[{"host":"mac","checked_at":"...","last_seen":"...","clients":[{"client":"codex","version":"...",
   "status":"needs_human","detail":"Review hooks once in /hooks","last_hook_at":"..."}]}]}
 ```
 
 A `PUT` carries `host`, the machine's name as its hooks give it, and replaces that host's report
 only. One from a doctor too old to send `host` is kept under `unknown`, so it never replaces a real
 host's. A host that never reported is absent. The console greys a report checked more than 24 hours
-ago.
+ago. `last_seen` comes from the hub, not from the report: when it last heard from any session on that
+host, live or ended, or null when it has none. Running doctor doesn't change it.
 
 `status` is `ok`, `not_configured`, `needs_human`, `silent` or `slow`. `silent` includes a failed
 hook check or a hook that failed open in the last 24 hours; `detail` says which. A recent fail-open

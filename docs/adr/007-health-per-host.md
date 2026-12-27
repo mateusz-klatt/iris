@@ -59,3 +59,18 @@ Fleet → Agents now separates the two signals:
   dims and marks reports older than 24 h (or without `checked_at`) as stale, exposes the doctor
   `detail` on hover, and labels `silent` rows whose detail begins with `hook failed open` as a
   24 h fail-open warning rather than "Silent".
+
+## Amendment of 2026-12-27: a summary per computer in Diagnostics
+
+Diagnostics listed every host's whole report one after another, so finding the computer that needs
+attention meant reading them all. A table now comes first, with one row for each computer: when the
+hub last heard from a session there, when its doctor last ran, and the state of its clients. The
+reports follow as before.
+
+The two dates answer different questions. A computer can be at work with an old report, or have a
+fresh report and no session. The hub therefore returns `last_seen` for each host beside the report's
+`checked_at`, taken from the host's sessions, live and ended. A report that is stale by decision 3
+is marked in the table too.
+
+A host with a live session that never ran doctor has a row as well, which says that it has no
+report. Decision 3 still holds: it never appears healthy.

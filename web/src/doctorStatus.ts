@@ -44,7 +44,7 @@ export function isReportStale(report: DoctorReport): boolean {
 /** What the console knows about one computer: its last sign of life and its last doctor report. */
 export interface ComputerSummary {
   host: string;
-  /** The newest signal of a listed session or a reported hook, or null when there is none. */
+  /** The newest signal known from the hub, a listed session or a reported hook, or null without any. */
   lastSeen: string | null;
   report?: DoctorReport;
 }
@@ -65,6 +65,7 @@ export function computerSummaries(doctor: DoctorReports | null, agents: Agent[])
     return {
       host,
       lastSeen: newest([
+        report?.last_seen,
         ...sessions.filter((agent) => agent.host === host).flatMap((agent) => [agent.last_seen, agent.hook_seen, agent.watch_seen]),
         ...(report?.clients ?? []).map((client) => client.last_hook_at),
       ]),

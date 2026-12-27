@@ -74,7 +74,10 @@ describe("the summary per computer", () => {
       http.get("*/v1/ui/doctor", () => HttpResponse.json({
         hosts: [
           { host: "tower", checked_at: old, clients: [client, { ...client, client: "codex" }, { ...client, client: "kimi", status: "slow" }] },
-          { host: "laptop", checked_at: fresh, clients: [{ ...client, last_hook_at: fresh }] },
+          // Its sessions have ended, so only the hub knows that it was seen after its doctor ran.
+          { host: "laptop", checked_at: fresh, last_seen: now, clients: [{ ...client, last_hook_at: fresh }] },
+          // A hub up to v1.7.2 sends no last_seen.
+          { host: "shed", checked_at: old, clients: [{ ...client, last_hook_at: fresh }] },
           { host: "unknown", checked_at: null, clients: [client] },
         ],
       } satisfies DoctorReports)),
@@ -84,9 +87,10 @@ describe("the summary per computer", () => {
     const table = within(await screen.findByRole("table", { name: "Computer" }));
     const cells = (name: string) => within(table.getByRole("rowheader", { name }).closest("tr")!).getAllByRole("cell").map((cell) => cell.textContent);
     const at = (time: string) => formatWhen(time, "en");
-    expect(table.getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["bare", "laptop", "tower", "A doctor too old to name its machine"]);
+    expect(table.getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["bare", "laptop", "shed", "tower", "A doctor too old to name its machine"]);
     expect(cells("tower")).toEqual([at(now), `${at(old)}Stale (>24 h)`, "Hook received: claude, codexSlow: kimi"]);
-    expect(cells("laptop")).toEqual([at(fresh), at(fresh), "Hook received: claude"]);
+    expect(cells("laptop")).toEqual([at(now), at(fresh), "Hook received: claude"]);
+    expect(cells("shed")).toEqual([at(fresh), `${at(old)}Stale (>24 h)`, "Hook received: claude"]);
     expect(cells("bare")).toEqual(["No activity recorded", "No report from this host", "–"]);
     expect(cells("A doctor too old to name its machine")).toEqual(["No activity recorded", "Stale (>24 h)", "Hook received: claude"]);
   });

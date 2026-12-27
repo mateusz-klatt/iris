@@ -92,6 +92,8 @@ describe("operator access editor", () => {
     expect(screen.getByLabelText("Role")).toBeEnabled();
     expect(screen.getByLabelText("Disabled")).toBeEnabled();
     expect(screen.queryByText("The last enabled operator cannot be disabled or demoted.")).not.toBeInTheDocument();
+    // They reach nothing now, so the form says what enabling them again would give.
+    expect(screen.getByText("Operators have access to every repository.")).toBeVisible();
   });
 
   it("offers a grant to a host's context of sessions outside git under its host's name", async () => {
@@ -316,6 +318,8 @@ describe("operator access editor", () => {
     await user.tab();
     expect(screen.getByLabelText("Disabled")).toHaveFocus();
     await user.keyboard(" ");
+    await user.tab();
+    expect(screen.getByRole("searchbox", { name: "Find a repository" })).toHaveFocus();
     await user.tab();
     expect(screen.getByLabelText(accessA)).toHaveFocus();
     await user.selectOptions(screen.getByLabelText(accessA), "ro");

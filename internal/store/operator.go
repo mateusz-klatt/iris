@@ -164,10 +164,12 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		return out, t.released(repo, r.Key)
 	case "ui_doctor_get":
 		// Every host's last report (ADR 007), or one host's when r.Host names it (ADR 053). A host
-		// that never reported is absent, rather than shown as healthy.
-		query, args := "SELECT host,report FROM HostReport ORDER BY host", []any(nil)
+		// that never reported is absent, rather than shown as healthy. The hub adds when it last heard
+		// from any session there, live or ended: a report says nothing about the time after its doctor.
+		const reports = "SELECT host,report,(SELECT NULLIF(MAX(last_seen_ms),0) FROM Execution WHERE host_id=HostReport.host) FROM HostReport"
+		query, args := reports+" ORDER BY host", []any(nil)
 		if r.Host != "" {
-			query, args = "SELECT host,report FROM HostReport WHERE host=? ORDER BY host", []any{r.Host}
+			query, args = reports+" WHERE host=? ORDER BY host", []any{r.Host}
 		}
 		rows, err := t.rows(query, args...)
 		if err != nil {
@@ -177,12 +179,13 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		hosts := []map[string]any{}
 		for rows.Next() {
 			var host, raw string
-			rows.Scan(&host, &raw)
+			var seen sql.NullInt64
+			rows.Scan(&host, &raw, &seen)
 			report := map[string]any{}
 			if err := json.Unmarshal([]byte(raw), &report); err != nil {
 				return nil, err
 			}
-			report["host"] = host
+			report["host"], report["last_seen"] = host, timestamp(seen)
 			hosts = append(hosts, report)
 		}
 		if err := rows.Err(); err != nil {
