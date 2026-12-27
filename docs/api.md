@@ -1341,7 +1341,8 @@ Browser routes below require named account authentication. The sole machine
 exception is authenticated `PUT /v1/ui/doctor`, which works even while the console
 is closed. Agents use their machine APIs. `/v1/ui/links` and `/ui/login` return
 404. The retired cookie and machine bearers cannot establish browser sessions.
-A request whose query string can't be parsed is a `bad_request`, so that no filter is lost unnoticed.
+The lists below answer `bad_request` to a query string that can't be parsed, so that no filter is lost
+unnoticed.
 
 Open the hub's URL in a browser (`http://127.0.0.1:7878/` by default for a local
 hub). The root serves the embedded sign-in UI. Public named

@@ -345,8 +345,8 @@ func (t *transaction) showVote(thread map[string]any, id, visible string, args [
 
 // votePage lists the votes that meet the condition: the open ones first, and the newest first among
 // the open and among the closed ones. A vote that closes between two pages can appear on both, but
-// none is left out. If r names a vote, the page has that one alone. The whole page is of one moment, so
-// that a vote whose time runs out meanwhile isn't chosen as open and then shown as closed.
+// none is left out. If r names a vote, the page has that one alone. One reading of the clock decides for
+// the whole page which votes are closed, so that none is chosen as open and then shown as closed.
 func (t *transaction) votePage(r Request, view, condition string, args []any, show func(string, time.Time) (map[string]any, error)) (map[string]any, error) {
 	now := t.s.clock.Now()
 	if r.VoteID != "" {

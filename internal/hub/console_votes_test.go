@@ -36,10 +36,15 @@ func TestTheConsoleListsTheVotesThatItsAccountMayRead(t *testing.T) {
 		return out
 	}
 	repo, other := asking["repository_id"].(string), elsewhere["repository_id"].(string)
+	// The open ones come first, though one of them is older than the closed one. The two can have been
+	// asked in the same millisecond, and then their IDs decide which comes first.
+	all := ids(list(""))
+	if all != third+" "+first+" "+second+" " && all != first+" "+third+" "+second+" " {
+		t.Fatalf("the list has %q, want %q and %q before %q", all, first, third, second)
+	}
 	for query, want := range map[string]string{
-		"":                        third + " " + first + " " + second + " ", // the open ones come first, though one is older
 		"?state=closed":           second + " ",
-		"?repository_id=" + repo:  third + " " + first + " " + second + " ", // the first of them came from the other one
+		"?repository_id=" + repo:  all, // one of them was asked of an agent in it from elsewhere
 		"?repository_id=" + other: third + " ",
 		"?repository_id=" + other + "&state=closed": "",
 	} {
@@ -48,7 +53,7 @@ func TestTheConsoleListsTheVotesThatItsAccountMayRead(t *testing.T) {
 		}
 	}
 	page := list("?limit=2")
-	if rest := list("?limit=2&before=" + page["next"].(string)); ids(page)+ids(rest) != third+" "+first+" "+second+" " || rest["next"] != "" {
+	if rest := list("?limit=2&before=" + page["next"].(string)); ids(page)+ids(rest) != all || rest["next"] != "" {
 		t.Errorf("pages: %v, then %v", page, rest)
 	}
 	if vote := list("?state=closed")["votes"].([]any)[0].(map[string]any); vote["subject"] != "Colour" || vote["repository_id"] != repo || fmt.Sprint(vote["counts"], vote["leading"]) != "[0 1] [2]" {
