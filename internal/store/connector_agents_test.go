@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -337,6 +338,40 @@ func TestConnectorAgentsFiltersBeforeCursorAndLimit(t *testing.T) {
 		consoleError(t, err, "bad_request")
 	}
 
+	// By ID come agents in every state, however far down the list they are, but none that the list
+	// without this filter leaves out: a retired one, a person's inbox, one of a hidden repository.
+	rRetired, retiredID := add("target-retired")
+	call(t, f.s, "end", rRetired)
+	var fillers []string
+	var listed []byte
+	if err := f.s.db.QueryRow("SELECT json_group_array(id) FROM (SELECT id FROM Agent WHERE name LIKE 'filler-%' ORDER BY name LIMIT 101)").Scan(&listed); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(listed, &fillers); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"UPDATE Agent SET retired_ms=1 WHERE name='target-retired'",
+		"INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) SELECT 'ag_inbox','target-inbox',repository_id,'operator','human','',2 FROM Agent WHERE id='ag_off'",
+	} {
+		if _, err := f.s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := []string{"ag_off", fillers[0], agentID(repoBOut), agentID(hiddenOut), retiredID, "ag_inbox", "ag_missing"}
+	if names, out := namesOf(Request{AgentIDs: asked}); !slices.Equal(names, []string{"repo-b-live", "filler-000", "target-offline"}) || out["next"] != nil {
+		t.Fatalf("agents by ID: %v %v", names, out)
+	}
+	if names, _ := namesOf(Request{AgentIDs: asked, AgentState: "inactive", AgentPrefix: "filler-", RepositoryID: f.repo}); !slices.Equal(names, []string{"filler-000"}) {
+		t.Fatalf("agents by ID with the other filters: %v", names)
+	}
+	// One page has room for as many as can be asked for. More are refused, not cut off.
+	if names, out := namesOf(Request{AgentIDs: fillers[:100], Limit: 100}); len(names) != 100 || out["next"] != nil {
+		t.Fatalf("100 IDs: %d agents, next %v", len(names), out["next"])
+	}
+	_, tooMany := f.s.CallAuthorized(t.Context(), p, "ui_agents", Request{AgentIDs: fillers, Limit: 100})
+	consoleError(t, tooMany, "bad_request")
+
 	// Unreadable and nonexistent repository_id produce identical not_found.
 	for _, badRepo := range []string{hiddenRepo, "rp_missing"} {
 		_, err := f.s.CallAuthorized(t.Context(), p, "ui_agents", Request{RepositoryID: badRepo})
@@ -388,6 +423,10 @@ func TestConnectorAgentsCursorScopeAndValidation(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
+	// A list that was opened with v1.8.1, before the filter by ID, goes on after the hub's update.
+	if decoded.Scope != sha256.Sum256([]byte(`["ui-agents","`+f.account.ID+`","","","",""]`)) {
+		t.Error("the cursor of a list without IDs has another scope than in v1.8.1")
+	}
 	encode := func(c agentsCursor) string {
 		b, _ := json.Marshal(c)
 		return base64.RawURLEncoding.EncodeToString(b)
@@ -418,6 +457,7 @@ func TestConnectorAgentsCursorScopeAndValidation(t *testing.T) {
 		"changed name":      {p, Request{Agent: "someone", Before: validCursor}},
 		"changed prefix":    {p, Request{AgentPrefix: "a", Before: validCursor}},
 		"changed state":     {p, Request{AgentState: "live", Before: validCursor}},
+		"changed ids":       {p, Request{AgentIDs: []string{f.agent}, Before: validCursor}},
 		"different account": {pOther, Request{Before: validCursor}},
 	} {
 		if _, err := f.s.CallAuthorized(t.Context(), tc.principal, "ui_agents", tc.req); err == nil {
@@ -469,6 +509,7 @@ func TestConnectorAgentsBoundsSQLAndAuthorization(t *testing.T) {
 		"exact name": {Request{Agent: "x"}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name=?)"},
 		"prefix":     {Request{AgentPrefix: "x-"}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name>? AND name<?)"},
 		"repository": {Request{RepositoryID: f.repo}, "SEARCH a USING INDEX agent_repository (repository_id=?)"},
+		"ids":        {Request{AgentIDs: []string{f.agent, "ag_x"}}, "SEARCH a USING INDEX sqlite_autoindex_Agent_1 (id=?)"},
 	} {
 		rec := tracedQuery(tc.req)
 		details := queryPlan(t, f.s, rec.SQL, rec.Args...)

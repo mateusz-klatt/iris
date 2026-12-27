@@ -143,17 +143,17 @@ function overview(): Overview {
   };
 }
 
-/** GET /v1/ui/agents as the hub answers it, from the agents that it has when the question comes. */
-export function agentsRoute(agents: () => Agent[], asked: URLSearchParams[] = []) {
-  return http.get("*/v1/ui/agents", ({ request }) => {
+/** GET /v1/ui/agents as the hub answers it, from the agents that it has when it answers. */
+export function agentsRoute(agents: (query: URLSearchParams) => Agent[] | Promise<Agent[]>, asked: URLSearchParams[] = [], longestPage = 100) {
+  return http.get("*/v1/ui/agents", async ({ request }) => {
     const query = new URL(request.url).searchParams;
     asked.push(query);
     const ids = query.get("id")?.split(",");
-    const found = agents().filter((agent) => (ids === undefined || ids.includes(agent.id))
+    const found = (await agents(query)).filter((agent) => (ids === undefined || ids.includes(agent.id))
       && (query.get("state") !== "inactive" || agent.state !== "active")
       && agent.name.startsWith(query.get("name_prefix") ?? ""));
     const start = Number(query.get("before") ?? 0);
-    const end = start + Number(query.get("limit") ?? 50);
+    const end = start + Math.min(Number(query.get("limit") ?? 50), longestPage);
     return HttpResponse.json({
       as_of: "2026-11-06T10:00:00Z",
       agents: found.slice(start, end),

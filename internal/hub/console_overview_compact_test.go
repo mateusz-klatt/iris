@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -120,6 +121,17 @@ func TestConsoleCompactOverviewAgentsAndRepoAliasesRoutes(t *testing.T) {
 		t.Fatalf("filtered /v1/ui/agents by name_prefix = %v", byPrefix)
 	}
 	_ = consoleRoute(t, h, server, memberCookie, memberCSRF, "GET", "/v1/ui/agents?state=bogus", "", 400)
+
+	// By ID the operator gets both ended agents, and the member not the one of the hidden repository.
+	idA, idB := endedA["agent"].(map[string]any)["id"].(string), endedB["agent"].(map[string]any)["id"].(string)
+	byID := "/v1/ui/agents?id=" + url.QueryEscape(idA+","+idB)
+	if agents := consoleRoute(t, h, server, opCookie, opCSRF, "GET", byID, "", 200)["agents"].([]any); len(agents) != 2 {
+		t.Fatalf("operator's agents by ID = %v", agents)
+	}
+	if agents := consoleRoute(t, h, server, memberCookie, memberCSRF, "GET", byID, "", 200)["agents"].([]any); len(agents) != 1 || agents[0].(map[string]any)["id"] != idA {
+		t.Fatalf("member's agents by ID = %v", agents)
+	}
+	_ = consoleRoute(t, h, server, opCookie, opCSRF, "GET", "/v1/ui/agents?id="+strings.Repeat("ag_x,", 100)+idA, "", 400)
 
 	// GET /v1/ui/repositories/{id}/aliases enforces repository visibility with 404 not_found.
 	aliasesA := consoleRoute(t, h, server, memberCookie, memberCSRF, "GET", "/v1/ui/repositories/"+url.PathEscape(repoA)+"/aliases", "", 200)
