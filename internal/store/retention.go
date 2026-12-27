@@ -82,12 +82,18 @@ const removableRepositories = `SELECT r.id FROM Repository r
 // between the two steps would find no ended Execution to refuse it, and take over the old mailbox.
 func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	removed := map[string]int64{}
-	for _, step := range []func(context.Context, map[string]int64) error{
-		s.sweepHistory, s.retireMailboxes, s.sweepExecutions, s.sweepRepositories,
-	} {
-		if err := step(ctx, removed); err != nil {
-			return nil, err
-		}
+	if err := s.sweepHistory(ctx, removed); err != nil {
+		return nil, err
+	}
+	cutoff, err := s.retireMailboxes(ctx, removed)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.sweepExecutions(ctx, cutoff, removed); err != nil {
+		return nil, err
+	}
+	if err := s.sweepRepositories(ctx, removed); err != nil {
+		return nil, err
 	}
 	// Connector cleanup runs in short transactions of its own too (ADR 045).
 	if err := s.sweepConnectors(ctx); err != nil {
@@ -96,7 +102,7 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	return removed, nil
 }
 
-// ago is the wall time d before now. The steps read it with the writer in hand: the wait for the
+// ago is the wall time d before now. Steps that date or age rows read it with the writer in hand: the wait for the
 // writer can be long, and a time from before it could precede what the step then finds.
 func (t *transaction) ago(d time.Duration) int64 { return t.s.clock.Now().Add(-d).UnixMilli() }
 
@@ -132,11 +138,12 @@ func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) erro
 
 // retireMailboxes retires ended mailboxes and dates the repositories this leaves empty. The checks,
 // the changes and the console's notification commit together, so a registration or incoming mail
-// that commits first keeps its mailbox.
-func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) error {
-	return s.transact(ctx, func(t *transaction) error {
+// that commits first keeps its mailbox. It returns the time by which a session had to end.
+func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (cutoff int64, err error) {
+	err = s.transact(ctx, func(t *transaction) error {
 		now := t.ago(0)
-		res, err := t.exec(retireAgents, now, t.ago(finishedHorizon))
+		cutoff = now - finishedHorizon.Milliseconds()
+		res, err := t.exec(retireAgents, now, cutoff)
 		if err != nil {
 			return err
 		}
@@ -150,6 +157,7 @@ func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) e
 		}
 		return t.announceCleanup(removed["agents"])
 	})
+	return cutoff, err
 }
 
 // announceCleanup gives the legacy console, which reads the Event cursor, one change to observe
@@ -165,10 +173,13 @@ func (t *transaction) announceCleanup(n int64) error {
 // holding the writer and then deletes one per transaction: SQLite looks for references to a
 // deleted Execution in every table that can name it, and scans those without an index, so many
 // deletions in one transaction kept every session waiting for seconds (#974).
-func (s *Store) sweepExecutions(ctx context.Context, removed map[string]int64) error {
+//
+// The cutoff is the one the mailboxes retired by. A later one could remove the last Execution of
+// a session whose mailbox was just too young to retire, and leave that mailbox to be taken over.
+func (s *Store) sweepExecutions(ctx context.Context, cutoff int64, removed map[string]int64) error {
 	var gone []string
 	err := s.readTransact(ctx, func(t *transaction) error {
-		rows, err := t.rows(removableExecutions, t.ago(finishedHorizon))
+		rows, err := t.rows(removableExecutions, cutoff)
 		if err != nil {
 			return err
 		}
@@ -187,7 +198,7 @@ func (s *Store) sweepExecutions(ctx context.Context, removed map[string]int64) e
 		err := s.transact(ctx, func(t *transaction) error {
 			// A session can have started to use the Execution since it was listed.
 			var removable bool
-			if err := t.row(executionRemovable, id, t.ago(finishedHorizon)).Scan(&removable); err != nil || !removable {
+			if err := t.row(executionRemovable, id, cutoff).Scan(&removable); err != nil || !removable {
 				return err
 			}
 			for _, table := range []string{"Cursor", "Waiter", "ShellSnapshot", "ReducedShellSnapshot", "Event"} {

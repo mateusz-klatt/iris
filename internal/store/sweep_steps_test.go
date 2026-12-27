@@ -133,6 +133,36 @@ func TestARegistrationBetweenSweepStepsNeverRevivesTheOldMailbox(t *testing.T) {
 	}
 }
 
+// A session that is a moment too young when the mailboxes retire keeps its Execution too, however
+// long the sweep then waits. Otherwise the mailbox would stay with nothing to refuse the session.
+func TestTheSweepKeepsTheExecutionOfAMailboxItDidNotRetire(t *testing.T) {
+	s, clock, _ := testStore(t)
+	ended(t, s, "old")
+	clock.advance(time.Hour)
+	ended(t, s, "young")
+	clock.advance(finishedHorizon - time.Second)
+	locks := 0
+	ctx := withLockObserver(t.Context(), lockObserver{
+		beforeLock: func() { locks++ },
+		afterUnlock: func(time.Duration, time.Duration) {
+			// The wait after the retirement, which is the second transaction, takes the young one
+			// past 30 days before the Executions are listed.
+			if locks == 2 {
+				clock.advance(time.Minute)
+			}
+		},
+	})
+	if removed, err := s.Sweep(ctx); err != nil || removed["agents"] != 1 || removed["executions"] != 1 {
+		t.Fatal("want only the old session's mailbox and Execution gone", removed, err)
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution x JOIN Agent a ON a.id=x.agent_id WHERE x.session_id='young' AND a.retired_ms IS NULL") != 1 {
+		t.Fatal("the young session lost its Execution before its mailbox")
+	}
+	if removed := sweep(t, s); removed["agents"] != 1 || removed["executions"] != 1 {
+		t.Fatal("the next sweep did not take the young session", removed)
+	}
+}
+
 // A repository counts as empty from the moment the sweep has the writer, not from when it began
 // to wait for it.
 func TestARepositoryIsNotEmptyBeforeTheSweepSeesIt(t *testing.T) {
