@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "אי אפשר להשבית את המפעיל הפעיל האחרון או להוריד את תפקידו.",
     operatorHint: "למפעילים יש גישה לכל המאגרים.",
     operatorComputers: "גם למחשבים שהאדם הזה הוסיף יש גישה כזאת.",
+    findRepository: "חיפוש מאגר",
+    noRepositoryMatch: "אין מאגר שתואם לחיפוש.",
+    reach: "הרשאות גישה בעת הטעינה האחרונה",
   },
   admin: {
     eyebrow: "בקרת גישה",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "ניקוי הבחירה",
     selectAllShown: "בחירת כל המוצגים",
     selectedCount: "נבחרו {{count}} נמענים (מקסימום {{maximum}})",
+    groupBy: "קיבוץ לפי",
+    groupClient: "לקוח",
   },
   markdown: {
     formatting: "עיצוב",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "נבדק לפני יותר מיום, ולכן הוא אומר מעט על הלקוח כעת.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "מיושן (>24 שעות)",
+    doctorComputer: "מחשב",
+    doctorLastSeen: "נראה לאחרונה",
+    doctorLastReport: "דוח doctor האחרון",
+    doctorDateUnknown: "התאריך לא ידוע",
     hostDoctor: "דוח doctor של המארח",
     sessionActivity: "פעילות הפעלה",
     seenAt: "נצפה {{date}}",

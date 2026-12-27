@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "শেষ সক্রিয় অপারেটরকে নিষ্ক্রিয় করা বা তার ভূমিকা কমানো যায় না।",
     operatorHint: "অপারেটররা সব রিপোজিটরিতে প্রবেশ করতে পারেন।",
     operatorComputers: "এই ব্যক্তি যে কম্পিউটারগুলো যোগ করেছেন, সেগুলোও পারে।",
+    findRepository: "একটি রিপোজিটরি খুঁজুন",
+    noRepositoryMatch: "কোনো রিপোজিটরি এই অনুসন্ধানের সঙ্গে মেলে না।",
+    reach: "শেষবার লোড করার সময়কার প্রবেশাধিকার",
   },
   admin: {
     eyebrow: "অ্যাক্সেস নিয়ন্ত্রণ",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "নির্বাচন মুছুন",
     selectAllShown: "প্রদর্শিত সবগুলো নির্বাচন করুন",
     selectedCount: "{{count}} জন প্রাপক নির্বাচিত (সর্বোচ্চ {{maximum}} জন)",
+    groupBy: "এই অনুযায়ী ভাগ করুন",
+    groupClient: "ক্লায়েন্ট",
   },
   markdown: {
     formatting: "ফরম্যাটিং",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "এক দিনেরও বেশি আগে পরীক্ষা করা হয়েছে, তাই এটি এখন ক্লায়েন্ট সম্পর্কে খুব কম বলে।",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "পুরোনো (>২৪ ঘণ্টা)",
+    doctorComputer: "কম্পিউটার",
+    doctorLastSeen: "সর্বশেষ দেখা গেছে",
+    doctorLastReport: "সর্বশেষ doctor রিপোর্ট",
+    doctorDateUnknown: "তারিখ অজানা",
     hostDoctor: "হোস্ট doctor",
     sessionActivity: "সেশন কার্যকলাপ",
     seenAt: "সর্বশেষ দেখা {{date}}",

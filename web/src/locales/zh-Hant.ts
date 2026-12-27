@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "不能停用最後一位已啟用的操作員或降低其角色權限。",
     operatorHint: "操作員可以存取所有儲存庫。",
     operatorComputers: "此人新增的電腦也可以。",
+    findRepository: "尋找存放庫",
+    noRepositoryMatch: "沒有符合此搜尋的存放庫。",
+    reach: "上次載入時的存取權限",
   },
   admin: {
     eyebrow: "存取控制",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "清除選取項目",
     selectAllShown: "選取顯示的所有項目",
     selectedCount: "已選取 {{count}} 位收件者（最多 {{maximum}} 位）",
+    groupBy: "分組方式",
+    groupClient: "用戶端",
   },
   markdown: {
     formatting: "格式",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "距離上次檢查已超過一天，因此難以反映用戶端目前的狀態。",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "已過期（超過 24 小時）",
+    doctorComputer: "電腦",
+    doctorLastSeen: "最近出現",
+    doctorLastReport: "最近的 doctor 報告",
+    doctorDateUnknown: "日期未知",
     hostDoctor: "主機 doctor",
     sessionActivity: "工作階段活動",
     seenAt: "最後出現 {{date}}",

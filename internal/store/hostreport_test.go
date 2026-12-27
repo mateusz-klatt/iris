@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"reflect"
 	"testing"
+	"time"
 )
 
 // ADR 007: each host keeps its own report. A report replaces only its host's, and one from a
@@ -68,6 +70,52 @@ func TestDoctorReportsPersistOptionalMarkerHealth(t *testing.T) {
 			t.Fatalf("legacy report gained %s = %v", field, value)
 		}
 	}
+}
+
+// A report is as old as its doctor run, so the hub says apart from it when it last heard from the
+// host: from any of its sessions, also after they ended, and never from another host's.
+func TestADoctorReportSaysWhenItsHostWasLastSeen(t *testing.T) {
+	s, clock, _ := testStore(t)
+	report := func(host string) {
+		call(t, s, "ui_doctor_put", Request{Host: host, CheckedAt: "2026-11-08T00:00:00Z"})
+	}
+	now := func() string { return clock.Now().UTC().Format(time.RFC3339Nano) }
+	check := func(filter string, hosts, unreported map[string]any) {
+		t.Helper()
+		out := call(t, s, "ui_doctor_get", Request{Host: filter})
+		for list, want := range map[string]map[string]any{"hosts": hosts, "unreported": unreported} {
+			got := map[string]any{}
+			for _, entry := range out[list].([]map[string]any) {
+				got[entry["host"].(string)] = entry["last_seen"]
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("filter %q, %s: %v, want %v", filter, list, got, want)
+			}
+		}
+	}
+	none, idle := map[string]any{}, map[string]any{"idle": nil}
+	report("idle")
+	first, registered := session(t, s, 1)
+	second, _ := session(t, s, 2)
+	// A person who sends has an Execution too, but it is on no computer.
+	olga := createTestConsoleAccount(t, s, "Olga", "operator")
+	mustNamedSend(t, s, olga, Request{RepositoryID: registered["repository_id"].(string), Key: "k", To: []string{agentName(registered)}, Body: "Hello."})
+	check("", idle, map[string]any{"host": now()})
+
+	report("host")
+	clock.advance(time.Second)
+	call(t, s, "heartbeat", Request{ExecutionID: first.ExecutionID, Generation: first.Generation, Source: "shim"})
+	check("host", map[string]any{"host": now()}, none)
+	// A hook that touches files has a time of its own.
+	clock.advance(time.Second)
+	call(t, s, "touch", touchRequest(first, "edit", "a.go"))
+	touched := now()
+	clock.advance(time.Second)
+	call(t, s, "end", first)
+	call(t, s, "end", second)
+	check("", map[string]any{"host": touched, "idle": nil}, none)
+	check("idle", idle, none)
+	check("elsewhere", none, none)
 }
 
 func testStoreOnly(t *testing.T) *Store {

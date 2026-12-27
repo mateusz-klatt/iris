@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Нельзя отключить или понизить в роли последнего активного оператора.",
     operatorHint: "Операторы имеют доступ ко всем репозиториям.",
     operatorComputers: "Его имеют и компьютеры, добавленные этим человеком.",
+    findRepository: "Найти репозиторий",
+    noRepositoryMatch: "Нет репозиториев, подходящих под этот поиск.",
+    reach: "Доступ на момент последней загрузки",
   },
   admin: {
     eyebrow: "Управление доступом",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Очистить выбор",
     selectAllShown: "Выбрать все показанные",
     selectedCount: "Выбрано {{count}} (максимум {{maximum}})",
+    groupBy: "Группировать по",
+    groupClient: "Клиент",
   },
   markdown: {
     formatting: "Форматирование",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Проверено больше суток назад, поэтому сейчас это мало говорит о клиенте.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Устарело (>24 ч)",
+    doctorComputer: "Компьютер",
+    doctorLastSeen: "Последняя активность",
+    doctorLastReport: "Последний отчёт doctor",
+    doctorDateUnknown: "Дата неизвестна",
     hostDoctor: "Doctor хоста",
     sessionActivity: "Активность сессии",
     seenAt: "Видно {{date}}",

@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Không thể vô hiệu hóa hoặc hạ vai trò của người vận hành đang hoạt động cuối cùng.",
     operatorHint: "Người vận hành có quyền truy cập mọi kho lưu trữ.",
     operatorComputers: "Các máy tính người này đã thêm cũng vậy.",
+    findRepository: "Tìm kho mã",
+    noRepositoryMatch: "Không có kho mã nào khớp với tìm kiếm này.",
+    reach: "Quyền truy cập tại thời điểm tải gần nhất",
   },
   admin: {
     eyebrow: "Kiểm soát truy cập",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Xóa lựa chọn",
     selectAllShown: "Chọn tất cả mục đang hiện",
     selectedCount: "Đã chọn {{count}} người nhận (tối đa {{maximum}})",
+    groupBy: "Nhóm theo",
+    groupClient: "Ứng dụng khách",
   },
   markdown: {
     formatting: "Định dạng",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Đã kiểm tra hơn một ngày trước nên cho biết rất ít về trạng thái hiện tại của ứng dụng khách.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Cũ (>24 giờ)",
+    doctorComputer: "Máy tính",
+    doctorLastSeen: "Thấy lần cuối",
+    doctorLastReport: "Báo cáo doctor gần nhất",
+    doctorDateUnknown: "Không rõ ngày",
     hostDoctor: "Doctor của máy",
     sessionActivity: "Hoạt động phiên",
     seenAt: "Thấy lúc {{date}}",

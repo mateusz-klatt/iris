@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Den siste aktive operatøren kan ikke deaktiveres eller nedgraderes.",
     operatorHint: "Operatører har tilgang til alle repositorier.",
     operatorComputers: "Det har også datamaskinene som denne personen har lagt til.",
+    findRepository: "Finn et depot",
+    noRepositoryMatch: "Ingen depoter passer til søket.",
+    reach: "Tilgang ved siste innlasting",
   },
   admin: {
     eyebrow: "Tilgangskontroll",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Tøm utvalget",
     selectAllShown: "Velg alle viste",
     selectedCount: "{{count}} valgt (maksimalt {{maximum}} mottakere)",
+    groupBy: "Grupper etter",
+    groupClient: "Klient",
   },
   markdown: {
     formatting: "Formatering",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Sjekket for mer enn en dag siden, så den sier lite om klienten nå.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Utdatert (>24 t)",
+    doctorComputer: "Datamaskin",
+    doctorLastSeen: "Sist sett",
+    doctorLastReport: "Siste doctor-rapport",
+    doctorDateUnknown: "Ukjent dato",
     hostDoctor: "Verts-doctor",
     sessionActivity: "Øktaktivitet",
     seenAt: "Sett {{date}}",

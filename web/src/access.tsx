@@ -176,13 +176,20 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
   onSave: (input: AccessInput) => void;
 }) {
   const { t } = useTranslation();
+  const [query, setQuery] = useState("");
   const [role, setRole] = useState(account.role);
-  const [disabled, setDisabled] = useState(account.disabled);
+  const [disabledByHand, setDisabledByHand] = useState(account.disabled);
+  // An account without a role is disabled, but only while that role is chosen: going back restores the box.
+  const disabled = role === "none" || disabledByHand;
   const [grants, setGrants] = useState(account.grants);
   // Grants stay in state while the role changes, so going back to member restores them.
   const savedGrants = role === "member" ? grants : [];
   // Every accepted edit ends the account's sessions, so an unchanged form cannot be saved.
   const changed = role !== account.role || disabled !== account.disabled || !sameGrants(savedGrants, account.grants);
+
+  // The search only hides rows: a grant that it hides is kept and saved with the others.
+  const wanted = query.trim().toLowerCase();
+  const found = repositories.filter((repository) => repositoryLabel(repository, t).toLowerCase().includes(wanted));
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -191,22 +198,27 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
 
   return <section className="settings-card" aria-labelledby="iris-access-selected">
     <h2 id="iris-access-selected" ref={heading} tabIndex={-1}>{t("admin.selectedUser", { user: account.username })}</h2>
+    <AccountReach account={account} repositories={repositories} />
     <form className="settings-form" onSubmit={submit}>
       <label htmlFor="iris-access-role">{t("access.role")}</label>
-      <select id="iris-access-role" name="role" value={role} disabled={saving || lastOperator} onChange={(event) => {
-        setRole(event.target.value);
-        if (event.target.value === "none") setDisabled(true);
-      }}>
+      <select id="iris-access-role" name="role" value={role} disabled={saving || lastOperator} onChange={(event) => setRole(event.target.value)}>
         <option value="operator">{t("accountUi.operator")}</option>
         <option value="member">{t("accountUi.member")}</option>
         <option value="none">{t("accountUi.none")}</option>
       </select>
       <label className="iris-access-disabled"><input id="iris-access-disabled" name="disabled" type="checkbox" checked={disabled} disabled={saving || lastOperator || role === "none"}
-        onChange={(event) => setDisabled(event.target.checked)} />{t("admin.disabled")}</label>
+        onChange={(event) => setDisabledByHand(event.target.checked)} />{t("admin.disabled")}</label>
       {lastOperator ? <p>{t("access.lastOperator")}</p> : null}
-      {role === "operator" ? <p>{t("access.operatorHint")}{account.role === "member" ? <> {t("access.operatorComputers")}</> : null}</p> : null}
+      {/* What saving would give. An enabled operator has it already, and the list above says so. */}
+      {role === "operator" && (account.role !== "operator" || account.disabled) ? <p>{t("access.operatorHint")}{account.role === "member" ? <> {t("access.operatorComputers")}</> : null}</p> : null}
       {role === "member" ? <fieldset disabled={saving} className="iris-access-grants"><legend>{t("operator.repositories")}</legend>
-        {repositories.length === 0 ? <p>{t("operator.none")}</p> : repositories.map((repository) => <label key={repository.id}>
+        {repositories.length === 0 ? <p>{t("operator.none")}</p> : <label>{t("access.findRepository")}
+          {/* Enter in a search must not save the form around it. */}
+          <input id="iris-access-search" name="repository_search" type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+        </label>}
+        {repositories.length > 0 && found.length === 0 ? <p role="status">{t("access.noRepositoryMatch")}</p> : null}
+        {found.map((repository) => <label key={repository.id}>
           <span>{recordChoice(repository, repositories, t) === recordName(repository, t)
             ? <><bdi>{recordName(repository, t)}</bdi> <small><code>{repository.id.slice(0, 11)}</code></small></>
             : recordChoice(repository, repositories, t)}</span>
@@ -224,5 +236,22 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
       </fieldset> : null}
       <button type="submit" className="primary-button iris-access-save" aria-busy={saving} disabled={saving || !changed}>{t(saving ? "access.saving" : "access.save")}</button>
     </form>
+  </section>;
+}
+
+// What the hub allowed this account when the accounts were loaded, whatever is being edited in the form
+// below. Another operator can have changed it since, so the heading doesn't say "now".
+function AccountReach({ account, repositories }: { account: ConsoleAccessAccount; repositories: Repository[] }) {
+  const { t } = useTranslation();
+  const named = account.grants.map((grant) => {
+    const repository = repositories.find((item) => item.id === grant.repository_id);
+    return { ...grant, name: repository === undefined ? grant.repository_id : recordChoice(repository, repositories, t) };
+  }).sort((one, other) => one.name.localeCompare(other.name));
+  const nothing = account.disabled || account.role === "none" || (account.role === "member" && named.length === 0);
+  return <section className="iris-access-reach" aria-labelledby="iris-access-reach">
+    <h3 id="iris-access-reach">{t("access.reach")}</h3>
+    {nothing ? <p>{account.disabled ? t("admin.disabled") : t("access.noGrant")}</p>
+      : account.role === "operator" ? <p>{t("access.operatorHint")}</p>
+        : <ul>{named.map((grant) => <li key={grant.repository_id}><bdi>{grant.name}</bdi> <span>{t(`access.${grant.mode}`)}</span></li>)}</ul>}
   </section>;
 }

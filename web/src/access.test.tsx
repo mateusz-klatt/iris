@@ -92,6 +92,8 @@ describe("operator access editor", () => {
     expect(screen.getByLabelText("Role")).toBeEnabled();
     expect(screen.getByLabelText("Disabled")).toBeEnabled();
     expect(screen.queryByText("The last enabled operator cannot be disabled or demoted.")).not.toBeInTheDocument();
+    // They reach nothing now, so the form says what enabling them again would give.
+    expect(screen.getByText("Operators have access to every repository.")).toBeVisible();
   });
 
   it("offers a grant to a host's context of sessions outside git under its host's name", async () => {
@@ -152,6 +154,19 @@ describe("operator access editor", () => {
     await vi.waitFor(() => expect(updateAccess).toHaveBeenCalledWith(member.id, { edit_revision: 4, role: "operator", disabled: false, grants: [] }));
   });
 
+  it("disables an account without a role, and not one whose role only passed through None", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([operator, member]);
+    setup();
+    await chooseMember();
+    choose("Role", "none");
+    expect(screen.getByLabelText("Disabled")).toBeChecked();
+    expect(screen.getByLabelText("Disabled")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save access" })).toBeEnabled();
+    choose("Role", "member");
+    expect(screen.getByLabelText("Disabled")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save access" })).toBeDisabled();
+  });
+
   it("labels every repository with its id, because names are not unique", async () => {
     const sameName: Repository[] = [{ id: "rp_1", name: "app", aliases: [] }, { id: "rp_2", name: "app", aliases: [] }, { id: "rp_3", name: "", aliases: [] }];
     setup(session, sameName);
@@ -169,6 +184,49 @@ describe("operator access editor", () => {
     expect(screen.getByLabelText("app · rp_0123456789abcdef access")).toBeVisible();
     expect(screen.getByText("app")).toBeVisible();
     expect(screen.getByText("rp_01234567")).toBeVisible();
+  });
+
+  it("finds a repository by name or id without losing a grant that the search hides", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([operator, member]);
+    vi.mocked(updateAccess).mockResolvedValue({ ...member, edit_revision: 5 });
+    setup();
+    await chooseMember();
+    choose(accessA, "ro");
+    const search = screen.getByRole("searchbox", { name: "Find a repository" });
+    fireEvent.change(search, { target: { value: " RP_B " } });
+    expect(screen.queryByLabelText(accessA)).toBeNull();
+    choose(accessB, "rw");
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(screen.getByText("No repository matches this search.")).toBeVisible();
+    // Enter in the search does not save the form; Save does, with the hidden grants too.
+    await userEvent.type(search, "{Enter}");
+    expect(updateAccess).not.toHaveBeenCalled();
+    submit();
+    await screen.findByText(saved);
+    expect(vi.mocked(updateAccess).mock.calls[0]![1].grants).toEqual([{ repository_id: "rp_a", mode: "ro" }, { repository_id: "rp_b", mode: "rw" }]);
+  });
+
+  it("shows what an account could reach when it was loaded, whatever is being edited", async () => {
+    const reader = { ...member, grants: [{ repository_id: "rp_gone", mode: "ro" as const }, { repository_id: "rp_b", mode: "rw" as const }, { repository_id: "rp_a", mode: "ro" as const }] };
+    const off = { ...reader, id: "ca_off", username: "Off", disabled: true };
+    const empty = { ...member, id: "ca_empty", username: "Empty" };
+    const none = { ...member, id: "ca_none", username: "Nobody", role: "none" };
+    vi.mocked(listAccounts).mockResolvedValue([operator, reader, off, empty, none]);
+    setup();
+    const reach = async () => within(await screen.findByRole("region", { name: "Access when last loaded" }));
+    expect((await reach()).getByText("Operators have access to every repository.")).toBeVisible();
+    await chooseMember();
+    const items = ["Repository A Read (ro)", "Repository B Read and send (rw)", "rp_gone Read (ro)"];
+    expect((await reach()).getAllByRole("listitem").map((item) => item.textContent)).toEqual(items);
+    choose(accessA, "rw");
+    expect((await reach()).getAllByRole("listitem").map((item) => item.textContent)).toEqual(items);
+    fireEvent.click(person(/^Off/));
+    expect((await reach()).getByText("Disabled")).toBeVisible();
+    expect((await reach()).queryByRole("listitem")).toBeNull();
+    for (const name of [/^Empty/, /^Nobody/]) {
+      fireEvent.click(person(name));
+      expect((await reach()).getByText("No grant")).toBeVisible();
+    }
   });
 
   it("names a person by their role and state as well as their login", async () => {
@@ -273,6 +331,8 @@ describe("operator access editor", () => {
     await user.tab();
     expect(screen.getByLabelText("Disabled")).toHaveFocus();
     await user.keyboard(" ");
+    await user.tab();
+    expect(screen.getByRole("searchbox", { name: "Find a repository" })).toHaveFocus();
     await user.tab();
     expect(screen.getByLabelText(accessA)).toHaveFocus();
     await user.selectOptions(screen.getByLabelText(accessA), "ro");

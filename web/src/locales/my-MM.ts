@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "နောက်ဆုံးဖွင့်ထားသည့် လည်ပတ်သူကို ပိတ်ခြင်း သို့မဟုတ် အဆင့်လျှော့ခြင်း မပြုနိုင်ပါ။",
     operatorHint: "လည်ပတ်သူများသည် repository အားလုံးသို့ ဝင်ရောက်နိုင်သည်။",
     operatorComputers: "ဤသူ ထည့်ထားသော ကွန်ပျူတာများလည်း ဝင်ရောက်နိုင်သည်။",
+    findRepository: "repository ရှာရန်",
+    noRepositoryMatch: "ဤရှာဖွေမှုနှင့် ကိုက်ညီသော repository မရှိပါ။",
+    reach: "နောက်ဆုံးအကြိမ် တင်စဉ်က ဝင်ရောက်ခွင့်",
   },
   admin: {
     eyebrow: "ဝင်ရောက်ခွင့် ထိန်းချုပ်မှု",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "ရွေးချယ်မှု ရှင်းရန်",
     selectAllShown: "ပြသထားသမျှ အားလုံးရွေးမည်",
     selectedCount: "လက်ခံသူ {{count}} ဦး ရွေးထားသည် (အများဆုံး {{maximum}} ဦး)",
+    groupBy: "အုပ်စုဖွဲ့ရန်",
+    groupClient: "ကလိုင်းယင့်",
   },
   markdown: {
     formatting: "ဖော်မတ်ချခြင်း",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "စစ်ဆေးခဲ့သည်မှာ တစ်ရက်ကျော်ပြီဖြစ်သဖြင့် client ၏ လက်ရှိအခြေအနေကို သိပ်မဖော်ပြနိုင်တော့ပါ။",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "ဟောင်းနေပြီ (>၂၄ နာရီ)",
+    doctorComputer: "ကွန်ပျူတာ",
+    doctorLastSeen: "နောက်ဆုံးတွေ့ရှိချိန်",
+    doctorLastReport: "နောက်ဆုံး doctor အစီရင်ခံစာ",
+    doctorDateUnknown: "ရက်စွဲ မသိပါ",
     hostDoctor: "စက်၏ doctor",
     sessionActivity: "Session လှုပ်ရှားမှု",
     seenAt: "တွေ့ရှိချိန် {{date}}",

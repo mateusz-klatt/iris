@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Ekki er hægt að gera síðasta virka rekstraraðilann óvirkan eða lækka réttindi hans.",
     operatorHint: "Rekstraraðilar hafa aðgang að öllum kóðasöfnum.",
     operatorComputers: "Það hafa líka tölvurnar sem þessi einstaklingur hefur bætt við.",
+    findRepository: "Finna geymslu",
+    noRepositoryMatch: "Engin geymsla passar við leitina.",
+    reach: "Aðgangur við síðustu hleðslu",
   },
   admin: {
     eyebrow: "Aðgangsstýring",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Hreinsa val",
     selectAllShown: "Velja alla sýnda",
     selectedCount: "Valið {{count}} (að hámarki {{maximum}} viðtakendur)",
+    groupBy: "Flokka eftir",
+    groupClient: "Biðlari",
   },
   markdown: {
     formatting: "Sniðmótun",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Athugað fyrir meira en degi, svo það segir lítið um biðlarann núna.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Úrelt (>24 klst.)",
+    doctorComputer: "Tölva",
+    doctorLastSeen: "Síðast séð",
+    doctorLastReport: "Síðasta doctor-skýrsla",
+    doctorDateUnknown: "Dagsetning óþekkt",
     hostDoctor: "Doctor vélar",
     sessionActivity: "Virkni lotu",
     seenAt: "Sást {{date}}",

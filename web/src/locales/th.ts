@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "ไม่สามารถปิดใช้งานหรือลดบทบาทของผู้ดำเนินการที่เปิดใช้งานคนสุดท้ายได้",
     operatorHint: "ผู้ดำเนินการเข้าถึงที่เก็บทั้งหมดได้",
     operatorComputers: "คอมพิวเตอร์ที่บุคคลนี้เพิ่มไว้ก็เข้าถึงได้เช่นกัน",
+    findRepository: "ค้นหาที่เก็บ",
+    noRepositoryMatch: "ไม่มีที่เก็บที่ตรงกับการค้นหานี้",
+    reach: "สิทธิ์เข้าถึงเมื่อโหลดครั้งล่าสุด",
   },
   admin: {
     eyebrow: "การควบคุมสิทธิ์เข้าถึง",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "ล้างการเลือก",
     selectAllShown: "เลือกทั้งหมดที่แสดง",
     selectedCount: "เลือกผู้รับ {{count}} ราย (สูงสุด {{maximum}} ราย)",
+    groupBy: "จัดกลุ่มตาม",
+    groupClient: "ไคลเอนต์",
   },
   markdown: {
     formatting: "การจัดรูปแบบ",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "ตรวจสอบเมื่อกว่าหนึ่งวันก่อน จึงบอกอะไรเกี่ยวกับไคลเอนต์ในตอนนี้ได้น้อย",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "เก่า (>24 ชม.)",
+    doctorComputer: "คอมพิวเตอร์",
+    doctorLastSeen: "พบล่าสุด",
+    doctorLastReport: "รายงาน doctor ล่าสุด",
+    doctorDateUnknown: "ไม่ทราบวันที่",
     hostDoctor: "Doctor ของเครื่อง",
     sessionActivity: "กิจกรรมของเซสชัน",
     seenAt: "พบล่าสุด {{date}}",

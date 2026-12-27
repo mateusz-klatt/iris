@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Hindi maaaring i-disable o ibaba ang tungkulin ng huling aktibong operator.",
     operatorHint: "May access ang mga operator sa lahat ng repository.",
     operatorComputers: "Mayroon din nito ang mga computer na idinagdag ng taong ito.",
+    findRepository: "Maghanap ng repository",
+    noRepositoryMatch: "Walang repository na tumutugma sa paghahanap.",
+    reach: "Access noong huling pag-load",
   },
   admin: {
     eyebrow: "Kontrol sa pag-access",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "I-clear ang pinili",
     selectAllShown: "Piliin lahat ng ipinakita",
     selectedCount: "{{count}} tatanggap ang napili (hanggang {{maximum}})",
+    groupBy: "Igrupo ayon sa",
+    groupClient: "Client",
   },
   markdown: {
     formatting: "Pag-format",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Sinuri mahigit isang araw na ang nakalipas, kaya kaunti lang ang sinasabi nito tungkol sa client ngayon.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Luma (>24 oras)",
+    doctorComputer: "Computer",
+    doctorLastSeen: "Huling nakita",
+    doctorLastReport: "Huling ulat ng doctor",
+    doctorDateUnknown: "Hindi alam ang petsa",
     hostDoctor: "Doctor ng host",
     sessionActivity: "Aktibidad ng session",
     seenAt: "Nakita {{date}}",

@@ -277,7 +277,7 @@ func classifyTraceSQL(q string) string {
 		return "overview_human_unread"
 	case strings.HasPrefix(q, deliveriesSQL):
 		return "deliveries_query"
-	case strings.HasPrefix(q, "SELECT host,report FROM HostReport"):
+	case strings.HasPrefix(q, "SELECT host,report,"):
 		return "doctor_get_query"
 	case strings.HasPrefix(q, "SELECT d.id,d.attempt,"):
 		return "inbox_query"

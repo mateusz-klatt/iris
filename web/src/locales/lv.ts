@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Pēdējo aktīvo operatoru nevar atspējot vai pazemināt.",
     operatorHint: "Operatoriem ir piekļuve visiem repozitorijiem.",
     operatorComputers: "Tā ir arī datoriem, ko šī persona ir pievienojusi.",
+    findRepository: "Atrast repozitoriju",
+    noRepositoryMatch: "Meklēšanai neatbilst neviens repozitorijs.",
+    reach: "Piekļuve pēdējās ielādes laikā",
   },
   admin: {
     eyebrow: "Piekļuves kontrole",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Notīrīt atlasi",
     selectAllShown: "Atlasīt visus redzamos",
     selectedCount: "Atlasīti {{count}} (ne vairāk kā {{maximum}} saņēmēju)",
+    groupBy: "Grupēt pēc",
+    groupClient: "Klients",
   },
   markdown: {
     formatting: "Formatēšana",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Pārbaudīts vairāk nekā pirms dienas, tāpēc tagad maz ko pasaka par klientu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Novecojis (>24 h)",
+    doctorComputer: "Dators",
+    doctorLastSeen: "Pēdējoreiz redzēts",
+    doctorLastReport: "Pēdējais doctor ziņojums",
+    doctorDateUnknown: "Datums nezināms",
     hostDoctor: "Resursdatora doctor",
     sessionActivity: "Sesijas aktivitāte",
     seenAt: "Redzēts {{date}}",

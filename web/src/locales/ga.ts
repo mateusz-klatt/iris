@@ -104,6 +104,9 @@ const translation = {
     lastOperator: "Ní féidir an t-oibreoir gníomhach deireanach a dhíchumasú ná a ísliú.",
     operatorHint: "Tá rochtain ag oibreoirí ar gach stór.",
     operatorComputers: "Tá sé ag na ríomhairí a chuir an duine seo leis freisin.",
+    findRepository: "Aimsigh stór",
+    noRepositoryMatch: "Níl aon stór ag teacht leis an gcuardach seo.",
+    reach: "Rochtain tráth an luchtaithe dheireanaigh",
   },
   admin: {
     eyebrow: "Rialú rochtana",
@@ -141,6 +144,8 @@ const translation = {
     clearRecipients: "Glan an roghnú",
     selectAllShown: "Roghnaigh gach ceann ar taispeáint",
     selectedCount: "Roghnaíodh {{count}} ({{maximum}} faighteoir ar a mhéad)",
+    groupBy: "Grúpáil de réir",
+    groupClient: "Cliant",
   },
   markdown: {
     formatting: "Formáidiú",
@@ -174,6 +179,10 @@ const translation = {
     doctorStale: "Seiceáladh níos mó ná lá ó shin, mar sin is beag a insíonn sé faoin gcliant anois.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "As dáta (>24 u)",
+    doctorComputer: "Ríomhaire",
+    doctorLastSeen: "Feicthe go deireanach",
+    doctorLastReport: "An tuairisc doctor is déanaí",
+    doctorDateUnknown: "Dáta anaithnid",
     hostDoctor: "Doctor an ríomhaire",
     sessionActivity: "Gníomhaíocht seisiúin",
     seenAt: "Feicthe {{date}}",
