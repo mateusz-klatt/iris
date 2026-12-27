@@ -204,11 +204,12 @@ func TestToolAnnotationsSayWhatEachToolDoesToTheHub(t *testing.T) {
 		if a.OpenWorldHint == nil || *a.OpenWorldHint {
 			t.Fatalf("%s is not closed-world", tool.Name)
 		}
-		if a.ReadOnlyHint != w.readOnly || a.IdempotentHint != w.idempotent {
+		// Reading twice changes nothing, so a read tool is idempotent too.
+		if a.ReadOnlyHint != w.readOnly || a.IdempotentHint != (w.idempotent || w.readOnly) {
 			t.Fatalf("%s: %+v, want %+v", tool.Name, a, w)
 		}
-		// destructiveHint means something only for a tool that writes.
-		if !w.readOnly && (a.DestructiveHint == nil || *a.DestructiveHint != w.destructive) {
+		// A missing destructiveHint defaults to true, so every tool states it, the read tools too.
+		if a.DestructiveHint == nil || *a.DestructiveHint != w.destructive {
 			t.Fatalf("%s: destructive %v, want %v", tool.Name, a.DestructiveHint, w.destructive)
 		}
 		delete(want, tool.Name)

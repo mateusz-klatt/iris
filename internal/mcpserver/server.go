@@ -89,7 +89,10 @@ type Input struct {
 //     to mail or claims.
 //   - release removes claims, so it is destructive, and releasing what is
 //     already released does nothing more.
-var reads = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(bool)}
+//
+// The read tools say destructiveHint false themselves: a missing one defaults to true, and a client
+// can take that at its word although MCP gives the hint meaning only for a tool that writes.
+var reads = &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(bool)}
 
 func writes(destructive, idempotent bool) *mcp.ToolAnnotations {
 	return &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: idempotent, OpenWorldHint: new(bool)}

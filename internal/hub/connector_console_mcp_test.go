@@ -145,13 +145,13 @@ func TestConnectorConsoleFlagsConsentAndCatalog(t *testing.T) {
 			t.Fatalf("%s idempotentHint = %v, want %v", name, ann["idempotentHint"], idempotent)
 		}
 	}
-	checkTool("deliveries", []any{"iris.read", "offline_access"}, true, nil, nil)
+	checkTool("deliveries", []any{"iris.read", "offline_access"}, true, false, true)
 	checkTool("mark_read_to_me", []any{"iris.mark_read", "offline_access"}, false, true, true)
 	checkTool("mark_read", []any{"iris.mark_read", "offline_access"}, false, true, true)
-	checkTool("doctor", []any{"iris.read", "iris.operate", "offline_access"}, true, nil, nil)
+	checkTool("doctor", []any{"iris.read", "iris.operate", "offline_access"}, true, false, true)
 	checkTool("revoke_claim", []any{"iris.operate", "offline_access"}, false, true, true)
 	checkTool("set_presence", []any{"iris.operate", "offline_access"}, false, false, true)
-	checkTool("accounts", []any{"iris.read", "iris.access", "offline_access"}, true, nil, nil)
+	checkTool("accounts", []any{"iris.read", "iris.access", "offline_access"}, true, false, true)
 	checkTool("set_account_access", []any{"iris.access", "offline_access"}, false, true, false)
 
 	// Calling new tools with an unticked read-only token returns insufficient_scope naming the

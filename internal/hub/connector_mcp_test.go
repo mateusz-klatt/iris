@@ -147,8 +147,12 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 	for _, item := range tools {
 		tool := item.(map[string]any)
 		names = append(names, tool["name"].(string))
+		// A missing destructiveHint defaults to true, so a client may show a read tool as one that deletes.
+		if want := map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}; !reflect.DeepEqual(tool["annotations"], want) {
+			t.Fatalf("%s annotations = %v, want %v", tool["name"], tool["annotations"], want)
+		}
 		if !reflect.DeepEqual(tool["securitySchemes"], scheme) || !reflect.DeepEqual(tool["_meta"].(map[string]any)["securitySchemes"], scheme) ||
-			tool["annotations"].(map[string]any)["readOnlyHint"] != true || tool["inputSchema"].(map[string]any)["additionalProperties"] != false {
+			tool["inputSchema"].(map[string]any)["additionalProperties"] != false {
 			t.Fatal("tool", tool)
 		}
 	}

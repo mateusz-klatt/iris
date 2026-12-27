@@ -660,7 +660,9 @@ func connectorToolMeta(scopes ...string) mcp.Meta {
 	return mcp.Meta{"securitySchemes": []any{map[string]any{"type": "oauth2", "scopes": scopes}}}
 }
 
-var connectorReads = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(bool)}
+// MCP gives destructiveHint meaning only for a tool that writes, but its default is true, and a
+// client can read a missing hint as "may delete". So the read tools say false themselves.
+var connectorReads = &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(bool)}
 
 // A sent message or replaced account configuration cannot be undone automatically, so a client
 // that asks before destructive calls asks before these. Hints are advice to the client: Iris

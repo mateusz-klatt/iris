@@ -85,7 +85,7 @@ Every tool result puts user, host and agent text in `untrusted_data`, including 
 agent and client names and the approving account's display text. A thread title or search hit
 carries the source message's sender attribution. Generated IDs stay outside the envelope for
 addressing. The result leads with the stdio server's notice (R10). Tool annotations mark the
-read tools `readOnlyHint`. Each tool carries `securitySchemes` (oauth2 plus its scopes and
+read tools `readOnlyHint` and `destructiveHint: false` (its default is true). Each tool carries `securitySchemes` (oauth2 plus its scopes and
 `offline_access`), both in `_meta` and at the top level of the tool, because ChatGPT reads the top level.
 
 ### OAuth 2.1
