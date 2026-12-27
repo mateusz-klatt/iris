@@ -92,10 +92,10 @@ func TestADoctorReportSaysWhenItsHostWasLastSeen(t *testing.T) {
 	}
 	first, _ := session(t, s, 1)
 	second, _ := session(t, s, 2)
-	clock.advance(time.Minute)
+	clock.advance(time.Second)
 	call(t, s, "heartbeat", Request{ExecutionID: first.ExecutionID, Generation: first.Generation, Source: "shim"})
 	want := clock.Now().UTC().Format(time.RFC3339Nano)
-	clock.advance(time.Minute)
+	clock.advance(time.Second)
 	call(t, s, "end", first)
 	call(t, s, "end", second)
 	for _, filter := range []string{"", "host"} {
