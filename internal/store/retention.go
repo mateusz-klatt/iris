@@ -24,6 +24,25 @@ const (
 	expireConsoleOperations = `DELETE FROM ConsoleOperation WHERE retry_ms<?`
 )
 
+// An Execution is history while mail, a claim or another Execution names it, so it stays.
+//
+// removableExecutions lists what is left. It reads each referring table once: Ack, Claim and
+// parent_id have no index by Execution, so a lookup per Execution would scan them every time.
+const removableExecutions = `SELECT x.id FROM Execution x WHERE x.id IS NOT NULL AND x.state<>'active' AND x.last_seen_ms<?
+ AND x.id NOT IN (SELECT sender_execution_id FROM Message)
+ AND x.id NOT IN (SELECT execution_id FROM Delivery WHERE execution_id IS NOT NULL)
+ AND x.id NOT IN (SELECT execution_id FROM Ack)
+ AND x.id NOT IN (SELECT execution_id FROM Claim)
+ AND x.id NOT IN (SELECT parent_id FROM Execution WHERE parent_id IS NOT NULL)`
+
+// executionRemovable asks the same about one Execution.
+const executionRemovable = `SELECT EXISTS(SELECT 1 FROM Execution x WHERE x.id=? AND x.state<>'active' AND x.last_seen_ms<?
+ AND NOT EXISTS (SELECT 1 FROM Message WHERE sender_execution_id=x.id)
+ AND NOT EXISTS (SELECT 1 FROM Delivery WHERE execution_id=x.id)
+ AND NOT EXISTS (SELECT 1 FROM Ack WHERE execution_id=x.id)
+ AND NOT EXISTS (SELECT 1 FROM Claim WHERE execution_id=x.id)
+ AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.parent_id=x.id))`
+
 const retireAgents = `UPDATE Agent SET retired_ms=?1
  WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
  AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.agent_id=Agent.id AND x.state='active')
@@ -56,11 +75,38 @@ const removableRepositories = `SELECT r.id FROM Repository r
 
 // Sweep prunes aged coordination history, retires qualifying ended mailboxes and removes
 // repositories that have been empty long enough (ADR 006). It preserves mail and the records
-// it still names. A failed coordination sweep leaves the database and stream notifications
-// untouched. Connector cleanup follows in batches that each commit on their own.
+// it still names. Each step commits on its own, so the writer is free between them. A failed
+// step leaves the committed ones in place, and the next sweep continues.
+//
+// Mailboxes retire before their last Executions go. In the other order, a session that registers
+// between the two steps would find no ended Execution to refuse it, and take over the old mailbox.
 func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	removed := map[string]int64{}
-	err := s.transact(ctx, func(t *transaction) error {
+	if err := s.sweepHistory(ctx, removed); err != nil {
+		return nil, err
+	}
+	cutoff, err := s.retireMailboxes(ctx, removed)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.sweepExecutions(ctx, cutoff, removed); err != nil {
+		return nil, err
+	}
+	if err := s.sweepRepositories(ctx, removed); err != nil {
+		return nil, err
+	}
+	// Connector cleanup runs in short transactions of its own too (ADR 045).
+	if err := s.sweepConnectors(ctx); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// sweepHistory prunes events, retry records and finished claims, and saves the clocks.
+func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) error {
+	return s.transact(ctx, func(t *transaction) error {
+		// One reading serves the whole step. With two, an event that came of age in between
+		// would be deleted without its mark, and a monitor would miss it without a reset.
 		now := t.s.clock.Now()
 		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
 		retryCutoff := t.retryNow() - operationHorizon.Milliseconds()
@@ -86,74 +132,118 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 		}
 		// Each sweep saves the clocks, so a crash loses about an hour of counted time at most. The
 		// save commits with the deletions: a clock that cannot be saved deletes nothing either.
-		if err := t.saveClocks(); err != nil {
-			return err
-		}
-		// An Execution is history while mail or another Execution names it, so it stays.
-		const gone = `SELECT id FROM Execution x WHERE x.state<>'active' AND x.last_seen_ms<?
- AND NOT EXISTS (SELECT 1 FROM Message WHERE sender_execution_id=x.id)
- AND NOT EXISTS (SELECT 1 FROM Delivery WHERE execution_id=x.id)
- AND NOT EXISTS (SELECT 1 FROM Ack WHERE execution_id=x.id)
- AND NOT EXISTS (SELECT 1 FROM Claim WHERE execution_id=x.id)
- AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.parent_id=x.id)`
-		cutoff := ms(finishedHorizon)
-		for _, table := range []string{"Cursor", "Waiter", "ShellSnapshot", "ReducedShellSnapshot", "Event"} {
-			if _, err := t.exec("DELETE FROM "+table+" WHERE execution_id IN ("+gone+")", cutoff); err != nil {
-				return err
-			}
-		}
-		res, err := t.exec("DELETE FROM Execution WHERE id IN ("+gone+")", cutoff)
-		if err != nil {
-			return err
-		}
-		removed["executions"], _ = res.RowsAffected()
+		return t.saveClocks()
+	})
+}
 
-		res, err = t.exec(retireAgents, now.UnixMilli(), cutoff)
+// retireMailboxes retires ended mailboxes and dates the repositories this leaves empty. The checks,
+// the changes and the console's notification commit together, so a registration or incoming mail
+// that commits first keeps its mailbox. It returns the time by which a session had to end.
+func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (cutoff int64, err error) {
+	err = s.transact(ctx, func(t *transaction) error {
+		// Read with the writer in hand: after a long wait, an earlier time could precede the
+		// moment a repository became empty.
+		now := t.s.clock.Now().UnixMilli()
+		cutoff = now - finishedHorizon.Milliseconds()
+		res, err := t.exec(retireAgents, now, cutoff)
 		if err != nil {
 			return err
 		}
-		removed["agents"], _ = res.RowsAffected()
+		removed["agents"], _ = res.RowsAffected() // modernc's sqlite always reports it
 		if _, err = t.exec(`UPDATE Repository SET contact_agent_id=NULL WHERE contact_agent_id IN
  (SELECT id FROM Agent WHERE retired_ms IS NOT NULL)`); err != nil {
 			return err
 		}
-		if _, err = t.exec(purgeRetiredAgents); err != nil {
+		if err = t.recordEmptyRepositories(now); err != nil {
 			return err
 		}
-		if err = t.recordEmptyRepositories(now.UnixMilli()); err != nil {
-			return err
-		}
+		return t.announceCleanup(removed["agents"])
+	})
+	return cutoff, err
+}
 
+// announceCleanup gives the legacy console, which reads the Event cursor, one change to observe
+// for a committed cleanup of n rows. Account readers use scoped revisions.
+func (t *transaction) announceCleanup(n int64) error {
+	if n == 0 {
+		return nil
+	}
+	return t.event("", "", "changed", "")
+}
+
+// sweepExecutions removes every Execution that nothing names any more. It lists them without
+// holding the writer and then deletes one per transaction: SQLite looks for references to a
+// deleted Execution in every table that can name it, and scans those without an index, so many
+// deletions in one transaction kept every session waiting for seconds (#974).
+//
+// The cutoff is the one the mailboxes retired by. A later one could remove the last Execution of
+// a session whose mailbox was just too young to retire, and leave that mailbox to be taken over.
+func (s *Store) sweepExecutions(ctx context.Context, cutoff int64, removed map[string]int64) error {
+	var gone []string
+	err := s.readTransact(ctx, func(t *transaction) error {
+		rows, err := t.rows(removableExecutions, cutoff)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id string
+			rows.Scan(&id)
+			gone = append(gone, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range gone {
+		err := s.transact(ctx, func(t *transaction) error {
+			// A session can have started to use the Execution since it was listed.
+			var removable bool
+			if err := t.row(executionRemovable, id, cutoff).Scan(&removable); err != nil || !removable {
+				return err
+			}
+			for _, table := range []string{"Cursor", "Waiter", "ShellSnapshot", "ReducedShellSnapshot", "Event"} {
+				if _, err := t.exec("DELETE FROM "+table+" WHERE execution_id=?", id); err != nil {
+					return err
+				}
+			}
+			if _, err := t.exec("DELETE FROM Execution WHERE id=?", id); err != nil {
+				return err
+			}
+			removed["executions"]++
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sweepRepositories deletes the retired mailboxes that nothing refers to any more, and then the
+// repositories that have been empty long enough, with their aliases and console grants.
+func (s *Store) sweepRepositories(ctx context.Context, removed map[string]int64) error {
+	return s.transact(ctx, func(t *transaction) error {
+		if _, err := t.exec(purgeRetiredAgents); err != nil {
+			return err
+		}
 		// Grant and alias removal does not change eligibility. The same set is
 		// therefore safe to use until the final repository delete.
-		repos := set{removableRepositories, []any{cutoff}}
-		if err = t.revokeRepositoryConsoleAccess(repos); err != nil {
+		repos := set{removableRepositories, []any{t.s.clock.Now().Add(-finishedHorizon).UnixMilli()}}
+		if err := t.revokeRepositoryConsoleAccess(repos); err != nil {
 			return err
 		}
-		if _, err = t.exec("DELETE FROM RepositoryAlias WHERE repository_id IN ("+repos.q+")", repos.args...); err != nil {
+		if _, err := t.exec("DELETE FROM RepositoryAlias WHERE repository_id IN ("+repos.q+")", repos.args...); err != nil {
 			return err
 		}
-		res, err = t.exec("DELETE FROM Repository WHERE id IN ("+repos.q+")", repos.args...)
+		res, err := t.exec("DELETE FROM Repository WHERE id IN ("+repos.q+")", repos.args...)
 		if err != nil {
 			return err
 		}
 		removed["repositories"], _ = res.RowsAffected()
-		// Account readers use scoped revisions. The legacy console reads the Event
-		// cursor, so give it one change to observe for the committed cleanup.
-		if removed["agents"]+removed["repositories"] > 0 {
-			return t.event("", "", "changed", "")
-		}
-		return nil
+		return t.announceCleanup(removed["repositories"])
 	})
-	if err != nil {
-		return nil, err
-	}
-	// Connector cleanup runs afterwards in short transactions of its own (ADR 045), so a backlog
-	// never holds the writer for long. A failure there leaves the committed sweep above in place.
-	if err = s.sweepConnectors(ctx); err != nil {
-		return nil, err
-	}
-	return removed, nil
 }
 
 // RunSweeps sweeps at once and then every interval until ctx ends. The first sweep after a

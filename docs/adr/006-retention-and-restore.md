@@ -7,7 +7,8 @@ review D3). Decision 7 is amended below, on 2026-11-13 (a restored copy runs on 
 and on 2026-11-24 (morning: a strict `ended_through` floor on every hook registration and
 doctor's current end-marker scan; evening: ADR 038 stage 1a hub-side create-or-replay succession
 route, migration 029 provenance, and reverted ADR 037 schema startup refusal). Decision 1 is
-amended on 2026-12-26 by ADR 048 slice 2 (migration `051`, per-agent event retention).
+amended on 2026-12-26 by ADR 048 slice 2 (migration `051`, per-agent event retention). Since
+2026-12-27 the sweep commits in steps (#974).
 
 ## Problem
 
@@ -529,11 +530,10 @@ for an already empty legacy repository when emptiness is first recorded.
 
 Keep the repository while any `Agent` row still references it through the required foreign key
 `Agent.repository_id`. A surviving `Event.agent_id` reference can keep a tombstone after all of
-its Executions are gone. Within the sweep transaction, apply the existing pruning rules first,
+its Executions are gone. Apply the existing pruning rules first,
 physically delete retired Agent rows once their last reference or retry dependency is gone, and
 only then delete eligible repositories with no Agent rows left. Defer repository deletion while
-an Agent remains. Attempting that deletion would violate the foreign key and roll back the
-whole sweep, including event pruning.
+an Agent remains. Attempting that deletion would violate the foreign key and end the sweep.
 
 Keep the repository while an Execution, claim, waiter or outstanding idempotency record still
 references it. Claims and waiters can name a repository from an Execution in another one
@@ -542,8 +542,8 @@ rules for console grants, including revoking affected sessions and advancing acc
 in the same transaction. A later checkout can acquire a new id through ordinary discovery.
 Old id-based addresses can fail, and old grants confer no access on that new id.
 
-Apply the eligibility checks, retirement, deletion and console change notification in one writer
-transaction (D9 and §5). A registration or incoming delivery that commits first can block
+Apply the eligibility checks of a retirement or a deletion, the change itself and its console
+notification in one writer transaction (D9 and §5; the steps are in the amendment of 2026-12-27). A registration or incoming delivery that commits first can block
 retirement. A send to a mailbox retired first gets the usual unknown-recipient response. Report
 Agent retirements and repository removals in the sweep log. A failing transaction publishes
 neither a partial cleanup nor a change notification. The sweep cannot tell a probe from a real
@@ -613,3 +613,35 @@ agent-addressed `Event` a unique `(agent_id, agent_seq)`. This amends decision 1
   migration-`051` hub; if an older hub ran in between, the next `Open` backfills `NULL`
   `agent_seq` values from `Event.seq` and raises every agent's `event_seq` and `pruned_through`
   before advancing `boot_epoch`.
+
+## Amendment of 2026-12-27: the sweep commits in steps (#974)
+
+The sweep ran in one transaction. SQLite looks for references to a deleted Execution in every table
+that can name it. `Ack.execution_id`, `Claim.execution_id` and `Execution.parent_id` have no index that
+serves this, so each deletion reads those tables whole. The list of removable Executions was also
+worked out six times. On the production hub a sweep that removed 25 Executions kept heartbeats
+waiting for up to 18 seconds. The sweep now commits in steps, and the writer is free between them:
+
+1. **History:** events with `pruned_through`, retry records, finished claims and the saved clocks,
+   in one transaction. A clock that cannot be saved still deletes nothing (ADR 047).
+2. **Mailboxes:** retirement (decision 8), the contacts it clears, the dates of repositories it
+   leaves empty and the console's notification, in one transaction. This comes before step 3: a
+   session that registers in between is still refused by its ended Execution. In the other order
+   it would take over the mailbox that is due for retirement.
+3. **Executions:** listed once on a read-only connection, then deleted one per transaction with their
+   cursors, waiters, shell snapshots and events. Each transaction checks again that no mail, claim or
+   other Execution names it, because a session can have started to use it since. A claim delegation
+   doesn't keep an Execution. It goes with it, as before.
+4. **Repositories:** retired mailboxes that nothing refers to, then empty repositories (decision 10)
+   with their grants, aliases and the console's notification, in one transaction.
+5. **Connector credentials** in batches, as before (ADR 045).
+
+The clock is read once in a step, after it gets the writer, so a repository is never dated empty
+earlier than it was. Step 3 uses the 30-day limit of step 2: with a later one, it could remove the
+last Execution of a session whose mailbox was just too young to retire. A step that fails publishes
+none of its own changes and ends the sweep with an error. The steps before it stay, though the log
+doesn't give their counts, and the next sweep continues.
+
+No index was added: it would cost every ack and claim a write, and would need a migration. One
+deletion still reads the unindexed tables, so the time the writer is held for one Execution grows with
+the history. This doesn't change the wait when many sessions start at once.

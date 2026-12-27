@@ -274,13 +274,19 @@ func TestSweepSerializesWithRegistrationAndIncomingMail(t *testing.T) {
 					request = sendTo(sender, "competing-mail", "incoming", agentName(old))
 				}
 
-				// The sweep's connector cleanup takes the writer again afterwards, so each
-				// signal fires once.
+				// The sweep takes the writer several times, so each signal fires once, and a sweep
+				// that goes first counts as committed when the old mailbox is retired.
 				firstReady, secondReady, committed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				readyFirst, readySecond, commit := sync.OnceFunc(func() { close(firstReady) }), sync.OnceFunc(func() { close(secondReady) }), sync.OnceFunc(func() { close(committed) })
 				first := withLockObserver(t.Context(), lockObserver{
-					beforeLock:  func() { readyFirst(); <-secondReady },
-					afterUnlock: func(time.Duration, time.Duration) { commit() },
+					beforeLock: func() { readyFirst(); <-secondReady },
+					afterUnlock: func(time.Duration, time.Duration) {
+						var live int
+						err := s.db.QueryRow("SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NULL", oldAgent).Scan(&live)
+						if !sweepFirst || err != nil || live == 0 {
+							commit()
+						}
+					},
 				})
 				second := withLockObserver(t.Context(), lockObserver{
 					beforeLock:  func() { readySecond(); <-firstReady; <-committed },
@@ -293,7 +299,7 @@ func TestSweepSerializesWithRegistrationAndIncomingMail(t *testing.T) {
 				var counts map[string]int64
 				var sweepErr error
 				done := make(chan struct{})
-				go func() { counts, sweepErr = s.Sweep(sweepCtx); close(done) }()
+				go func() { counts, sweepErr = s.Sweep(sweepCtx); commit(); close(done) }()
 				out, err := s.Call(requestCtx, operation, request)
 				<-done
 				if sweepErr != nil || (counts["agents"] == 1) != sweepFirst {
@@ -316,27 +322,37 @@ func TestSweepSerializesWithRegistrationAndIncomingMail(t *testing.T) {
 	}
 }
 
-func TestFailedRepositorySweepPublishesNeitherCleanupNorNotification(t *testing.T) {
+func TestAFailedCleanupStepPublishesNeitherItsChangesNorANotification(t *testing.T) {
 	s, clock, _ := testStore(t)
 	_, registered := ended(t, s, "retention-failure")
 	agent := registered["agent"].(map[string]any)["id"]
 	clock.advance(finishedHorizon)
 	// A second already empty repository reaches its deadline during the same sweep.
 	retentionWrite(t, s, "INSERT INTO Repository(id,root_commit,empty_since_ms) VALUES('empty','',?)", clock.Now().Add(-finishedHorizon).UnixMilli())
-	before, changes := databaseState(t, s), s.Changes()
-	for _, mutation := range []string{"DELETE ON Repository", "INSERT ON Event"} {
-		retentionWrite(t, s, "CREATE TRIGGER reject_retention BEFORE "+mutation+" BEGIN SELECT RAISE(ABORT,'retention write refused'); END")
+	retired := func() int {
+		return rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NOT NULL", agent)
+	}
+	for _, step := range []struct {
+		mutation string
+		retired  int
+	}{{"INSERT ON Event", 0}, {"DELETE ON Repository", 1}} {
+		retentionWrite(t, s, "CREATE TRIGGER reject_retention BEFORE "+step.mutation+" BEGIN SELECT RAISE(ABORT,'retention write refused'); END")
+		// The first failure commits the steps before it, which the next sweep has no work for.
+		if counts, err := s.Sweep(context.Background()); err == nil || len(counts) != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id IS NOT NULL") != 0 || retired() != step.retired {
+			t.Fatal("a failed step undid the committed ones or kept its own", step.mutation, counts, err)
+		}
+		before, changes := databaseState(t, s), s.Changes()
 		if counts, err := s.Sweep(context.Background()); err == nil || len(counts) != 0 || databaseState(t, s) != before {
-			t.Fatal("a failed sweep exposed partial counts or cleanup", mutation, counts, err)
+			t.Fatal("a failed sweep exposed partial counts or cleanup", step.mutation, counts, err)
 		}
 		select {
 		case <-changes:
-			t.Fatal("a failed sweep notified streams", mutation)
+			t.Fatal("a failed sweep notified streams", step.mutation)
 		default:
 		}
 		retentionWrite(t, s, "DROP TRIGGER reject_retention")
 	}
-	if counts := sweep(t, s); counts["agents"] != 1 || counts["repositories"] != 1 || rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NOT NULL", agent) != 1 {
+	if counts := sweep(t, s); counts["agents"] != 0 || counts["repositories"] != 1 || retired() != 1 {
 		t.Fatal("retry did not complete both cleanup phases", counts)
 	}
 }
