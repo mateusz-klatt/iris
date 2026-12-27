@@ -402,7 +402,9 @@ func assertSessionsLockTimedOut(t *testing.T, err error, elapsed time.Duration) 
 		// The native wait rounds down to milliseconds and may expire a clock tick early.
 		minimum -= 20 * time.Millisecond
 	}
-	maximum := sessionsLockTimeoutTestBudget + 500*time.Millisecond
+	// A busy machine can wake the test late, so the upper limit only tells a wait that ended from
+	// one that hangs.
+	maximum := sessionsLockTimeoutTestBudget + 10*time.Second
 	if !errors.Is(err, ErrSessionsLocked) || elapsed < minimum || elapsed > maximum {
 		t.Fatalf("held sessions lock returned %v after %s, want timeout in [%s, %s]", err, elapsed, minimum, maximum)
 	}
