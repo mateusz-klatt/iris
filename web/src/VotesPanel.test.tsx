@@ -108,10 +108,15 @@ describe("the list of votes", () => {
     await screen.findByRole("button", { name: "Who reviews?" });
     expect(screen.queryByRole("button", { name: "Older votes" })).toBeNull();
 
+    // The one that closed is behind those that are still open, as on the hub.
+    pages = { "": { votes: [open, { ...open, vote_id: "ms_two", subject: "Still open?" }], next: "two" }, two: { votes: [{ ...open, closed: true }, older], next: "" } };
+    view.rerender(panel({ revision: 1 }));
+    await waitFor(() => expect(questions()).toEqual(["Still open?", "Release tonight?", "Which name?"]));
+
     // Fewer pages than were opened: it stops at the last one.
     pages = { "": { votes: [older], next: "" } };
     asked = [];
-    view.rerender(panel({ revision: 1 }));
+    view.rerender(panel({ revision: 2 }));
     await waitFor(() => expect(questions()).toEqual(["Which name?"]));
     expect(asked).toEqual([""]);
   });

@@ -660,14 +660,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       setToYou(false);
     }
   }, [hubNamesPeople, overview, toYou]);
-  // Likewise the filter for unread mail and the list of votes, which came to the hub together.
-  const hubListsVotes = overview?.open_votes !== undefined;
+  // Likewise the filter for unread mail, which came to the hub with the list of votes. Null until known.
+  const hubListsVotes: boolean | null = overview === null ? null : overview.open_votes !== undefined;
   useEffect(() => {
-    if (overview !== null && !hubListsVotes) {
+    if (hubListsVotes === false) {
       setUnreadOnly(false);
-      setView((current) => current === "votes" ? "messages" : current);
     }
-  }, [hubListsVotes, overview, unreadOnly, view]);
+  }, [hubListsVotes, unreadOnly]);
   const peopleRef = useRef(people);
   peopleRef.current = people;
   const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
@@ -987,15 +986,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (view === null) {
       return;
     }
+    if ((activeView === "compose" && canCompose === false) || (activeView === "votes" && hubListsVotes === false)) {
+      transientStateRef.current.leave();
+      transientStateRef.current.restoreLinkedThread(undefined, "");
+      setView("messages");
+      setMailScope("mine");
+      window.history.replaceState(null, "", routeToHash("messages", "mine", mailFiltersRef.current({ mailScope: "mine" })));
+      return;
+    }
     if (activeView === "compose") {
       if (canCompose === null) {
-        return;
-      }
-      if (!canCompose) {
-        transientStateRef.current.leave();
-        setView("messages");
-        setMailScope("mine");
-        window.history.replaceState(null, "", routeToHash("messages", "mine", mailFiltersRef.current({ mailScope: "mine" })));
         return;
       }
       // A member's draft from a repository they can no longer write to moves, as a new send.
@@ -1015,7 +1015,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (current.kind !== "allowed" || window.location.hash !== desired) {
       window.history.replaceState(null, "", desired);
     }
-  }, [activeView, agent, canCompose, isOperator, mailScope, member, compose.origin, openedThread, query, repositoryId, searchSort, showInactive, toYou, unreadOnly, view, writableRepositories]);
+  }, [activeView, agent, canCompose, hubListsVotes, isOperator, mailScope, member, compose.origin, openedThread, query, repositoryId, searchSort, showInactive, toYou, unreadOnly, view, writableRepositories]);
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -1502,8 +1502,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // On phones the list is hidden while reading. Restore focus only after React
     // has made it visible again, otherwise the browser drops the focus request.
     returnToList.current = false;
+    // A conversation opened from the votes has its button on that page, which can't take the focus now.
     const trigger = lastThreadButton.current?.button;
-    (trigger?.isConnected ? trigger : listTitle.current)?.focus();
+    (trigger?.isConnected && trigger.closest("[hidden]") === null ? trigger : listTitle.current)?.focus();
   }, [activeView, listFocusVersion, openedThread, phase]);
 
   useLayoutEffect(() => {
@@ -1732,7 +1733,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     activeOpening.current = opened;
     readRequestedFor.current = opened;
     setOpenedThread(opened);
-    if (id === selectedId && openedThread?.link?.messageId === link?.messageId) {
+    // The same conversation can have other messages in another repository's view.
+    const sameView = (filters.repositoryId ?? repositoryId) === repositoryId;
+    if (sameView && id === selectedId && openedThread?.link?.messageId === link?.messageId) {
       if (link !== undefined) {
         const element = linkedMessage.current ?? readerTitle.current;
         focusedReader.current = { opening: opened, element };
