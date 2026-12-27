@@ -2589,8 +2589,9 @@ messages and 256 KiB of subjects and bodies, oldest first, and fewer if their re
 the response too large. `message_count` is the number of visible messages. Pass `next_offset` as `offset` while it is present. An offset past the
 end yields an empty page.
 
-`send` advertises `destructiveHint`, because a sent message cannot be taken back, and the other
-tools `readOnlyHint`. Every tool advertises the OAuth security scheme in both `_meta.securitySchemes`
+`send` advertises `destructiveHint`, because a sent message cannot be taken back, and the
+read tools `readOnlyHint` with `destructiveHint: false`, because a missing `destructiveHint` means
+true. Every tool advertises the OAuth security scheme in both `_meta.securitySchemes`
 and top-level `securitySchemes`. Each successful tool result leads with a top-level `notice`
 in both text and `structuredContent`. Generated IDs and structural fields stay outside
 `untrusted_data`. Account display text, repository and agent names, clients,
