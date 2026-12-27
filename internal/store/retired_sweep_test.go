@@ -274,13 +274,19 @@ func TestSweepSerializesWithRegistrationAndIncomingMail(t *testing.T) {
 					request = sendTo(sender, "competing-mail", "incoming", agentName(old))
 				}
 
-				// The sweep's connector cleanup takes the writer again afterwards, so each
-				// signal fires once.
+				// The sweep takes the writer several times, so each signal fires once, and a sweep
+				// that goes first counts as committed when the old mailbox is retired.
 				firstReady, secondReady, committed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				readyFirst, readySecond, commit := sync.OnceFunc(func() { close(firstReady) }), sync.OnceFunc(func() { close(secondReady) }), sync.OnceFunc(func() { close(committed) })
 				first := withLockObserver(t.Context(), lockObserver{
-					beforeLock:  func() { readyFirst(); <-secondReady },
-					afterUnlock: func(time.Duration, time.Duration) { commit() },
+					beforeLock: func() { readyFirst(); <-secondReady },
+					afterUnlock: func(time.Duration, time.Duration) {
+						var live int
+						err := s.db.QueryRow("SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NULL", oldAgent).Scan(&live)
+						if !sweepFirst || err != nil || live == 0 {
+							commit()
+						}
+					},
 				})
 				second := withLockObserver(t.Context(), lockObserver{
 					beforeLock:  func() { readySecond(); <-firstReady; <-committed },
@@ -293,7 +299,7 @@ func TestSweepSerializesWithRegistrationAndIncomingMail(t *testing.T) {
 				var counts map[string]int64
 				var sweepErr error
 				done := make(chan struct{})
-				go func() { counts, sweepErr = s.Sweep(sweepCtx); close(done) }()
+				go func() { counts, sweepErr = s.Sweep(sweepCtx); commit(); close(done) }()
 				out, err := s.Call(requestCtx, operation, request)
 				<-done
 				if sweepErr != nil || (counts["agents"] == 1) != sweepFirst {
@@ -323,6 +329,13 @@ func TestFailedRepositorySweepPublishesNeitherCleanupNorNotification(t *testing.
 	clock.advance(finishedHorizon)
 	// A second already empty repository reaches its deadline during the same sweep.
 	retentionWrite(t, s, "INSERT INTO Repository(id,root_commit,empty_since_ms) VALUES('empty','',?)", clock.Now().Add(-finishedHorizon).UnixMilli())
+	// Events, claims and Executions go in transactions of their own, so a first failed sweep
+	// commits what is old enough there. The later ones have only the mailboxes and repositories left to do.
+	retentionWrite(t, s, "CREATE TRIGGER reject_retention BEFORE DELETE ON Repository BEGIN SELECT RAISE(ABORT,'retention write refused'); END")
+	if counts, err := s.Sweep(context.Background()); err == nil || len(counts) != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Event") != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NULL", agent) != 1 {
+		t.Fatal("a failed mailbox step undid the committed steps or kept its own", counts, err)
+	}
+	retentionWrite(t, s, "DROP TRIGGER reject_retention")
 	before, changes := databaseState(t, s), s.Changes()
 	for _, mutation := range []string{"DELETE ON Repository", "INSERT ON Event"} {
 		retentionWrite(t, s, "CREATE TRIGGER reject_retention BEFORE "+mutation+" BEGIN SELECT RAISE(ABORT,'retention write refused'); END")

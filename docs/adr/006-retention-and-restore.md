@@ -7,7 +7,8 @@ review D3). Decision 7 is amended below, on 2026-11-13 (a restored copy runs on 
 and on 2026-11-24 (morning: a strict `ended_through` floor on every hook registration and
 doctor's current end-marker scan; evening: ADR 038 stage 1a hub-side create-or-replay succession
 route, migration 029 provenance, and reverted ADR 037 schema startup refusal). Decision 1 is
-amended on 2026-12-26 by ADR 048 slice 2 (migration `051`, per-agent event retention).
+amended on 2026-12-26 by ADR 048 slice 2 (migration `051`, per-agent event retention). Since
+2026-12-27 the sweep commits in steps (#974).
 
 ## Problem
 
@@ -613,3 +614,26 @@ agent-addressed `Event` a unique `(agent_id, agent_seq)`. This amends decision 1
   migration-`051` hub; if an older hub ran in between, the next `Open` backfills `NULL`
   `agent_seq` values from `Event.seq` and raises every agent's `event_seq` and `pruned_through`
   before advancing `boot_epoch`.
+
+## Amendment of 2026-12-27: the sweep commits in steps (#974)
+
+The sweep ran in one transaction. SQLite looks for references to a deleted Execution in every table
+that can name it. `Ack.execution_id`, `Claim.execution_id` and `Execution.parent_id` have no index that
+serves this, so each deletion reads those tables whole. The list of removable Executions was also
+worked out six times. On the production hub a sweep that removed 25 Executions kept heartbeats
+waiting for up to 18 seconds. The sweep now commits in steps, and the writer is free between them:
+
+1. **History:** events with `pruned_through`, retry records, finished claims and the saved clocks,
+   in one transaction. A clock that cannot be saved still deletes nothing (ADR 047).
+2. **Executions:** listed once on a read-only connection, then deleted one per transaction with their
+   cursors, waiters, shell snapshots and events. Each transaction checks again that nothing names
+   the Execution, because a session can have started to use it since.
+3. **Mailboxes and repositories:** decisions 8 to 10 in one transaction, with the console's
+   notification. A failure here publishes neither a partial cleanup nor a notification, but it no
+   longer undoes steps 1 and 2.
+4. **Connector credentials** in batches, as before (ADR 045).
+
+A step that fails ends the sweep with an error, and the next sweep continues with what is left. No
+index was added: it would cost every ack and claim a write, and would need a migration. One
+deletion still reads the unindexed tables, so the time the writer is held for one Execution grows with
+the history. This doesn't change the wait when many sessions start at once.

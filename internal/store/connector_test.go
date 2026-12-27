@@ -767,8 +767,8 @@ func TestConnectorSweepDrainsABacklogInShortTransactions(t *testing.T) {
 	if _, err := f.s.Sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.s.TransactionCount() - before; got != 1+3 {
-		t.Errorf("a capped catch-up opened %d transactions, want the retention one and three batches", got)
+	if got := f.s.TransactionCount() - before; got != 3+3 {
+		t.Errorf("a capped catch-up opened %d transactions, want three for the other history and three batches", got)
 	}
 	if n := connectorRows(t, f.s, "ConnectorRequestUsed"); n != 8 {
 		t.Errorf("a capped catch-up left %d rows, want 8", n)
@@ -779,7 +779,7 @@ func TestConnectorSweepDrainsABacklogInShortTransactions(t *testing.T) {
 	if _, err := f.s.Sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.s.TransactionCount() - before; got != 1+3 || connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
+	if got := f.s.TransactionCount() - before; got != 3+3 || connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
 		t.Errorf("draining 8 rows in batches of 4 opened %d transactions", got)
 	}
 }
