@@ -92,18 +92,12 @@ export interface InactiveAgentsState {
   loadMore: () => void;
   retry: () => void;
   reload: () => void;
-  /** Keeps those of the named agents that the search has found, for when the search ends. */
-  keep: (ids: readonly string[]) => void;
 }
 
 /**
  * Loads omitted inactive agents on demand from `GET /v1/ui/agents?state=inactive` (#778).
  * When more pages remain on the hub, also queries and pages by `name_prefix` for the active
  * search term so large fleets stay searchable without fetching every page upfront.
- *
- * A recipient that only a search found would leave the list with that search and couldn't be sent to.
- * So the picker names its choice in `keep` at the click. Nothing else may call it: a member's untouched
- * reply writes a draft whenever this list changes, so a list that followed the drafts would never settle.
  */
 export function useInactiveAgents(enabled: boolean, hasHidden: boolean, searchQuery: string): InactiveAgentsState {
   const [pages, setPages] = useState<Agent[]>([]);
@@ -115,7 +109,6 @@ export function useInactiveAgents(enabled: boolean, hasHidden: boolean, searchQu
   const [searchNext, setSearchNext] = useState<string | undefined>(undefined);
   const [searching, setSearching] = useState(false);
   const [searchErrorRetry, setSearchErrorRetry] = useState<PageRetry | undefined>(undefined);
-  const [kept, setKept] = useState<Agent[]>([]);
   const pageControllerRef = useRef<AbortController | null>(null);
   const searchControllerRef = useRef<AbortController | null>(null);
   const pagesLoadedRef = useRef(0);
@@ -166,7 +159,6 @@ export function useInactiveAgents(enabled: boolean, hasHidden: boolean, searchQu
       setSearchNext(undefined);
       setSearching(false);
       setSearchErrorRetry(undefined);
-      setKept([]);
     }
   }, [hasHidden]);
 
@@ -225,11 +217,7 @@ export function useInactiveAgents(enabled: boolean, hasHidden: boolean, searchQu
     }
   }, [canSearchServer, fetchPages, fetchSearch, loaded, trimmedSearch]);
 
-  const keep = useCallback((ids: readonly string[]) => {
-    setKept((current) => mergeAgents(current, searchMatches.filter((agent) => ids.includes(agent.id))));
-  }, [searchMatches]);
-
-  const agents = useMemo(() => mergeAgents(mergeAgents(pages, searchMatches), kept), [kept, pages, searchMatches]);
+  const agents = useMemo(() => mergeAgents(pages, searchMatches), [pages, searchMatches]);
 
   return {
     agents,
@@ -239,6 +227,5 @@ export function useInactiveAgents(enabled: boolean, hasHidden: boolean, searchQu
     loadMore,
     retry,
     reload,
-    keep,
   };
 }

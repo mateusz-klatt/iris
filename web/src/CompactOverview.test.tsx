@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
 import { RepositoryDetails } from "./RepositoryDetails";
-import type { Agent, OutgoingMessage, Overview, Repository, WatchFrame } from "./api";
+import type { Agent, Overview, Repository, WatchFrame } from "./api";
 import { server, sessionOverview, threadDetail } from "./test/server";
 
 function inactiveAgent(id: string, name: string, overrides: Partial<Agent> = {}): Agent {
@@ -737,102 +737,5 @@ describe("compact overview in the operator console", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
-  });
-
-  // Only a search finds the agents called <prefix>-archived: the first page has another one.
-  function serveArchive(sent: OutgoingMessage[], hidden: () => number) {
-    server.use(
-      http.get("*/v1/ui/overview", () => HttpResponse.json({
-        ...sessionOverview,
-        repositories: [{ id: "rp_iris", name: "iris", alias_count: 0, console_access: "rw" }],
-        agent_count: hidden() + 1,
-        hidden_agents: hidden(),
-      } satisfies Overview)),
-      http.get("*/v1/ui/agents", ({ request }) => {
-        const prefix = new URL(request.url).searchParams.get("name_prefix");
-        const found = prefix === null ? [inactiveAgent("ag_base", "base-ended")] : [inactiveAgent(`ag_${prefix}`, `${prefix}-archived`)];
-        return HttpResponse.json({ as_of: "2026-12-27T00:00:00Z", agents: found, ...(prefix === null ? { next: "cur_more" } : {}) });
-      }),
-      http.post("*/v1/ui/messages", async ({ request }) => {
-        sent.push(await request.json() as OutgoingMessage);
-        return new HttpResponse(null, { status: 204 });
-      }),
-    );
-  }
-
-  it("keeps an inactive recipient that a search found when the search ends", async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "#/compose");
-    const sent: OutgoingMessage[] = [];
-    let hidden = 120;
-    serveArchive(sent, () => hidden);
-    let onWatchFrame: ((frame: WatchFrame) => void) | undefined;
-    render(<App refreshGap={0} connect={(onFrame) => { onWatchFrame = onFrame; return () => {}; }} />);
-    await screen.findByRole("heading", { level: 1, name: "New message" });
-    const form = within(document.getElementById("compose")!);
-    const listed = (name: string) => form.queryByRole("checkbox", { name: new RegExp(`^${name}`) });
-    const search = form.getByRole("searchbox", { name: "Find recipients" });
-    await user.click(form.getByRole("checkbox", { name: "Include inactive agents" }));
-    for (const prefix of ["kimi", "codex"]) {
-      await user.clear(search);
-      await user.type(search, prefix);
-      await user.click(await form.findByRole("checkbox", { name: new RegExp(`^${prefix}-archived`) }));
-    }
-    await user.clear(search);
-    await waitFor(() => expect(listed("base-ended")).toBeVisible());
-    expect(listed("kimi-archived")).toBeChecked();
-    await user.click(listed("codex-archived")!);
-    expect(listed("codex-archived")).not.toBeChecked();
-    // Without inactive agents listed, only the chosen one stays, and it can be sent to.
-    await user.click(form.getByRole("checkbox", { name: "Include inactive agents" }));
-    expect(listed("codex-archived")).toBeNull();
-    expect(listed("kimi-archived")).toBeChecked();
-    expect(form.queryByRole("alert")).toBeNull();
-    await user.type(form.getByRole("textbox", { name: "Subject" }), "Archive");
-    await user.type(form.getByRole("textbox", { name: "Message" }), "Where is it?");
-    await user.click(form.getByRole("button", { name: "Review" }));
-    await user.click(form.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(sent.map((message) => message.to)).toEqual([["ag_kimi"]]));
-
-    // When the hub hides no agent any more, a recipient that it doesn't list has left it.
-    await user.click(form.getByRole("checkbox", { name: "Include inactive agents" }));
-    await user.click(await form.findByRole("checkbox", { name: /^kimi-archived/ }));
-    hidden = 0;
-    onWatchFrame?.({ cursor: 11, kind: "changed" });
-    expect(await form.findByRole("alert")).toHaveTextContent("ag_kimi");
-  });
-
-  it("keeps an inactive recipient that a member's search found for a reply", async () => {
-    const user = userEvent.setup();
-    const sent: OutgoingMessage[] = [];
-    serveArchive(sent, () => 120);
-    server.use(
-      http.get("*/v1/ui/session", () => HttpResponse.json({
-        account: { id: "ca_member", username: "member-one", role: "member", disabled: false, display_name: "Member One", ui_locale: "en", correspondence_locale: "en", edit_revision: 1 },
-        csrf: "member-csrf",
-        created_ms: 1,
-        expires_ms: 2,
-      })),
-      http.get("*/v1/ui/threads/ms_root", () => HttpResponse.json({
-        ...threadDetail,
-        messages: [{ ...threadDetail.messages[0]!, repository_id: "rp_iris" }],
-      })),
-    );
-    render(<App connect={() => () => {}} />);
-    await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
-    const form = within((await screen.findByRole("heading", { name: "Reply" })).closest("form")!);
-    const search = form.getByRole("searchbox", { name: "Find recipients" });
-    await user.click(form.getByRole("checkbox", { name: "Include inactive agents" }));
-    // The reply is untouched here, so each new list of agents suggests its recipient again.
-    await user.type(search, "kimi");
-    await user.click(await form.findByRole("checkbox", { name: /^kimi-archived/ }));
-    await user.clear(search);
-    expect(await form.findByRole("checkbox", { name: /^base-ended/ })).toBeVisible();
-    expect(form.getByRole("checkbox", { name: /^kimi-archived/ })).toBeChecked();
-    expect(form.queryByRole("alert")).toBeNull();
-    await user.type(form.getByRole("textbox", { name: "Message" }), "Where is it?");
-    await user.click(form.getByRole("button", { name: "Review" }));
-    await user.click(form.getByRole("button", { name: "Reply" }));
-    await waitFor(() => expect(sent.map((message) => message.to.includes("ag_kimi"))).toEqual([true]));
   });
 });
