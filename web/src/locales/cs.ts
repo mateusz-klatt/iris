@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Mají ho i počítače, které tato osoba přidala.",
     findRepository: "Najít repozitář",
     noRepositoryMatch: "Hledání neodpovídá žádný repozitář.",
-    reach: "Nyní má přístup k",
+    reach: "Přístup při posledním načtení",
   },
   admin: {
     eyebrow: "Řízení přístupu",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Počítač",
     doctorLastSeen: "Naposledy viděn",
     doctorLastReport: "Poslední hlášení doctor",
+    doctorDateUnknown: "Datum neznámé",
     hostDoctor: "Doctor hostitele",
     sessionActivity: "Aktivita relace",
     seenAt: "Viděno {{date}}",

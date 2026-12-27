@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Tā ir arī datoriem, ko šī persona ir pievienojusi.",
     findRepository: "Atrast repozitoriju",
     noRepositoryMatch: "Meklēšanai neatbilst neviens repozitorijs.",
-    reach: "Pašreizējā piekļuve",
+    reach: "Piekļuve pēdējās ielādes laikā",
   },
   admin: {
     eyebrow: "Piekļuves kontrole",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Dators",
     doctorLastSeen: "Pēdējoreiz redzēts",
     doctorLastReport: "Pēdējais doctor ziņojums",
+    doctorDateUnknown: "Datums nezināms",
     hostDoctor: "Resursdatora doctor",
     sessionActivity: "Sesijas aktivitāte",
     seenAt: "Redzēts {{date}}",

@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "وكذلك أجهزة الكمبيوتر التي أضافها هذا الشخص.",
     findRepository: "ابحث عن مستودع",
     noRepositoryMatch: "لا يوجد مستودع يطابق هذا البحث.",
-    reach: "يمكنه الوصول الآن إلى",
+    reach: "صلاحيات الوصول عند آخر تحميل",
   },
   admin: {
     eyebrow: "التحكم في الوصول",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "الكمبيوتر",
     doctorLastSeen: "آخر ظهور",
     doctorLastReport: "آخر تقرير doctor",
+    doctorDateUnknown: "التاريخ غير معروف",
     hostDoctor: "تقرير doctor للجهاز",
     sessionActivity: "نشاط الجلسة",
     seenAt: "آخر ظهور {{date}}",

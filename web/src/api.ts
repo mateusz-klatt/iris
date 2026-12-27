@@ -256,9 +256,14 @@ export interface DoctorReport {
   clients: DoctorClient[];
 }
 
-/** Every host's last report. A host that never ran doctor is absent. */
+/** A host with sessions, live or ended, whose doctor never reported. */
+export type UnreportedHost = Pick<DoctorReport, "host" | "last_seen">;
+
+/** Every host's last report, and apart from them the hosts that never sent one. */
 export interface DoctorReports {
   hosts: DoctorReport[];
+  /** Absent from a hub up to v1.7.2. */
+  unreported?: UnreportedHost[];
 }
 
 export interface OutgoingMessage {

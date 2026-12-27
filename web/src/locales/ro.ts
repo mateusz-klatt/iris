@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Au acces și computerele adăugate de această persoană.",
     findRepository: "Caută un depozit",
     noRepositoryMatch: "Niciun depozit nu corespunde căutării.",
-    reach: "Acces actual",
+    reach: "Acces la ultima încărcare",
   },
   admin: {
     eyebrow: "Controlul accesului",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Calculator",
     doctorLastSeen: "Văzut ultima dată",
     doctorLastReport: "Ultimul raport doctor",
+    doctorDateUnknown: "Dată necunoscută",
     hostDoctor: "Doctor al gazdei",
     sessionActivity: "Activitatea sesiunii",
     seenAt: "Văzut {{date}}",

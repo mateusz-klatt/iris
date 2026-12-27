@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Το ίδιο ισχύει για τους υπολογιστές που έχει προσθέσει αυτό το άτομο.",
     findRepository: "Εύρεση αποθετηρίου",
     noRepositoryMatch: "Κανένα αποθετήριο δεν ταιριάζει με την αναζήτηση.",
-    reach: "Τρέχουσα πρόσβαση",
+    reach: "Πρόσβαση κατά την τελευταία φόρτωση",
   },
   admin: {
     eyebrow: "Έλεγχος πρόσβασης",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Υπολογιστής",
     doctorLastSeen: "Τελευταία εμφάνιση",
     doctorLastReport: "Τελευταία αναφορά doctor",
+    doctorDateUnknown: "Άγνωστη ημερομηνία",
     hostDoctor: "Doctor υπολογιστή",
     sessionActivity: "Δραστηριότητα συνεδρίας",
     seenAt: "Εμφανίστηκε {{date}}",

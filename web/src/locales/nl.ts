@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Dat geldt ook voor de computers die deze persoon heeft toegevoegd.",
     findRepository: "Een repository zoeken",
     noRepositoryMatch: "Geen repository komt overeen met deze zoekopdracht.",
-    reach: "Huidige toegang",
+    reach: "Toegang bij de laatste keer laden",
   },
   admin: {
     eyebrow: "Toegangsbeheer",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Computer",
     doctorLastSeen: "Laatst gezien",
     doctorLastReport: "Laatste doctor-rapport",
+    doctorDateUnknown: "Datum onbekend",
     hostDoctor: "Host-doctor",
     sessionActivity: "Sessieactiviteit",
     seenAt: "Gezien {{date}}",

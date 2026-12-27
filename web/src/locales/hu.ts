@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Az általa hozzáadott számítógépek is hozzáférnek.",
     findRepository: "Tároló keresése",
     noRepositoryMatch: "Egy tároló sem felel meg a keresésnek.",
-    reach: "Jelenlegi hozzáférés",
+    reach: "Hozzáférés a legutóbbi betöltéskor",
   },
   admin: {
     eyebrow: "Hozzáférés-vezérlés",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Számítógép",
     doctorLastSeen: "Utoljára látva",
     doctorLastReport: "Utolsó doctor-jelentés",
+    doctorDateUnknown: "Ismeretlen dátum",
     hostDoctor: "Gép doctor-jelentése",
     sessionActivity: "Munkamenet-aktivitás",
     seenAt: "Látva {{date}}",

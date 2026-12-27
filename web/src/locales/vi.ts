@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Các máy tính người này đã thêm cũng vậy.",
     findRepository: "Tìm kho mã",
     noRepositoryMatch: "Không có kho mã nào khớp với tìm kiếm này.",
-    reach: "Quyền truy cập hiện tại",
+    reach: "Quyền truy cập tại thời điểm tải gần nhất",
   },
   admin: {
     eyebrow: "Kiểm soát truy cập",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Máy tính",
     doctorLastSeen: "Thấy lần cuối",
     doctorLastReport: "Báo cáo doctor gần nhất",
+    doctorDateUnknown: "Không rõ ngày",
     hostDoctor: "Doctor của máy",
     sessionActivity: "Hoạt động phiên",
     seenAt: "Thấy lúc {{date}}",

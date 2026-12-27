@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Det har de computere, som personen har tilføjet, også.",
     findRepository: "Find et repositorium",
     noRepositoryMatch: "Intet repositorium matcher søgningen.",
-    reach: "Har adgang til nu",
+    reach: "Adgang ved seneste indlæsning",
   },
   admin: {
     eyebrow: "Adgangsstyring",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Computer",
     doctorLastSeen: "Sidst set",
     doctorLastReport: "Seneste doctor-rapport",
+    doctorDateUnknown: "Dato ukendt",
     hostDoctor: "Værts-doctor",
     sessionActivity: "Sessionsaktivitet",
     seenAt: "Set {{date}}",

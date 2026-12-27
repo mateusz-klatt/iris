@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Það hafa líka tölvurnar sem þessi einstaklingur hefur bætt við.",
     findRepository: "Finna geymslu",
     noRepositoryMatch: "Engin geymsla passar við leitina.",
-    reach: "Núverandi aðgangur",
+    reach: "Aðgangur við síðustu hleðslu",
   },
   admin: {
     eyebrow: "Aðgangsstýring",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Tölva",
     doctorLastSeen: "Síðast séð",
     doctorLastReport: "Síðasta doctor-skýrsla",
+    doctorDateUnknown: "Dagsetning óþekkt",
     hostDoctor: "Doctor vélar",
     sessionActivity: "Virkni lotu",
     seenAt: "Sást {{date}}",

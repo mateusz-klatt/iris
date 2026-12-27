@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Ją turi ir šio asmens pridėti kompiuteriai.",
     findRepository: "Rasti saugyklą",
     noRepositoryMatch: "Paieškos neatitinka jokia saugykla.",
-    reach: "Dabartinė prieiga",
+    reach: "Prieiga paskutinio įkėlimo metu",
   },
   admin: {
     eyebrow: "Prieigos valdymas",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Kompiuteris",
     doctorLastSeen: "Paskutinį kartą matytas",
     doctorLastReport: "Paskutinė doctor ataskaita",
+    doctorDateUnknown: "Data nežinoma",
     hostDoctor: "Kompiuterio doctor",
     sessionActivity: "Sesijos aktyvumas",
     seenAt: "Matyta {{date}}",

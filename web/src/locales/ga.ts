@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Tá sé ag na ríomhairí a chuir an duine seo leis freisin.",
     findRepository: "Aimsigh stór",
     noRepositoryMatch: "Níl aon stór ag teacht leis an gcuardach seo.",
-    reach: "Rochtain faoi láthair",
+    reach: "Rochtain tráth an luchtaithe dheireanaigh",
   },
   admin: {
     eyebrow: "Rialú rochtana",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Ríomhaire",
     doctorLastSeen: "Feicthe go deireanach",
     doctorLastReport: "An tuairisc doctor is déanaí",
+    doctorDateUnknown: "Dáta anaithnid",
     hostDoctor: "Doctor an ríomhaire",
     sessionActivity: "Gníomhaíocht seisiúin",
     seenAt: "Feicthe {{date}}",

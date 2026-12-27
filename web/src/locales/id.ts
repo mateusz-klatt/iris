@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Begitu juga komputer yang ditambahkan orang ini.",
     findRepository: "Cari repositori",
     noRepositoryMatch: "Tidak ada repositori yang cocok dengan pencarian ini.",
-    reach: "Akses saat ini",
+    reach: "Akses saat terakhir dimuat",
   },
   admin: {
     eyebrow: "Kontrol akses",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Komputer",
     doctorLastSeen: "Terakhir terlihat",
     doctorLastReport: "Laporan doctor terakhir",
+    doctorDateUnknown: "Tanggal tidak diketahui",
     hostDoctor: "Doctor host",
     sessionActivity: "Aktivitas sesi",
     seenAt: "Terlihat {{date}}",

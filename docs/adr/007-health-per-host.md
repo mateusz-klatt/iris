@@ -69,8 +69,10 @@ reports follow as before.
 
 The two dates answer different questions. A computer can be at work with an old report, or have a
 fresh report and no session. The hub therefore returns `last_seen` for each host beside the report's
-`checked_at`, taken from the host's sessions, live and ended. A report that is stale by decision 3
-is marked in the table too.
+`checked_at`, taken from the host's sessions, live and ended. A report has the time of each client's
+last hook too, but only as of its doctor run and as its sender wrote it, so the table doesn't use it for
+this. It marks a report that is stale by decision 3, and one without a date that can be read.
 
-A host with a live session that never ran doctor has a row as well, which says that it has no
-report. Decision 3 still holds: it never appears healthy.
+A host that has sessions but never ran doctor has a row as well, which says that it has no report. The
+hub returns those hosts apart from the reports, as `unreported`. Decision 3 still holds: such a host
+never appears healthy.

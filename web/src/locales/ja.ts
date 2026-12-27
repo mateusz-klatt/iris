@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "このユーザーが追加したコンピューターも同じです。",
     findRepository: "リポジトリを検索",
     noRepositoryMatch: "この検索に一致するリポジトリはありません。",
-    reach: "現在アクセスできる範囲",
+    reach: "最終読み込み時のアクセス権",
   },
   admin: {
     eyebrow: "アクセス制御",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "コンピューター",
     doctorLastSeen: "最終確認",
     doctorLastReport: "最新の doctor レポート",
+    doctorDateUnknown: "日付不明",
     hostDoctor: "ホスト doctor",
     sessionActivity: "セッション活動",
     seenAt: "最終確認 {{date}}",

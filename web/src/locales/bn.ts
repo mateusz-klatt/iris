@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "এই ব্যক্তি যে কম্পিউটারগুলো যোগ করেছেন, সেগুলোও পারে।",
     findRepository: "একটি রিপোজিটরি খুঁজুন",
     noRepositoryMatch: "কোনো রিপোজিটরি এই অনুসন্ধানের সঙ্গে মেলে না।",
-    reach: "এখন যেখানে প্রবেশ করতে পারে",
+    reach: "শেষবার লোড করার সময়কার প্রবেশাধিকার",
   },
   admin: {
     eyebrow: "অ্যাক্সেস নিয়ন্ত্রণ",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "কম্পিউটার",
     doctorLastSeen: "সর্বশেষ দেখা গেছে",
     doctorLastReport: "সর্বশেষ doctor রিপোর্ট",
+    doctorDateUnknown: "তারিখ অজানা",
     hostDoctor: "হোস্ট doctor",
     sessionActivity: "সেশন কার্যকলাপ",
     seenAt: "সর্বশেষ দেখা {{date}}",

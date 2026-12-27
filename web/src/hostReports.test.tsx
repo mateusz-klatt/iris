@@ -56,10 +56,11 @@ describe("doctor reports per host", () => {
 describe("the summary per computer", () => {
   const session = { id: "a", name: "", client: "claude", host: "", repository_id: "rp_iris", worktree: "/w", branch: "main", state: "active", last_seen: null };
 
-  it("puts when a computer was last seen beside its last report, and marks what is old or missing", async () => {
+  it("puts when a computer was last seen beside its last report, and marks what is old, missing or unknown", async () => {
     const fresh = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
     const now = new Date().toISOString();
+    const ahead = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString();
     const client = { client: "claude", version: "", status: "ok" as const, detail: "", last_hook_at: "" };
     server.use(
       http.get("*/v1/ui/overview", () => HttpResponse.json({
@@ -68,18 +69,20 @@ describe("the summary per computer", () => {
           { ...session, id: "a1", name: "one", host: "tower", last_seen: old, hook_seen: now },
           { ...session, id: "a2", name: "two", host: "tower", last_seen: old },
           { ...session, id: "a3", name: "three", host: "bare" },
+          { ...session, id: "a5", name: "five", host: "bench", last_seen: old },
           { ...session, id: "a4", name: "human", host: "operator", client: "human", last_seen: now },
         ],
       })),
       http.get("*/v1/ui/doctor", () => HttpResponse.json({
         hosts: [
           { host: "tower", checked_at: old, clients: [client, { ...client, client: "codex" }, { ...client, client: "kimi", status: "slow" }] },
-          // Its sessions have ended, so only the hub knows that it was seen after its doctor ran.
-          { host: "laptop", checked_at: fresh, last_seen: now, clients: [{ ...client, last_hook_at: fresh }] },
-          // A hub up to v1.7.2 sends no last_seen.
-          { host: "shed", checked_at: old, clients: [{ ...client, last_hook_at: fresh }] },
+          // Its sessions have ended, so only the hub knows when it was seen, whatever its report claims.
+          { host: "laptop", checked_at: fresh, last_seen: now, clients: [{ ...client, last_hook_at: ahead }] },
+          { host: "shed", checked_at: "yesterday", clients: [{ ...client, last_hook_at: fresh }] },
           { host: "unknown", checked_at: null, clients: [client] },
         ],
+        // Neither ran doctor. One has a listed session that is older than one that ended.
+        unreported: [{ host: "attic", last_seen: old }, { host: "bench", last_seen: fresh }],
       } satisfies DoctorReports)),
     );
     render(<App connect={() => () => {}} />);
@@ -87,12 +90,14 @@ describe("the summary per computer", () => {
     const table = within(await screen.findByRole("table", { name: "Computer" }));
     const cells = (name: string) => within(table.getByRole("rowheader", { name }).closest("tr")!).getAllByRole("cell").map((cell) => cell.textContent);
     const at = (time: string) => formatWhen(time, "en");
-    expect(table.getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["bare", "laptop", "shed", "tower", "A doctor too old to name its machine"]);
+    expect(table.getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["attic", "bare", "bench", "laptop", "shed", "tower", "A doctor too old to name its machine"]);
     expect(cells("tower")).toEqual([at(now), `${at(old)}Stale (>24 h)`, "Hook received: claude, codexSlow: kimi"]);
     expect(cells("laptop")).toEqual([at(now), at(fresh), "Hook received: claude"]);
-    expect(cells("shed")).toEqual([at(fresh), `${at(old)}Stale (>24 h)`, "Hook received: claude"]);
+    expect(cells("shed")).toEqual(["No activity recorded", "Date unknown", "Hook received: claude"]);
     expect(cells("bare")).toEqual(["No activity recorded", "No report from this host", "–"]);
-    expect(cells("A doctor too old to name its machine")).toEqual(["No activity recorded", "Stale (>24 h)", "Hook received: claude"]);
+    expect(cells("attic")).toEqual([at(old), "No report from this host", "–"]);
+    expect(cells("bench")).toEqual([at(fresh), "No report from this host", "–"]);
+    expect(cells("A doctor too old to name its machine")).toEqual(["No activity recorded", "Date unknown", "Hook received: claude"]);
   });
 });
 

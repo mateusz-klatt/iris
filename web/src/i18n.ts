@@ -218,7 +218,7 @@ const resources = {
         operatorComputers: "So do the computers that this person has added.",
         findRepository: "Find a repository",
         noRepositoryMatch: "No repository matches this search.",
-        reach: "Can reach now",
+        reach: "Access when last loaded",
       },
       admin: {
         eyebrow: "Access control",
@@ -292,6 +292,7 @@ const resources = {
         doctorComputer: "Computer",
         doctorLastSeen: "Last seen",
         doctorLastReport: "Last doctor report",
+        doctorDateUnknown: "Date unknown",
         hostDoctor: "Host doctor",
         sessionActivity: "Session activity",
         seenAt: "Seen {{date}}",

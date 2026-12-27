@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Kështu edhe kompjuterët që ka shtuar ky person.",
     findRepository: "Gjej një depo",
     noRepositoryMatch: "Asnjë depo nuk përputhet me këtë kërkim.",
-    reach: "Qasja aktuale",
+    reach: "Qasja në çastin e ngarkimit të fundit",
   },
   admin: {
     eyebrow: "Kontrolli i aksesit",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Kompjuteri",
     doctorLastSeen: "Parë së fundi",
     doctorLastReport: "Raporti i fundit doctor",
+    doctorDateUnknown: "Datë e panjohur",
     hostDoctor: "Doctor i kompjuterit",
     sessionActivity: "Aktiviteti i sesionit",
     seenAt: "Parë {{date}}",

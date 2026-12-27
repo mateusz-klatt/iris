@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "此人新增的電腦也可以。",
     findRepository: "尋找存放庫",
     noRepositoryMatch: "沒有符合此搜尋的存放庫。",
-    reach: "目前可存取",
+    reach: "上次載入時的存取權限",
   },
   admin: {
     eyebrow: "存取控制",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "電腦",
     doctorLastSeen: "最近出現",
     doctorLastReport: "最近的 doctor 報告",
+    doctorDateUnknown: "日期未知",
     hostDoctor: "主機 doctor",
     sessionActivity: "工作階段活動",
     seenAt: "最後出現 {{date}}",

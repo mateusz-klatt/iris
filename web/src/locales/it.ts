@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Ce l’hanno anche i computer aggiunti da questa persona.",
     findRepository: "Trova un repository",
     noRepositoryMatch: "Nessun repository corrisponde alla ricerca.",
-    reach: "Accesso attuale",
+    reach: "Accesso al momento dell’ultimo caricamento",
   },
   admin: {
     eyebrow: "Controllo degli accessi",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Computer",
     doctorLastSeen: "Ultima attività vista",
     doctorLastReport: "Ultimo rapporto doctor",
+    doctorDateUnknown: "Data sconosciuta",
     hostDoctor: "Doctor dell'host",
     sessionActivity: "Attività della sessione",
     seenAt: "Visto {{date}}",

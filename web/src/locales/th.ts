@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "คอมพิวเตอร์ที่บุคคลนี้เพิ่มไว้ก็เข้าถึงได้เช่นกัน",
     findRepository: "ค้นหาที่เก็บ",
     noRepositoryMatch: "ไม่มีที่เก็บที่ตรงกับการค้นหานี้",
-    reach: "สิทธิ์เข้าถึงปัจจุบัน",
+    reach: "สิทธิ์เข้าถึงเมื่อโหลดครั้งล่าสุด",
   },
   admin: {
     eyebrow: "การควบคุมสิทธิ์เข้าถึง",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "คอมพิวเตอร์",
     doctorLastSeen: "พบล่าสุด",
     doctorLastReport: "รายงาน doctor ล่าสุด",
+    doctorDateUnknown: "ไม่ทราบวันที่",
     hostDoctor: "Doctor ของเครื่อง",
     sessionActivity: "กิจกรรมของเซสชัน",
     seenAt: "พบล่าสุด {{date}}",

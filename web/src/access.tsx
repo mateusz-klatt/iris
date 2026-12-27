@@ -178,7 +178,9 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [role, setRole] = useState(account.role);
-  const [disabled, setDisabled] = useState(account.disabled);
+  const [disabledByHand, setDisabledByHand] = useState(account.disabled);
+  // An account without a role is disabled, but only while that role is chosen: going back restores the box.
+  const disabled = role === "none" || disabledByHand;
   const [grants, setGrants] = useState(account.grants);
   // Grants stay in state while the role changes, so going back to member restores them.
   const savedGrants = role === "member" ? grants : [];
@@ -199,16 +201,13 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
     <AccountReach account={account} repositories={repositories} />
     <form className="settings-form" onSubmit={submit}>
       <label htmlFor="iris-access-role">{t("access.role")}</label>
-      <select id="iris-access-role" name="role" value={role} disabled={saving || lastOperator} onChange={(event) => {
-        setRole(event.target.value);
-        if (event.target.value === "none") setDisabled(true);
-      }}>
+      <select id="iris-access-role" name="role" value={role} disabled={saving || lastOperator} onChange={(event) => setRole(event.target.value)}>
         <option value="operator">{t("accountUi.operator")}</option>
         <option value="member">{t("accountUi.member")}</option>
         <option value="none">{t("accountUi.none")}</option>
       </select>
       <label className="iris-access-disabled"><input id="iris-access-disabled" name="disabled" type="checkbox" checked={disabled} disabled={saving || lastOperator || role === "none"}
-        onChange={(event) => setDisabled(event.target.checked)} />{t("admin.disabled")}</label>
+        onChange={(event) => setDisabledByHand(event.target.checked)} />{t("admin.disabled")}</label>
       {lastOperator ? <p>{t("access.lastOperator")}</p> : null}
       {/* What saving would give. An enabled operator has it already, and the list above says so. */}
       {role === "operator" && (account.role !== "operator" || account.disabled) ? <p>{t("access.operatorHint")}{account.role === "member" ? <> {t("access.operatorComputers")}</> : null}</p> : null}
@@ -240,7 +239,8 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
   </section>;
 }
 
-// What the hub allows this account now, whatever is being edited in the form below.
+// What the hub allowed this account when the accounts were loaded, whatever is being edited in the form
+// below. Another operator can have changed it since, so the heading doesn't say "now".
 function AccountReach({ account, repositories }: { account: ConsoleAccessAccount; repositories: Repository[] }) {
   const { t } = useTranslation();
   const named = account.grants.map((grant) => {

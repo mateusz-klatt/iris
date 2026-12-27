@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "גם למחשבים שהאדם הזה הוסיף יש גישה כזאת.",
     findRepository: "חיפוש מאגר",
     noRepositoryMatch: "אין מאגר שתואם לחיפוש.",
-    reach: "גישה נוכחית",
+    reach: "הרשאות גישה בעת הטעינה האחרונה",
   },
   admin: {
     eyebrow: "בקרת גישה",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "מחשב",
     doctorLastSeen: "נראה לאחרונה",
     doctorLastReport: "דוח doctor האחרון",
+    doctorDateUnknown: "התאריך לא ידוע",
     hostDoctor: "דוח doctor של המארח",
     sessionActivity: "פעילות הפעלה",
     seenAt: "נצפה {{date}}",

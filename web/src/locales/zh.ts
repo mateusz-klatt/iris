@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "此人添加的电脑也可以。",
     findRepository: "查找仓库",
     noRepositoryMatch: "没有与此搜索匹配的仓库。",
-    reach: "当前可访问",
+    reach: "上次加载时的访问权限",
   },
   admin: {
     eyebrow: "访问控制",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "计算机",
     doctorLastSeen: "最近出现",
     doctorLastReport: "最近的 doctor 报告",
+    doctorDateUnknown: "日期未知",
     hostDoctor: "主机 doctor",
     sessionActivity: "会话活动",
     seenAt: "最后出现 {{date}}",

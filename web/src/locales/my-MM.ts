@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "ဤသူ ထည့်ထားသော ကွန်ပျူတာများလည်း ဝင်ရောက်နိုင်သည်။",
     findRepository: "repository ရှာရန်",
     noRepositoryMatch: "ဤရှာဖွေမှုနှင့် ကိုက်ညီသော repository မရှိပါ။",
-    reach: "လက်ရှိ ဝင်ရောက်ခွင့်",
+    reach: "နောက်ဆုံးအကြိမ် တင်စဉ်က ဝင်ရောက်ခွင့်",
   },
   admin: {
     eyebrow: "ဝင်ရောက်ခွင့် ထိန်းချုပ်မှု",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "ကွန်ပျူတာ",
     doctorLastSeen: "နောက်ဆုံးတွေ့ရှိချိန်",
     doctorLastReport: "နောက်ဆုံး doctor အစီရင်ခံစာ",
+    doctorDateUnknown: "ရက်စွဲ မသိပါ",
     hostDoctor: "စက်၏ doctor",
     sessionActivity: "Session လှုပ်ရှားမှု",
     seenAt: "တွေ့ရှိချိန် {{date}}",

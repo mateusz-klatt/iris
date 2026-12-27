@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Imaju ga i računari koje je ova osoba dodala.",
     findRepository: "Pronađi repozitorij",
     noRepositoryMatch: "Nijedan repozitorij ne odgovara pretrazi.",
-    reach: "Trenutni pristup",
+    reach: "Pristup pri posljednjem učitavanju",
   },
   admin: {
     eyebrow: "Kontrola pristupa",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Računar",
     doctorLastSeen: "Posljednji put viđen",
     doctorLastReport: "Posljednji izvještaj doctor",
+    doctorDateUnknown: "Datum nepoznat",
     hostDoctor: "Doctor računara",
     sessionActivity: "Aktivnost sesije",
     seenAt: "Viđeno {{date}}",

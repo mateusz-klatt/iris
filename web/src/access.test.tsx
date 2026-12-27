@@ -154,6 +154,19 @@ describe("operator access editor", () => {
     await vi.waitFor(() => expect(updateAccess).toHaveBeenCalledWith(member.id, { edit_revision: 4, role: "operator", disabled: false, grants: [] }));
   });
 
+  it("disables an account without a role, and not one whose role only passed through None", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([operator, member]);
+    setup();
+    await chooseMember();
+    choose("Role", "none");
+    expect(screen.getByLabelText("Disabled")).toBeChecked();
+    expect(screen.getByLabelText("Disabled")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save access" })).toBeEnabled();
+    choose("Role", "member");
+    expect(screen.getByLabelText("Disabled")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save access" })).toBeDisabled();
+  });
+
   it("labels every repository with its id, because names are not unique", async () => {
     const sameName: Repository[] = [{ id: "rp_1", name: "app", aliases: [] }, { id: "rp_2", name: "app", aliases: [] }, { id: "rp_3", name: "", aliases: [] }];
     setup(session, sameName);
@@ -193,14 +206,14 @@ describe("operator access editor", () => {
     expect(vi.mocked(updateAccess).mock.calls[0]![1].grants).toEqual([{ repository_id: "rp_a", mode: "ro" }, { repository_id: "rp_b", mode: "rw" }]);
   });
 
-  it("shows what an account can reach now, whatever is being edited", async () => {
+  it("shows what an account could reach when it was loaded, whatever is being edited", async () => {
     const reader = { ...member, grants: [{ repository_id: "rp_gone", mode: "ro" as const }, { repository_id: "rp_b", mode: "rw" as const }, { repository_id: "rp_a", mode: "ro" as const }] };
     const off = { ...reader, id: "ca_off", username: "Off", disabled: true };
     const empty = { ...member, id: "ca_empty", username: "Empty" };
     const none = { ...member, id: "ca_none", username: "Nobody", role: "none" };
     vi.mocked(listAccounts).mockResolvedValue([operator, reader, off, empty, none]);
     setup();
-    const reach = async () => within(await screen.findByRole("region", { name: "Can reach now" }));
+    const reach = async () => within(await screen.findByRole("region", { name: "Access when last loaded" }));
     expect((await reach()).getByText("Operators have access to every repository.")).toBeVisible();
     await chooseMember();
     const items = ["Repository A Read (ro)", "Repository B Read and send (rw)", "rp_gone Read (ro)"];

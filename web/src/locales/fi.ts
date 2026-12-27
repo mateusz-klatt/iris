@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Niin on myös tietokoneilla, jotka tämä henkilö on lisännyt.",
     findRepository: "Etsi tietovarasto",
     noRepositoryMatch: "Mikään tietovarasto ei vastaa hakua.",
-    reach: "Nykyinen pääsy",
+    reach: "Käyttöoikeudet viimeisimmän latauksen aikaan",
   },
   admin: {
     eyebrow: "Käyttöoikeuksien hallinta",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Tietokone",
     doctorLastSeen: "Viimeksi nähty",
     doctorLastReport: "Viimeisin doctor-raportti",
+    doctorDateUnknown: "Päivämäärä tuntematon",
     hostDoctor: "Koneen doctor",
     sessionActivity: "Istunnon aktiivisuus",
     seenAt: "Nähty {{date}}",

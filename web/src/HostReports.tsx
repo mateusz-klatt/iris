@@ -86,14 +86,14 @@ export function ComputerSummaryTable({ doctor, agents }: { doctor: DoctorReports
         </tr>
       </thead>
       <tbody>
-        {computers.map(({ host, lastSeen, report }) => (
+        {computers.map(({ host, lastSeen, checkedAt, report }) => (
           <tr key={host}>
             <th scope="row">{host === "unknown" ? t("operator.doctorUnknownHost") : host}</th>
             <td data-label={t("operator.doctorLastSeen")}>{lastSeen === null ? t("operator.noActivity") : formatWhen(lastSeen, i18n.language)}</td>
             <td data-label={t("operator.doctorLastReport")}>
-              {report === undefined ? t("operator.noHostReport") : null}
-              {report?.checked_at ? <span>{formatWhen(report.checked_at, i18n.language)}</span> : null}
-              {report !== undefined && isReportStale(report) ? <strong className="computer-stale">{t("operator.doctorStaleShort")}</strong> : null}
+              {report === undefined ? t("operator.noHostReport")
+                : checkedAt === null ? <strong className="computer-stale">{t("operator.doctorDateUnknown")}</strong>
+                  : <><span>{formatWhen(checkedAt, i18n.language)}</span>{isReportStale(report) ? <strong className="computer-stale">{t("operator.doctorStaleShort")}</strong> : null}</>}
             </td>
             <td>{report === undefined ? "–" : <ClientStatuses clients={report.clients} />}</td>
           </tr>

@@ -1679,14 +1679,17 @@ nothing. After `iris admin merge`, the repository that counts is the one merged 
 
 ```json
 {"hosts":[{"host":"mac","checked_at":"...","last_seen":"...","clients":[{"client":"codex","version":"...",
-  "status":"needs_human","detail":"Review hooks once in /hooks","last_hook_at":"..."}]}]}
+  "status":"needs_human","detail":"Review hooks once in /hooks","last_hook_at":"..."}]}],
+ "unreported":[{"host":"tower","last_seen":"..."}]}
 ```
 
 A `PUT` carries `host`, the machine's name as its hooks give it, and replaces that host's report
 only. One from a doctor too old to send `host` is kept under `unknown`, so it never replaces a real
-host's. A host that never reported is absent. The console greys a report checked more than 24 hours
-ago. `last_seen` comes from the hub, not from the report: when it last heard from any session on that
-host, live or ended. It is absent when the hub has none. Running doctor doesn't change it.
+host's. A host that never reported is absent from `hosts`. The console greys a report checked more than
+24 hours ago. `last_seen` comes from the hub, not from the report: when it last heard from any session
+on that host, live or ended, by a heartbeat, a hook or a watch. It is absent when the hub has none.
+Running doctor doesn't change it. `unreported` lists the hosts that have sessions, live or ended, and
+no report. An assistant's `doctor` tool leaves that list out.
 
 `status` is `ok`, `not_configured`, `needs_human`, `silent` or `slow`. `silent` includes a failed
 hook check or a hook that failed open in the last 24 hours; `detail` says which. A recent fail-open

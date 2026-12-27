@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Kompyuta ambazo mtu huyu ameziongeza zina ufikiaji huo pia.",
     findRepository: "Tafuta hazina",
     noRepositoryMatch: "Hakuna hazina inayolingana na utafutaji huu.",
-    reach: "Ufikiaji wa sasa",
+    reach: "Ufikiaji akaunti zilipopakiwa mara ya mwisho",
   },
   admin: {
     eyebrow: "Udhibiti wa ufikiaji",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Kompyuta",
     doctorLastSeen: "Ilionekana mwisho",
     doctorLastReport: "Ripoti ya mwisho ya doctor",
+    doctorDateUnknown: "Tarehe haijulikani",
     hostDoctor: "Doctor wa kompyuta",
     sessionActivity: "Shughuli ya kipindi",
     seenAt: "Imeonekana {{date}}",

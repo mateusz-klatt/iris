@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Դրանք հասանելի են նաև այս անձի ավելացրած համակարգիչներին։",
     findRepository: "Գտնել պահոց",
     noRepositoryMatch: "Այս որոնմանը ոչ մի պահոց չի համապատասխանում։",
-    reach: "Ընթացիկ հասանելիություն",
+    reach: "Հասանելիություն վերջին բեռնման պահին",
   },
   admin: {
     eyebrow: "Մուտքի կառավարում",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Համակարգիչ",
     doctorLastSeen: "Վերջին անգամ տեսնվել է",
     doctorLastReport: "Վերջին doctor հաշվետվությունը",
+    doctorDateUnknown: "Ամսաթիվն անհայտ է",
     hostDoctor: "Հոսթի doctor",
     sessionActivity: "Սեսիայի ակտիվություն",
     seenAt: "Տեսնվել է {{date}}",

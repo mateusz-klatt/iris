@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "이 사람이 추가한 컴퓨터도 마찬가지입니다.",
     findRepository: "저장소 찾기",
     noRepositoryMatch: "이 검색과 일치하는 저장소가 없습니다.",
-    reach: "현재 접근 범위",
+    reach: "마지막으로 불러왔을 때의 접근 권한",
   },
   admin: {
     eyebrow: "접근 제어",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "컴퓨터",
     doctorLastSeen: "마지막 확인",
     doctorLastReport: "마지막 doctor 보고서",
+    doctorDateUnknown: "날짜를 알 수 없음",
     hostDoctor: "호스트 doctor",
     sessionActivity: "세션 활동",
     seenAt: "마지막 확인 {{date}}",

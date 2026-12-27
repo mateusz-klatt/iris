@@ -164,32 +164,34 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		return out, t.released(repo, r.Key)
 	case "ui_doctor_get":
 		// Every host's last report (ADR 007), or one host's when r.Host names it (ADR 053). A host
-		// that never reported is absent, rather than shown as healthy. The hub adds when it last heard
-		// from any session there, live or ended: a report says nothing about the time after its doctor.
-		const reports = "SELECT host,report,(SELECT NULLIF(MAX(last_seen_ms),0) FROM Execution WHERE host_id=HostReport.host) FROM HostReport"
-		query, args := reports+" ORDER BY host", []any(nil)
-		if r.Host != "" {
-			query, args = reports+" WHERE host=? ORDER BY host", []any{r.Host}
-		}
-		rows, err := t.rows(query, args...)
+		// that never reported is not among them, rather than shown as healthy: the console gets those
+		// apart.
+		rows, err := t.rows(doctorHostsSQL, r.Host, r.Host)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = rows.Close() }()
-		hosts := []map[string]any{}
+		hosts, unreported := []map[string]any{}, []map[string]any{}
 		for rows.Next() {
-			var host, raw string
+			var host string
+			var raw sql.NullString
 			var seen sql.NullInt64
 			rows.Scan(&host, &raw, &seen)
-			report := map[string]any{}
-			if err := json.Unmarshal([]byte(raw), &report); err != nil {
-				return nil, err
+			entry := map[string]any{}
+			if raw.Valid {
+				if err := json.Unmarshal([]byte(raw.String), &entry); err != nil {
+					return nil, err
+				}
 			}
-			report["host"] = host
+			entry["host"] = host
 			if seen.Valid {
-				report["last_seen"] = timestamp(seen)
+				entry["last_seen"] = timestamp(seen)
 			}
-			hosts = append(hosts, report)
+			if raw.Valid {
+				hosts = append(hosts, entry)
+			} else {
+				unreported = append(unreported, entry)
+			}
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -198,7 +200,11 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"hosts": hosts, "host_tokens": diagnostics}, nil
+		out := map[string]any{"hosts": hosts, "host_tokens": diagnostics}
+		if t.connector == nil {
+			out["unreported"] = unreported
+		}
+		return out, nil
 	case "ui_doctor_put":
 		for _, c := range r.Clients {
 			switch c["status"] {
@@ -235,6 +241,14 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 	}
 	return nil, fail("not_found", "unknown operator operation")
 }
+
+// doctorHostsSQL lists every host with a report or with a session that the hub remembers, and when the
+// hub last heard from any session there, live or ended: a report says nothing about the time after its
+// doctor. A hook moves only hook_seen_ms and a watch only watch_seen_ms. A person's Execution is on no
+// computer.
+const doctorHostsSQL = `SELECT host,report,(SELECT NULLIF(MAX(MAX(last_seen_ms,hook_seen_ms,watch_seen_ms)),0) FROM Execution WHERE host_id=known.host AND client<>'human')
+ FROM (SELECT host,report FROM HostReport UNION ALL SELECT DISTINCT host_id,NULL FROM Execution WHERE client<>'human' AND host_id NOT IN (SELECT host FROM HostReport)) known
+ WHERE ?='' OR host=? ORDER BY host`
 
 // overviewAgentsSQL lists the console's agents with their latest Execution and unread mail;
 // the caller appends the repository scope. Unread mail is counted once for every recipient from

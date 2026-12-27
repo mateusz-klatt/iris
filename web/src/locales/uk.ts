@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Його мають і комп’ютери, додані цією людиною.",
     findRepository: "Знайти репозиторій",
     noRepositoryMatch: "Немає репозиторіїв, що відповідають пошуку.",
-    reach: "Поточний доступ",
+    reach: "Доступ на момент останнього завантаження",
   },
   admin: {
     eyebrow: "Керування доступом",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Комп’ютер",
     doctorLastSeen: "Остання активність",
     doctorLastReport: "Останній звіт doctor",
+    doctorDateUnknown: "Дата невідома",
     hostDoctor: "Doctor хоста",
     sessionActivity: "Активність сесії",
     seenAt: "Бачили {{date}}",

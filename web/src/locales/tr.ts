@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "Bu kişinin eklediği bilgisayarlar da erişebilir.",
     findRepository: "Depo bul",
     noRepositoryMatch: "Bu aramayla eşleşen depo yok.",
-    reach: "Geçerli erişim",
+    reach: "Son yükleme sırasındaki erişim",
   },
   admin: {
     eyebrow: "Erişim denetimi",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "Bilgisayar",
     doctorLastSeen: "Son görülme",
     doctorLastReport: "Son doctor raporu",
+    doctorDateUnknown: "Tarih bilinmiyor",
     hostDoctor: "Makine doctor raporu",
     sessionActivity: "Oturum etkinliği",
     seenAt: "Görüldü {{date}}",

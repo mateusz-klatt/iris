@@ -106,7 +106,7 @@ const translation = {
     operatorComputers: "رایانه‌هایی که این شخص افزوده است نیز همین دسترسی را دارند.",
     findRepository: "یافتن مخزن",
     noRepositoryMatch: "هیچ مخزنی با این جستجو مطابقت ندارد.",
-    reach: "دسترسی کنونی",
+    reach: "دسترسی در زمان آخرین بارگیری",
   },
   admin: {
     eyebrow: "کنترل دسترسی",
@@ -182,6 +182,7 @@ const translation = {
     doctorComputer: "رایانه",
     doctorLastSeen: "آخرین بازدید",
     doctorLastReport: "آخرین گزارش doctor",
+    doctorDateUnknown: "تاریخ نامشخص",
     hostDoctor: "گزارش doctor میزبان",
     sessionActivity: "فعالیت نشست",
     seenAt: "آخرین مشاهده {{date}}",
