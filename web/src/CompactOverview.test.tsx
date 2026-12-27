@@ -332,6 +332,7 @@ describe("compact overview in the operator console", () => {
 
     // Save presence on inactive agent triggers inactive.reload() and updates its displayed label.
     const oldRow = within(fleetAgents).getByText("codex-old-1").closest("tr")!;
+    await user.click(within(oldRow).getByText("Label · Tone"));
     await user.type(within(oldRow).getByLabelText("Label"), "Archived");
     await user.click(within(oldRow).getByRole("button", { name: "Save label and tone" }));
     expect(await within(fleetAgents).findByText("Archived")).toBeVisible();
@@ -436,6 +437,7 @@ describe("compact overview in the operator console", () => {
 
     // 2. Saving presence on a search-matched agent from search page 2 refreshes search pages in place.
     const kimi2Row = within(fleetAgents).getByText("kimi-101").closest("tr")!;
+    await user.click(within(kimi2Row).getByText("Label · Tone"));
     await user.type(within(kimi2Row).getByLabelText("Label"), "KimiUpdated");
     await user.click(within(kimi2Row).getByRole("button", { name: "Save label and tone" }));
     expect(await within(fleetAgents).findByText("KimiUpdated")).toBeVisible();
@@ -455,6 +457,7 @@ describe("compact overview in the operator console", () => {
     expect(await within(fleetAgents).findByText("claude-p2")).toBeVisible();
     expect(within(fleetAgents).queryByRole("button", { name: "Load more inactive agents" })).toBeNull();
     const p2Row = within(fleetAgents).getByText("claude-p2").closest("tr")!;
+    await user.click(within(p2Row).getByText("Label · Tone"));
     await user.type(within(p2Row).getByLabelText("Label"), "PageTwoKept");
     await user.click(within(p2Row).getByRole("button", { name: "Save label and tone" }));
     expect(await within(fleetAgents).findByText("PageTwoKept")).toBeVisible();

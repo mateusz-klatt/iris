@@ -654,7 +654,7 @@ describe("a tone for every visible message", () => {
     const view = render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
     act(() => onFrame?.({ cursor: 1, kind: "changed" }));
-    expect(await screen.findByRole("option", { name: "iris-refreshed · rp_iris" })).toBeVisible();
+    expect(await screen.findByRole("option", { name: "iris-refreshed" })).toBeVisible();
     const seen = fetches;
     act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
     await act(async () => {
