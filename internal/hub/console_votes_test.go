@@ -43,9 +43,9 @@ func TestTheConsoleListsTheVotesThatItsAccountMayRead(t *testing.T) {
 		t.Fatalf("the list has %q, want %q and %q before %q", all, first, third, second)
 	}
 	for query, want := range map[string]string{
-		"?state=closed":           second + " ",
-		"?repository_id=" + repo:  all, // one of them was asked of an agent in it from elsewhere
-		"?repository_id=" + other: third + " ",
+		"?state=closed":                             second + " ",
+		"?repository_id=" + repo:                    all, // one of them was asked of an agent in it from elsewhere
+		"?repository_id=" + other:                   third + " ",
 		"?repository_id=" + other + "&state=closed": "",
 	} {
 		if got := ids(list(query)); got != want {
