@@ -730,6 +730,25 @@
   font-weight: 750;
 }
 
+/* Agents are what the page is for, so their table has the whole width and the repositories follow. */
+.operator-console .fleet-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.operator-console .agents-table th,
+.operator-console .agents-table td {
+  overflow-wrap: anywhere;
+}
+
+.operator-console .agent-presence-details summary {
+  width: fit-content;
+  min-height: 36px;
+  align-content: center;
+  color: var(--console-accent);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
 .operator-console .repository-details {
   min-width: 0;
   font-size: 0.8rem;

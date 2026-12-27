@@ -345,7 +345,7 @@ describe("Iris operator console", () => {
     const row = within(agents).getByRole("rowheader", { name: "codex-home-tmp" }).closest("tr")!;
     expect(within(row).getByText("outside git · home")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "+ New message" }));
-    expect(screen.getByRole("option", { name: "outside git · home · rp_outside" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "outside git · home" })).toBeInTheDocument();
     // The recipient picker names the agent's host context too; a project's agent keeps its id alone.
     expect(screen.getByRole("checkbox", { name: "codex-home-tmpoutside git · home · ag_tmp" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "claude-hostag_claude" })).toBeInTheDocument();

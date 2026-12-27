@@ -71,6 +71,13 @@ describe("console agent labels", () => {
     await user.clear(search);
     expect(screen.getByRole("rowheader", { name: "claude-host agent label: Zebra" })).toBeVisible();
 
+    // The form stays closed until it is asked for, so that a row takes a line or two.
+    const form = header.closest("tr")!.querySelector("details")!;
+    expect(form).not.toHaveAttribute("open");
+    expect(screen.getByLabelText("Label")).not.toBeVisible();
+    await user.click(screen.getByText("Label · Tone"));
+    expect(form).toHaveAttribute("open");
+    expect(form.querySelector("summary")).toHaveAccessibleName("Label, Tone: claude-host");
     await user.clear(screen.getByRole("textbox", { name: "Label" }));
     await user.type(screen.getByRole("textbox", { name: "Label" }), "Ada");
     await user.selectOptions(screen.getByRole("combobox", { name: "Tone" }), "click");

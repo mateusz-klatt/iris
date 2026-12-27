@@ -91,7 +91,7 @@ import {
   type NewUnread,
 } from "./mailArrival";
 import { emptyToneThrottle, planTones } from "./toneThrottle";
-import { recordName } from "./recordName";
+import { recordChoice, recordName } from "./recordName";
 import { Isolated, SharedAuthor } from "./SharedAuthor";
 import { consoleLabel, replySubject } from "./consoleText";
 import { VoteResult } from "./VoteResult";
@@ -2069,7 +2069,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   <label>{t("operator.repository")}
                     <select id="iris-mail-repository" name="repository_id" value={repositoryId} onChange={(event) => { setRepositoryId(event.target.value); clearThread({ repositoryId: event.target.value }); }}>
                       <option value="">{t("operator.all")}</option>
-                      {overview.repositories.map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
+                      {overview.repositories.map((repository) => <option key={repository.id} value={repository.id}>{recordChoice(repository, overview.repositories, t)}</option>)}
                     </select>
                   </label>
                   {isSearch ? <label>{t("operator.searchSort")}
@@ -2273,36 +2273,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             <div className="fleet-toolbar">
               <label><input id="iris-fleet-show-inactive" name="fleet_show_inactive" type="checkbox" aria-controls="iris-fleet-repositories iris-fleet-agents" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />{t("console.showInactive")}</label>
             </div>
-            <div className="content-grid">
-              <section id="iris-fleet-repositories" aria-labelledby="iris-fleet-repositories-title" className="panel">
-                <div className="panel-heading">
-                  <h2 id="iris-fleet-repositories-title">{t("operator.repositories")}</h2>
-                  <span>{visibleProjects.length} / {projects.length}</span>
-                </div>
-                {projects.length === 0 ? <p>{t("operator.none")}</p> : null}
-                {visibleProjects.length > 0 ? (
-                  <table className="stack-table">
-                    <caption className="sr-only">{t("operator.repositories")}</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">{t("operator.repository")}</th>
-                        <th scope="col">{t("operator.detail")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleProjects.map((repository) => (
-                        <tr key={repository.id}>
-                          <th scope="row">{repository.name}{projectNameCounts.get(repository.name) !== 1 ? <> · <code>{repository.id}</code></> : null}</th>
-                          <td>
-                            <ClaimScopeLine scope={repository.claim_auto_scope} />
-                            <RepositoryDetails repository={repository} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : null}
-              </section>
+            <div className="content-grid fleet-grid">
               <section id="iris-fleet-agents" aria-labelledby="iris-fleet-agents-title" className="panel">
                 <div className="panel-heading">
                   <h2 id="iris-fleet-agents-title">{t("operator.agents")}</h2>
@@ -2340,7 +2311,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                             <th scope="row"><AgentName name={item.name} label={item.label} /></th>
                             <td>
                               {item.host} · {item.client} · {consoleLabel("session", item.state, t)}<br />{item.branch}
-                              {!member ? <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); inactive.reload(); }} /> : null}
+                              {!member ? (
+                                <details className="agent-presence-details">
+                                  <summary aria-label={`${t("presence.label")}, ${t("presence.tone")}: ${item.name}`}>{t("presence.label")} · {t("presence.tone")}</summary>
+                                  <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); inactive.reload(); }} />
+                                </details>
+                              ) : null}
                             </td>
                             <td>{repositoryName(overview, item.repository_id, t)}</td>
                             <td><SessionActivity agent={item} quietMinutes={quietById.get(item.id)?.quietMinutes} /></td>
@@ -2359,6 +2335,35 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     onLoadMore={inactive.loadMore}
                     onRetry={inactive.retry}
                   />
+                ) : null}
+              </section>
+              <section id="iris-fleet-repositories" aria-labelledby="iris-fleet-repositories-title" className="panel">
+                <div className="panel-heading">
+                  <h2 id="iris-fleet-repositories-title">{t("operator.repositories")}</h2>
+                  <span>{visibleProjects.length} / {projects.length}</span>
+                </div>
+                {projects.length === 0 ? <p>{t("operator.none")}</p> : null}
+                {visibleProjects.length > 0 ? (
+                  <table className="stack-table">
+                    <caption className="sr-only">{t("operator.repositories")}</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">{t("operator.repository")}</th>
+                        <th scope="col">{t("operator.detail")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleProjects.map((repository) => (
+                        <tr key={repository.id}>
+                          <th scope="row">{repository.name}{projectNameCounts.get(repository.name) !== 1 ? <> · <code>{repository.id}</code></> : null}</th>
+                          <td>
+                            <ClaimScopeLine scope={repository.claim_auto_scope} />
+                            <RepositoryDetails repository={repository} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 ) : null}
               </section>
             </div>
@@ -2389,7 +2394,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 <label>{t("console.composeRepository")}
                   <select id="iris-compose-repository" name="compose_repository_id" value={composeRepository} onChange={(event) => editCompose({ origin: event.target.value })}>
                     {!member ? <option value="">{t("console.automaticRepository")}</option> : null}
-                    {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
+                    {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordChoice(repository, overview.repositories, t)}</option>)}
                   </select>
                 </label>
                 <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
