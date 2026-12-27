@@ -740,7 +740,7 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 	repoA, repoB := ao["repository_id"].(string), bo["repository_id"].(string)
 	ask := func(from Request, key string, to ...map[string]any) string {
 		question := sendTo(from, key, "Which one?")
-		question.Subject, question.Options = key, []string{"yes", "no"}
+		question.Subject, question.Options, question.ClosesInMinutes = key, []string{"yes", "no"}, 30
 		for _, voter := range to {
 			question.To = append(question.To, agentName(voter))
 		}
@@ -780,6 +780,16 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 	same(list(operator, Request{VoteState: "open", Limit: 1}), hidden, inbound)
 	same(list(operator, Request{VoteState: "closed"}), mixed)
 	same(list(reader, Request{}), mixed, inbound)
+	open := func(p Principal, want int) {
+		t.Helper()
+		for _, compact := range []bool{false, true} {
+			if got := accountRead(t, s, p, "ui_overview", Request{Compact: compact})["open_votes"]; got != want || len(list(p, Request{VoteState: "open"})) != want {
+				t.Fatalf("the overview counts %v open votes, want %d as in the list", got, want)
+			}
+		}
+	}
+	open(operator, 2)
+	open(reader, 1)
 
 	one := func(p Principal, id string) map[string]any {
 		t.Helper()
@@ -816,6 +826,10 @@ func TestAPersonSeesVotesWithinTheirRepositories(t *testing.T) {
 		_, err := s.CallConsole(t.Context(), reader, "ui_votes", *r)
 		consoleError(t, err, code)
 	}
+
+	s.clock.(*fakeClock).advance(30 * time.Minute) // the deadline
+	open(operator, 0)
+	open(reader, 0)
 }
 
 // When a handover moves a vote's opener to a repository that a reader cannot read, the vote omits

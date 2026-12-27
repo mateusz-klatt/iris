@@ -186,6 +186,25 @@ const threadsToYouSQL = ` AND m.thread_id IN (SELECT m.thread_id
  FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
  WHERE pd.account_id=? AND (?='' OR m.repository_id=?))`
 
+// threadsUnreadSQL keeps the threads whose row says that the account has something unread: mail to
+// the reader or, unless the list holds only that, mail to the shared human address. Both parts count
+// the deliveries that a row's to_you and unread count. CROSS JOIN makes SQLite start at the few
+// unread deliveries, as in newestPersonMailSQL.
+func (t *transaction) threadsUnreadSQL(r Request) (string, []any) {
+	q := ` AND m.thread_id IN (SELECT pd.thread_id
+ FROM PersonDelivery pd CROSS JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE pd.account_id=? AND pd.read_ms IS NULL AND (?='' OR m.repository_id=?)`
+	args := []any{t.console.ID, r.RepositoryID, r.RepositoryID}
+	if !r.ToYou {
+		human, humanArgs := t.repositoryVisibleSQL("a.repository_id")
+		visible, visibleArgs := t.visibleIn("mu", r.RepositoryID)
+		q += ` UNION ALL SELECT mu.thread_id FROM Agent a CROSS JOIN Delivery d ON d.recipient_agent_id=a.id CROSS JOIN Message mu ON mu.id=d.message_id
+ WHERE a.client='human' AND d.acked=0 AND (?='' OR a.repository_id=?) AND ` + human + " AND " + visible
+		args = append(append(append(args, r.RepositoryID, r.RepositoryID), humanArgs...), visibleArgs...)
+	}
+	return q + ")", args
+}
+
 // threadToYouMessages bounds the messages a filtered thread names one by one. Its count and
 // unread say when there are more.
 const threadToYouMessages = 32

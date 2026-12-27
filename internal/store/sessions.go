@@ -120,6 +120,8 @@ type Request struct {
 	MessageIDs []string `json:"message_ids,omitempty"`
 	// ToYou keeps only the threads that hold mail naming the reading account (ADR 046).
 	ToYou bool `json:"-"`
+	// Unread keeps only the threads with mail that the reading account's console shows as unread.
+	Unread bool `json:"-"`
 	// People are the accounts a console send names (ADR 046). Only the route that carries them
 	// sets it, so no other request can name a person, and no retry hash includes it.
 	People []string `json:"-"`

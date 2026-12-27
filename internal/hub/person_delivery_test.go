@@ -55,6 +55,13 @@ func TestPeopleRoutesSendListAndMarkRead(t *testing.T) {
 	if mine := consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/threads?to_you=1", "", 200)["threads"].([]any); len(mine) != 1 || !reflect.DeepEqual(mine[0].(map[string]any)["to_you"], wantToYou) {
 		t.Fatalf("threads to Olga: %v", mine)
 	}
+	unread := func(want int) {
+		t.Helper()
+		if rows := consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/threads?unread=1", "", 200)["threads"].([]any); len(rows) != want {
+			t.Fatalf("unread threads: %v, want %d", rows, want)
+		}
+	}
+	unread(1)
 	path, shown := "/v1/ui/threads/"+thread+"/read-to-you", `{"message_ids":["`+message+`"]}`
 	for _, body := range []string{`{}`, `{"message_ids":[]}`, `{"message_ids":["` + strings.Repeat(`x","`, 100) + `x"]}`, `{"last_message_id":"` + message + `"}`} {
 		consoleRoute(t, h, s, cookie, csrf, "POST", path, body, 400)
@@ -76,6 +83,7 @@ func TestPeopleRoutesSendListAndMarkRead(t *testing.T) {
 	if overview = consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/overview", "", 200); overview["unread_to_you"] != float64(0) || overview["newest_to_you"] != nil {
 		t.Fatalf("overview after reading: %v", overview)
 	}
+	unread(0)
 }
 
 func TestMailToAPersonIsAFrameForThatPersonAlone(t *testing.T) {

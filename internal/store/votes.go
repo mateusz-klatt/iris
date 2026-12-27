@@ -294,6 +294,17 @@ func (t *transaction) consoleVotes(r Request) (map[string]any, error) {
 	})
 }
 
+// openVotes counts the votes that consoleVotes would list as open. CROSS JOIN makes SQLite start at the
+// votes, which are few, and not at the messages.
+func (t *transaction) openVotes() (int, error) {
+	visible, args := t.visibleIn("m", "")
+	var open int
+	err := t.row(`SELECT COUNT(*) FROM Vote v CROSS JOIN Message m ON m.id=v.message_id
+ WHERE v.closes_ms>? AND EXISTS(SELECT 1 FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL) AND `+visible,
+		append([]any{t.s.clock.Now().UnixMilli()}, args...)...).Scan(&open)
+	return open, err
+}
+
 // consoleVote is what a person may see of the vote id, whose question must meet the condition.
 func (t *transaction) consoleVote(id, visible string, args []any) (map[string]any, error) {
 	agents, agentArgs := t.repositoryVisibleSQL("a.repository_id")

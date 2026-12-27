@@ -500,6 +500,7 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 		"POST messages":      "ui_messages",
 		"GET doctor":         "ui_doctor_get",
 		"GET people":         "ui_people",
+		"GET votes":          "ui_votes",
 	}[r.Method+" "+strings.Join(parts, "/")]
 	key := ""
 	repoID := ""
@@ -604,7 +605,11 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 	}
 	req.Q, req.Sort, req.Agent, req.Before = r.URL.Query().Get("q"), r.URL.Query().Get("sort"), r.URL.Query().Get("agent"), r.URL.Query().Get("before")
 	req.ToYou = r.URL.Query().Get("to_you") == "1"
+	req.Unread = r.URL.Query().Get("unread") == "1"
 	req.Compact = r.URL.Query().Get("compact") == "1"
+	if op == "ui_votes" {
+		req.VoteState = r.URL.Query().Get("state")
+	}
 	if op == "ui_agents" {
 		if name := r.URL.Query().Get("name"); name != "" {
 			req.Agent = name
