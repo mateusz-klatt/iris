@@ -1,12 +1,28 @@
 package store
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 // folderClone is what a hook says of a clone in folder whose origin is the folder source. It sends the
 // address too, as it does for any remote.
 func folderClone(host, session, folder, source, root string) Request {
-	return Request{Client: "claude", Host: host, SessionID: session, Cwd: folder, Worktree: folder, CommonDir: folder + "/.git",
+	return Request{Client: "claude", Host: host, SessionID: session, Source: "hook", Cwd: folder, Worktree: folder, CommonDir: folder + "/.git",
 		RemoteURL: source, OriginFolder: source, RootCommit: root}
+}
+
+// fromOlderClient is r from a client that doesn't know origin_folder.
+func fromOlderClient(r Request, session string) Request {
+	r.SessionID, r.OriginFolder = session, ""
+	return r
+}
+
+// groupOf is r's checkout as a call from any session names it.
+func groupOf(r Request, paths ...string) ClaimGroup {
+	return ClaimGroup{Worktree: r.Worktree, WorktreeID: r.WorktreeID, CommonDir: r.CommonDir, RemoteURL: r.RemoteURL,
+		OriginFolder: r.OriginFolder, RootCommit: r.RootCommit, Paths: paths}
 }
 
 // git clone /src/shop names that folder as origin. The clone is the same project, so its agents
@@ -28,58 +44,71 @@ func TestACloneOfAFolderBelongsToItsRepository(t *testing.T) {
 				original := call(t, s, "sessions", Request{Client: "claude", Host: "home", SessionID: "original", Cwd: tc.worktree, Worktree: tc.worktree,
 					CommonDir: tc.common, RemoteURL: rewriteRemote, RootCommit: "root"})
 				call(t, s, "claim", claimRequest(sessionIn(original), "held", "held.go", "exact"))
-				clone := call(t, s, "sessions", folderClone("home", "clone", tc.clone, tc.source, root))
-				if clone["repository_id"] != original["repository_id"] {
-					t.Fatalf("the clone got repository %v, want %v", clone["repository_id"], original["repository_id"])
-				}
-				expectError(t, s, "claim", claimRequest(sessionIn(clone), "overlap", "held.go", "exact"), "conflict")
-				guard := folderClone("home", "", tc.clone, tc.source, root)
-				guard.Paths = []string{"held.go"}
-				if conflicts := call(t, s, "check", guard)["conflicts"].([]map[string]any); len(conflicts) != 1 {
-					t.Errorf("the guard in the clone found %v, want one conflict", conflicts)
+				clone := folderClone("home", "clone", tc.clone, tc.source, root)
+				linked := fromOlderClient(clone, "linked")
+				linked.Cwd, linked.Worktree = tc.clone+"-fix", tc.clone+"-fix"
+				// The hub remembers the clone. So an older client finds it there, too, which doesn't name the folder.
+				older := fromOlderClient(clone, "older")
+				older.Worktree, older.CommonDir = strings.ReplaceAll(clone.Worktree, `\`, "/"), ""
+				for _, r := range []Request{clone, older, linked} {
+					got := call(t, s, "sessions", r)
+					if got["repository_id"] != original["repository_id"] {
+						t.Fatalf("%s: the clone got repository %v, want %v", r.SessionID, got["repository_id"], original["repository_id"])
+					}
+					expectError(t, s, "claim", claimRequest(sessionIn(got), "overlap", "held.go", "exact"), "conflict")
+					r.Paths = []string{"held.go"}
+					if conflicts := call(t, s, "check", r)["conflicts"].([]map[string]any); len(conflicts) != 1 {
+						t.Errorf("%s: the guard in the clone found %v, want one conflict", r.SessionID, conflicts)
+					}
 				}
 			})
 		}
 	}
 }
 
+// twoProjects registers the checkouts /src/shop and /src/other, whose root commits the hub doesn't know.
+func twoProjects(t *testing.T, s *Store) (shop, other map[string]any) {
+	t.Helper()
+	open := func(name string) map[string]any {
+		return call(t, s, "sessions", Request{Client: "claude", Host: "home", SessionID: name, Cwd: "/src/" + name, Worktree: "/src/" + name,
+			CommonDir: "/src/" + name + "/.git", RemoteURL: "https://example.com/team/" + name + ".git"})
+	}
+	return open("shop"), open("other")
+}
+
 // A clone is often made in a scratch folder, where another project's checkout can be next, and a new history
-// can begin in it. So the folder's repository learns nothing from it, whatever names the clone.
-func TestACloneTeachesTheRepositoryOfItsFolderNothing(t *testing.T) {
+// can begin in it. So all that the folder's repository learns is this clone together with its origin.
+func TestARepositoryRemembersACloneOnlyWithItsOrigin(t *testing.T) {
 	for name, root := range map[string]string{"an unknown root": "", "a history of its own": "new"} {
 		t.Run(name, func(t *testing.T) {
 			s, _, _ := testStore(t)
-			sessions := map[string]map[string]any{}
-			for _, name := range []string{"shop", "other"} {
-				sessions[name] = call(t, s, "sessions", Request{Client: "claude", Host: "home", SessionID: name, Cwd: "/src/" + name, Worktree: "/src/" + name,
-					CommonDir: "/src/" + name + "/.git", RemoteURL: "https://example.com/team/" + name + ".git"})
+			own, another := twoProjects(t, s)
+			shop, other := own["repository_id"].(string), another["repository_id"].(string)
+			want := append(aliasesOf(t, s, shop), `clone:"home":"/tmp/scratch":"/src/shop"`, `clone:"home":"/tmp/scratch/.git":"/src/shop"`)
+			if root == "" {
+				want = append(want, `checkout:"home":"/tmp/scratch":"/tmp/scratch/.git":"literal:/src/shop"`)
 			}
-			shop, other := sessions["shop"]["repository_id"], sessions["other"]["repository_id"]
-			known := func() (out string) {
-				t.Helper()
-				if err := s.db.QueryRow(`SELECT (SELECT group_concat(alias||' '||repository_id,x'0a') FROM (SELECT * FROM RepositoryAlias ORDER BY 1,2))
-					||(SELECT group_concat(id||' '||root_commit,x'0a') FROM (SELECT * FROM Repository ORDER BY id))`).Scan(&out); err != nil {
-					t.Fatal(err)
-				}
-				return out
-			}
-			before := known()
+			slices.Sort(want)
+			unchanged := aliasesOf(t, s, other)
 
 			clone := folderClone("home", "clone", "/tmp/scratch", "/src/shop", root)
 			inside := call(t, s, "sessions", clone)
-			call(t, s, "sessions", clone)
-			group := ClaimGroup{Worktree: clone.Worktree, CommonDir: clone.CommonDir, RemoteURL: clone.RemoteURL, OriginFolder: clone.OriginFolder, RootCommit: root}
-			for path, by := range map[string]map[string]any{"by-its-session": inside, "from-another-project": sessions["other"]} {
-				group.Paths = []string{path}
-				if granted := grantedIn(call(t, s, "touch_files", filesTouch(sessionIn(by), path, group))); granted[path] != shop {
-					t.Errorf("an edit %s: %v, want it in %v", path, granted, shop)
+			for _, r := range []Request{clone, fromOlderClient(clone, "clone")} {
+				call(t, s, "sessions", r)
+				for by, session := range map[string]map[string]any{"by its session": inside, "from another project": another} {
+					path := by + r.OriginFolder
+					if granted := grantedIn(call(t, s, "touch_files", filesTouch(sessionIn(session), path, groupOf(r, path)))); granted[path] != shop {
+						t.Errorf("an edit %s: %v, want it in %v", by, granted, shop)
+					}
 				}
+				r.Paths = []string{"a.go"}
+				call(t, s, "check", r)
 			}
-			guard := clone
-			guard.Paths = []string{"a.go"}
-			call(t, s, "check", guard)
-			if after := known(); inside["repository_id"] != shop || after != before {
-				t.Fatalf("the clone is in %v, want %v. The hub knew\n%s\nand knows\n%s", inside["repository_id"], shop, before, after)
+			if got := aliasesOf(t, s, shop); inside["repository_id"] != shop || !slices.Equal(got, want) {
+				t.Fatalf("the clone is in %v, and %v has the aliases\n%q, want\n%q", inside["repository_id"], shop, got, want)
+			}
+			if got := aliasesOf(t, s, other); !slices.Equal(got, unchanged) || count(t, s, "SELECT COUNT(*) FROM Repository WHERE root_commit<>''") != 0 {
+				t.Errorf("the other project has the aliases %q, want %q, or a root commit was learned", got, unchanged)
 			}
 
 			if next := call(t, s, "sessions", folderClone("home", "next", clone.Worktree, "/src/other", root)); next["repository_id"] != other {
@@ -88,20 +117,152 @@ func TestACloneTeachesTheRepositoryOfItsFolderNothing(t *testing.T) {
 			if last := call(t, s, "sessions", folderClone("home", "plain", clone.Worktree, "", root))["repository_id"]; last == shop || last == other {
 				t.Errorf("a new repository in the same place joined %v", last)
 			}
+			if back := call(t, s, "sessions", fromOlderClient(clone, "back"))["repository_id"]; back != shop {
+				t.Errorf("the same clone, made again, got repository %v, want %v", back, shop)
+			}
 		})
 	}
 }
 
-// A clone that an older client opened has a repository of its own, and the sessions after it stay there. So
-// two sessions in one checkout always meet, once both are there (D11).
+// A session can outlive the clone in which it started. Whatever is at that path by then teaches the
+// session's repository nothing. Otherwise the next session and the next commit there would join it.
+func TestASessionLearnsNothingFromWhatReplacedItsClone(t *testing.T) {
+	at := func(address, folder string) Request {
+		r := folderClone("home", "clone", "/tmp/scratch", address, "next")
+		r.OriginFolder = folder
+		return r
+	}
+	for name, next := range map[string]Request{
+		"a clone of another folder":                     at("/src/unknown", "/src/unknown"),
+		"a clone of another folder, by an older client": at("/src/unknown", ""),
+		"a new repository":                              at("", ""),
+		"a checkout with an address":                    at("https://example.com/team/next.git", ""),
+	} {
+		for operation, request := range map[string]func(session Request) Request{
+			"sessions":    func(Request) Request { return next },
+			"touch_files": func(session Request) Request { return filesTouch(session, "own", groupOf(next, "a.go")) },
+		} {
+			t.Run(name+", "+operation, func(t *testing.T) {
+				s, _, _ := testStore(t)
+				own, _ := twoProjects(t, s)
+				shop := own["repository_id"].(string)
+				inside := call(t, s, "sessions", folderClone("home", "clone", "/tmp/scratch", "/src/shop", ""))
+				before := aliasesOf(t, s, shop)
+				call(t, s, operation, request(sessionIn(inside)))
+				if after := aliasesOf(t, s, shop); inside["repository_id"] != shop || !slices.Equal(after, before) {
+					t.Errorf("%v learned\n%q, had\n%q", shop, after, before)
+				}
+				if n := count(t, s, "SELECT COUNT(*) FROM Repository WHERE root_commit<>''"); n != 0 {
+					t.Error("the root commit was learned")
+				}
+				// The next session there is in another repository, which learns from it, as shop does from its own.
+				home := Request{Client: "claude", Host: "home", SessionID: "shop", Source: "hook", Cwd: "/src/shop", Worktree: "/src/shop"}
+				for root, live := range map[string]Request{"next": next, "shop": home} {
+					live.SessionID, live.RootCommit = root, ""
+					call(t, s, "sessions", live)
+					live.RootCommit = root
+					got := call(t, s, "sessions", live)["repository_id"]
+					if (got == shop) != (root == "shop") || count(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND root_commit=?", got, root) != 1 {
+						t.Errorf("the live session %s is in %v beside %v, or didn't teach it its root commit", root, got, shop)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A clone can begin a history of its own, and come back. A client can't always read the root commit, so
+// without one the checkout stays where the hub saw it last.
+func TestACloneIsWhereItsLastKnownHistoryIs(t *testing.T) {
+	s, _, _ := testStore(t)
+	shop := call(t, s, "sessions", rewriteRegistration("home", "original", "root"))["repository_id"]
+	var left any
+	for i, step := range []struct {
+		root   string
+		inShop bool
+	}{{"root", true}, {"", true}, {"fresh", false}, {"", false}, {"root", true}, {"", true}} {
+		for _, session := range []string{"newer", "older"} {
+			r := folderClone("home", session, "/tmp/clone", "/src/iris", step.root)
+			r.SessionID += string(rune('a' + i))
+			if session == "older" {
+				r.OriginFolder = ""
+			}
+			repo := call(t, s, "sessions", r)["repository_id"]
+			if (repo == shop) != step.inShop {
+				t.Fatalf("step %d, %s: repository %v, the folder's is %v", i, session, repo, shop)
+			}
+			if !step.inShop {
+				if left != nil && repo != left {
+					t.Fatalf("step %d, %s: one more repository for the clone, %v beside %v", i, session, repo, left)
+				}
+				left = repo
+			}
+		}
+	}
+}
+
+// A clone that an older client opened first has a repository of its own, and the sessions after it stay
+// there. So two sessions in one checkout always meet, once both are there (D11). A merge joins the two.
 func TestACloneKeepsTheRepositoryFromAnOlderClient(t *testing.T) {
 	s, _, _ := testStore(t)
-	call(t, s, "sessions", rewriteRegistration("home", "original", ""))
-	older := folderClone("home", "older", "/tmp/clone", "/src/iris", "")
-	older.OriginFolder = ""
-	before := call(t, s, "sessions", older)
-	if after := call(t, s, "sessions", folderClone("home", "newer", "/tmp/clone", "/src/iris", "")); after["repository_id"] != before["repository_id"] {
-		t.Fatalf("the next session got repository %v, want %v", after["repository_id"], before["repository_id"])
+	folder := call(t, s, "sessions", rewriteRegistration("home", "original", ""))["repository_id"].(string)
+	clone := folderClone("home", "newer", "/tmp/clone", "/src/iris", "")
+	own := call(t, s, "sessions", fromOlderClient(clone, "older"))["repository_id"].(string)
+	clone.RootCommit = "root"
+	if got := call(t, s, "sessions", clone)["repository_id"]; got != own || got == folder {
+		t.Fatalf("the next session got repository %v, want %v beside %v", got, own, folder)
+	}
+	if count(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND root_commit='root'", own) != 1 {
+		t.Error("the clone's own repository didn't learn its root commit")
+	}
+	call(t, s, "merge", Request{FromRepository: own, IntoRepository: folder})
+	for _, r := range []Request{clone, fromOlderClient(clone, "last")} {
+		if got := call(t, s, "sessions", r)["repository_id"]; got != folder {
+			t.Errorf("after the merge, %s got repository %v, want %v", r.SessionID, got, folder)
+		}
+	}
+}
+
+// A retry gets the first answer, also if it names the clone by another path. A clone of another project at
+// the same path is another request.
+func TestARetryKnowsACloneByItsOrigin(t *testing.T) {
+	for operation, request := range map[string]func(session Request, clone ClaimGroup) Request{
+		"touch_files": func(session Request, clone ClaimGroup) Request {
+			clone.Paths = []string{"a.go"}
+			return filesTouch(session, "once", clone)
+		},
+		"claim_files": func(session Request, clone ClaimGroup) Request {
+			clone.Prefix = "scratch"
+			r := claimRequest(session, "once", "scratch/a.go", "exact")
+			r.Checkout = &clone
+			return r
+		},
+		"claim_batch": func(session Request, clone ClaimGroup) Request {
+			clone.Prefix, clone.Claims = "scratch", []ClaimSpec{{Kind: "exact", Path: "scratch/a.go"}}
+			return batchRequest(session, "once", nil, clone)
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			s, _, _ := testStore(t)
+			own, another := twoProjects(t, s)
+			clone := folderClone("home", "", "/tmp/scratch", "/src/shop", "root")
+			clone.WorktreeID = "1:scratch"
+			call(t, s, operation, request(sessionIn(another), groupOf(clone)))
+			held := count(t, s, "SELECT COUNT(*) FROM Claim WHERE repository_id=? AND execution_id=?", own["repository_id"], another["execution_id"])
+			if held != 1 {
+				t.Fatalf("%d claims in the folder's repository, want 1", held)
+			}
+			linked := clone
+			linked.Worktree, linked.CommonDir = "/link/scratch", "/link/scratch/.git"
+			call(t, s, operation, request(sessionIn(another), groupOf(linked)))
+			call(t, s, operation, request(sessionIn(another), groupOf(fromOlderClient(linked, ""))))
+			if n := count(t, s, "SELECT COUNT(*) FROM Claim"); n != held {
+				t.Errorf("%d claims after the retries, want %d", n, held)
+			}
+			replaced := folderClone("home", "", "/tmp/scratch", "/src/other", "root")
+			replaced.WorktreeID = clone.WorktreeID
+			expectError(t, s, operation, request(sessionIn(another), groupOf(replaced)), "key_reused")
+		})
 	}
 }
 
@@ -125,14 +286,40 @@ func TestACloneOfAFolderNeverGuessesARepository(t *testing.T) {
 	}
 }
 
+// The hub remembers a clone by its path on this host and the address of its origin. So a folder counts only
+// together with such an address, and the clone only at this place.
+func TestAFolderCountsOnlyWithTheAddressOfAnOrigin(t *testing.T) {
+	clone := folderClone("home", "clone", "/tmp/clone", "/src/iris", "")
+	clone.CommonDir = ""
+	s, _, _ := testStore(t)
+	folder := call(t, s, "sessions", rewriteRegistration("home", "original", "root"))["repository_id"].(string)
+	if got := call(t, s, "sessions", clone)["repository_id"]; got != folder {
+		t.Fatalf("the clone got repository %v, want %v", got, folder)
+	}
+	noAddress, realAddress := clone, clone
+	noAddress.RemoteURL, noAddress.Worktree = "", "/tmp/none"
+	realAddress.RemoteURL, realAddress.Worktree = "https://example.com/team/other.git", "/tmp/real"
+	anotherHost, anotherPath := fromOlderClient(clone, ""), fromOlderClient(clone, "")
+	anotherHost.Host, anotherPath.Worktree = "laptop", "/tmp/second"
+	for name, r := range map[string]Request{"no address": noAddress, "a real address": realAddress, "another host": anotherHost, "another path": anotherPath} {
+		r.SessionID = name
+		if got := call(t, s, "sessions", r)["repository_id"]; got == folder {
+			t.Errorf("%s: the checkout joined the folder's repository", name)
+		}
+	}
+	// A real address says by itself where a checkout belongs, and the repository learns from it.
+	realAddress.SessionID, realAddress.Worktree, realAddress.RemoteURL = "same", "/tmp/same", rewriteRemote
+	if got := call(t, s, "sessions", realAddress)["repository_id"]; got != folder || !slices.Contains(aliasesOf(t, s, folder), "local:home:/tmp/same") {
+		t.Errorf("a checkout with the folder's own address is in %v, want %v, which has the aliases %q", got, folder, aliasesOf(t, s, folder))
+	}
+}
+
 // An older client sends the address alone. It can be a second remote's, and the hub can't tell on which
 // system it is a folder.
 func TestTheAddressOfAFolderAloneSaysNothing(t *testing.T) {
 	for _, address := range []string{"/src/iris", "../../src/iris", "folder::/src/iris"} {
 		t.Run(address, func(t *testing.T) {
-			clone := folderClone("home", "first", "/tmp/clone", address, "")
-			clone.OriginFolder = ""
-			staysOnItsOwn(t, []string{"root"}, clone)
+			staysOnItsOwn(t, []string{"root"}, fromOlderClient(folderClone("home", "", "/tmp/clone", address, ""), "first"))
 		})
 	}
 }

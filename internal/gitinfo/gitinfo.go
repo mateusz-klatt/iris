@@ -118,12 +118,13 @@ func readRepo(worktree, gitDir string) (Repo, error) {
 		}
 	}
 	branch, sha := readHEAD(gitDir, common)
+	remote := readRemote(common)
 	return Repo{
 		Worktree:     worktree,
 		GitDir:       gitDir,
 		CommonDir:    common,
-		RemoteURL:    readRemote(common),
-		OriginFolder: originFolder(common),
+		RemoteURL:    remote,
+		OriginFolder: originFolder(common, remote),
 		RootCommit:   rootCommit(common, sha),
 		Branch:       branch,
 		HeadOID:      sha,

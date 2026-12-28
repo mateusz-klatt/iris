@@ -288,8 +288,7 @@ func (t *transaction) fileRepository(e execution, g ClaimGroup) (string, string,
 		}
 		// It is the Execution's own worktree, so its repository learns from it as a registration
 		// from there would (ADR 032), without redirecting any checkout continuity.
-		_, err := t.rememberRepository(r, e.Repo)
-		return e.Repo, shown, err
+		return e.Repo, shown, t.learnFromCheckout(r, e)
 	}
 	repo, ambiguous, err := t.resolveRepository(r)
 	if err == nil {

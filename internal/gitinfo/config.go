@@ -3,6 +3,7 @@ package gitinfo
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -12,15 +13,19 @@ import (
 // the system config are not read: a hook must not walk beyond the git dir,
 // so a value set only there is reported as absent.
 func (r Repo) ConfigValue(section, key string) (string, bool) {
-	values := configValues(r.CommonDir, "["+section+"]", key)
+	values := configValues(r.CommonDir, section, "", key)
 	if len(values) == 0 {
 		return "", false
 	}
-	return values[len(values)-1], true
+	return configString(values[len(values)-1]), true
 }
 
-// configValues reads every value of one key in the section that begins with header.
-func configValues(common, header, key string) []string {
+// configHeader begins a section. Git allows a key or a comment behind it on the same line.
+var configHeader = regexp.MustCompile(`^\[([^\]"\s]+)(?:\s+"((?:[^"\\]|\\.)*)")?\](.*)$`)
+
+// configValues finds every value of one key, as it is written there. configString decodes it. To git the case
+// of a section and of a key doesn't matter, but that of a name does: [remote "Origin"] isn't origin.
+func configValues(common, section, name, key string) []string {
 	b, err := os.ReadFile(filepath.Join(common, "config"))
 	if err != nil {
 		return nil
@@ -29,33 +34,24 @@ func configValues(common, header, key string) []string {
 	inside := false
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
 		if strings.HasPrefix(line, "[") {
-			// Git allows a comment or a key behind a header. Neither is read here, but the section before ends.
-			inside = sameHeader(line, header)
-			continue
+			header := configHeader.FindStringSubmatch(line)
+			inside = header != nil && strings.EqualFold(header[1], section) && header[2] == name
+			if inside {
+				line = strings.TrimSpace(header[3])
+			}
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !inside || !strings.EqualFold(strings.TrimSpace(k), key) {
-			continue
+			continue // a comment, too: no key begins with # or ;
 		}
 		if !ok {
 			// A key with no value is true in git.
 			v = "true"
 		}
-		values = append(values, configString(v))
+		values = append(values, v)
 	}
 	return values
-}
-
-// sameHeader compares two section headers. To git their case doesn't matter, except in the quoted name:
-// [remote "Origin"] is another remote than origin.
-func sameHeader(a, b string) bool {
-	section, name, _ := strings.Cut(a, `"`)
-	wantSection, wantName, _ := strings.Cut(b, `"`)
-	return strings.EqualFold(section, wantSection) && name == wantName
 }
 
 // configString decodes a value as git writes it. Double quotes keep

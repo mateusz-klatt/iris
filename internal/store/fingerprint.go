@@ -78,7 +78,8 @@ type requestV0113 struct {
 	RetryGeneration  int64             `json:"retry_generation,omitempty"`
 }
 
-// claimGroupV0113 is a v0.1.13 checkout group. Branch is not a field.
+// claimGroupV0113 is a v0.1.13 checkout group. Branch is not a field. Neither is OriginFolder, which comes
+// from RemoteURL: the hub reads it only with that, and finds the clone by it from then on (cloneAliases).
 type claimGroupV0113 struct {
 	Worktree   string   `json:"worktree"`
 	WorktreeID string   `json:"worktree_id,omitempty"`

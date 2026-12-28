@@ -60,8 +60,10 @@ exceed 500 live claims per Execution. Older hubs and message size limits omit `d
 `origin` is a folder on the same computer, the client also sends its absolute path with slashes as
 `origin_folder`, such as `/src/shop` or `D:/src/shop`. The checkout then belongs to the repository that the
 hub knows for that folder ([D11](architecture.md#d11-repository-identity-and-paths)). The hub doesn't guess
-this from `remote_url`, which is all that an older client sends. A touch group, the `checkout` of an explicit
-claim and `POST /v1/guard/check` take `origin_folder`, too.
+the folder from `remote_url`, which is all that an older client sends. It does remember the clone by its path
+and its `remote_url`, though, so an older client finds a clone that a newer one has opened. The hub ignores
+`origin_folder` without a `remote_url`, or with one that another computer can use. A touch group, the
+`checkout` of an explicit claim and `POST /v1/guard/check` take `origin_folder`, too.
 
 Registration `source` is exactly `hook`, `mcp`, `shim` or `watch`. An empty or omitted source stays
 valid as a legacy non-hook source; any other value gets `bad_request`. `retry_generation` and
@@ -163,10 +165,10 @@ touch and shell reconcile requests, and to events reads with `attention=1`, carr
 
 `POST /v1/sessions/outside` registers a session that runs outside any git checkout, with the same
 fields less the checkout's: a request that names a `worktree`, `common_dir`, `worktree_id`,
-`remote_url` or `root_commit` is refused with `bad_request`. A request on `POST /v1/sessions` that
-names none of them is taken the same way, as older clients send it. Such a session belongs to its
-host's context, one record for every session outside git on that host, and its answer, like every
-bind and heartbeat answer of its Execution, carries `"outside_git":true`. An active Execution keeps
+`remote_url`, `origin_folder` or `root_commit` is refused with `bad_request`. A request on
+`POST /v1/sessions` that names none of them is taken the same way, as older clients send it. Such a
+session belongs to its host's context, one record for every session outside git on that host, and its
+answer, like every bind and heartbeat answer of its Execution, carries `"outside_git":true`. An active Execution keeps
 its record whichever route reattaches it. A hub from before this route answers `not_found` with
 "unknown API route" (ADR 034).
 
@@ -2734,7 +2736,8 @@ part of an alias, so an entry can differ from the alias in the request. A share 
 like `//server@SSL/share` looks the same as one: the server is shown only if the hub has an agent of
 that host. `checkout:(malformed, alias 3)` stands for the third alias of the request: a `checkout:`
 alias that does not have the form that Iris writes, that has an escaped character in its host ID, or
-that has a credential in place of a path. The `outside:<host>` marker of a host's context is refused
+that has a credential in place of a path. A `clone:` alias, which names a clone of a local folder by its
+host, its path and the address of its origin, is treated the same way. The `outside:<host>` marker of a host's context is refused
 with `conflict` (ADR 034). Only the owner token may call this route.
 
 `iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the response. A lone `-`

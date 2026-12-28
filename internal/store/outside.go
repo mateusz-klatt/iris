@@ -15,13 +15,13 @@ func outsideAlias(host string) string { return outsidePrefix + host }
 // outside route only; an older one sent it on the session route for a directory outside git, and
 // no shipped client sends it after a successful checkout discovery (ADR 034, decision 2).
 func outsideShape(r Request) bool {
-	return r.Worktree == "" && r.CommonDir == "" && r.WorktreeID == "" && r.RemoteURL == "" && r.RootCommit == ""
+	return r.Worktree == "" && r.CommonDir == "" && r.WorktreeID == "" && r.RemoteURL == "" && r.OriginFolder == "" && r.RootCommit == ""
 }
 
 // sessionOutside registers a session outside git, on the route a new client uses for one.
 func (t *transaction) sessionOutside(r Request) (map[string]any, error) {
 	if !outsideShape(r) {
-		return nil, fail("bad_request", "a session outside git names no worktree, git directory, worktree id, remote or root")
+		return nil, fail("bad_request", "a session outside git names no worktree, git directory, worktree id, remote, origin folder or root")
 	}
 	return t.register(r, true)
 }
