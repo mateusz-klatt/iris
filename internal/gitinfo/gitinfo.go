@@ -81,18 +81,24 @@ func Find(start string) (Repo, error) {
 	}
 }
 
-// codexMemories is whether dir is the folder where Codex keeps its memories, under any of its paths.
-// Codex makes a git repository there itself, and makes it anew every few days. Taken for a project,
-// each of those histories would become another one (#986).
+// codexMemories is whether dir is the folder where Codex keeps its memories. Codex makes a git
+// repository there itself, and makes it anew every few days. Taken for a project, each of those
+// histories would become another one (#986).
 func codexMemories(dir string) bool {
+	const folder = "memories"
+	// Codex's own folder can be on a disk that doesn't answer, so no other checkout asks for it.
+	// Some file systems ignore case.
+	if !strings.EqualFold(filepath.Base(dir), folder) {
+		return false
+	}
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		user, _ := os.UserHomeDir()
 		home = filepath.Join(user, ".codex")
 	}
-	// Without the folder, codex is nil, and SameFile finds nothing equal to it.
+	// The folder can have other paths. Without it, codex is nil, and SameFile finds nothing equal.
 	here, _ := os.Stat(dir)
-	codex, _ := os.Stat(filepath.Join(home, "memories"))
+	codex, _ := os.Stat(filepath.Join(home, folder))
 	return os.SameFile(here, codex)
 }
 
