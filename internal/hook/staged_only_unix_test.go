@@ -47,8 +47,9 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 			{"one-call-no-submodules", true, nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				// Each session has a worktree of its own. The hub claims nothing in one that several share.
-				root := t.TempDir()
+				// Each session has a worktree of its own, because the hub claims nothing in one that several
+				// share. And each has a repository of its own, so that no claim of another case counts here.
+				root, remote, rootCommit := t.TempDir(), "https://example.invalid/team/"+tc.name+".git", digest(tc.name)+"00000000"
 				gitDir := filepath.Join(root, ".git")
 				if err := os.MkdirAll(gitDir, 0o700); err != nil {
 					t.Fatal(err)
@@ -89,7 +90,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 						Find: func(string) (gitinfo.Repo, error) {
 							return gitinfo.Repo{
 								Worktree: root, GitDir: gitDir, CommonDir: gitDir,
-								RemoteURL: "https://example.invalid/team/proj.git", RootCommit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+								RemoteURL: remote, RootCommit: rootCommit,
 								Branch: "main", HeadOID: head,
 							}, nil
 						},
@@ -128,7 +129,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				// The hub took that snapshot without a claim: a file that is new after it is the only one claimed.
 				statusMap = map[string]string{"lib": "M ", "a.txt": "A ", "new.txt": "??"}
 				run("PostToolUse", "tc-2")
-				if claimed := claimedIn(t, client, "https://example.invalid/team/proj.git", strings.Repeat("b", 40)); !slices.Equal(claimed, []string{"new.txt"}) {
+				if claimed := claimedIn(t, client, remote, rootCommit); !slices.Equal(claimed, []string{"new.txt"}) {
 					t.Fatalf("the hub claimed %v, want only new.txt", claimed)
 				}
 			})
