@@ -2564,9 +2564,12 @@ finds nothing changed since the first.
 - Claude Code fires no event for a command that the user cancels while it runs
   ([documentation](https://code.claude.com/docs/en/hooks#posttoolusefailure)). The next command
   takes the files as it finds them for its starting point, so what the cancelled one had changed is
-  not claimed. The same can happen in Kimi after a command that failed: it starts the hook and does
-  not wait for it (read in the program of 2.11.1), so the next command can be first. The pre-commit
-  guard is the checkpoint for those writes too.
+  not claimed. The pre-commit guard is the checkpoint for those writes too.
+- Kimi does not wait for the hook of a command that failed (read in the program of 2.11.1). If the
+  next command starts first, what the failed one had changed is not claimed, as above. If the hook
+  is slower than the whole next command, the hub takes its older status for the newer one, and can
+  release what that command has just claimed. Without the hook nothing of a failed command would
+  ever be claimed.
 
 ## 5. Invariants the tests must prove
 
