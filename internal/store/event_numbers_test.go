@@ -129,15 +129,15 @@ func TestOtherAgentsTrafficLeavesEventsAndAttentionUnchanged(t *testing.T) {
 
 func TestPerAgentRetentionAndSweepQueryPlan(t *testing.T) {
 	s, clock, _ := testStore(t)
-	holder, ho := session(t, s, 1)
-	slow, _ := session(t, s, 2)
+	holder, _ := session(t, s, 1)
+	slow, so := session(t, s, 2)
 	fast, fo := session(t, s, 3)
 	unmonitored, _ := session(t, s, 4)
 
 	// Slow holds a cursor at 0; fast reads past its own event; unmonitored receives a claim_available with no cursor.
 	slowRead := slow
 	slowRead.ConsumerID, slowRead.After = "iris-watch", 0
-	call(t, s, "messages", mailTo(holder, "to-slow", agentName(ho)))
+	call(t, s, "messages", mailTo(holder, "to-slow", agentName(so)))
 	call(t, s, "messages", mailTo(holder, "to-fast", agentName(fo)))
 	call(t, s, "claim", claimRequest(holder, "held", "held.go", "exact"))
 	expectError(t, s, "claim", claimRequest(unmonitored, "wait", "held.go", "exact"), "conflict")
@@ -164,6 +164,9 @@ func TestPerAgentRetentionAndSweepQueryPlan(t *testing.T) {
 	if n := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=?", fastAgent); n != 0 {
 		t.Fatalf("fast agent's passed events stayed: %d", n)
 	}
+	if n := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=? AND kind='inbox_changed'", agentOf(t, s, slow)); n == 0 {
+		t.Fatal("the slow agent lost the event of mail that its monitor hasn't seen")
+	}
 	if n := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=? AND kind='claim_available'", unmonAgent); n != 1 {
 		t.Fatalf("unmonitored agent lost claim_available before 7d: %d", n)
 	}
@@ -177,15 +180,22 @@ func TestPerAgentRetentionAndSweepQueryPlan(t *testing.T) {
 		t.Fatalf("expected reset for fast after pruning: %v", got)
 	}
 
-	// Verify sweep CTE computes Cursor/Execution floor once, not correlated per Event.
-	for _, tc := range []struct{ name, query string }{
-		{"sweepPruneMarksSQL", sweepPruneMarksSQL},
-		{"sweepDeleteEventsSQL", sweepDeleteEventsSQL},
+	// Verify sweep CTE computes Cursor/Execution floor once, not correlated per Event. Only the
+	// list may read every Event. The other two hold the writer, so they look up what it names (#974).
+	for _, tc := range []struct {
+		name, query, events string
+		args                []any
+	}{
+		{"sweepListEventsSQL", sweepListEventsSQL, "SCAN Event", []any{int64(1), int64(2)}},
+		{"sweepPruneMarksSQL", sweepPruneMarksSQL, "SEARCH Event USING INTEGER PRIMARY KEY", []any{int64(1), int64(2), "[1]"}},
+		{"sweepDeleteEventsSQL", sweepDeleteEventsSQL, "SEARCH Event USING INTEGER PRIMARY KEY", []any{int64(1), int64(2), "[1]"}},
 	} {
-		plan := consoleExplainLines(t, s.db, tc.query, []any{int64(1), int64(2)})
-		joined := strings.Join(plan, "\n")
-		if !strings.Contains(joined, "MATERIALIZE floor") {
-			t.Errorf("%s did not materialize floor CTE once:\n%s", tc.name, joined)
+		plan := strings.Join(consoleExplainLines(t, s.db, tc.query, tc.args), "\n")
+		if !strings.Contains(plan, "MATERIALIZE floor") {
+			t.Errorf("%s did not materialize floor CTE once:\n%s", tc.name, plan)
+		}
+		if !strings.Contains(plan, tc.events) {
+			t.Errorf("%s doesn't read the events by %q:\n%s", tc.name, tc.events, plan)
 		}
 	}
 }
