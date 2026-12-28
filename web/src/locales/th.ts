@@ -21,6 +21,12 @@ const translation = {
     path: "เส้นทาง",
     holder: "ถือโดย",
   },
+  resources: {
+    title: "ทรัพยากรที่ใช้ร่วมกัน",
+    hint: "เอเจนต์จองสิ่งเหล่านี้ก่อนใช้งาน เช่น คอมพิวเตอร์สำหรับงานหนัก การจองเป็นเพียงข้อตกลง ไม่ได้กันใครออกไป และการเพิกถอนไม่ได้หยุดงานของผู้ที่ถืออยู่",
+    free: "ว่าง",
+    waiting: "กำลังรอ: {{number}}",
+  },
   accountUi: {
     consoleClosed: "ไม่สามารถลงชื่อเข้าใช้คอนโซลได้ โปรดติดต่อเจ้าของฮับ",
     sendUncertain: "ยังไม่ทราบผล การลองอีกครั้งภายในสิบนาทีจะใช้การนำส่งเดียวกัน",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "สถานะของแต่ละไคลเอนต์มาจากรายงาน doctor ล่าสุด เรียกใช้ {{command}} บนคอมพิวเตอร์เครื่องนี้เพื่อรีเฟรช",
     doctorReload: "โหลดรายงาน doctor ล่าสุดอีกครั้ง",
     doctorUnknownHost: "doctor รุ่นเก่าเกินกว่าจะระบุชื่อเครื่องของตน",
+    doctorSystemUnknown: "ไม่ทราบระบบ",
     doctorStale: "ตรวจสอบเมื่อกว่าหนึ่งวันก่อน จึงบอกอะไรเกี่ยวกับไคลเอนต์ในตอนนี้ได้น้อย",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "เก่า (>24 ชม.)",

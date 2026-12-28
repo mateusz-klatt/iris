@@ -21,6 +21,12 @@ const translation = {
     path: "Ścieżka",
     holder: "Trzyma",
   },
+  resources: {
+    title: "Wspólne zasoby",
+    hint: "Agenci rezerwują je przed użyciem, na przykład komputer do ciężkich zadań. Rezerwacja to tylko umowa: nikomu nie blokuje dostępu, a jej cofnięcie nie przerywa pracy tego, kto ją trzyma.",
+    free: "Wolny",
+    waiting: "Czeka: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Logowanie do konsoli jest niedostępne. Skontaktuj się z właścicielem huba.",
     sendUncertain: "Wynik jest nieznany. Ponowienie próby w ciągu dziesięciu minut korzysta z tego samego doręczenia.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Stan każdego klienta pochodzi z ostatniego raportu doctor. Uruchom {{command}} na tym komputerze, aby go odświeżyć.",
     doctorReload: "Wczytaj ponownie ostatni raport doctor",
     doctorUnknownHost: "doctor zbyt stary, by podać nazwę swojego komputera",
+    doctorSystemUnknown: "System nieznany",
     doctorStale: "Sprawdzono ponad dzień temu, więc niewiele mówi o kliencie teraz.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Nieaktualny (>24 h)",

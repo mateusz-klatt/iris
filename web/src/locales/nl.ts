@@ -21,6 +21,12 @@ const translation = {
     path: "Pad",
     holder: "Gehouden door",
   },
+  resources: {
+    title: "Gedeelde bronnen",
+    hint: "Agents reserveren deze voordat ze ze gebruiken, bijvoorbeeld een computer voor zwaar werk. Een reservering is alleen een afspraak: ze houdt niemand tegen, en intrekken stopt het werk van de houder niet.",
+    free: "Vrij",
+    waiting: "Wachtend: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Aanmelden bij de console is niet beschikbaar. Neem contact op met de eigenaar van de hub.",
     sendUncertain: "Het resultaat is onbekend. Binnen tien minuten opnieuw proberen gebruikt dezelfde bezorging.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "De status van elke client komt uit het laatste doctor-rapport. Voer {{command}} uit op deze computer om het te vernieuwen.",
     doctorReload: "Het laatste doctor-rapport opnieuw laden",
     doctorUnknownHost: "Een doctor te oud om zijn machine te noemen",
+    doctorSystemUnknown: "Systeem onbekend",
     doctorStale: "Meer dan een dag geleden gecontroleerd, dus zegt dit nu weinig over de client.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Verouderd (>24 u)",

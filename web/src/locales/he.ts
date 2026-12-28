@@ -21,6 +21,12 @@ const translation = {
     path: "נתיב",
     holder: "מוחזק על ידי",
   },
+  resources: {
+    title: "משאבים משותפים",
+    hint: "סוכנים משריינים אותם לפני השימוש, למשל מחשב לעבודה כבדה. שריון הוא רק הסכמה: הוא לא מונע מאיש להשתמש במשאב, וביטולו לא עוצר את העבודה של מי שמחזיק בו.",
+    free: "פנוי",
+    waiting: "ממתינים: {{number}}",
+  },
   accountUi: {
     consoleClosed: "הכניסה לקונסולה אינה זמינה. יש לפנות לבעלי הרכזת.",
     sendUncertain: "התוצאה אינה ידועה. ניסיון חוזר בתוך עשר דקות משתמש באותה מסירה.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "המצב של כל לקוח מגיע מדוח doctor האחרון. הריצו את {{command}} במחשב הזה כדי לרענן אותו.",
     doctorReload: "טעינה מחדש של דוח doctor האחרון",
     doctorUnknownHost: "doctor ישן מכדי לציין את שם המחשב שלו",
+    doctorSystemUnknown: "המערכת לא ידועה",
     doctorStale: "נבדק לפני יותר מיום, ולכן הוא אומר מעט על הלקוח כעת.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "מיושן (>24 שעות)",

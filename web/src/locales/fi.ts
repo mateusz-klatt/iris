@@ -21,6 +21,12 @@ const translation = {
     path: "Polku",
     holder: "Varaaja",
   },
+  resources: {
+    title: "Jaetut resurssit",
+    hint: "Agentit varaavat nämä ennen käyttöä, esimerkiksi tietokoneen raskasta työtä varten. Varaus on vain sopimus: se ei estä ketään käyttämästä resurssia, eikä varauksen peruminen keskeytä varaajan työtä.",
+    free: "Vapaa",
+    waiting: "Odottaa: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Konsoliin kirjautuminen ei ole käytettävissä. Ota yhteyttä keskittimen omistajaan.",
     sendUncertain: "Tulos ei ole tiedossa. Uusi yritys kymmenen minuutin kuluessa käyttää samaa toimitusta.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Kunkin asiakasohjelman tila on peräisin viimeisimmästä doctor-raportista. Päivitä se suorittamalla {{command}} tällä tietokoneella.",
     doctorReload: "Lataa viimeisin doctor-raportti uudelleen",
     doctorUnknownHost: "Liian vanha doctor nimeämään konettaan",
+    doctorSystemUnknown: "Järjestelmä tuntematon",
     doctorStale: "Tarkistettu yli päivä sitten, joten se kertoo nyt vähän asiakasohjelmasta.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Vanhentunut (>24 h)",

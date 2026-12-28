@@ -21,6 +21,12 @@ const translation = {
     path: "Kelias",
     holder: "Laiko",
   },
+  resources: {
+    title: "Bendri ištekliai",
+    hint: "Agentai juos rezervuoja prieš naudodami, pavyzdžiui, kompiuterį sunkiam darbui. Rezervacija yra tik susitarimas: ji niekam netrukdo naudotis ištekliumi, o ją atšaukus turėtojo darbas nesustoja.",
+    free: "Laisvas",
+    waiting: "Laukia: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Prisijungimas prie konsolės nepasiekiamas. Susisiekite su centro savininku.",
     sendUncertain: "Rezultatas nežinomas. Bandant dar kartą per dešimt minučių naudojamas tas pats pristatymas.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Kiekvieno kliento būsena gaunama iš paskutinės doctor ataskaitos. Norėdami ją atnaujinti, šiame kompiuteryje paleiskite {{command}}.",
     doctorReload: "Iš naujo įkelti paskutinę doctor ataskaitą",
     doctorUnknownHost: "Per senas doctor, kad nurodytų savo kompiuterį",
+    doctorSystemUnknown: "Sistema nežinoma",
     doctorStale: "Patikrinta daugiau nei prieš dieną, todėl dabar mažai ką sako apie klientą.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Pasenęs (>24 val.)",

@@ -21,6 +21,12 @@ const translation = {
     path: "पथ",
     holder: "धारक",
   },
+  resources: {
+    title: "साझा संसाधन",
+    hint: "एजेंट इस्तेमाल से पहले इन्हें आरक्षित करते हैं, जैसे भारी काम के लिए एक कंप्यूटर। आरक्षण केवल एक सहमति है: यह किसी को नहीं रोकता, और इसे रद्द करने से धारक का काम नहीं रुकता।",
+    free: "खाली",
+    waiting: "प्रतीक्षा में: {{number}}",
+  },
   accountUi: {
     consoleClosed: "कंसोल में साइन इन करना उपलब्ध नहीं है। हब के मालिक से संपर्क करें।",
     sendUncertain: "परिणाम अज्ञात है। दस मिनट के भीतर फिर से कोशिश करने पर उसी डिलीवरी का उपयोग होगा।",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "हर क्लाइंट की स्थिति पिछली doctor रिपोर्ट से आती है। इसे ताज़ा करने के लिए इस कंप्यूटर पर {{command}} चलाएँ।",
     doctorReload: "नवीनतम doctor रिपोर्ट फिर से लोड करें",
     doctorUnknownHost: "इतना पुराना doctor कि अपनी मशीन का नाम नहीं बताता",
+    doctorSystemUnknown: "सिस्टम अज्ञात",
     doctorStale: "एक दिन से अधिक पहले जाँचा गया, इसलिए यह अब क्लाइंट के बारे में कम बताता है।",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "पुराना (>24 घंटे)",

@@ -21,6 +21,12 @@ const translation = {
     path: "Cesta",
     holder: "Drží",
   },
+  resources: {
+    title: "Zdieľané prostriedky",
+    hint: "Agenti si ich pred použitím rezervujú, napríklad počítač na náročnú prácu. Rezervácia je len dohoda: nikomu nebráni prostriedok použiť a jej odvolanie nezastaví prácu toho, kto ho drží.",
+    free: "Voľné",
+    waiting: "Čaká: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Prihlásenie do konzoly nie je dostupné. Kontaktujte vlastníka hubu.",
     sendUncertain: "Výsledok nie je známy. Opakovanie do desiatich minút použije rovnaké doručenie.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Stav každého klienta pochádza z poslednej správy doctor. Obnovte ju spustením {{command}} na tomto počítači.",
     doctorReload: "Znova načítať poslednú správu doctor",
     doctorUnknownHost: "doctor príliš starý na to, aby uviedol svoj počítač",
+    doctorSystemUnknown: "Systém neznámy",
     doctorStale: "Skontrolované pred viac ako dňom, takže teraz o klientovi veľa nehovorí.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Zastarané (>24 h)",

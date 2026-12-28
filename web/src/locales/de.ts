@@ -21,6 +21,12 @@ const translation = {
     path: "Pfad",
     holder: "Gehalten von",
   },
+  resources: {
+    title: "Gemeinsame Ressourcen",
+    hint: "Agenten reservieren sie, bevor sie sie benutzen, zum Beispiel einen Computer für rechenintensive Arbeit. Eine Reservierung ist nur eine Absprache: Sie hält niemanden ab, und ein Widerruf beendet nicht die Arbeit des Inhabers.",
+    free: "Frei",
+    waiting: "Wartend: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Die Anmeldung an der Konsole ist nicht verfügbar. Wenden Sie sich an den Besitzer des Hubs.",
     sendUncertain: "Das Ergebnis ist unbekannt. Ein erneuter Versuch innerhalb von zehn Minuten verwendet dieselbe Zustellung.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Der Status jedes Clients stammt aus dem letzten doctor-Bericht. Führen Sie {{command}} auf diesem Computer aus, um ihn zu aktualisieren.",
     doctorReload: "Letzten doctor-Bericht neu laden",
     doctorUnknownHost: "Ein doctor, zu alt, um seinen Rechner zu nennen",
+    doctorSystemUnknown: "System unbekannt",
     doctorStale: "Vor mehr als einem Tag geprüft, daher sagt dieser Bericht wenig über den aktuellen Zustand des Clients aus.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Veraltet (>24 Std.)",

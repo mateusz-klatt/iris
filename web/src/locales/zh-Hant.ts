@@ -21,6 +21,12 @@ const translation = {
     path: "路徑",
     holder: "佔用者",
   },
+  resources: {
+    title: "共用資源",
+    hint: "代理程式在使用前會先佔用這些資源，例如用於繁重工作的電腦。佔用只是一種約定：不會阻止其他人使用，撤銷佔用也不會停止佔用者的工作。",
+    free: "空閒",
+    waiting: "等待中：{{number}}",
+  },
   accountUi: {
     consoleClosed: "無法登入主控台。請聯絡中樞擁有者。",
     sendUncertain: "結果未知。在十分鐘內重試會使用同一筆投遞。",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "每個用戶端的狀態來自最近一次 doctor 報告。在這台電腦上執行 {{command}} 即可重新整理。",
     doctorReload: "重新載入最新的 doctor 報告",
     doctorUnknownHost: "過舊、無法報出機器名稱的 doctor",
+    doctorSystemUnknown: "系統未知",
     doctorStale: "距離上次檢查已超過一天，因此難以反映用戶端目前的狀態。",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "已過期（超過 24 小時）",

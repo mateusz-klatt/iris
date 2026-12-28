@@ -21,6 +21,12 @@ const translation = {
     path: "Slóð",
     holder: "Í haldi",
   },
+  resources: {
+    title: "Sameiginleg tilföng",
+    hint: "Fulltrúar taka þau frá áður en þeir nota þau, til dæmis tölvu fyrir þunga vinnslu. Frátekning er aðeins samkomulag: hún hindrar engan, og afturköllun hennar stöðvar ekki vinnu þess sem heldur henni.",
+    free: "Laust",
+    waiting: "Í bið: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Innskráning í stjórnborðið er ekki tiltæk. Hafðu samband við eiganda miðstöðvarinnar.",
     sendUncertain: "Niðurstaðan er óþekkt. Ef þú reynir aftur innan tíu mínútna er sama afhending notuð.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Staða hvers biðlara kemur úr nýjustu doctor-skýrslunni. Keyrðu {{command}} á þessari tölvu til að uppfæra hana.",
     doctorReload: "Hlaða aftur nýjustu doctor-skýrslunni",
     doctorUnknownHost: "doctor of gamall til að nefna vélina sína",
+    doctorSystemUnknown: "Kerfi óþekkt",
     doctorStale: "Athugað fyrir meira en degi, svo það segir lítið um biðlarann núna.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Úrelt (>24 klst.)",

@@ -21,6 +21,12 @@ const translation = {
     path: "Shtegu",
     holder: "Mbajtur nga",
   },
+  resources: {
+    title: "Burime të përbashkëta",
+    hint: "Agjentët i rezervojnë përpara se t’i përdorin, për shembull një kompjuter për punë të rëndë. Rezervimi është vetëm një marrëveshje: nuk pengon askënd dhe revokimi i tij nuk e ndal punën e mbajtësit.",
+    free: "I lirë",
+    waiting: "Në pritje: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Hyrja në konsolë nuk është e disponueshme. Kontaktoni pronarin e qendrës.",
     sendUncertain: "Rezultati nuk dihet. Riprovimi brenda dhjetë minutash përdor të njëjtin dorëzim.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Gjendja e çdo klienti vjen nga raporti i fundit doctor. Ekzekutoni {{command}} në këtë kompjuter për ta rifreskuar.",
     doctorReload: "Ringarko raportin e fundit doctor",
     doctorUnknownHost: "Një doctor shumë i vjetër për të treguar emrin e kompjuterit",
+    doctorSystemUnknown: "Sistemi i panjohur",
     doctorStale: "Kontrolluar më shumë se një ditë më parë, ndaj tani thotë pak për klientin.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "I vjetruar (>24 orë)",

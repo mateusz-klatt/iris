@@ -200,7 +200,7 @@ func countsNote(t *toldState, latest Counts, said, monitored bool) string {
 		parts = append(parts, plural(latest.Unread, "unread message", "unread messages"))
 	}
 	if latest.Available > told.Available {
-		parts = append(parts, plural(latest.Available-told.Available, "path you were refused is free", "paths you were refused are free"))
+		parts = append(parts, plural(latest.Available-told.Available, "claim you were refused is free", "claims you were refused are free"))
 	}
 	if len(parts) == 0 {
 		t.Latest, t.Told = latest, told
@@ -222,7 +222,7 @@ func totals(c Counts) []string {
 		parts = append(parts, plural(c.Unread, "unread message", "unread messages"))
 	}
 	if c.Available > 0 {
-		parts = append(parts, plural(c.Available, "path you were refused is free", "paths you were refused are free"))
+		parts = append(parts, plural(c.Available, "claim you were refused is free", "claims you were refused are free"))
 	}
 	return parts
 }

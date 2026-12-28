@@ -55,7 +55,7 @@ func (t *transaction) consoleAgent(r Request) (map[string]any, error) {
 	}
 
 	claimVisible, claimVisibleArgs := t.repositoryVisibleSQL("c.repository_id")
-	claimWhere := "c.revoked_ms IS NULL AND e.agent_id=? AND " + connectorLiveSQL +
+	claimWhere := "c.revoked_ms IS NULL AND " + notResources("c.repository_id") + " AND e.agent_id=? AND " + connectorLiveSQL +
 		" AND (c.expires_ms IS NULL OR c.expires_ms>?) AND " + claimVisible
 	claimArgs := slices.Concat([]any{id}, liveArgs, []any{now}, claimVisibleArgs)
 	if r.RepositoryID != "" {

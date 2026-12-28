@@ -177,6 +177,9 @@ func (t *transaction) operationHash(e execution, route string, r Request) ([]byt
 	if route == "vote_open" || route == "vote_cast" {
 		return hashVote(cmp.Or(e.Session, e.ID), route, r), nil
 	}
+	if route == "claim_resource" {
+		return hashResource(route, r), nil
+	}
 	prepared := requestV0113From(r)
 	for i := range prepared.Groups {
 		if err := t.normalizeEstablished(&prepared.Groups[i], e); err != nil {
@@ -191,6 +194,19 @@ func (t *transaction) operationHash(e execution, route string, r Request) ([]byt
 		prepared.Checkout = &c
 	}
 	return hashV0113(route, prepared), nil
+}
+
+// hashResource covers what a call to reserve a resource says (ADR 056).
+func hashResource(route string, r Request) []byte {
+	raw, _ := json.Marshal(struct {
+		Route, ExecutionID string
+		Generation         int64
+		Resource           string
+		New                bool
+		TTLS               int64
+	}{route, r.ExecutionID, r.Generation, r.Resource, r.New, r.TTLS})
+	sum := sha256.Sum256(raw)
+	return sum[:]
 }
 
 // hashVote covers what a call to open a vote or to vote says within one client session. Keying by

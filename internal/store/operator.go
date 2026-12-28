@@ -8,7 +8,10 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -54,7 +57,7 @@ func (t *transaction) operatorRepository(r Request) (string, error) {
 func (t *transaction) operatorSender(repo string) (execution, error) {
 	// The operator may write from any repository on the hub, but only from one that exists.
 	var known int
-	if err := t.row("SELECT COUNT(*) FROM Repository WHERE id=?", repo).Scan(&known); err != nil {
+	if err := t.row("SELECT COUNT(*) FROM Repository WHERE id=? AND "+notResources("id"), repo).Scan(&known); err != nil {
 		return execution{}, err
 	}
 	if known == 0 {
@@ -177,20 +180,22 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 			var raw sql.NullString
 			var seen sql.NullInt64
 			rows.Scan(&host, &raw, &seen)
-			entry := map[string]any{}
+			entries := []map[string]any{{}}
 			if raw.Valid {
-				if err := json.Unmarshal([]byte(raw.String), &entry); err != nil {
+				if entries, err = hostReports(raw.String); err != nil {
 					return nil, err
 				}
 			}
-			entry["host"] = host
-			if seen.Valid {
-				entry["last_seen"] = timestamp(seen)
+			for _, entry := range entries {
+				entry["host"] = host
+				if seen.Valid {
+					entry["last_seen"] = timestamp(seen)
+				}
 			}
 			if raw.Valid {
-				hosts = append(hosts, entry)
+				hosts = append(hosts, entries...)
 			} else {
-				unreported = append(unreported, entry)
+				unreported = append(unreported, entries...)
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -213,22 +218,40 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 				return nil, fail("bad_request", "invalid doctor status")
 			}
 		}
-		report := map[string]any{"checked_at": r.CheckedAt, "clients": r.Clients}
+		// Without clients the list is empty, not null: the console reads it as a list.
+		report := map[string]any{"checked_at": r.CheckedAt, "clients": append([]map[string]any{}, r.Clients...)}
 		if r.CurrentDamagedEndMarkers != nil {
 			report["current_damaged_end_markers"] = *r.CurrentDamagedEndMarkers
 		}
 		if r.EndMarkerScanIncomplete != nil {
 			report["end_marker_scan_incomplete"] = *r.EndMarkerScanIncomplete
 		}
-		raw, err := json.Marshal(report)
-		if err != nil {
-			return nil, err
+		// Only the systems that Iris is released for have a report of their own, so a host keeps
+		// four at most, whatever its doctors send.
+		if slices.Contains([]string{"darwin", "linux", "windows"}, r.Platform) {
+			report["platform"] = r.Platform
 		}
 		// A doctor from before ADR 007 names no host. Its report goes to "unknown", so it
 		// can never replace a real host's.
 		host := r.Host
 		if host == "" {
 			host = "unknown"
+		}
+		var stored string
+		if err := t.row("SELECT COALESCE((SELECT report FROM HostReport WHERE host=?),'{}')", host).Scan(&stored); err != nil {
+			return nil, err
+		}
+		// A report replaces its own system's, and one that names no system, which may be from any. A
+		// row that can't be read is replaced whole.
+		earlier, _ := hostReports(stored)
+		if others := slices.DeleteFunc(earlier, func(other map[string]any) bool {
+			return other["platform"] == nil || other["platform"] == report["platform"]
+		}); len(others) > 0 {
+			report["others"] = others
+		}
+		raw, err := json.Marshal(report)
+		if err != nil {
+			return nil, err
 		}
 		if _, err = t.exec("INSERT INTO HostReport VALUES(?,?) ON CONFLICT(host) DO UPDATE SET report=excluded.report", host, string(raw)); err != nil {
 			return nil, err
@@ -240,6 +263,33 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		return map[string]any{"cursor": high, "kind": "changed"}, err
 	}
 	return nil, fail("not_found", "unknown operator operation")
+}
+
+// hostReports are the reports in a row of HostReport, in the order of their platforms. Windows and WSL on
+// one computer can share its host name, so a host has one for each of its systems (#987). The row itself
+// is the newest and has the others in "others": a hub that knows of a single report reads that one. A
+// report without clients has an empty list, because an older hub stored null for it.
+func hostReports(raw string) ([]map[string]any, error) {
+	row := struct {
+		Newest map[string]any   `json:",embed"`
+		Others []map[string]any `json:"others"`
+	}{Newest: map[string]any{}}
+	if err := jsonv2.Unmarshal([]byte(raw), &row); err != nil {
+		return nil, err
+	}
+	reports := append(row.Others, row.Newest)
+	for _, report := range reports {
+		if report == nil {
+			return nil, errors.New("a stored doctor report is null")
+		}
+		if report["clients"] == nil {
+			report["clients"] = []any{}
+		}
+	}
+	slices.SortFunc(reports, func(one, other map[string]any) int {
+		return strings.Compare(fmt.Sprint(one["platform"]), fmt.Sprint(other["platform"]))
+	})
+	return reports, nil
 }
 
 // doctorHostsSQL lists every host with a report or with a session that the hub remembers, and when the
@@ -282,7 +332,7 @@ func (t *transaction) overviewRepositories(compact bool) ([]map[string]any, erro
 	}
 	repositoryScope, repositoryArgs := t.repositoryVisibleSQL("r.id")
 	args := slices.Concat([]any{accountID}, repositoryArgs)
-	rows, err := t.rows("SELECT r.id,r.name,r.auto_claim_scope,COALESCE((SELECT mode FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=r.id),'') FROM Repository r WHERE "+repositoryScope+" ORDER BY r.id", args...)
+	rows, err := t.rows("SELECT r.id,r.name,r.auto_claim_scope,COALESCE((SELECT mode FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=r.id),'') FROM Repository r WHERE "+repositoryScope+" AND "+notResources("r.id")+" ORDER BY r.id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +366,7 @@ func (t *transaction) overviewRepositories(compact bool) ([]map[string]any, erro
 	remotePlace := make([]string, len(repos))
 	localPlace := make([]string, len(repos))
 	aliasScope, aliasArgs := t.repositoryVisibleSQL("repository_id")
-	rows, err = t.rows("SELECT repository_id,alias FROM RepositoryAlias WHERE "+aliasScope+" ORDER BY repository_id,alias", aliasArgs...)
+	rows, err = t.rows("SELECT repository_id,alias FROM RepositoryAlias WHERE "+aliasScope+" AND "+notResources("repository_id")+" ORDER BY repository_id,alias", aliasArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -524,6 +574,11 @@ func (t *transaction) overviewView(compact bool) (map[string]any, error) {
 		return nil, err
 	}
 	out["repositories"], out["agents"], out["claims"], out["human_unread"] = repos, agents, claims, unread
+	if t.connector == nil && (t.console == nil || t.console.Role == "operator") {
+		if out["resources"], err = t.listResources("", true); err != nil {
+			return nil, err
+		}
+	}
 	// The person's newest unread mail. A cross-repository envelope keeps the
 	// sender's hub name and omits the label and tone (ADR 044).
 	humanScope, humanArgs := t.repositoryVisibleSQL("human.repository_id")
@@ -800,6 +855,11 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if match != "" {
+			if err = t.threadMatches(byID, match, r.RepositoryID, canRank); err != nil {
+				return nil, err
+			}
+		}
 	}
 	recipientScope, recipientArgs := t.repositoryVisibleSQL("ar.repository_id")
 	for _, th := range out {
@@ -859,11 +919,6 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if t.connector == nil {
 			putText(th, "repository_id", origin)
 			if err = t.threadLastMessage(th, visible, visibleArgs); err != nil {
-				return nil, err
-			}
-		}
-		if match != "" {
-			if err = t.threadMatch(th, match, r.RepositoryID, canRank); err != nil {
 				return nil, err
 			}
 		}
@@ -965,35 +1020,92 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	return out, nextCursor, nil
 }
 
-func (t *transaction) threadMatch(thread map[string]any, match, repo string, canRank bool) error {
-	search, searchArgs := t.consoleMatchIn("ms", repo)
-	order := "ms.created_ms DESC,ms.id DESC"
+// threadHit is a message that a search found in a thread.
+type threadHit struct {
+	message, created int64
+	score            float64
+	id               string
+}
+
+// before is whether h stands for its thread rather than other: the better rank, then the newer
+// message, then the ID.
+func (h threadHit) before(other threadHit) bool {
+	return cmp.Or(cmp.Compare(h.score, other.score), cmp.Compare(other.created, h.created), cmp.Compare(other.id, h.id)) < 0
+}
+
+const threadHitsFrom = ` FROM MessageSearch CROSS JOIN Message ms ON ms.rowid=MessageSearch.rowid`
+
+// threadHitsSQL reads the hits in the threads of a page. It must not become one search for each
+// thread (#989): one that starts at the hits reads all of them for each row of the page, and one that
+// starts at a thread's messages ranks the word again for each message, which took over a second for a
+// long thread. CROSS JOIN keeps SQLite from choosing the second.
+func threadHitsSQL(score, visible string) string {
+	return `SELECT ms.thread_id,ms.rowid,ms.created_ms,ms.id,` + score + threadHitsFrom +
+		` WHERE MessageSearch MATCH ? AND ms.thread_id IN (SELECT value FROM json_each(?)) AND ` + visible
+}
+
+// threadExcerptsSQL goes over the hits once more and makes the excerpts of the chosen messages. The
+// plus keeps SQLite from looking up each message by itself. With several words, every such lookup
+// would first search the whole index for a message that has all of them.
+const threadExcerptsSQL = `SELECT ms.thread_id,ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
+	threadHitsFrom + ` JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
+	` WHERE MessageSearch MATCH ? AND +MessageSearch.rowid IN (SELECT value FROM json_each(?))`
+
+// threadMatches adds to each thread, by its id, the best message for match that is visible here. It
+// keeps one hit for each thread while it reads them, because a common word has thousands.
+func (t *transaction) threadMatches(threads map[string]map[string]any, match, repo string, canRank bool) error {
+	visible, visibleArgs := t.consoleMatchIn("ms", repo)
+	score := "0"
 	if canRank {
-		order = "bm25(MessageSearch,2.0,1.0) ASC," + order
+		score = "bm25(MessageSearch,2.0,1.0)"
 	}
-	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
-		` FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
-		` WHERE MessageSearch MATCH ? AND ms.thread_id=? AND ` + search +
-		` ORDER BY ` + order + ` LIMIT 1`
-	args := append([]any{match, thread["id"]}, searchArgs...)
-	var messageID, sender, snippet, accountID, username, displayName, correspondence, connector string
-	var created int64
-	if err := t.row(q, args...).Scan(&messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
+	ids, _ := json.Marshal(slices.Collect(maps.Keys(threads)))
+	rows, err := t.rows(threadHitsSQL(score, visible), append([]any{match, string(ids)}, visibleArgs...)...)
+	if err != nil {
 		return matchError(err)
 	}
-	if len(snippet) > consoleMessageSnippetLimit {
-		const ellipsis = "…"
-		snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
+	best := map[string]threadHit{}
+	for rows.Next() {
+		var threadID string
+		var hit threadHit
+		rows.Scan(&threadID, &hit.message, &hit.created, &hit.id, &hit.score)
+		if known, found := best[threadID]; !found || hit.before(known) {
+			best[threadID] = hit
+		}
 	}
-	hit := map[string]any{
-		"message_id": messageID,
-		"sender":     sender,
-		"created_at": timestamp(sql.NullInt64{Int64: created, Valid: true}),
-		"snippet":    snippet,
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return matchError(err)
 	}
-	messageAttribution(accountID, username, displayName, correspondence, connector, hit)
-	thread["match"] = hit
-	return nil
+	var chosen []int64
+	for _, hit := range best {
+		chosen = append(chosen, hit.message)
+	}
+	messages, _ := json.Marshal(chosen)
+	rows, err = t.rows(threadExcerptsSQL, match, string(messages))
+	if err != nil {
+		return matchError(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var threadID, messageID, sender, snippet, accountID, username, displayName, correspondence, connector string
+		var created int64
+		rows.Scan(&threadID, &messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence, &connector)
+		if len(snippet) > consoleMessageSnippetLimit {
+			const ellipsis = "…"
+			snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
+		}
+		hit := map[string]any{
+			"message_id": messageID,
+			"sender":     sender,
+			"created_at": timestamp(sql.NullInt64{Int64: created, Valid: true}),
+			"snippet":    snippet,
+		}
+		messageAttribution(accountID, username, displayName, correspondence, connector, hit)
+		threads[threadID]["match"] = hit
+	}
+	return matchError(rows.Err())
 }
 func (t *transaction) thread(r Request) (map[string]any, error) {
 	id := r.Key

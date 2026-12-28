@@ -21,6 +21,12 @@ const translation = {
     path: "Conair",
     holder: "I seilbh",
   },
+  resources: {
+    title: "Acmhainní comhroinnte",
+    hint: "Cuireann gníomhairí iad seo in áirithe sula n-úsáideann siad iad, mar shampla ríomhaire le haghaidh oibre troime. Níl in áirithint ach comhaontú: ní choisceann sí aon duine, agus ní stopann a cúlghairm obair an tsealbhóra.",
+    free: "Saor",
+    waiting: "Ag fanacht: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Níl logáil isteach sa chonsól ar fáil. Déan teagmháil le húinéir an mhoil.",
     sendUncertain: "Ní fios an toradh. Úsáidtear an seachadadh céanna má bhaineann tú triail eile as laistigh de dheich nóiméad.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Tagann stádas gach cliaint ón tuarascáil doctor is déanaí. Rith {{command}} ar an ríomhaire seo chun í a athnuachan.",
     doctorReload: "Athluchtaigh an tuarascáil doctor is déanaí",
     doctorUnknownHost: "doctor ró-shean chun a mheaisín a ainmniú",
+    doctorSystemUnknown: "Córas anaithnid",
     doctorStale: "Seiceáladh níos mó ná lá ó shin, mar sin is beag a insíonn sé faoin gcliant anois.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "As dáta (>24 u)",

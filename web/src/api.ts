@@ -86,6 +86,26 @@ export interface RecentMail {
   to_you?: { read_at: string | null };
 }
 
+/**
+ * The name of a thing that agents share in every project, such as a computer for heavy work (ADR 056).
+ * It is free, or one session holds it until a time.
+ */
+export type Resource = { resource: string } & (
+  | { fence?: undefined }
+  | {
+    fence: number;
+    holder: string;
+    /** The holder's current console label. Omitted when empty. */
+    holder_label?: string;
+    /** The holder's own project. */
+    repository_id: string;
+    host: string;
+    expires_at: string;
+    /** How many sessions wait for it. Omitted when none does. */
+    waiting?: number;
+  }
+);
+
 /** A console account that mail can name (ADR 046). */
 export interface Person {
   id: string;
@@ -122,6 +142,8 @@ export interface Overview {
   /** Count of inactive zero-unread agents omitted from `agents` when `?compact=1` is requested. */
   hidden_agents?: number;
   claims: Claim[];
+  /** Every known name, free or not. Absent for console members and on a hub up to v1.8.2. */
+  resources?: Resource[];
   human_unread: number;
   /** Unread mail that names this account, apart from the shared address. Absent on a hub without it. */
   unread_to_you?: number;
@@ -276,9 +298,14 @@ export interface DoctorClient {
   last_hook_at?: string;
 }
 
-/** One host's last doctor report (ADR 007). A doctor too old to name its host reports as "unknown". */
+/**
+ * One host's last doctor report (ADR 007). A doctor too old to name its host reports as "unknown".
+ * Windows and WSL on one computer can share a host name, and then it has a report for each.
+ */
 export interface DoctorReport {
   host: string;
+  /** The system that the report is about. Absent from a doctor up to v1.8.2. */
+  platform?: "darwin" | "linux" | "windows";
   checked_at: string | null;
   /** When the hub last heard from any session on this host, live or ended. Absent without one, and from a hub up to v1.7.2. */
   last_seen?: string;
@@ -570,6 +597,11 @@ export function setAgentPresence(agentId: string, label: string, tone: string, s
 
 export function revokeClaim(fence: number, signal?: AbortSignal): Promise<void> {
   return postJson(`/v1/ui/claims/${fence}/revoke`, {}, signal);
+}
+
+/** Removes the name of a shared resource. The hub answers `conflict` while a session holds it. */
+export function removeResource(resource: string, signal?: AbortSignal): Promise<void> {
+  return postJson("/v1/ui/resources/remove", { resource }, signal);
 }
 
 // A socket that closes is opened again after a delay that starts at a second and doubles up to

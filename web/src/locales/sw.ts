@@ -21,6 +21,12 @@ const translation = {
     path: "Njia",
     holder: "Anashikilia",
   },
+  resources: {
+    title: "Rasilimali za pamoja",
+    hint: "Mawakala huzihifadhi kabla ya kuzitumia, kwa mfano kompyuta ya kazi nzito. Kuhifadhi ni makubaliano tu: hakumzuii mtu yeyote, na kubatilisha hakusimamishi kazi ya anayeshikilia.",
+    free: "Inapatikana",
+    waiting: "Wanaosubiri: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Huduma ya kuingia kwenye dashibodi haipatikani. Wasiliana na mmiliki wa kitovu.",
     sendUncertain: "Matokeo hayajulikani. Kujaribu tena ndani ya dakika kumi hutumia uwasilishaji uleule.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Hali ya kila mteja inatoka kwenye ripoti ya mwisho ya doctor. Endesha {{command}} kwenye kompyuta hii ili kuisasisha.",
     doctorReload: "Pakia upya ripoti ya mwisho ya doctor",
     doctorUnknownHost: "doctor iliyo ya zamani mno kutaja jina la mashine yake",
+    doctorSystemUnknown: "Mfumo haujulikani",
     doctorStale: "Iliangaliwa zaidi ya siku moja iliyopita, kwa hiyo sasa inasema kidogo kuhusu mteja.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Ya zamani (>saa 24)",

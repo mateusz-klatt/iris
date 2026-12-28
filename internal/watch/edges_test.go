@@ -32,7 +32,7 @@ func TestCoalescerSkipsEmptyCountsAndReportsAWriteFailure(t *testing.T) {
 	if err := c.Add(now, "claim_available", 2); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "2 paths you were refused are free now") {
+	if !strings.Contains(out.String(), "2 claims you were refused are free now") {
 		t.Fatal(out.String())
 	}
 	if err := c.Flush(now.Add(time.Minute)); err != nil || strings.Count(out.String(), "\n") != 1 {
@@ -108,7 +108,7 @@ func TestConnectAcksACursorAndStopsOnAResetFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "1 new message") || !strings.Contains(out.String(), "a path you were refused is free now") || strings.Contains(out.String(), "released") {
+	if !strings.Contains(out.String(), "1 new message") || !strings.Contains(out.String(), "a claim you were refused is free now") || strings.Contains(out.String(), "released") {
 		t.Fatal(out.String())
 	}
 	if cursor != 6 || stream != "s" {
