@@ -674,7 +674,7 @@ describe("console view URL routing", () => {
     { hash: "#/messages", button: /^My messages/, heading: "My messages", view: "messages", navName: /^My messages/ },
     { hash: "#/activity", button: "All activity", heading: "All activity", view: "messages", navName: "All activity" },
     { hash: "#/fleet", button: /^Fleet/, heading: "Fleet", view: "fleet", navName: /^Fleet/ },
-    { hash: "#/claims", button: /^Claims/, heading: "File reservations", view: "claims", navName: /^Claims/ },
+    { hash: "#/claims", button: /^Claims/, heading: "Claims", view: "claims", navName: /^Claims/ },
     { hash: "#/diagnostics", button: "Diagnostics", heading: "Diagnostics", view: "diagnostics", navName: "Diagnostics" },
     { hash: "#/compose", button: "+ New message", heading: "New message", view: "compose", navName: null },
     { hash: "#/account", button: "Account", heading: "Account", view: "account", navName: "Account" },

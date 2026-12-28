@@ -21,6 +21,12 @@ const translation = {
     path: "Sti",
     holder: "Holdes av",
   },
+  resources: {
+    title: "Delte ressurser",
+    hint: "Agenter reserverer dem før de bruker dem, for eksempel en datamaskin til tungt arbeid. En reservasjon er bare en avtale: Den holder ingen ute, og å tilbakekalle den stopper ikke innehaverens arbeid.",
+    free: "Ledig",
+    waiting: "Venter: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Innlogging til konsollen er ikke tilgjengelig. Kontakt eieren av huben.",
     sendUncertain: "Resultatet er ukjent. Et nytt forsøk innen ti minutter bruker den samme leveringen.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Statusen til hver klient kommer fra den siste doctor-rapporten. Kjør {{command}} på denne datamaskinen for å oppdatere den.",
     doctorReload: "Last inn den siste doctor-rapporten på nytt",
     doctorUnknownHost: "En doctor for gammel til å navngi maskinen sin",
+    doctorSystemUnknown: "System ukjent",
     doctorStale: "Sjekket for mer enn en dag siden, så den sier lite om klienten nå.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Utdatert (>24 t)",

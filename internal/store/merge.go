@@ -9,7 +9,7 @@ type mergeRepository struct {
 
 func (t *transaction) mergeRepository(repo string) (mergeRepository, error) {
 	var r mergeRepository
-	err := t.row("SELECT name,root_commit,case_policy,conflict_action,auto_claim_scope,contact_agent_id FROM Repository WHERE id=?", repo).Scan(&r.name, &r.root, &r.policy, &r.action, &r.scope, &r.contact)
+	err := t.row("SELECT name,root_commit,case_policy,conflict_action,auto_claim_scope,contact_agent_id FROM Repository WHERE id=? AND "+notResources("id"), repo).Scan(&r.name, &r.root, &r.policy, &r.action, &r.scope, &r.contact)
 	return r, missing(err, "repository is unknown")
 }
 

@@ -29,6 +29,9 @@ func (t *transaction) sessionOutside(r Request) (map[string]any, error) {
 // outsideContext is host's context, made in this transaction when there is none. Two records with
 // the marker are refused rather than one chosen by row order; only the owner makes a second one.
 func (t *transaction) outsideContext(host string) (string, error) {
+	if outsideAlias(host) == resourcesAlias {
+		return "", fail("bad_request", "the hub uses this host name for its shared resources")
+	}
 	rows, err := t.rows("SELECT repository_id FROM RepositoryAlias WHERE alias=?", outsideAlias(host))
 	if err != nil {
 		return "", err
@@ -67,7 +70,7 @@ func (t *transaction) outsideHost(repo string) (string, error) {
 
 // noClaims is the answer to a claim from an Execution in a context (ADR 034, decision 5).
 func noClaims() error {
-	return fail("outside_git", "this session runs outside any git checkout, so it takes no claims; start a session in the checkout to claim its files")
+	return fail("outside_git", "this session runs outside any git checkout, so it can claim a shared resource and no files; start a session in the checkout to claim its files")
 }
 
 // folderAlias says whether alias is one a folder project of host learns: its path, its checkout

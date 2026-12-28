@@ -302,7 +302,7 @@ describe("Iris operator console", () => {
     expect(within(projects).getByText("Repository-wide")).toBeVisible();
     expect(within(projects).queryByText(/Overlapping automatic claims in different worktrees/)).toBeNull();
     await user.click(screen.getByRole("button", { name: /^Claims/ }));
-    const claimsView = () => screen.getByRole("heading", { name: "Claims" }).closest("article")!;
+    const claimsView = () => screen.getByRole("heading", { name: "File reservations" }).closest("article")!;
     expect(within(claimsView()).getByText("docs/api.md").closest("li")).toHaveTextContent("Worktree /wt1 · Branch main · Applies across the repository");
     scope = "worktree";
     worktree = "/wt2";

@@ -21,6 +21,12 @@ const translation = {
     path: "路径",
     holder: "占用者",
   },
+  resources: {
+    title: "共享资源",
+    hint: "代理在使用前会先占用这些资源，例如用于繁重工作的电脑。占用只是一种约定：不会阻止其他人使用，撤销占用也不会停止占用者的工作。",
+    free: "空闲",
+    waiting: "等待中：{{number}}",
+  },
   accountUi: {
     consoleClosed: "控制台登录不可用。请联系中枢所有者。",
     sendUncertain: "结果未知。在十分钟内重试会使用同一次投递。",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "每个客户端的状态来自最近一次 doctor 报告。在这台电脑上运行 {{command}} 即可刷新。",
     doctorReload: "重新加载最新的 doctor 报告",
     doctorUnknownHost: "过旧、无法报出机器名称的 doctor",
+    doctorSystemUnknown: "系统未知",
     doctorStale: "距上次检查已超过一天，因此难以反映客户端的当前状态。",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "已过期（超过 24 小时）",

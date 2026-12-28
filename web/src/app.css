@@ -2950,8 +2950,13 @@ html[data-flag-polyfill="true"] select {
 }
 
 /* The computers' summary above their reports. */
-.computer-summary .computer-stale {
+.computer-summary .computer-stale,
+.computer-system > strong {
   display: block;
+}
+
+.computer-system + .computer-system {
+  margin-top: 0.5rem;
 }
 
 @media (max-width: 640px) {

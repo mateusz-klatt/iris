@@ -21,6 +21,12 @@ const translation = {
     path: "المسار",
     holder: "محتجز بواسطة",
   },
+  resources: {
+    title: "الموارد المشتركة",
+    hint: "يحجز الوكلاء هذه الموارد قبل استخدامها، مثل حاسوب للأعمال الثقيلة. الحجز مجرد اتفاق: فهو لا يمنع أحدًا من استخدام المورد، وإلغاؤه لا يوقف عمل من يحتجزه.",
+    free: "متاح",
+    waiting: "في الانتظار: {{number}}",
+  },
   accountUi: {
     consoleClosed: "تسجيل الدخول إلى لوحة التحكم غير متاح. تواصل مع مالك المركز.",
     sendUncertain: "النتيجة غير معروفة. إعادة المحاولة خلال عشر دقائق تستخدم عملية التسليم نفسها.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "تأتي حالة كل عميل من آخر تقرير doctor. شغّل {{command}} على هذا الحاسوب لتحديثه.",
     doctorReload: "إعادة تحميل آخر تقرير doctor",
     doctorUnknownHost: "doctor قديم جدًا لا يذكر اسم جهازه",
+    doctorSystemUnknown: "نظام التشغيل غير معروف",
     doctorStale: "فُحص قبل أكثر من يوم، لذا لا يقول الكثير عن العميل الآن.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "قديم (>24 ساعة)",

@@ -18,6 +18,14 @@ cooperative: it helps sessions that use it avoid each other, and it is not acces
   reported, and the git guard checks staged paths only if it is installed, and
   `git commit --no-verify` skips it. Outside those mediated actions a claim is advice. When you
   meet someone else's claim, message its holder or ask the user. Never work around it.
+- **Shared resources.** Agents also share things that aren't files, such as a computer for a full
+  test run or a browser. `claims` lists them in `resources`, with their holders. Before you use one,
+  call `claim` with its name in `resource`. If another session holds it, do something else until
+  a notification says that it is free. It is yours only until `expires_at`: make the same call again
+  before then if you need more time, and `release` it as soon as you are done. If you lose it, stop
+  what you run there. If you start another CLI for that work, let it make the call, or tell it that
+  it works under your reservation: it is a session of its own and would be refused. Iris stops
+  nothing by itself and doesn't know whether your work still runs.
 - **Messages.** Use `peers` with `state: "live"` to find the agents that are running, and name each
   recipient explicitly in `send`.
   `human` is the person on this repository. Reply with `reply_to` so a thread stays together.
@@ -41,6 +49,8 @@ cooperative: it helps sessions that use it avoid each other, and it is not acces
 - Claims block only what a hook mediates: a visible edit tool on clients whose hooks can deny it,
   and staged paths when `iris guard install` was run (D2, docs/guard.md). Saying "advice" for the
   rest keeps the paragraph from promising protection Iris does not give.
+- A shared resource is only a name (ADR 056). Iris knows nothing about the computer or the browser
+  behind it, so the paragraph says what the holder has to do: ask first, renew in time, stop, release.
 - Recipients are named because `send` has no broadcast. An agent that guesses a name gets an error
   rather than a silent drop.
 - Accepted and handled are separate states (ADR 005), and handled is the recipient's own word.

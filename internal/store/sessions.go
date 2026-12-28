@@ -29,6 +29,7 @@ type Request struct {
 	DryRun                   bool              `json:"dry_run"`
 	Before                   string            `json:"before"`
 	CheckedAt                string            `json:"checked_at"`
+	Platform                 string            `json:"platform,omitempty"`
 	Clients                  []map[string]any  `json:"clients"`
 	CurrentDamagedEndMarkers *int              `json:"current_damaged_end_markers,omitempty"`
 	EndMarkerScanIncomplete  *bool             `json:"end_marker_scan_incomplete,omitempty"`
@@ -109,14 +110,18 @@ type Request struct {
 	// leaves out (ADR 033).
 	Checkout *ClaimGroup `json:"checkout,omitempty"`
 	Claims   []ClaimSpec `json:"claims,omitempty"`
-	Kind     string      `json:"kind"`
-	Path     string      `json:"path"`
-	RepoWide bool        `json:"repo_wide"`
-	TTLS     int64       `json:"ttl_s"`
-	Fence    int64       `json:"fence"`
-	All      bool        `json:"all"`
-	Token    string      `json:"token"`
-	To       []string    `json:"to"`
+	// Resource names a shared resource, and New lets the call make the name (ADR 056). Only the retry
+	// hash of claim_resource includes them.
+	Resource string   `json:"resource,omitempty"`
+	New      bool     `json:"new,omitempty"`
+	Kind     string   `json:"kind"`
+	Path     string   `json:"path"`
+	RepoWide bool     `json:"repo_wide"`
+	TTLS     int64    `json:"ttl_s"`
+	Fence    int64    `json:"fence"`
+	All      bool     `json:"all"`
+	Token    string   `json:"token"`
+	To       []string `json:"to"`
 	// MessageIDs are the messages a console showed and marks read. Only its two read actions use
 	// them, and no retry hash includes them.
 	MessageIDs []string `json:"message_ids,omitempty"`
@@ -803,6 +808,11 @@ func (t *transaction) sessionResponse(e execution, lease int64, classified, omit
 			return nil, err
 		}
 		addSessionLists(out, e.Name, peers, claims)
+		if classified {
+			if err = t.addResources(out, e.ID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	unread, err := t.unreadMail(e.AgentID)
 	if err != nil {
@@ -1140,12 +1150,15 @@ func (t *transaction) slotAgent(repo, host, client, worktree string, fresh bool)
 }
 
 // hooksSeen is, for each client on host, when its hooks last reached the hub, or nothing for a
-// client whose hooks never did. iris doctor shows it as the client's last hook.
-func (t *transaction) hooksSeen(host string) (map[string]any, error) {
+// client whose hooks never did. iris doctor shows it as the client's last hook. Windows and WSL on
+// one computer can share a host name, so with a platform it leaves out the sessions of the other
+// one, which their folder tells. A session without a folder can be on either and counts for both.
+func (t *transaction) hooksSeen(host, platform string) (map[string]any, error) {
 	if host == "" {
 		return nil, fail("bad_request", "host is required")
 	}
-	rows, err := t.rows("SELECT client,MAX(hook_seen_ms) FROM Execution WHERE host_id=? AND hook_seen_ms>0 GROUP BY client", host)
+	rows, err := t.rows(`SELECT client,MAX(hook_seen_ms) FROM Execution WHERE host_id=?1 AND hook_seen_ms>0
+ AND (?2='' OR worktree='' OR (worktree GLOB '[A-Za-z]:*' OR replace(substr(worktree,1,2),'\','/')='//')=(?2='windows')) GROUP BY client`, host, platform)
 	if err != nil {
 		return nil, err
 	}

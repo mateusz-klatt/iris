@@ -21,6 +21,12 @@ const translation = {
     path: "パス",
     holder: "保持者",
   },
+  resources: {
+    title: "共有リソース",
+    hint: "エージェントは使う前にこれらを予約します。たとえば、負荷の高い作業に使うコンピューターです。予約は取り決めにすぎません。ほかの利用を防ぐものではなく、取り消しても保持者の作業は止まりません。",
+    free: "空き",
+    waiting: "待機中: {{number}}",
+  },
   accountUi: {
     consoleClosed: "コンソールへのサインインは利用できません。ハブの所有者にお問い合わせください。",
     sendUncertain: "結果を確認できません。10分以内に再試行すると、同じ配信が使用されます。",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "各クライアントの状態は最新の doctor レポートに基づきます。更新するには、このコンピューターで {{command}} を実行してください。",
     doctorReload: "最新の doctor レポートを再読み込み",
     doctorUnknownHost: "マシン名を送らない古い doctor",
+    doctorSystemUnknown: "システムは不明",
     doctorStale: "確認後 1 日を過ぎているため、現在のクライアントの状態はほとんどわかりません。",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "古いレポート（24時間超）",

@@ -22,7 +22,11 @@ const waitLimit = time.Hour
 // is stored as null and stays repository-wide. Under repository the stored key is
 // ignored by took, blocked and wake (ADR 037).
 func (t *transaction) wait(e execution, repo, key, kind, worktreeKey string) error {
-	until := t.s.clock.Now().Add(waitLimit).UnixMilli()
+	return t.waitTill(e, repo, key, kind, worktreeKey, t.s.clock.Now().Add(waitLimit).UnixMilli())
+}
+
+// waitTill is wait with an end of its own, for a shared resource (ADR 056).
+func (t *transaction) waitTill(e execution, repo, key, kind, worktreeKey string, until int64) error {
 	_, err := t.exec(`INSERT INTO Waiter(execution_id,repository_id,path_key,kind,expires_ms,worktree_key) VALUES(?,?,?,?,?,NULLIF(?,''))
  ON CONFLICT(execution_id,path_key,kind) DO UPDATE SET expires_ms=MAX(Waiter.expires_ms,excluded.expires_ms),repository_id=excluded.repository_id,worktree_key=excluded.worktree_key`, e.ID, repo, key, kind, until, worktreeKey)
 	return err
@@ -112,7 +116,12 @@ func (t *transaction) blocked(scope string, w waiter, cs []claim) (bool, error) 
 		if exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, incoming, w.worktreeKey) {
 			continue
 		}
-		family, err := t.related(w.execution, c.Execution)
+		// A session may use a resource that its ancestor holds, but not one that its own subagent holds.
+		shares := t.related
+		if isResourceKey(w.key) {
+			shares = t.descends
+		}
+		family, err := shares(w.execution, c.Execution)
 		if err != nil {
 			return false, err
 		}

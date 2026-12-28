@@ -29,7 +29,7 @@ func TestSessionTextListsActivePeersAndCountsTheRest(t *testing.T) {
 	})
 	want := "Iris handle: ex_1 (claude-self).\n" +
 		"Unread messages: 2.\n" +
-		"Paths you were refused that are free now: 3. Use the claims tool.\n" +
+		"Claims you were refused that are free now: 3. Use the claims tool.\n" +
 		"Peers:\n" +
 		"- m-peer (claude, active, branch feature)\n" +
 		"- a-peer (codex, active, branch -)\n" +

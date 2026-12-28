@@ -21,6 +21,12 @@ const translation = {
     path: "Jalur",
     holder: "Dipegang oleh",
   },
+  resources: {
+    title: "Sumber daya bersama",
+    hint: "Agen mereservasinya sebelum memakainya, misalnya komputer untuk pekerjaan berat. Reservasi hanyalah kesepakatan: tidak menghalangi siapa pun, dan mencabutnya tidak menghentikan pekerjaan pemegangnya.",
+    free: "Tersedia",
+    waiting: "Menunggu: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Akses masuk ke konsol tidak tersedia. Hubungi pemilik hub.",
     sendUncertain: "Hasilnya belum diketahui. Mencoba lagi dalam sepuluh menit menggunakan pengiriman yang sama.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Status setiap klien berasal dari laporan doctor terakhir. Jalankan {{command}} di komputer ini untuk memperbaruinya.",
     doctorReload: "Muat ulang laporan doctor terakhir",
     doctorUnknownHost: "doctor versi lama yang tidak mencantumkan nama komputernya",
+    doctorSystemUnknown: "Sistem tidak diketahui",
     doctorStale: "Diperiksa lebih dari sehari lalu, jadi kini hanya sedikit menggambarkan klien.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Kedaluwarsa (>24 jam)",

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -25,13 +26,13 @@ func TestTheLastHookComesFromTheHubForThisHost(t *testing.T) {
 		{"a broken answer", func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{`)) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var host string
+			var host, platform string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case tokenScopePath:
 					writeBoundScope(w)
 				case "/v1/hooks/seen":
-					host = r.URL.Query().Get("host")
+					host, platform = r.URL.Query().Get("host"), r.URL.Query().Get("platform")
 					tc.answer(w)
 				default:
 					w.WriteHeader(http.StatusOK)
@@ -47,8 +48,8 @@ func TestTheLastHookComesFromTheHubForThisHost(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if host != "this-host" {
-				t.Fatalf("asked about %q", host)
+			if host != "this-host" || platform != runtime.GOOS {
+				t.Fatalf("asked about %q on %q", host, platform)
 			}
 			for _, row := range res.Report.Clients {
 				want := ""

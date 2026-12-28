@@ -21,6 +21,12 @@ const translation = {
     path: "Cale",
     holder: "Deținut de",
   },
+  resources: {
+    title: "Resurse partajate",
+    hint: "Agenții le rezervă înainte de a le folosi, de exemplu un computer pentru lucru intensiv. O rezervare este doar o înțelegere: nu împiedică pe nimeni să folosească resursa, iar revocarea ei nu oprește lucrul deținătorului.",
+    free: "Liberă",
+    waiting: "În așteptare: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Autentificarea în consolă nu este disponibilă. Contactați proprietarul hubului.",
     sendUncertain: "Rezultatul este necunoscut. O nouă încercare în decurs de zece minute folosește aceeași livrare.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Starea fiecărui client provine din ultimul raport doctor. Rulați {{command}} pe acest computer pentru a-l actualiza.",
     doctorReload: "Reîncarcă ultimul raport doctor",
     doctorUnknownHost: "Un doctor prea vechi pentru a indica numele computerului",
+    doctorSystemUnknown: "Sistem necunoscut",
     doctorStale: "Verificat acum mai mult de o zi, deci spune puțin despre client acum.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Învechit (>24 h)",

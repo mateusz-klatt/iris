@@ -111,7 +111,7 @@ func (t *transaction) consoleClaims(r Request) (map[string]any, error) {
 	visible, visibleArgs := t.repositoryVisibleSQL("c.repository_id")
 	holderVisibleSQL, holderVisibleArgs := t.repositoryVisibleSQL("a.repository_id")
 
-	where := "c.revoked_ms IS NULL AND " + overviewAgentFilterSQL + visible +
+	where := "c.revoked_ms IS NULL AND " + notResources("c.repository_id") + " AND " + overviewAgentFilterSQL + visible +
 		" AND " + connectorLiveSQL + " AND (c.expires_ms IS NULL OR c.expires_ms>?)"
 	args := slices.Concat(holderVisibleArgs, visibleArgs, liveArgs, []any{now})
 	if r.RepositoryID != "" {
@@ -212,5 +212,15 @@ func (t *transaction) consoleClaims(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	out["claims"] = claims
+	if r.Before == "" && t.console.Role == "operator" {
+		resources, err := t.listResources("", true)
+		if err != nil {
+			return nil, err
+		}
+		for _, resource := range resources {
+			delete(resource, "fence")
+		}
+		out["resources"] = resources
+	}
 	return out, nil
 }
