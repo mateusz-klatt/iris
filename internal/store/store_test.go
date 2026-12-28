@@ -774,3 +774,24 @@ func TestEventsMarkMailAlreadyFetched(t *testing.T) {
 		t.Fatal(after)
 	}
 }
+
+// A fetch that asks for a receipt leaves the mail needing attention until the receipt arrives (ADR
+// 010). When the receipt is lost and the agent acknowledges the mail, nobody waits for it any more, so
+// its event needs no attention either.
+func TestEventsMarkMailAcknowledgedWithoutAReceipt(t *testing.T) {
+	s, _, _ := testStore(t)
+	a, _ := session(t, s, 1)
+	b, br := session(t, s, 2)
+	name := br["agent"].(map[string]any)["name"].(string)
+	call(t, s, "messages", Request{ExecutionID: a.ExecutionID, Generation: a.Generation, Key: "m", To: []string{name}, Body: "x"})
+	fetch := b
+	fetch.Receipt = true
+	mail := call(t, s, "inbox", fetch)["deliveries"].([]map[string]any)[0]
+	if out := call(t, s, "events", b); out["pending"] != 1 || out["events"].([]map[string]any)[0]["settled"] != nil {
+		t.Fatalf("fetched, and no receipt yet: %v", out)
+	}
+	call(t, s, "ack", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Attempt: number(mail["attempt"]), Key: mail["id"].(string)})
+	if out := call(t, s, "events", b); out["pending"] != 0 || out["events"].([]map[string]any)[0]["settled"] != true {
+		t.Fatalf("acknowledged: %v", out)
+	}
+}
