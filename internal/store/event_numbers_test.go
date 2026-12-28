@@ -129,15 +129,15 @@ func TestOtherAgentsTrafficLeavesEventsAndAttentionUnchanged(t *testing.T) {
 
 func TestPerAgentRetentionAndSweepQueryPlan(t *testing.T) {
 	s, clock, _ := testStore(t)
-	holder, ho := session(t, s, 1)
-	slow, _ := session(t, s, 2)
+	holder, _ := session(t, s, 1)
+	slow, so := session(t, s, 2)
 	fast, fo := session(t, s, 3)
 	unmonitored, _ := session(t, s, 4)
 
 	// Slow holds a cursor at 0; fast reads past its own event; unmonitored receives a claim_available with no cursor.
 	slowRead := slow
 	slowRead.ConsumerID, slowRead.After = "iris-watch", 0
-	call(t, s, "messages", mailTo(holder, "to-slow", agentName(ho)))
+	call(t, s, "messages", mailTo(holder, "to-slow", agentName(so)))
 	call(t, s, "messages", mailTo(holder, "to-fast", agentName(fo)))
 	call(t, s, "claim", claimRequest(holder, "held", "held.go", "exact"))
 	expectError(t, s, "claim", claimRequest(unmonitored, "wait", "held.go", "exact"), "conflict")
@@ -163,6 +163,9 @@ func TestPerAgentRetentionAndSweepQueryPlan(t *testing.T) {
 	unmonAgent := agentOf(t, s, unmonitored)
 	if n := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=?", fastAgent); n != 0 {
 		t.Fatalf("fast agent's passed events stayed: %d", n)
+	}
+	if n := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=? AND kind='inbox_changed'", agentOf(t, s, slow)); n == 0 {
+		t.Fatal("the slow agent lost the event of mail that its monitor hasn't seen")
 	}
 	if n := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id=? AND kind='claim_available'", unmonAgent); n != 1 {
 		t.Fatalf("unmonitored agent lost claim_available before 7d: %d", n)

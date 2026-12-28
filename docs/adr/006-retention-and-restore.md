@@ -663,7 +663,7 @@ wait grew with the number of events that stay, not with the few hundred that go.
 - **Step 1** now lists the events that may go on a read-only connection, as step 3 does with
   Executions. With the writer it looks up only these, and checks again that no monitor waits for them,
   because a cursor can have gone back since. An event that a monitor has passed in between goes with the
-  next sweep. The clock is read once, before the list, so the marks and the deletion agree on what is
-  old. The mark still advances in the transaction that deletes the events.
+  next sweep. The mark still advances in the transaction that deletes the events, by the same reading of
+  the clock.
 - **Step 4** worked out the set of removable repositories five times, and each time it read every retry
   record. It now does so once.

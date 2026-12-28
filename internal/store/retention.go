@@ -105,18 +105,19 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 // sweepHistory prunes events, retry records and finished claims, and saves the clocks. It lists the
 // events without holding the writer, because that means reading all of them.
 func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) error {
-	// One reading serves the whole step. With two, an event that came of age in between
-	// would be deleted without its mark, and a monitor would miss it without a reset.
-	now := s.clock.Now()
-	ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
 	var events string
 	err := s.readTransact(ctx, func(t *transaction) error {
-		return t.row(sweepListEventsSQL, ms(eventHorizon), ms(eventSettled)).Scan(&events)
+		now := t.s.clock.Now()
+		return t.row(sweepListEventsSQL, now.Add(-eventHorizon).UnixMilli(), now.Add(-eventSettled).UnixMilli()).Scan(&events)
 	})
 	if err != nil {
 		return err
 	}
 	return s.transact(ctx, func(t *transaction) error {
+		// One reading serves the marks and the deletions. With two, an event that came of age in
+		// between would be deleted without its mark, and a monitor would miss it without a reset.
+		now := t.s.clock.Now()
+		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
 		retryCutoff := t.retryNow() - operationHorizon.Milliseconds()
 		if _, err := t.exec(sweepPruneMarksSQL, ms(eventHorizon), ms(eventSettled), events); err != nil {
 			return err
