@@ -735,12 +735,12 @@ and no mailbox is, the date of decision 10 decides.
 **What stays as it was.** In a repository that has mail, that lives or that somebody has set up, a lost
 mailbox starts no clock, because its client can be asleep. An ended mailbox there retires after 30 days, and
 if that leaves the repository empty, its own 30 days start then. A contact is the exception: it is a setting
-only as long as its mailbox. If it was the only thing that kept the repository, both go together. The record
-of the shared resources (ADR 056) has no mailbox, so this rule never takes it.
+only as long as its mailbox. Once that has retired, the repository can be silent. The record of the shared
+resources (ADR 056) has no mailbox, so this rule never takes it.
 
-**Past waits.** The sweep now removes a wait 30 days after its end, as it does with claims. Until now a past
-wait went when a claim in that repository was released, or with its session. Without a claim there, and with
-a session that mail keeps for good, the wait kept the repository for good, too.
+**Past waits.** What is left of a wait now goes 30 days after its time was over, as with claims. Until now a
+past wait went when a claim in that repository was released, or with its session. Without a claim there, and
+with a session that mail keeps for good, the wait kept the repository for good, too.
 
 ### What follows
 
@@ -750,11 +750,11 @@ a session that mail keeps for good, the wait kept the repository for good, too.
   mailbox's label and tone, and a merge by `iris admin merge`: two checkouts that only the merge had joined
   become two repositories again.
 - **Somebody comes back during the sweep.** A session that registers before step 2 has its old mailbox back,
-  and nothing is silent. One that registers later gets a new mailbox, and step 4 leaves the repository alone.
+  if that hasn't retired before, and nothing is silent. One that registers later gets a new mailbox, and step 4 leaves the repository alone.
 - **Somebody sets it up during the sweep.** Access that an account gets, or a setting that changes, counts if
-  it commits before step 4. The repository then stays, and the sweep signs nobody out. If its mailboxes have
-  retired by then, it is empty like any other repository, and its 30 days count from when they retired. The
-  same holds after a deletion that had to wait and after a sweep that failed.
+  it commits before step 4. This rule then leaves the repository alone, and so the account stays signed in,
+  too. If its mailboxes have retired by then, the repository is empty like any other, and its 30 days count
+  from when they retired. The same holds after a deletion that had to wait and after a sweep that failed.
 - **Somebody uses `iris admin forget`.** The sweep decides by what is still stored. If the mailbox that was
   used last is forgotten and only older ones are left, the repository can be silent at once.
 - **After a restore, or when the hub was off for long.** The 30 days are wall time. A session that was active

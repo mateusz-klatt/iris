@@ -330,8 +330,8 @@ func (s *Store) RunSweeps(ctx context.Context, every time.Duration, log io.Write
 			// The hub is stopping; a sweep it cut short is not a failure to report.
 		case err != nil:
 			_, _ = fmt.Fprintf(log, "iris: retention sweep failed: %v\n", err)
-		case first || removed["events"]+removed["operations"]+removed["claims"]+removed["executions"]+removed["agents"]+removed["repositories"] > 0:
-			_, _ = fmt.Fprintf(log, "iris: retention sweep removed %d events, %d idempotency records, %d finished claims, %d Executions, retired %d Agents and removed %d repositories\n", removed["events"], removed["operations"], removed["claims"], removed["executions"], removed["agents"], removed["repositories"])
+		case first || removed["events"]+removed["operations"]+removed["claims"]+removed["waits"]+removed["executions"]+removed["agents"]+removed["repositories"] > 0:
+			_, _ = fmt.Fprintf(log, "iris: retention sweep removed %d events, %d idempotency records, %d finished claims, %d past waits, %d Executions, retired %d Agents and removed %d repositories\n", removed["events"], removed["operations"], removed["claims"], removed["waits"], removed["executions"], removed["agents"], removed["repositories"])
 		}
 	}
 	report(true)

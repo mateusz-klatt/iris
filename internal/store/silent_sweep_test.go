@@ -218,8 +218,8 @@ func TestASilentRepositoryWaitsForItsLastSession(t *testing.T) {
 }
 
 // Whoever sets a silent repository up before it goes keeps it, also when its mailboxes have retired by
-// then: with access for an account, or with a setting. The sweep takes no access away then and signs nobody
-// out. The repository is empty like any other, and its 30 days started when the mailboxes retired.
+// then: with access for an account, which then stays signed in, or with a setting. The repository is empty
+// like any other then, and its 30 days started when the mailboxes retired.
 func TestASilentRepositoryThatIsSetUpInTimeStays(t *testing.T) {
 	for _, when := range []struct {
 		name     string
