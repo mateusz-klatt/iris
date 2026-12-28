@@ -148,17 +148,18 @@ func TestChangeWakesOnlyTheAgentsItConcerns(t *testing.T) {
 	})
 }
 
-// The worker has seen the first message but not the second one, which comes before the streams wait again.
+// The worker has seen the first message but not the second one, which comes before the streams wait
+// again. It is for another agent, whose stream only a second look can wake.
 func TestChangeRightAfterTheLookIsNotMissed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, server := idleMemoryHub(t)
-		sessions, sockets := watchedAgents(t, server, 2)
+		sessions, sockets := watchedAgents(t, server, 3)
 		real := h.streamMarks
 		var second atomic.Bool
 		h.streamMarks = func(ctx context.Context, reads []store.StreamRead) ([]string, error) {
 			marks, err := real(ctx, reads)
 			if err == nil && second.CompareAndSwap(true, false) {
-				err = wakeOrderMessage(ctx, h, sessions[0], sessions[1], "second")
+				err = wakeOrderMessage(ctx, h, sessions[0], sessions[2], "second")
 			}
 			return marks, err
 		}
@@ -168,8 +169,48 @@ func TestChangeRightAfterTheLookIsNotMissed(t *testing.T) {
 		}
 		time.Sleep(5 * streamCoalesce)
 		synctest.Wait()
-		if frames, closed, err := sockets[1].snapshot(); second.Load() || closed || len(frames) != 2 {
-			t.Fatalf("two messages gave the frames %v, closed %v, %v", frames, closed, err)
+		for i, want := range []int{0, 1, 1} {
+			if frames, closed, err := sockets[i].snapshot(); second.Load() || closed || len(frames) != want {
+				t.Errorf("stream %d has %v, closed %v, %v, want %d frames", i+1, frames, closed, err, want)
+			}
+		}
+	})
+}
+
+// A look that takes long finds the lease of the first session over. The session gets credit for that
+// stall, so its stream stays open. When its lease is really over, the look finds the same as before.
+func TestStreamEndsAfterAnEarlierRefusalThatDidNotHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, server := idleMemoryHub(t)
+		sessions, sockets := watchedAgents(t, server, 2) // the first one's lease now lasts a minute
+		real := h.streamMarks
+		var refused atomic.Int64
+		h.streamMarks = func(ctx context.Context, reads []store.StreamRead) ([]string, error) {
+			if refused.Load() == 0 {
+				time.Sleep(6 * time.Second)
+			}
+			marks, err := real(ctx, reads)
+			for _, mark := range marks {
+				if mark == "" {
+					refused.Add(1)
+				}
+			}
+			return marks, err
+		}
+		time.Sleep(57 * time.Second)
+		request(t, server, http.MethodPost, "/v1/executions/"+sessions[1]["execution_id"].(string)+"/heartbeat", map[string]any{"generation": 1, "source": "watch"}, http.StatusOK)
+		time.Sleep(8 * time.Second)
+		synctest.Wait()
+		if _, closed, err := sockets[0].snapshot(); refused.Load() != 1 || closed {
+			t.Fatalf("%d refusals after the stall, closed %v, %v, want one and an open stream", refused.Load(), closed, err)
+		}
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		if _, closed, err := sockets[0].snapshot(); !closed || websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Errorf("a lost session kept its stream after %d refusals: closed %v, %v", refused.Load(), closed, err)
+		}
+		if _, closed, err := sockets[1].snapshot(); closed {
+			t.Errorf("the other session's stream ended: %v", err)
 		}
 	})
 }

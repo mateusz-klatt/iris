@@ -139,23 +139,28 @@ func TestStreamMarkChangesWithTheNextRead(t *testing.T) {
 				}
 				return marks[1]
 			}
-			read := func() string {
+			read := func() (result string, refused bool) {
 				r := f.reader
 				r.After = position
 				out, err := s.CallAuthorized(t.Context(), principal, "events", r)
 				if err != nil {
-					return err.Error()
+					return err.Error(), true
 				}
-				return fmt.Sprint(out["stream"], out["reset"], out["events"])
+				return fmt.Sprint(out["stream"], out["reset"], out["events"]), false
 			}
-			markBefore, readBefore := mark(), read()
+			markBefore := mark()
+			readBefore, _ := read()
 			tc.change(t, f)
-			markAfter, readAfter := mark(), read()
+			markAfter := mark()
+			readAfter, refused := read()
 			if got := readBefore != readAfter; got != tc.wakes {
 				t.Errorf("the next read gives %q after %q, want a difference: %v", readAfter, readBefore, tc.wakes)
 			}
 			if got := markBefore != markAfter; got != tc.wakes {
 				t.Errorf("the mark is %q after %q, want a difference: %v", markAfter, markBefore, tc.wakes)
+			}
+			if empty := markAfter == ""; empty != refused {
+				t.Errorf("the mark is %q, and the next read gives %q", markAfter, readAfter)
 			}
 		})
 	}
@@ -172,7 +177,7 @@ func TestStreamMarksKeepTokensApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	both, err := s.StreamMarks(t.Context(), []StreamRead{otherHost, owner})
-	if err != nil || both[0] == alone[0] || both[1] != alone[0] {
+	if err != nil || both[0] != "" || both[1] != alone[0] {
 		t.Errorf("a token of another host and the owner's give %q, %v, want a refusal and %q", both, err, alone[0])
 	}
 }

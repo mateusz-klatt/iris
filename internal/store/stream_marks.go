@@ -15,7 +15,9 @@ type StreamRead struct {
 
 // StreamMarks gives each stream a mark, all from one snapshot. While a mark stays the same, the
 // stream's next read would be allowed as before and find nothing new. The checks and numbers are those
-// of the read itself, so a new rule for that read also changes the marks.
+// of the read itself, so a new rule for that read also changes the marks. A refused read has an empty
+// mark, and the next one can still be allowed: after a stall of the hub, the expiry that runs before the
+// read prolongs a lease that is over in this snapshot.
 func (s *Store) StreamMarks(ctx context.Context, reads []StreamRead) ([]string, error) {
 	marks := make([]string, len(reads))
 	err := s.readFrom(ctx, s.authDB, func(t *transaction) error {
@@ -45,7 +47,7 @@ func (t *transaction) streamMark(read StreamRead) (string, error) {
 	}
 	var refused *Error
 	if errors.As(err, &refused) {
-		return refused.Code, nil
+		return "", nil
 	}
 	return fmt.Sprintf("%s %d", e.AgentID, high), err
 }

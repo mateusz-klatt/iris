@@ -46,7 +46,7 @@ type streamWakes struct {
 }
 
 // agentStream is the open stream of one Execution. Only the worker uses its mark,
-// which is from the last look and empty before the first one.
+// which is from the last look. It is empty before the first one and after a refusal.
 type agentStream struct {
 	*wake
 	read store.StreamRead
@@ -151,7 +151,8 @@ func (h *Hub) runStreamWakes(ctx context.Context, w *streamWakes, changes <-chan
 // wakeAgents looks once, without the writer, at what the next read of each stream
 // depends on, and wakes the streams for which that has changed. A stream that reads
 // between a commit and the look is woken once more than it needs. None is missed: a
-// later commit brings another look, which finds a mark that differs from this one.
+// later commit brings another look, which finds a mark that differs from this one. An
+// empty mark never counts as seen, so a stream that may not read is woken until it ends.
 func (h *Hub) wakeAgents(ctx context.Context, streams []*agentStream) {
 	if len(streams) == 0 {
 		return
@@ -167,7 +168,7 @@ func (h *Hub) wakeAgents(ctx context.Context, streams []*agentStream) {
 	for i, stream := range streams {
 		if err != nil {
 			stream.signal()
-		} else if marks[i] != stream.mark {
+		} else if marks[i] == "" || marks[i] != stream.mark {
 			stream.mark = marks[i]
 			stream.signal()
 		}
