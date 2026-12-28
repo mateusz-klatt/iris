@@ -51,13 +51,38 @@ const executionRemovable = `SELECT EXISTS(SELECT 1 FROM Execution x WHERE x.id=?
  AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.parent_id=x.id)
  AND NOT ` + heirNeedsIt + `)`
 
+// usedSince says that the Execution x lives, was seen after the cutoff or sent mail.
+const usedSince = `(x.state='active' OR x.last_seen_ms>?1 OR EXISTS (SELECT 1 FROM Message WHERE sender_execution_id=x.id))`
+
+// silentRepositories lists the repositories that only their old mailboxes keep: nobody has set them up,
+// they hold no mail, and nobody has worked there since the cutoff. How the last session went makes no
+// difference, and neither does whether it is still stored. A retired mailbox still says when that was, so
+// a repository stays on the list until a sweep has removed it.
+//
+// The conditions about mail are those of the view RetentionEmptyRepository. With fewer, mailboxes would
+// retire in a repository that then stays.
+const silentRepositories = `SELECT r.id FROM Repository r
+ WHERE r.case_policy='folded' AND r.conflict_action='deny' AND r.auto_claim_scope='repository' AND r.contact_agent_id IS NULL
+ AND NOT EXISTS (SELECT 1 FROM ConsoleRepositoryAccess WHERE repository_id=r.id)
+ AND EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id AND (client='human' OR latest_terminal_ms>?1))
+ AND NOT EXISTS (SELECT 1 FROM Claim WHERE repository_id=r.id AND (revoked_ms IS NULL OR revoked_ms>?1))
+ AND NOT EXISTS (SELECT 1 FROM Waiter WHERE repository_id=r.id AND expires_ms>?1)
+ AND NOT EXISTS (SELECT 1 FROM Message WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM Agent a JOIN Delivery d ON d.recipient_agent_id=a.id WHERE a.repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM Agent a JOIN Execution x ON x.agent_id=a.id WHERE a.repository_id=r.id AND ` + usedSince + `)
+ AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.repository_id=r.id AND ` + usedSince + `)`
+
+// retireAgents retires every mailbox of the silent repositories, and in the others each one whose last
+// session ended long enough ago.
 const retireAgents = `UPDATE Agent SET retired_ms=?1
- WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
+ WHERE retired_ms IS NULL AND (repository_id IN (SELECT value FROM json_each(?3))
+ OR (client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
  AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.agent_id=Agent.id AND x.state='active')
  AND NOT EXISTS (SELECT 1 FROM Delivery d WHERE d.recipient_agent_id=Agent.id
   AND NOT EXISTS (SELECT 1 FROM Ack WHERE delivery_id=d.id))
  AND NOT EXISTS (SELECT 1 FROM Execution x JOIN Claim c ON c.execution_id=x.id WHERE x.agent_id=Agent.id
-  AND c.revoked_ms IS NULL AND (c.expires_ms IS NULL OR c.expires_ms>?1))`
+  AND c.revoked_ms IS NULL AND (c.expires_ms IS NULL OR c.expires_ms>?1))))`
 
 const purgeRetiredAgents = `DELETE FROM Agent WHERE retired_ms IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM Execution WHERE agent_id=Agent.id)
@@ -69,8 +94,10 @@ const purgeRetiredAgents = `DELETE FROM Agent WHERE retired_ms IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM ConsoleOperation o, json_each(o.recipient_ids_json) j
   WHERE o.tombstone=0 AND o.message_id IS NOT NULL AND o.result_json IS NOT NULL AND j.value=Agent.id)`
 
+// removableRepositories lists the empty repositories that nothing names any more, if they have been empty
+// since the cutoff or are among the silent ones.
 const removableRepositories = `SELECT r.id FROM Repository r
- WHERE r.empty_since_ms<=? AND r.id IN (SELECT id FROM RetentionEmptyRepository)
+ WHERE (r.empty_since_ms<=?1 OR r.id IN (SELECT value FROM json_each(?2))) AND r.id IN (SELECT id FROM RetentionEmptyRepository)
  AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM Execution WHERE repository_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM Claim WHERE repository_id=r.id)
@@ -81,8 +108,8 @@ const removableRepositories = `SELECT r.id FROM Repository r
   json_tree(CASE WHEN json_valid(o.result_json) THEN o.result_json END) j
   WHERE j.key='repository_id' AND j.type='text')`
 
-// Sweep prunes aged coordination history, retires qualifying ended mailboxes and removes
-// repositories that have been empty long enough (ADR 006). It preserves mail and the records
+// Sweep prunes aged coordination history, retires qualifying mailboxes and removes
+// repositories that have been empty or silent long enough (ADR 006). It preserves mail and the records
 // it still names. Each step commits on its own, so the writer is free between them. A failed
 // step leaves the committed ones in place, and the next sweep continues.
 //
@@ -110,8 +137,11 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	return removed, nil
 }
 
-// sweepHistory prunes events, retry records and finished claims, and saves the clocks. It lists the
-// events without holding the writer, because that means reading all of them.
+// sweepHistory prunes events, retry records, finished claims and past waits, and saves the clocks. It
+// lists the events without holding the writer, because that means reading all of them.
+//
+// A wait goes with its session, too. But mail can keep a session for good, and its wait would keep the
+// repository of the claim that refused it.
 func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) error {
 	var events string
 	err := s.readTransact(ctx, func(t *transaction) error {
@@ -138,6 +168,7 @@ func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) erro
 			{"operations", expireOperations, []any{retryCutoff}},
 			{"operations", expireConsoleOperations, []any{retryCutoff}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
+			{"waits", `DELETE FROM Waiter WHERE expires_ms<?`, []any{ms(finishedHorizon)}},
 		}
 		for _, step := range steps {
 			res, err := t.exec(step.query, step.args...)
@@ -153,16 +184,21 @@ func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) erro
 	})
 }
 
-// retireMailboxes retires ended mailboxes and dates the repositories this leaves empty. The checks,
-// the changes and the console's notification commit together, so a registration or incoming mail
-// that commits first keeps its mailbox. It returns the time by which a session had to end.
+// retireMailboxes retires ended mailboxes and those of silent repositories, and dates the repositories
+// this leaves empty. The checks, the changes and the console's notification commit together, so a
+// registration or incoming mail that commits first keeps its mailbox. It returns the time by which a
+// session had to end.
 func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (cutoff int64, err error) {
 	err = s.transact(ctx, func(t *transaction) error {
 		// Read with the writer in hand: after a long wait, an earlier time could precede the
 		// moment a repository became empty.
 		now := t.s.clock.Now().UnixMilli()
 		cutoff = now - finishedHorizon.Milliseconds()
-		res, err := t.exec(retireAgents, now, cutoff)
+		silent, err := t.silentRepositories(cutoff)
+		if err != nil {
+			return err
+		}
+		res, err := t.exec(retireAgents, now, cutoff, silent)
 		if err != nil {
 			return err
 		}
@@ -177,6 +213,12 @@ func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (
 		return t.announceCleanup(removed["agents"])
 	})
 	return cutoff, err
+}
+
+// silentRepositories returns the ids of the silent repositories as a JSON array.
+func (t *transaction) silentRepositories(cutoff int64) (ids string, err error) {
+	err = t.row("SELECT json_group_array(id) FROM ("+silentRepositories+")", cutoff).Scan(&ids)
+	return ids, err
 }
 
 // announceCleanup gives the legacy console, which reads the Event cursor, one change to observe
@@ -241,16 +283,24 @@ func (s *Store) sweepExecutions(ctx context.Context, cutoff int64, removed map[s
 }
 
 // sweepRepositories deletes the retired mailboxes that nothing refers to any more, and then the
-// repositories that have been empty long enough, with their aliases and console grants.
+// repositories that have been empty long enough or are silent, with their aliases and console grants.
 func (s *Store) sweepRepositories(ctx context.Context, removed map[string]int64) error {
 	return s.transact(ctx, func(t *transaction) error {
+		cutoff := t.s.clock.Now().Add(-finishedHorizon).UnixMilli()
+		// Which repositories are silent is asked again here: since their mailboxes retired, somebody can
+		// have been given access to one or have changed its settings. It is asked before the mailboxes
+		// go, because they say when the repository was last used.
+		silent, err := t.silentRepositories(cutoff)
+		if err != nil {
+			return err
+		}
 		if _, err := t.exec(purgeRetiredAgents); err != nil {
 			return err
 		}
 		// Working out the set reads every retry record, so it is done once, and what follows
 		// takes the repositories from this list.
 		var empty string
-		if err := t.row("SELECT json_group_array(id) FROM ("+removableRepositories+")", t.s.clock.Now().Add(-finishedHorizon).UnixMilli()).Scan(&empty); err != nil {
+		if err := t.row("SELECT json_group_array(id) FROM ("+removableRepositories+")", cutoff, silent).Scan(&empty); err != nil {
 			return err
 		}
 		repos := set{"SELECT value FROM json_each(?)", []any{empty}}
@@ -280,8 +330,8 @@ func (s *Store) RunSweeps(ctx context.Context, every time.Duration, log io.Write
 			// The hub is stopping; a sweep it cut short is not a failure to report.
 		case err != nil:
 			_, _ = fmt.Fprintf(log, "iris: retention sweep failed: %v\n", err)
-		case first || removed["events"]+removed["operations"]+removed["claims"]+removed["executions"]+removed["agents"]+removed["repositories"] > 0:
-			_, _ = fmt.Fprintf(log, "iris: retention sweep removed %d events, %d idempotency records, %d finished claims, %d Executions, retired %d Agents and removed %d repositories\n", removed["events"], removed["operations"], removed["claims"], removed["executions"], removed["agents"], removed["repositories"])
+		case first || removed["events"]+removed["operations"]+removed["claims"]+removed["waits"]+removed["executions"]+removed["agents"]+removed["repositories"] > 0:
+			_, _ = fmt.Fprintf(log, "iris: retention sweep removed %d events, %d idempotency records, %d finished claims, %d past waits, %d Executions, retired %d Agents and removed %d repositories\n", removed["events"], removed["operations"], removed["claims"], removed["waits"], removed["executions"], removed["agents"], removed["repositories"])
 		}
 	}
 	report(true)

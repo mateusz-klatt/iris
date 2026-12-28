@@ -493,15 +493,23 @@ Setup cannot fetch or provision this credential. Back up the database with
 ### Retention and restore (ADR 006)
 
 The hub sweeps at start and then hourly. It drops events after 7 days, idempotency records after a
-day of its own running time ([ADR 047](adr/047-retry-clock.md)), claims finished 30 days ago, and
-terminal Executions last seen more than 30 days ago when no
-retained record needs them. It retires a client Agent at least 30 days after its newest Execution
-entered `ended`, once it has no active or recovering Execution, no unacknowledged incoming delivery,
-and no live claim. Lost and offline Agents start no clock. A retired mailbox stops accepting new
-mail. It remains in retained history with its original name followed by `(retired)` until its
+day of its own running time ([ADR 047](adr/047-retry-clock.md)), claims and waits that were over 30
+days ago, and terminal Executions last seen more than 30 days ago when no retained record needs
+them. It retires a client Agent at least 30 days after its newest Execution entered `ended`, once it
+has no active or recovering Execution, no unacknowledged incoming delivery, and no live claim. Lost
+and offline Agents start no clock, except in a silent repository. A retired mailbox stops accepting
+new mail. It remains in retained history with its original name followed by `(retired)` until its
 references and retry dependencies are gone. The human inbox remains available.
 
-Repositories qualify for removal after 30 continuous days with no client or human mailbox and no
+A silent repository goes with all its mailboxes once it has shown no sign of life for 30 days. Silent
+means that it holds no mail, that nobody has worked, claimed or waited there in that time, that it has no
+person's mailbox, and that nobody has set it up: no console account has been given access to it, and its
+contact, case policy and claim settings are the defaults. It makes no difference whether its last session
+ended or was lost. While something still names a part of it, it waits for a later sweep. A session that
+comes back later makes the repository again, with a new id, and a merge by `iris admin merge` has to be
+repeated then.
+
+Other repositories qualify for removal after 30 continuous days with no client or human mailbox and no
 retained mail, including cross-repository mail. A tombstone alone does not restart the clock. Any
 remaining Agent row or other dependency defers deletion. Removing the repository removes its
 aliases and grants, and revokes affected console sessions. Later discovery can assign a new id.
