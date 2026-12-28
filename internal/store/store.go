@@ -391,7 +391,7 @@ func newStreamID() string {
 // Open opens a store with no external enforcement marker. A persisted SQLite enforcement
 // policy still applies.
 func Open(filename string, clock Clock) (*Store, error) {
-	return openDatabase(filename, clock, "sqlite")
+	return openDatabase(filename, clock, statementDriver)
 }
 
 // OpenWithHostTokens opens a store with an explicit startup requirement for host-bound
@@ -400,7 +400,7 @@ func Open(filename string, clock Clock) (*Store, error) {
 // above it) to a compatibility backup does not move it. A persisted enforcement policy
 // applies in either case.
 func OpenWithHostTokens(filename string, clock Clock, marker string, requireHostTokens bool) (*Store, error) {
-	return openDatabaseWithHostTokens(filename, clock, "sqlite", marker, requireHostTokens)
+	return openDatabaseWithHostTokens(filename, clock, statementDriver, marker, requireHostTokens)
 }
 
 // openDatabase permits tests to wrap the real driver at its I/O boundary.

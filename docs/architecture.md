@@ -985,6 +985,9 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
 Every state change happens in one `BEGIN IMMEDIATE` transaction under `Store.mu`. Marking a thread
 read is an exception: it takes one transaction for each batch of messages. An OS file lock
 stops a second hub on the same database. Read-only console snapshots run outside `Store.mu` (item 5 below).
+Each of the hub's connections keeps up to 256 prepared statements for later calls with the same text
+(`internal/store/statements.go`), because SQLite otherwise spends about half of a request on parsing and
+planning (#974). So a statement's text should not contain its values.
 The hub, backup and restore commands escape database paths in SQLite file URIs so filename
 characters such as `?` and `#` stay part of the path.
 

@@ -628,7 +628,7 @@ INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms)
 			fetched := func() (total int, err error) {
 				err = tx.conn.Raw(func(dc any) error {
 					for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
-						n, _, err := dc.(sqlite.DBStatus).Status(op, true)
+						n, _, err := dc.(*keepingConn).sqliteConn.(sqlite.DBStatus).Status(op, true)
 						if err != nil {
 							return err
 						}
