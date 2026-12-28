@@ -312,7 +312,7 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		if taken, err = r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
-		if err = r.fullSucceeded(ctx, state, repo); err != nil {
+		if err = r.fullSucceeded(ctx, state, repo, run); err != nil {
 			return out, false, err
 		}
 		state.at("shell session")
@@ -337,7 +337,7 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		if taken, err = r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
-		if err = r.fullSucceeded(ctx, state, repo); err != nil {
+		if err = r.fullSucceeded(ctx, state, repo, run); err != nil {
 			return out, false, err
 		}
 	}

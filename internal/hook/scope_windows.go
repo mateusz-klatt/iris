@@ -21,7 +21,7 @@ func (Runner) learnScope([]string) {}
 
 // fullSucceeded keeps no breaker here, but the reconcile still stops when its budget ran out
 // during the status, as it does on Unix, so nothing is published after the hook returned.
-func (Runner) fullSucceeded(ctx context.Context, _ *runState, _ gitinfo.Repo) error {
+func (Runner) fullSucceeded(ctx context.Context, _ *runState, _ gitinfo.Repo, _ *shellRun) error {
 	return ctx.Err()
 }
 
