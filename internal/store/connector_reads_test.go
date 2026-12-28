@@ -145,6 +145,12 @@ func TestConnectorReadProjectionsBoundSQLRows(t *testing.T) {
 					t.Errorf("whoami queried %s", table)
 				}
 			}
+			if strings.Contains(record.SQL, "FROM Repository r") {
+				plan := strings.Join(consoleExplainLines(t, f.s.db, record.SQL, record.Args), "; ")
+				if !strings.Contains(plan, "SEARCH RepositoryAlias "+outsideAliasLookup) {
+					t.Errorf("whoami reads every alias once for each repository: %s", plan)
+				}
+			}
 		}
 		account, _ := out["account"].(map[string]any)
 		if account["id"] != f.account.ID || account["role"] != "member" ||

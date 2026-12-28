@@ -92,7 +92,10 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 			// hub read all of their mail (#795).
 			visible, scope := hostScope{repo: true}.mail()
 			member := func(before ...any) []any { return append(before, scope...) }
-			waiting := []string{"delivery_attention_recipient", "Message EXISTS USING INDEX sqlite_autoindex_Message_1 (id=?)"}
+			message := "Message EXISTS USING INDEX sqlite_autoindex_Message_1 (id=?)"
+			waiting := []string{"delivery_attention_recipient", message}
+			// An event looks up its own delivery, and not all mail that waits for some agent.
+			page := []string{"event_agent_seq", "Delivery USING INDEX sqlite_autoindex_Delivery_1 (id=?)"}
 			for _, query := range []struct {
 				name, sql string
 				args      []any
@@ -101,7 +104,7 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 				{"a member's attention count", pendingDeliveriesSQL + visible, member(agent), waiting},
 				{"a member's pending mail", pendingMailSQL + visible, member(agent), waiting},
 				{"a member's mail to replay", pendingReplaySQL + visible, member(int64(1), agent), waiting},
-				{"a member's event page", fmt.Sprintf(agentEventsSQL, visible), append(member(), int64(0), agent, r.ExecutionID, 100), append(waiting, "event_agent_seq")},
+				{"a member's event page", fmt.Sprintf(agentEventsSQL, visible), append(member(), int64(0), agent, r.ExecutionID, 100), append(page, message)},
 				{"a member's repositories", memberScopeSQL, []any{"account", "outside:host"}, []string{"RepositoryAlias USING COVERING INDEX sqlite_autoindex_RepositoryAlias_1 (alias>? AND alias<?)"}},
 				{"stall credit", creditStallSQL, []any{clock.Tick(), stallStepMS, stallCapMS, s.epoch, clock.Tick() - 10000, clock.Tick(), stallCapMS, clock.Tick()}, []string{"execution_active_deadline"}},
 				{"execution expiry", expireExecutionsSQL, []any{clock.Now().UnixMilli(), s.epoch, clock.Tick()}, []string{"execution_active_deadline"}},
@@ -112,7 +115,7 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 				{"attention count", pendingDeliveriesSQL, []any{agent}, []string{"delivery_attention_recipient"}},
 				{"pending mail and its identity", pendingMailSQL, []any{agent}, []string{"delivery_attention_recipient"}},
 				{"freed paths and their identity", freedPathsSQL, []any{agent, r.ExecutionID}, []string{"event_agent_seq"}},
-				{"event page", fmt.Sprintf(agentEventsSQL, ""), []any{int64(0), agent, r.ExecutionID, 100}, []string{"event_agent_seq", "delivery_attention_recipient"}},
+				{"event page", fmt.Sprintf(agentEventsSQL, ""), []any{int64(0), agent, r.ExecutionID, 100}, page},
 			} {
 				details := queryPlan(t, s, query.sql, query.args...)
 				plan := strings.Join(details, "; ")

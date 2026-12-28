@@ -516,7 +516,7 @@ func rewindBlocked(scope, key, worktreeKey string, cs []claim) bool {
 
 // agentEventsSQL takes the condition of hostScope.mail at its one %s: mail that the token may not
 // see needs no attention either.
-const agentEventsSQL = `SELECT agent_seq,kind,kind='inbox_changed' AND object_id NOT IN (SELECT id FROM Delivery WHERE attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)%s) FROM Event WHERE agent_seq>? AND agent_id=? AND (execution_id IS NULL OR execution_id=?) ORDER BY agent_seq LIMIT ?`
+const agentEventsSQL = `SELECT agent_seq,kind,kind='inbox_changed' AND NOT EXISTS (SELECT 1 FROM Delivery WHERE id=object_id AND attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)%s) FROM Event WHERE agent_seq>? AND agent_id=? AND (execution_id IS NULL OR execution_id=?) ORDER BY agent_seq LIMIT ?`
 
 func (t *transaction) events(r Request) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
