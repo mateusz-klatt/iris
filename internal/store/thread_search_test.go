@@ -155,10 +155,12 @@ func TestThreadSearchChoosesOneMessageOfAThread(t *testing.T) {
 	}
 }
 
-// A page reads the hits of the word once, however many rows it has. One search for each row took
-// seconds for a common word. One that began at a thread's messages would rank the word again for
-// each of them, over a second for a long thread (#989).
-func TestThreadSearchReadsTheHitsOnceForAPage(t *testing.T) {
+// A page goes over the hits twice, however many rows it has: once to choose a message for each row, and
+// once for the excerpts. One search for each row took seconds for a common word. One that began at a
+// thread's messages would rank the word again for each of them, over a second for a long thread. And an
+// excerpt looked up by its message would search the index from the beginning if the words of the query
+// are rarely in one message (#989).
+func TestThreadSearchGoesOverTheHitsTwiceForAPage(t *testing.T) {
 	s, _, file := testStore(t)
 	sender, info := session(t, s, 1)
 	for i := range 3 {
@@ -167,10 +169,14 @@ func TestThreadSearchReadsTheHitsOnceForAPage(t *testing.T) {
 	account := createTestConsoleAccount(t, s, "Plan reader", "operator")
 	principal := readConsolePrincipal(t, s, account)
 	visible, args := (&transaction{console: &account}).consoleMatchIn("ms", "")
-	plan := queryPlan(t, s, threadMatchesSQL(3, "bm25(MessageSearch,2.0,1.0)", visible), append(append([]any{"needle", "a", "b", "c"}, args...), "needle")...)
-	hits, message, chosen := slices.Index(plan, "SCAN MessageSearch VIRTUAL TABLE INDEX 0:M2"), slices.Index(plan, "SEARCH ms USING INTEGER PRIMARY KEY (rowid=?)"), slices.Index(plan, "SCAN MessageSearch VIRTUAL TABLE INDEX 0:=M2")
-	if hits < 0 || message != hits+1 || chosen < message {
-		t.Errorf("the plan does not start at the hits: %s", strings.Join(plan, "; "))
+	for name, plan := range map[string][]string{
+		"hits":     queryPlan(t, s, threadHitsSQL("bm25(MessageSearch,2.0,1.0)", visible), append([]any{"needle", `["a","b"]`}, args...)...),
+		"excerpts": queryPlan(t, s, threadExcerptsSQL, "needle", "[1,2]"),
+	} {
+		scan := slices.Index(plan, "SCAN MessageSearch VIRTUAL TABLE INDEX 0:M2")
+		if scan < 0 || slices.Index(plan, "SEARCH ms USING INTEGER PRIMARY KEY (rowid=?)") < scan {
+			t.Errorf("the plan for the %s does not begin with one scan of the hits: %s", name, strings.Join(plan, "; "))
+		}
 	}
 
 	trace := installFaultDriver(t, s, file)

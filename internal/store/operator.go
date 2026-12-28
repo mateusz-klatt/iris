@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -965,33 +966,70 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	return out, nextCursor, nil
 }
 
-// threadMatchesSQL finds the best message of every thread on a page in one pass over the hits, and
-// then the excerpt of only those. It must not become one search for each thread (#989): one that
-// starts at the hits reads all of them for each row of the page, and one that starts at a thread's
-// messages ranks the word again for each message, which took over a second for a long thread.
-// CROSS JOIN keeps SQLite from choosing the second.
-func threadMatchesSQL(threads int, score, visible string) string {
-	return `WITH hits AS MATERIALIZED (SELECT ms.rowid AS message,ms.thread_id,ms.created_ms,ms.id,` + score + ` AS score` +
-		` FROM MessageSearch CROSS JOIN Message ms ON ms.rowid=MessageSearch.rowid` +
-		` WHERE MessageSearch MATCH ? AND ms.thread_id IN (` + strings.Repeat(",?", threads)[1:] + `) AND ` + visible + `),` +
-		` ranked AS MATERIALIZED (SELECT message,row_number() OVER (PARTITION BY thread_id ORDER BY score,created_ms DESC,id DESC) AS place FROM hits)` +
-		` SELECT ms.thread_id,ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
-		` FROM ranked CROSS JOIN MessageSearch ON MessageSearch.rowid=ranked.message CROSS JOIN Message ms ON ms.rowid=ranked.message JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
-		` WHERE ranked.place=1 AND MessageSearch MATCH ?`
+// threadHit is a message that a search found in a thread.
+type threadHit struct {
+	message, created int64
+	score            float64
+	id               string
 }
 
-// threadMatches adds to each thread, by its id, the best message for match that is visible here.
+// before is whether h stands for its thread rather than other: the better rank, then the newer
+// message, then the ID.
+func (h threadHit) before(other threadHit) bool {
+	return cmp.Or(cmp.Compare(h.score, other.score), cmp.Compare(other.created, h.created), cmp.Compare(other.id, h.id)) < 0
+}
+
+const threadHitsFrom = ` FROM MessageSearch CROSS JOIN Message ms ON ms.rowid=MessageSearch.rowid`
+
+// threadHitsSQL reads the hits in the threads of a page. It must not become one search for each
+// thread (#989): one that starts at the hits reads all of them for each row of the page, and one that
+// starts at a thread's messages ranks the word again for each message, which took over a second for a
+// long thread. CROSS JOIN keeps SQLite from choosing the second.
+func threadHitsSQL(score, visible string) string {
+	return `SELECT ms.thread_id,ms.rowid,ms.created_ms,ms.id,` + score + threadHitsFrom +
+		` WHERE MessageSearch MATCH ? AND ms.thread_id IN (SELECT value FROM json_each(?)) AND ` + visible
+}
+
+// threadExcerptsSQL goes over the hits once more and makes the excerpts of the chosen messages. The
+// plus keeps SQLite from looking up each message by itself. With several words, every such lookup
+// would first search the whole index for a message that has all of them.
+const threadExcerptsSQL = `SELECT ms.thread_id,ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
+	threadHitsFrom + ` JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
+	` WHERE MessageSearch MATCH ? AND +MessageSearch.rowid IN (SELECT value FROM json_each(?))`
+
+// threadMatches adds to each thread, by its id, the best message for match that is visible here. It
+// keeps one hit for each thread while it reads them, because a common word has thousands.
 func (t *transaction) threadMatches(threads map[string]map[string]any, match, repo string, canRank bool) error {
 	visible, visibleArgs := t.consoleMatchIn("ms", repo)
 	score := "0"
 	if canRank {
 		score = "bm25(MessageSearch,2.0,1.0)"
 	}
-	args := []any{match}
-	for id := range threads {
-		args = append(args, id)
+	ids, _ := json.Marshal(slices.Collect(maps.Keys(threads)))
+	rows, err := t.rows(threadHitsSQL(score, visible), append([]any{match, string(ids)}, visibleArgs...)...)
+	if err != nil {
+		return matchError(err)
 	}
-	rows, err := t.rows(threadMatchesSQL(len(threads), score, visible), append(append(args, visibleArgs...), match)...)
+	best := map[string]threadHit{}
+	for rows.Next() {
+		var threadID string
+		var hit threadHit
+		rows.Scan(&threadID, &hit.message, &hit.created, &hit.id, &hit.score)
+		if known, found := best[threadID]; !found || hit.before(known) {
+			best[threadID] = hit
+		}
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return matchError(err)
+	}
+	var chosen []int64
+	for _, hit := range best {
+		chosen = append(chosen, hit.message)
+	}
+	messages, _ := json.Marshal(chosen)
+	rows, err = t.rows(threadExcerptsSQL, match, string(messages))
 	if err != nil {
 		return matchError(err)
 	}
