@@ -134,6 +134,20 @@ func (h *restoredHook) restore(live *store.Store, saved string, marked bool) *st
 	return restored
 }
 
+// olderRelease writes what a released claim wrote on an older hub: an event for every agent, which wakes
+// nobody. It moves their event numbers on, and clients meet such rows for a week after an upgrade.
+func olderRelease(t *testing.T, path string) {
+	t.Helper()
+	db, _ := sql.Open("sqlite", path)
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000; BEGIN IMMEDIATE;
+ UPDATE Agent SET event_seq=event_seq+1;
+ INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT 'claim_released',id,'1',unixepoch()*1000,event_seq FROM Agent;
+ COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // lastSession is a hook's hub client that keeps the hub's last answer to the hook's
 // registration, so a test learns the session's agent name as the hook did.
 type lastSession struct {
@@ -241,21 +255,14 @@ func TestARestoredHubTellsAttentionBelowAToldCursor(t *testing.T) {
 			}
 			name := h.registered.Agent.Name
 			sender := startPeer(t, live, "sender")
-			bumperOut := storeCall(t, live, "sessions", store.Request{Client: "codex", Host: "testhost", SessionID: "bumper", Cwd: h.root, Worktree: h.root})
-			bumperID, bumperGen := bumperOut["execution_id"].(string), bumperOut["generation"].(int64)
-			bump := func(s *store.Store, key string) {
-				t.Helper()
-				storeCall(t, s, "claim", store.Request{ExecutionID: bumperID, Generation: bumperGen, Key: "c-" + key, Path: "bump-" + key, Kind: "exact"})
-				storeCall(t, s, "release", store.Request{ExecutionID: bumperID, Generation: bumperGen, All: true})
-			}
 			saved := filepath.Join(t.TempDir(), "backup.db")
 			if err := backup.Run(context.Background(), h.livePath, saved, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			// After the backup: claim/release cycles advance the session's per-agent cursor far
-			// above the backup's high-water mark without adding unread mail (ADR 048).
-			for i := range 20 {
-				bump(live, fmt.Sprint("u", i))
+			// After the backup: other events move the session's number far above the backup's
+			// high-water mark without adding unread mail (ADR 048).
+			for range 20 {
+				olderRelease(t, h.livePath)
 			}
 			sender.send(t, live, "m1", name)
 			if said := h.prompt(); !strings.Contains(said, "Iris: 1 unread message.") {
@@ -265,7 +272,6 @@ func TestARestoredHubTellsAttentionBelowAToldCursor(t *testing.T) {
 
 			restored := h.restore(live, saved, marked)
 			sender.reattach(t, restored, "sender")
-			storeCall(t, restored, "sessions", store.Request{Client: "codex", Host: "testhost", SessionID: "bumper", Cwd: h.root, Worktree: h.root, Generation: bumperGen})
 			storeCall(t, restored, "sessions", store.Request{Client: "claude", Host: h.registered.RepositoryID[:0] + "testhost", SessionID: "s1", Cwd: h.root, Worktree: h.root, Generation: int64(h.registered.Generation)})
 			high := func() int64 {
 				return storeCall(t, restored, "events", store.Request{ExecutionID: h.registered.ExecutionID})["high_water"].(int64)
@@ -274,8 +280,8 @@ func TestARestoredHubTellsAttentionBelowAToldCursor(t *testing.T) {
 			if at := high(); at > before.Cursor {
 				t.Fatalf("m2's attention, at most %d, must be at or below the told cursor %d", at, before.Cursor)
 			}
-			for i := 0; high() < before.Cursor; i++ {
-				bump(restored, fmt.Sprint("v", i))
+			for high() < before.Cursor {
+				olderRelease(t, h.restoredPath)
 			}
 			said := h.prompt()
 			if marked && !strings.Contains(said, "Iris: 1 unread message.") {

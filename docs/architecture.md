@@ -849,12 +849,14 @@ cleared when the Execution takes the path.
 After any release (by the holder, by an operator's revoke, or by expiry), each live waiter whose
 path no longer overlaps a claim of an unrelated Execution gets one `claim_available` event,
 addressed to it alone, and is cleared. Overlap follows ADR 003's path identity, prefix claims
-included. A waiter still blocked by another holder keeps waiting. `claim_released` still goes to
-every agent in the repository, for the console and the claims tool, but `iris watch` ignores
-it: before this rule, every release woke every session at the cost of a turn (measured on two
-hosts). A refused explicit claim still returns its conflict, but only after the waiter it leaves
-is committed. A shared resource (D10) can be reserved for four hours, so there the waiter lasts until
-one hour after the end of the reservation that refused it, and a renewal moves the waiter on.
+included. A waiter still blocked by another holder keeps waiting. No other agent gets an event:
+before this rule, every release woke every session at the cost of a turn (measured on two hosts).
+Until v1.9.1 the hub still wrote `claim_released` to every agent in the repository. No client used it,
+and it made up 97% of the events on the owner's hub (#974). The console follows the claims
+themselves, so it shows every release at once. A refused explicit claim still returns its conflict,
+but only after the waiter it leaves is committed. A shared resource (D10) can be reserved for four
+hours, so there the waiter lasts until one hour after the end of the reservation that refused it, and
+a renewal moves the waiter on.
 A session's first monitor has no saved cursor, so it starts at the newest event, and is told about
 mail still waiting. It would therefore miss a path freed for the session before it connected. So
 it starts just before the newest such `claim_available` instead, provided that event is at most an

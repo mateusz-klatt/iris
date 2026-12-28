@@ -152,5 +152,5 @@ func (t *transaction) releaseDelegateClaims(r Request) (map[string]any, error) {
 	writable, args := t.scope.sql("repository_id", true)
 	where := ` WHERE execution_id=? AND revoked_ms IS NULL AND origin='auto'
 		AND repository_id IN (SELECT id FROM Repository WHERE auto_claim_scope='worktree') AND ` + writable
-	return map[string]any{}, t.revokeClaims(delegateID, where, append([]any{delegateID}, args...))
+	return map[string]any{}, t.revokeClaims(where, append([]any{delegateID}, args...))
 }

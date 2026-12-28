@@ -7,7 +7,7 @@ import (
 // A waiter is an Execution that was refused a path because another Execution
 // held it. Only a waiter is woken when that path becomes free: a release that
 // frees nobody's wait wakes no session, because each wake costs a model turn
-// (D7). Every release is still an event for the console and the claims tool.
+// (D7).
 
 // waitLimit bounds a waiter. A session that has not taken the path within an
 // hour has moved on, and a wake then would be noise.
@@ -46,6 +46,9 @@ type waiter struct {
 // wakeWaiters runs after claims in repo are released. A live waiter whose
 // path no longer overlaps a claim of another Execution gets one event,
 // addressed to it alone, and is cleared. One still blocked keeps waiting.
+//
+// Nobody else gets an event for a release. The console follows the claims themselves: the write
+// that freed them raised its revision and wakes it.
 func (t *transaction) wakeWaiters(repo string) error {
 	now := t.s.clock.Now().UnixMilli()
 	if _, err := t.exec("DELETE FROM Waiter WHERE repository_id=? AND expires_ms<=?", repo, now); err != nil {

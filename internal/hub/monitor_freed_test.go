@@ -54,7 +54,7 @@ func TestAFirstMonitorReplaysWaitingMailWithTheFreedPath(t *testing.T) {
 		before bool
 		want   []string
 	}{
-		"mail before": {true, []string{"inbox_changed", "claim_released", "claim_available"}},
+		"mail before": {true, []string{"inbox_changed", "claim_available"}},
 		"mail after":  {false, []string{"claim_available", "inbox_changed"}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -192,7 +192,7 @@ func (t *transaction) endHostSessions(host string, scope hostScope) error {
 	if err = t.settleLost(lost, t.s.clock.Now().UnixMilli()); err != nil {
 		return err
 	}
-	return t.revokeClaims("", " WHERE revoked_ms IS NULL AND execution_id IN (SELECT id FROM Execution WHERE host_id=?) AND NOT ("+writable+")", args)
+	return t.revokeClaims(" WHERE revoked_ms IS NULL AND execution_id IN (SELECT id FROM Execution WHERE host_id=?) AND NOT ("+writable+")", args)
 }
 
 // dropEnrollments deletes the unused enrollment codes that where selects. A code was asked for with a
