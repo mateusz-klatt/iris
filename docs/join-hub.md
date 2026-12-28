@@ -232,6 +232,7 @@ process of its own. Two commands typed into an open Claude Code session bring th
 
 1. `/reload-plugins` takes hooks that the new version has added or changed.
 2. `/mcp reconnect plugin:iris:iris` starts `iris mcp` again, and with it the tools of the new version.
+   With `claude -p` this command is refused, so there only a new session has the new tools.
 
 The session keeps its name and its claims (measured on Linux with Claude Code 2.1.358, from Iris 1.8.2
 to 1.9.1). The monitor that announces new mail runs the old program until the session ends. That is

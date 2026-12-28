@@ -347,3 +347,21 @@ Windows" and "The kill is sent before the hook returns").
   reduced reconcile, even if it would fit alone. A command that is running while the scope changes
   only gets a new baseline (decision 2). An older Iris on the same computer shares the breaker's
   file, and its hooks still run the full status in place of the reduced one when a try is due.
+
+**No reduced scope without submodules** (the hook's side, 2026-12-28, #1014; amends decisions 1 and 4).
+- Reduced scope leaves out what is inside submodules. In a worktree without any, both statuses look at
+  the same files, and a reduced reconcile runs one git more. And each change of scope costs the command
+  that is running its comparison (decision 2). On one computer 16 of 22 breakers belonged to such
+  worktrees.
+- A hook that is to run reduced lists the submodules before its status. If there are none, it now runs
+  the full status in the same hook, and the hub compares that snapshot with the full one before it.
+- The hook notes in the breaker's file when there were none (`no_submodules_ms`). For ten minutes hooks
+  there run full without looking again, and a full status that is late is no further trip. Then a hook
+  looks again, because a submodule may have been added. Without the note every hook would list the index
+  first, and a full status that only just fits would be late each time.
+- An empty set is a complete listing that names no submodule. A listing that fails still gives no
+  snapshot (decision 2).
+- What it cannot do: a submodule that is added within the ten minutes is noticed only after them. A
+  worktree without submodules whose full status never fits still detects nothing, as in reduced scope
+  before. And an older Iris on the same computer ignores the note, so its hooks still change the scope
+  there.

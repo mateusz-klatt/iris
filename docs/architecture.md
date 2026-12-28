@@ -1661,11 +1661,13 @@ is left, so a try that fails costs time and no snapshot. Where the reduced recon
 budget itself, or there has not been enough time for ten minutes, the next hook runs the full status
 in place of the reduced one, and that can cost a snapshot. With hooks running at once, this schedule
 is only approximate. A hook takes the suggestion only when its hub said in an answer that it takes
-reduced snapshots, nothing in its environment points git at another repository or index, and the
-index exists. It sends the snapshot only when the index, read before the gitlink listing and again
-after the status, is one generation: the same device, inode, size, modification and change times,
-and checksum at its end. It never resends a failed scoped call on the plain route. `iris doctor`
-shows what each breaker suggests. Windows takes no reduced snapshot and keeps no breaker.
+reduced snapshots, nothing in its environment points git at another repository or index, the index
+exists, and it names a submodule. Without submodules both statuses look at the same files, so hooks
+there run full scope, and one looks again after ten minutes. A hook sends a reduced snapshot only when
+the index, read before the gitlink listing and again after the status, is one generation: the same
+device, inode, size, modification and change times, and checksum at its end. It never resends a failed
+scoped call on the plain route. `iris doctor` shows what each breaker suggests. Windows takes no
+reduced snapshot and keeps no breaker.
 
 `iris guard` is a cooperative pre-commit check, installed per repository on request. It first
 skips the checkout where each claim was made, including a claim made in the same submodule
