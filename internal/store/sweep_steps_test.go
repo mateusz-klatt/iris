@@ -19,6 +19,7 @@ func TestTheSweepKeepsAnExecutionThatSomethingNames(t *testing.T) {
 		"ack":      {message + live + ",'','',0)", delivery + live + ",1 FROM Execution WHERE id=" + live, "INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms) VALUES('d'," + old + ",1,0)"},
 		"claim":    {"INSERT INTO Claim(execution_id,repository_id,kind,path,origin,boot_epoch) SELECT id,repository_id,'exact','f','explicit',1 FROM Execution WHERE id=" + old},
 		"child":    {"UPDATE Execution SET parent_id=" + old + " WHERE id=" + live},
+		"heir":     {"UPDATE Execution SET prior_execution_id=" + old + " WHERE id=" + live},
 	} {
 		for _, listed := range []bool{false, true} {
 			when := "/before the list"

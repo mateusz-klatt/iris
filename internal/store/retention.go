@@ -24,7 +24,9 @@ const (
 	expireConsoleOperations = `DELETE FROM ConsoleOperation WHERE retry_ms<?`
 )
 
-// An Execution is history while mail, a claim or another Execution names it, so it stays.
+// An Execution is history while mail, a claim or another Execution names it, so it stays. The
+// predecessor of a live session is needed too: a client that never got the answer to its succession
+// sends the same proof again, and the hub checks it against that Execution (ADR 039).
 //
 // removableExecutions lists what is left. It reads each referring table once: Ack, Claim and
 // parent_id have no index by Execution, so a lookup per Execution would scan them every time.
@@ -33,7 +35,8 @@ const removableExecutions = `SELECT x.id FROM Execution x WHERE x.id IS NOT NULL
  AND x.id NOT IN (SELECT execution_id FROM Delivery WHERE execution_id IS NOT NULL)
  AND x.id NOT IN (SELECT execution_id FROM Ack)
  AND x.id NOT IN (SELECT execution_id FROM Claim)
- AND x.id NOT IN (SELECT parent_id FROM Execution WHERE parent_id IS NOT NULL)`
+ AND x.id NOT IN (SELECT parent_id FROM Execution WHERE parent_id IS NOT NULL)
+ AND x.id NOT IN (SELECT prior_execution_id FROM Execution WHERE prior_execution_id IS NOT NULL AND state='active')`
 
 // executionRemovable asks the same about one Execution.
 const executionRemovable = `SELECT EXISTS(SELECT 1 FROM Execution x WHERE x.id=? AND x.state<>'active' AND x.last_seen_ms<?
@@ -41,7 +44,8 @@ const executionRemovable = `SELECT EXISTS(SELECT 1 FROM Execution x WHERE x.id=?
  AND NOT EXISTS (SELECT 1 FROM Delivery WHERE execution_id=x.id)
  AND NOT EXISTS (SELECT 1 FROM Ack WHERE execution_id=x.id)
  AND NOT EXISTS (SELECT 1 FROM Claim WHERE execution_id=x.id)
- AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.parent_id=x.id))`
+ AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.parent_id=x.id)
+ AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.prior_execution_id=x.id AND c.state='active'))`
 
 const retireAgents = `UPDATE Agent SET retired_ms=?1
  WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
