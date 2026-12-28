@@ -128,8 +128,9 @@ refused, because it names the old stream, and a session that reattaches gets fre
 **What this cannot do.**
 - Fence numbers go on from the backup, so a number given out after it can come up again, for a file or
   for a shared resource. A release that names only such a number, without its token, frees what the same
-  session holds under it now, and never what another session holds. An operator's revocation always
-  names only the number, so a console page from before the restore has to be loaded again first.
+  session holds under it now, and never what another session holds. An operator's revocation, in the
+  console or through a connector, always names only the number. So after a restore, an operator has to
+  load the list again and look who holds the claim before revoking it.
 - A database without the marker keeps its stream, and the gap, unless `iris admin mark-restored`
   marks it before its first start. Without the mark, even a whole claim token can come up again.
   Only `iris admin backup` from migration 025 on writes the marker
