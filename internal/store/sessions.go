@@ -320,6 +320,18 @@ func remoteAlias(raw string) string {
 	return "remote:" + host + port + "/" + repoPath
 }
 
+// folderAliases are the aliases under which the hub knows the folder that a clone was made from: a
+// checkout, a git directory, or a checkout that only its linked worktrees have registered. They are
+// nil unless the remote is an absolute path. Git's config doubles the backslashes of a Windows path.
+func folderAliases(r Request) []string {
+	folder := strings.ReplaceAll(strings.TrimSpace(r.RemoteURL), "\\", "/")
+	if !gitinfo.IsAbs(folder) {
+		return nil
+	}
+	folder = r.Host + ":" + path.Clean(folder)
+	return []string{"local:" + folder, "gitdir:" + folder, "gitdir:" + folder + "/.git"}
+}
+
 // localRepositoryAliases stay host-scoped, including machine-relative remotes.
 func localRepositoryAliases(r Request) []string {
 	local := "local:" + r.Host + ":" + strings.ReplaceAll(r.Worktree, "\\", "/")
@@ -397,10 +409,17 @@ func (t *transaction) resolveRepository(r Request) (repo string, ambiguous bool,
 			return "", false, err
 		}
 	}
-	if remote := remoteAlias(r.RemoteURL); repo == "" && !ambiguous && remote != "" {
+	if repo != "" || ambiguous {
+		return repo, ambiguous, nil
+	}
+	if remote := remoteAlias(r.RemoteURL); remote != "" {
 		return t.repositoryCandidate([]string{remote}, r.RootCommit)
 	}
-	return repo, ambiguous, nil
+	// A clone of a folder on the same host belongs to the folder's repository (#986).
+	if folder := folderAliases(r); folder != nil {
+		return t.repositoryCandidate(folder, r.RootCommit)
+	}
+	return "", false, nil
 }
 
 // repository resolves a registering checkout's repository, allocating one when none is safe

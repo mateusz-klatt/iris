@@ -57,6 +57,9 @@ func Find(start string) (Repo, error) {
 			present = err == nil
 		}
 		if present {
+			if codexMemories(dir) {
+				return Repo{}, ErrNotRepo
+			}
 			dir = verbatimRoot(dir)
 			gitPath = filepath.Join(dir, ".git")
 			gitDir := gitPath
@@ -75,6 +78,25 @@ func Find(start string) (Repo, error) {
 		}
 		dir = parent
 	}
+}
+
+// codexMemories is whether dir is the folder where Codex keeps its memories. Codex makes a git
+// repository there itself, and makes it anew every few days. Taken for a project, each of those
+// histories would become another one (#986).
+func codexMemories(dir string) bool {
+	const folder = "memories"
+	if filepath.Base(dir) != folder {
+		return false
+	}
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		user, _ := os.UserHomeDir()
+		home = filepath.Join(user, ".codex")
+	}
+	// The same folder can have several paths. A folder that can't be read is nil, and equals none.
+	here, _ := os.Stat(dir)
+	codex, _ := os.Stat(filepath.Join(home, folder))
+	return os.SameFile(here, codex)
 }
 
 func readRepo(worktree, gitDir string) (Repo, error) {
