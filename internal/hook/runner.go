@@ -1055,6 +1055,7 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionReques
 		Worktree:         repo.Worktree,
 		WorktreeID:       repo.WorktreeID,
 		RemoteURL:        repo.RemoteURL,
+		OriginFolder:     repo.OriginFolder,
 		RootCommit:       repo.RootCommit,
 		Branch:           repo.Branch,
 		ParentSessionID:  ev.ParentSessionID,

@@ -72,7 +72,7 @@ func TestSessionsOutsideGitShareTheirHostsContext(t *testing.T) {
 
 func TestTheOutsideRouteRefusesACheckout(t *testing.T) {
 	s, _, _ := testStore(t)
-	for _, r := range []Request{{Worktree: "/r"}, {CommonDir: "/r/.git"}, {WorktreeID: "1:2"}, {RemoteURL: "https://example.com/r.git"}, {RootCommit: "root"}} {
+	for _, r := range []Request{{Worktree: "/r"}, {CommonDir: "/r/.git"}, {WorktreeID: "1:2"}, {RemoteURL: "https://example.com/r.git"}, {OriginFolder: "/src/r"}, {RootCommit: "root"}} {
 		r.Client, r.Host, r.SessionID, r.Cwd = "codex", "home", "s", "/r"
 		expectError(t, s, "sessions_outside", r, "bad_request")
 	}

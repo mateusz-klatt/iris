@@ -58,6 +58,25 @@ func TestRepositoryCheckoutContinuityScope(t *testing.T) {
 	}
 }
 
+// A retry can name a checkout by another path if the hub knows clearly which repository it belongs to. The
+// path of an unclear one can decide that, so it stays part of the request. A session's own checkout is clear.
+func TestARetryByAnotherPathNeedsAClearCheckout(t *testing.T) {
+	s, _, _ := testStore(t)
+	r, inside := unknownCheckout(t, s, rewriteRemote)
+	elsewhere := call(t, s, "sessions", Request{Client: "codex", Host: r.Host, SessionID: "elsewhere", Cwd: "/src/other", Worktree: "/src/other"})
+	r.WorktreeID = "1:iris"
+	linked := r
+	linked.Worktree = "/link/iris"
+	call(t, s, "touch_files", filesTouch(sessionIn(inside), "own", groupOf(r, "own.go")))
+	call(t, s, "touch_files", filesTouch(sessionIn(inside), "own", groupOf(linked, "own.go")))
+	call(t, s, "touch_files", filesTouch(sessionIn(elsewhere), "foreign", groupOf(r, "foreign.go")))
+	call(t, s, "touch_files", filesTouch(sessionIn(elsewhere), "foreign", groupOf(r, "foreign.go")))
+	expectError(t, s, "touch_files", filesTouch(sessionIn(elsewhere), "foreign", groupOf(linked, "foreign.go")), "key_reused")
+	if n := count(t, s, "SELECT COUNT(*) FROM Claim WHERE repository_id=?", inside["repository_id"]); n != 2 {
+		t.Errorf("%d claims in the checkout's repository, want 2", n)
+	}
+}
+
 func TestConcurrentUnknownCheckoutSessionsShareOneNewRepository(t *testing.T) {
 	s, _, _ := testStore(t)
 	r := rewriteRegistration("concurrent", "old", "old")

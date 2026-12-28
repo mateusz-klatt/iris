@@ -493,7 +493,7 @@ func TestUnaliasRepeatsNoCredential(t *testing.T) {
 	}
 	const paths = `checkout:"other":"/work/a@corp":"C:/work/a@corp/.git":`
 	// An alias that can't be repeated is named by its number in the request.
-	const malformed = "checkout:(malformed, alias %d)"
+	const malformed, malformedClone = "checkout:(malformed, alias %d)", "clone:(malformed, alias %d)"
 	var typed, want []string
 	for i, alias := range []struct{ typed, shown string }{
 		// Paths and addresses are repeated as they are, also with an @.
@@ -536,9 +536,16 @@ func TestUnaliasRepeatsNoCredential(t *testing.T) {
 		{`checkout:"` + fakeRemoteAuth + `@forge":"/work/one":"":"literal:"`, malformed},
 		{`checkout:"fake-user\:fake-token@forge":"/work/one":"":"literal:"`, malformed},
 		{`checkout:"other":"/work/one":"` + fakeRemoteAuth + `@forge":"literal:"`, malformed},
+		{`clone:"other":"/work/a@corp":"/src/shop@old"`, `clone:"other":"/work/a@corp":"/src/shop@old"`},
+		{`clone:"me@laptop":"C:/work/one/.git":"D:\\src\\shop"`, `clone:"me@laptop":"C:/work/one/.git":"D:\\src\\shop"`},
+		{"clone:broken", malformedClone},
+		{`clone:"other":"/work/one":"` + fakeRemoteAuth + `@forge"`, malformedClone},
+		{`clone:"other":"` + fakeRemoteAuth + `@forge":"/src/shop"`, malformedClone},
+		{`clone:"` + fakeRemoteAuth + `@forge":"/work/one":"/src/shop"`, malformedClone},
+		{`clone:"other":"/work/one":"/src/shop":` + oldPrivateRemote, malformedClone},
 	} {
-		if alias.shown == malformed {
-			alias.shown = fmt.Sprintf(malformed, i+1)
+		if strings.HasSuffix(alias.shown, "%d)") {
+			alias.shown = fmt.Sprintf(alias.shown, i+1)
 		}
 		typed, want = append(typed, alias.typed), append(want, alias.shown)
 	}

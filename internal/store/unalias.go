@@ -63,6 +63,9 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 // cleanRepositoryAlias has cleaned. A host ID can contain an @, but no colon and no backslash.
 var ownCheckout = regexp.MustCompile(`^checkout:"[^":\\]*":(` + quotedCheckoutField + `):(` + quotedCheckoutField + `):"(?:literal|remote):`)
 
+// ownClone is the form of cloneAlias: a host, a path and the address of the origin.
+var ownClone = regexp.MustCompile(`^clone:"[^":\\]*":(` + quotedCheckoutField + `):(` + quotedCheckoutField + `)$`)
+
 // webDAVPort is what Windows puts after a server's name for a share that it reaches over HTTPS or
 // another port, as in \\server@SSL@8443\share. Behind a host ID, that reads like a login name.
 var webDAVPort = regexp.MustCompile(`^[^:/]+://[^:/@]+(@(?i:SSL(?:@[0-9]+)?|[0-9]+))(?:/|$)`)
@@ -82,10 +85,14 @@ func shownAlias(alias string, number int, knownHost bool) string {
 		fallthrough
 	case "root", "isolated", "remote":
 		return strings.TrimSuffix(alias, value) + gitinfo.StripRemoteCredentials(value)
-	case "checkout":
-		fields := ownCheckout.FindStringSubmatch(alias)
+	case "checkout", "clone":
+		form := ownCheckout
+		if kind == "clone" {
+			form = ownClone
+		}
+		fields := form.FindStringSubmatch(alias)
 		if fields == nil || slices.ContainsFunc(fields[1:], holdsCredential) {
-			return fmt.Sprintf("checkout:(malformed, alias %d)", number)
+			return fmt.Sprintf("%s:(malformed, alias %d)", kind, number)
 		}
 		return alias
 	}

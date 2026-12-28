@@ -87,6 +87,25 @@ func TestAnExplicitClaimIsPlacedInTheCheckoutThatHoldsIt(t *testing.T) {
 	}
 }
 
+// A nested checkout that was cloned from a folder is sent with that folder, so its claims are the folder's
+// project's (#986).
+func TestAClaimInANestedCloneNamesItsFolder(t *testing.T) {
+	root, source := superproject(t), t.TempDir()
+	config := "[remote \"origin\"]\n\turl = " + strings.ReplaceAll(source, `\`, `\\`) + "\n"
+	if err := os.WriteFile(filepath.Join(root, ".git", "modules", "frontend", "config"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := binding.Bound{Worktree: root, Capabilities: binding.Capabilities("file_claims")}
+	want := filepath.ToSlash(source)
+	if checkout, _, err := fileClaim(b, "frontend/a.ts"); err != nil || checkout["origin_folder"] != want {
+		t.Errorf("one path: %v, %v", checkout, err)
+	}
+	_, groups, err := fileClaimBatch(b, []ClaimItem{{Kind: "exact", Path: "frontend/a.ts"}, {Kind: "exact", Path: "frontend/b.ts"}, {Kind: "exact", Path: "a.md"}})
+	if err != nil || len(groups) != 1 || groups[0]["origin_folder"] != want || len(groups[0]["claims"].([]ClaimItem)) != 2 {
+		t.Errorf("several paths: %v, %v", groups, err)
+	}
+}
+
 // The claim tool sends a submodule's path to the grouped route with its checkout, and the rest to
 // the plain route as before.
 func TestTheClaimToolSendsASubmodulePathWithItsCheckout(t *testing.T) {

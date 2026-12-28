@@ -21,13 +21,16 @@ var ErrUnreadable = errors.New("a .git above this directory cannot be read")
 
 // Repo is the identity a hook can learn without executing git.
 type Repo struct {
-	Worktree   string // absolute worktree root
-	GitDir     string // this worktree's git directory
-	CommonDir  string // shared git directory
-	RemoteURL  string // origin, or the first remote, with credentials removed
-	RootCommit string // empty when the root is not cheap to read
-	Branch     string // empty when HEAD is detached
-	HeadOID    string // HEAD commit OID when resolved without git; empty on unborn or reftable
+	Worktree  string // absolute worktree root
+	GitDir    string // this worktree's git directory
+	CommonDir string // shared git directory
+	RemoteURL string // origin, or the first remote, with credentials removed
+	// OriginFolder is the folder on this computer that origin names, with slashes, and otherwise empty. The hub
+	// can't tell by itself: D:/src/shop is a folder on Windows, and the SSH host D on Linux.
+	OriginFolder string
+	RootCommit   string // empty when the root is not cheap to read
+	Branch       string // empty when HEAD is detached
+	HeadOID      string // HEAD commit OID when resolved without git; empty on unborn or reftable
 	// WorktreeID names the worktree root by device and inode, the same through every path to
 	// it; empty where it cannot be measured.
 	WorktreeID string
@@ -115,15 +118,17 @@ func readRepo(worktree, gitDir string) (Repo, error) {
 		}
 	}
 	branch, sha := readHEAD(gitDir, common)
+	remote := readRemote(common)
 	return Repo{
-		Worktree:   worktree,
-		GitDir:     gitDir,
-		CommonDir:  common,
-		RemoteURL:  readRemote(common),
-		RootCommit: rootCommit(common, sha),
-		Branch:     branch,
-		HeadOID:    sha,
-		WorktreeID: directoryID(worktree),
+		Worktree:     worktree,
+		GitDir:       gitDir,
+		CommonDir:    common,
+		RemoteURL:    remote,
+		OriginFolder: originFolder(common, remote),
+		RootCommit:   rootCommit(common, sha),
+		Branch:       branch,
+		HeadOID:      sha,
+		WorktreeID:   directoryID(worktree),
 	}, nil
 }
 

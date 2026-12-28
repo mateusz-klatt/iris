@@ -2,7 +2,8 @@
 
 Status: accepted on 2026-11-20 by the coordinator (holzera), after the owner asked for the cause
 of duplicate repositories to be fixed. Amends [ADR 012](012-repository-identity-repair.md) and
-D11 in the architecture.
+D11 in the architecture. An [amendment of 2026-12-28](#amendment-of-2026-12-28-a-clone-of-a-local-folder-986)
+covers a clone of a local folder.
 
 ## Problem
 
@@ -79,3 +80,33 @@ source-to-destination map is reviewed before it is applied.
 - A directory re-initialised as a new repository each time has a new root each time, and
   different roots are different identities (ADR 012). A directory outside git has no root at all:
   since ADR 034 its sessions belong to their host's context, which has no repository identity.
+
+## Amendment of 2026-12-28: a clone of a local folder (#986)
+
+To try something, an agent often makes a clone with `git clone /src/shop /tmp/try`. The address of its origin
+is a path that only this computer knows. So D11 gave each such clone a repository of its own, and its sessions
+and commits didn't meet the claims in `/src/shop`.
+
+1. **The folder says where the clone belongs.** The client sends the path as `origin_folder`. The hub places the
+   clone in the repository that it knows for that path on that host, under the rules for any local alias. A root
+   commit that contradicts, or two candidates, still keep the clone on its own.
+2. **The repository learns the clone, not its path.** It stores
+   `clone:"<host>":"<path>":"<address of origin>"` among the other aliases, so no migration is needed. The hub
+   looks for this one first. An older client sends no `origin_folder`, but the same address, so it finds the
+   clone as well. What is at that path later has another origin or none, and is placed on its own merits.
+3. **A live session in a clone teaches its repository nothing.** Under decision 1, a repeated registration from
+   the Execution's own worktree does. But a session can outlive its clone, and by then the path can hold another
+   project, or another history has begun in the clone. So the repository learns nothing from a registration or an
+   edit there if it has a `clone:` alias for that worktree, or the folder that the request names. Only a new
+   session, the commit guard and an edit by a session from another checkout store the alias.
+4. **A person keeps a clone apart in the clone.** Without a remote that names the folder, the next session there
+   starts a repository of its own. Removing the alias (decision 5 above) isn't enough, because `origin` still
+   names the folder, and the next session brings the alias back. A session that is open there at that moment also
+   loses the protection of point 3, so end it first.
+
+Three other ways failed in tests or in review. When the repository learned the clone's path as it does for any
+checkout, a test repository that was made in the same scratch folder afterwards joined the project and gave it
+its root commit. When it learned nothing at all, an older client in the same clone made one more repository, and
+the next commits there were checked against that one. With a second alias for the clone's git directory, an older
+client would also find the clone's other worktrees. But those can have another history, and each would then move
+the sessions of the others.
