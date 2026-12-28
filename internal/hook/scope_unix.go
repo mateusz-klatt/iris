@@ -168,7 +168,7 @@ func (m fileMemory) SetBreaker(worktree string, b breaker) {
 	_ = m.write(m.breakerFile(worktree), string(raw))
 }
 
-func (s *shellRun) read() (gitinfo.Repo, bool) {
+func (s *shellRun) read() (gitinfo.Repo, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.repo, s.full
@@ -246,24 +246,37 @@ func setFullScope(m scopeMemory, repo gitinfo.Repo, lastOK int64) {
 // answer without the reconcile's result.
 const tryReserve = 200 * time.Millisecond
 
-// tryFull runs the full status of a reduced worktree once its cooldown is over, so that the
-// worktree returns to full scope when it finishes (ADR 018 decision 4). The reconcile has ended
-// and the caller holds its answer, which it returns whatever happens here. So a try that fails
-// costs a command some time and never its snapshot.
-//
-// There is no try before a command. The command would wait for it, and whatever changed in the
-// meantime would be taken for the command's.
-func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Event, state *runState, run *shellRun, git *gitinfo.Stopper) {
+// afterReduced is the worktree of a reduced reconcile that has ended after a command, and the
+// memory that holds its breaker. Only there is the full status tried again. Before a command it
+// would be the command that waits, and whatever changed in the meantime would be taken for the
+// command's. A hook that its client ends has no time for it either.
+func (r Runner) afterReduced(parent context.Context, ev Event, run *shellRun) (scopeMemory, gitinfo.Repo, bool) {
 	m, ok := r.scopeMemory()
 	repo, full := run.read()
-	if !ok || full || ev.Kind == KindPreTool {
+	return m, repo, ok && full.IsZero() && ev.Kind != KindPreTool && parent.Err() == nil
+}
+
+// tryFull runs the full status of a reduced worktree once its cooldown is over, so that the
+// worktree returns to full scope when it finishes (ADR 018 decision 4). The reconcile has ended in
+// time, and the caller holds its answer, which it returns whatever happens here. So a try that
+// fails costs a command some time and never its snapshot.
+func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Event, state *runState, run *shellRun, stop func()) {
+	m, repo, ok := r.afterReduced(parent, ev, run)
+	if !ok {
 		return
 	}
-	end, _ := ctx.Deadline()
-	if own, ok := parent.Deadline(); ok && own.Add(-tryReserve).Before(end) {
-		end = own.Add(-tryReserve)
+	after := r.after
+	if after == nil {
+		after = time.After
 	}
-	enough := time.Until(end) >= budget/2
+	end, _ := ctx.Deadline()
+	var answer <-chan time.Time
+	if own, ok := parent.Deadline(); ok {
+		answer = after(time.Until(own.Add(-tryReserve / 2)))
+		if last := own.Add(-tryReserve); last.Before(end) {
+			end = last
+		}
+	}
 	ctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	tried := make(chan struct{})
@@ -274,24 +287,35 @@ func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Ev
 				state.observe(string(failPanicShell))
 			}
 		}()
-		r.tryDue(ctx, m, repo, enough)
+		r.tryDue(ctx, m, repo, budget)
 	}()
 	select {
 	case <-tried:
 	case <-ctx.Done():
-		git.Stop() // from here, as at the reconcile's own deadline
+		// The kill is sent before the hook returns, as at the reconcile's own deadline. It waits
+		// for a start of git that is under way, and when that start stalls, the answer goes first.
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			stop()
+		}()
+		select {
+		case <-stopped:
+		case <-answer:
+		}
 	}
 }
 
-// tryDue is tryFull's work on the breaker. enough is whether at least half the budget is left,
-// which is what a full status needs for its failure to say that git is slow. A hook that has to end
-// books no try.
-func (r Runner) tryDue(ctx context.Context, m scopeMemory, repo gitinfo.Repo, enough bool) {
-	key, now := worktreeKey(repo), r.now()
+// tryDue is tryFull's work on the breaker. A try needs at least half of the budget, as a trip
+// does. With less, git could fail because of what came before it.
+func (r Runner) tryDue(ctx context.Context, m scopeMemory, repo gitinfo.Repo, budget time.Duration) {
+	key := worktreeKey(repo)
 	b, _ := m.Breaker(key)
+	now := r.now()
+	end, _ := ctx.Deadline()
 	switch {
 	case !b.dueAt(now) || ctx.Err() != nil:
-	case enough:
+	case time.Until(end) >= budget/2:
 		// The try is booked before it starts, as if it had failed already. Hooks beside this one
 		// then don't try too, and nothing has to be written at the deadline.
 		cooldown := b.longer()
@@ -308,25 +332,41 @@ func (r Runner) tryDue(ctx context.Context, m scopeMemory, repo gitinfo.Repo, en
 	}
 }
 
+// fullInstead is for a reduced reconcile that took the whole budget itself, so that no try can
+// follow it and its snapshot is lost already. If a try is due, the next hook runs the full status
+// in place of the reduced one. A full status needs one git less, so it can fit where the reduced
+// reconcile never does, and without this such a worktree would stay reduced for good.
+func (r Runner) fullInstead(parent context.Context, ev Event, run *shellRun) {
+	m, repo, ok := r.afterReduced(parent, ev, run)
+	if !ok {
+		return
+	}
+	if b, _ := m.Breaker(worktreeKey(repo)); b.dueAt(r.now()) {
+		setFullScope(m, repo, b.LastFullOKMS)
+	}
+}
+
 // tripIfSlow records a trip when the reconcile's own deadline passed, its parent not cancelled,
 // while its full status was running, uncapped, with at least half the budget its own. Less than
 // half means earlier stages took the budget, and git is then not the evidence. Full statuses
-// that ran at the same time and all failed are one trip, so a hook leaves a trip alone that is
-// newer than its own status. It runs before the hook returns, because the process exits right
-// after. A write that stalls past the hook's own deadline is lost, and the output stays valid.
+// that ran at the same time and all failed are one trip, so a hook leaves a trip alone that came
+// after it had chosen its own full status. It runs before the hook returns, because the process
+// exits right after. A write that stalls past the hook's own deadline is lost, and the output
+// stays valid.
 func (r Runner) tripIfSlow(parent, ctx context.Context, budget time.Duration, state *runState, run *shellRun) {
 	stage, _ := state.snapshot()
 	repo, full := run.read()
 	a := &run.attempt
 	m, ok := r.scopeMemory()
 	if !ok || !errors.Is(ctx.Err(), context.DeadlineExceeded) || parent.Err() != nil ||
-		stage != "shell status" || !full || !a.Started() || a.Capped() || a.Allowance() < budget/2 {
+		stage != "shell status" || full.IsZero() || !a.Started() || a.Capped() || a.Allowance() < budget/2 {
 		return
 	}
-	key, now := worktreeKey(repo), r.now()
+	key := worktreeKey(repo)
 	previous, _ := m.Breaker(key)
+	now := r.now()
 	// A trip later than now comes from a clock that moved, and is replaced.
-	if at := previous.TrippedMS; now.Add(-a.Allowance()).UnixMilli() < at && at <= now.UnixMilli() {
+	if at := previous.TrippedMS; full.UnixMilli() < at && at <= now.UnixMilli() {
 		return
 	}
 	cooldown := previous.longer()
@@ -386,7 +426,7 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 			return out, false, err
 		}
 		if !hubclient.ShellScopeCapable(s.Capabilities) {
-			run.setFull()
+			run.setFull(r.now())
 			state.at("shell status")
 			taken, err := r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt)
 			if err != nil {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
@@ -72,8 +73,8 @@ const (
 // A real `iris hook` whose full git status cannot finish in its budget exits on time with valid
 // output and leaves no git running, and the trip it wrote outlives it: the next hook process
 // runs a reduced status and sends its snapshot on the scoped route. Once the cooldown is over, a
-// hook sends that snapshot first and tries the full status afterwards, and leaves no git running
-// either (ADR 018).
+// hook sends that snapshot first and tries the full status afterwards. That one is stopped, too, and
+// the hook still gives the hub's warning (ADR 018).
 func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	if os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" {
 		// TestMain clears inherited credentials; the parent passes its scratch hub under names
@@ -119,6 +120,8 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	}
 	git(super, "submodule", "-q", "add", sub, "lib")
 	git(super, "commit", "-qm", "lib")
+	const remote = "https://example.com/team/trip.git"
+	git(super, "remote", "add", "origin", remote)
 
 	fake := filepath.Join(base, "bin")
 	if err = os.Mkdir(fake, 0o700); err != nil {
@@ -246,10 +249,25 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	}
 	sent := scoped()
 	if sent != 1 {
-		t.Fatalf("%d reduced snapshots: %v", sent, routes)
+		t.Fatalf("%d reduced snapshots, want one", sent)
 	}
 
-	// End the cooldown. The next hook tries the full status, which passes the budget again.
+	// The next command writes a file that another session holds, so the hub has something to say.
+	client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: func(key string) string {
+		return map[string]string{"IRIS_HUB_URL": scratch.URL, "IRIS_TOKEN_FILE": token}[key]
+	}}}
+	holder, err := client.RegisterSession(t.Context(), hubclient.SessionRequest{Client: "codex", SessionID: "holder", Host: "elsewhere", CWD: "/elsewhere", Worktree: "/elsewhere", RemoteURL: remote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.Touch(t.Context(), hubclient.TouchRequest{ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "held", Paths: []string{"held.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(super, "held.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// End the cooldown. The hook tries the full status, which passes the budget again, and still
+	// gives the hub's answer.
 	raw, err := os.ReadFile(breakers[0])
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +281,7 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	if err = os.WriteFile(breakers[0], raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, took = runChild("PostToolUse", false); out != "{}\n" || took > coldDeadline+time.Second {
+	if out, took = runChild("PostToolUse", false); !json.Valid([]byte(out)) || !strings.Contains(out, "held.txt") || took > coldDeadline+time.Second {
 		t.Fatalf("third hook: %q in %v", out, took)
 	}
 	reduced, full, found := strings.Cut(readGitLog(), "--ignore-submodules=dirty")
@@ -271,8 +289,8 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 		t.Fatalf("third hook ran:\n%s\nand then:\n%s", reduced, full)
 	}
 	killed()
-	if scoped() != sent+1 {
-		t.Fatalf("the reduced snapshot was not sent: %v", routes)
+	if now := scoped(); now != sent+1 {
+		t.Fatalf("%d reduced snapshots, want %d", now, sent+1)
 	}
 	if hints = hook.ScopeHints(token, time.Now()); len(hints) != 1 || !hints[0].Suggested || hints[0].Due {
 		t.Fatalf("hints after the try %+v", hints)
