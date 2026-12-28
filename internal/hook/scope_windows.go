@@ -27,3 +27,6 @@ func (Runner) fullSucceeded(ctx context.Context, _ *runState, _ gitinfo.Repo) er
 }
 
 func (Runner) tripIfSlow(context.Context, context.Context, time.Duration, *runState, *shellRun) {}
+
+func (Runner) tryFull(context.Context, context.Context, time.Duration, Event, *runState, *shellRun, *gitinfo.Stopper) {
+}

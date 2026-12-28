@@ -1653,11 +1653,13 @@ been cancelled. A status that passes the 48 KiB stdout cap stops reading and rec
 recording a bare `*exec.ExitError`; if the reconcile deadline passes first, that deadline takes
 precedence and records `shell reconciliation passed its deadline` while still leaving the
 breaker untripped. A git that has just exited while its output is still being read can trip it
-falsely. The breaker then suggests reduced scope for a minute, doubled after each full attempt
-that fails again, up to ten minutes, and a full status that succeeds resets it. With hooks
-running at once, this schedule is only approximate. A hook takes the suggestion only when its hub
-said in an answer that it takes reduced snapshots, nothing in its environment points git at
-another repository or index, and the index exists. It sends the snapshot only when the index,
+falsely. The breaker then suggests reduced scope until a full status has finished in time again.
+One is tried a minute after the trip, and then after twice as long each time, up to ten minutes.
+The hook after a command makes that try, once its reduced snapshot is sent and if half of its
+budget is left, so a try that fails costs time and no snapshot. With hooks running at once, this
+schedule is only approximate. A hook takes the suggestion only when its hub said in an answer that
+it takes reduced snapshots, nothing in its environment points git at another repository or index,
+and the index exists. It sends the snapshot only when the index,
 read before the gitlink listing and again after the status, is one generation: the same device,
 inode, size, modification and change times, and checksum at its end. It never resends a failed
 scoped call on the plain route. `iris doctor` shows what each breaker suggests. Windows takes no

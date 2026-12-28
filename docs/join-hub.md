@@ -335,14 +335,14 @@ claims can still hit the 500 hard cap, and the reserve cannot recover a `git sta
 exceeded the 48 KiB output cap before reaching the hub.
 
 When it is a full `git status` that keeps running past the budget, the hook records a hint for that
-worktree to use a reduced scope for a while (ADR 018). A reduced status leaves tracked edits inside
-submodules out, so the rest of the worktree can be reconciled again, if the hub takes reduced
-snapshots and the reduced status itself fits the budget. Doctor then prints a `shell scope:` line
-for the worktree: the scope its breaker suggests and why, and the last recorded full status that
-succeeded. A last `shell scope: limits:` line says what reduced scope does not see and when a hook
-runs full scope anyway. A reduced snapshot the hook could not take, because the index changed
-while it was read, is graded like a reconcile past its budget. On Windows every reconcile runs
-full scope.
+worktree to use a reduced scope until a full status fits again (ADR 018). A reduced status leaves
+tracked edits inside submodules out, so the rest of the worktree can be reconciled again, if the hub
+takes reduced snapshots and the reduced status itself fits the budget. Doctor then prints a
+`shell scope:` line for the worktree: the scope its breaker suggests and why, when a full status is
+tried again, and the last recorded one that succeeded. A last `shell scope: limits:` line says what
+reduced scope does not see and when a hook runs full scope anyway. A reduced snapshot the hook could
+not take, because the index changed while it was read, is graded like a reconcile past its budget.
+On Windows every reconcile runs full scope.
 
 `iris doctor --live` can run ready clients graded `ok`, `silent` or `slow` when their binaries
 are available. It keeps current readiness separate from the historical grade: recent failures

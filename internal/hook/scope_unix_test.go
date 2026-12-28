@@ -196,6 +196,17 @@ func (f *scopeFixture) slowGit(left time.Duration) gitStandIn {
 	}
 }
 
+// trying is a git status that finishes at once in reduced scope, with the given entries, and runs
+// full in full scope.
+func (f *scopeFixture) trying(entries map[string]string, full gitStandIn) gitStandIn {
+	return func(ctx context.Context, root string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+		if scope == gitinfo.FullScope {
+			return full(ctx, root, scope, a)
+		}
+		return f.quickGit(entries)(ctx, root, scope, a)
+	}
+}
+
 // plainMemory keeps session proofs only, as a Memory without a scope memory does.
 type plainMemory struct{}
 
@@ -316,39 +327,260 @@ func TestABreakerTripsOnlyWhenGitWasTheSlowPart(t *testing.T) {
 	}
 }
 
-// Each due full attempt that times out doubles the cooldown, up to ten minutes. A full status
-// that finishes returns the worktree to full and records when, and the next trip starts from a
-// minute again (ADR 018 decision 4).
+// A trip starts a cooldown of a minute. Each try that doesn't finish doubles it, up to ten minutes,
+// and costs no snapshot: the reduced one of the same command was sent before it, and nothing is
+// recorded as a failure. A try that finishes returns the worktree to full scope and records when.
+// The next trip starts from a minute again (ADR 018 decision 4).
 func TestCooldownsDoubleToTheCapAndAFullSuccessResets(t *testing.T) {
 	f := newScopeFixture(t)
+	f.warm()
+	f.ev.Kind = KindPostTool
+	// command is one hook after a command, and the calls it made.
+	command := func(full gitStandIn, budget time.Duration) []string {
+		t.Helper()
+		before := len(f.hub.calls())
+		out, state := f.run(f.trying(map[string]string{"a.txt": "??"}, full), budget)
+		if _, err := state.snapshot(); !isAllow(out) || err != nil {
+			t.Fatalf("%v: %s", err, out.Stdout)
+		}
+		return f.hub.calls()[before:]
+	}
+	reduced := []string{"status reduced", "scoped one-call"}
+	tried := []string{"status reduced", "scoped one-call", "status full"}
+
+	f.run(f.slowGit(tripBudget), tripBudget)
 	for _, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 10 * time.Minute, 10 * time.Minute} {
-		f.run(f.slowGit(tripBudget), tripBudget)
 		b, ok := f.breaker()
 		if !ok || b.Scope != scopeReduced || b.CooldownMS != want.Milliseconds() || b.NextFullMS != f.now().Add(want).UnixMilli() {
-			t.Fatalf("after a trip, want %v: %+v", want, b)
+			t.Fatalf("want a cooldown of %v: %+v", want, b)
 		}
-		// Within the cooldown the worktree runs reduced; at its end the next hook tries full.
 		f.at(time.UnixMilli(b.NextFullMS - 1))
-		if !f.r.reducedDue(f.repo) {
-			t.Fatalf("reduced was not chosen within %v", want)
+		if calls := command(f.slowGit(time.Hour), time.Hour); !slices.Equal(calls, reduced) {
+			t.Fatalf("within a cooldown of %v: %v", want, calls)
 		}
 		f.at(time.UnixMilli(b.NextFullMS))
-		if f.r.reducedDue(f.repo) {
-			t.Fatalf("reduced was still chosen when %v had passed", want)
+		if calls := command(f.slowGit(time.Hour), time.Hour); !slices.Equal(calls, tried) {
+			t.Fatalf("at the end of a cooldown of %v: %v", want, calls)
 		}
 	}
-	if calls := f.hub.calls(); occurrences(calls, "status full") != len(calls) {
-		t.Fatalf("an attempt was not a full one: %v", calls)
+	b, _ := f.breaker()
+	if b.Reason != "a full git status passed its 20ms budget" || !f.r.reducedDue(f.repo) {
+		t.Fatalf("after the tries: %+v", b)
 	}
-	succeeded := f.now()
-	f.run(f.quickGit(nil), time.Hour)
+
+	succeeded := time.UnixMilli(b.NextFullMS)
+	f.at(succeeded)
+	if calls := command(f.quickGit(nil), time.Hour); !slices.Equal(calls, tried) {
+		t.Fatalf("a try that finishes: %v", calls)
+	}
 	if b, ok := f.breaker(); !ok || b != (breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull, LastFullOKMS: succeeded.UnixMilli()}) {
 		t.Fatalf("after a full success: %+v", b)
+	}
+	if calls := command(f.quickGit(nil), time.Hour); !slices.Equal(calls, []string{"status full", "one-call"}) {
+		t.Fatalf("the hook after a try that finished: %v", calls)
 	}
 	f.at(succeeded.Add(time.Hour))
 	f.run(f.slowGit(tripBudget), tripBudget)
 	if b, _ := f.breaker(); b.CooldownMS != time.Minute.Milliseconds() || b.LastFullOKMS != succeeded.UnixMilli() {
 		t.Fatalf("the trip after a success: %+v", b)
+	}
+}
+
+// A try needs a command that has run, a cooldown that is over, and half of the budget. Without one
+// of them the hook runs no full status and leaves the breaker as it was, so the try stays due. A
+// hook that already ran a full status makes no second one (ADR 018 decision 4).
+func TestATryIsMadeOnlyWhereItCostsNoSnapshot(t *testing.T) {
+	const half = time.Hour/2 + tryReserve // what the hook's own deadline has to leave
+	sent, tried := []string{"status reduced", "scoped one-call"}, []string{"status reduced", "scoped one-call", "status full"}
+	cases := []struct {
+		name  string
+		setup func(*scopeFixture)
+		own   time.Duration // what is left of the hook's own deadline, if it has one
+		calls []string
+		books bool
+	}{
+		{name: "after a command", calls: tried, books: true},
+		{name: "after a command that failed", setup: func(f *scopeFixture) { f.ev.Kind = KindPostToolFailure }, calls: tried, books: true},
+		{name: "before a command", setup: func(f *scopeFixture) { f.ev.Kind = KindPreTool }, calls: sent},
+		{name: "within the cooldown", setup: func(f *scopeFixture) { f.reduced(time.Millisecond) }, calls: sent},
+		{name: "more than half of the budget left", own: half + time.Minute, calls: tried, books: true},
+		{name: "less than half of the budget left", own: half, calls: sent},
+		{name: "the hub used up the budget", setup: func(f *scopeFixture) { f.hub.waitScoped = true }, calls: sent},
+		// Without this try a worktree with too many submodules would never get out of reduced scope.
+		{name: "a snapshot that could not be taken", setup: func(f *scopeFixture) {
+			f.r.Gitlinks = func(context.Context, string) ([]string, error) { return nil, errors.New("too many") }
+		}, calls: []string{"status full"}, books: true},
+		{name: "a full status that ran for a hub without reduced snapshots", setup: func(f *scopeFixture) {
+			f.m.SetCapable(scopeHubURL, false)
+			f.hub.incapable = true
+		}, calls: []string{"register", "status full"}},
+		// Without a token file there is no folder for breakers.
+		{name: "outside a repository, and no place for a breaker", setup: func(f *scopeFixture) {
+			f.r.Memory = plainMemory{}
+			f.r.Find = func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScopeFixture(t)
+			f.warm()
+			f.reduced(0)
+			f.ev.Kind = KindPostTool
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			before, _ := f.breaker()
+			parent, cancel := context.WithCancel(context.Background())
+			if tc.own > 0 {
+				parent, cancel = handTimeout(context.Background(), tc.own)
+			}
+			defer cancel()
+			failing := func(ctx context.Context, _ string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+				f.hub.note(statusEntry(scope))
+				a.Begin(ctx, time.Now())
+				return nil, errors.New("git failed")
+			}
+			out, state := f.runIn(parent, f.trying(nil, failing), time.Hour)
+			if seen := state.observations(); !isAllow(out) || len(seen) != 0 {
+				t.Fatalf("%s, observed %v", out.Stdout, seen)
+			}
+			if calls := f.hub.calls(); !slices.Equal(calls, tc.calls) {
+				t.Fatalf("calls %v, want %v", calls, tc.calls)
+			}
+			if after, _ := f.breaker(); (after != before) != tc.books {
+				t.Fatalf("breaker %+v, then %+v", before, after)
+			}
+		})
+	}
+}
+
+// The try is booked before it starts, so a hook beside it finds a longer cooldown and doesn't try.
+// A hook that finds the try booked by another one, while its own snapshot was under way, doesn't
+// try either (ADR 018 decision 4).
+func TestATryIsBookedBeforeItStarts(t *testing.T) {
+	t.Run("a hook beside the try", func(t *testing.T) {
+		f := newScopeFixture(t)
+		f.warm()
+		f.reduced(0)
+		f.ev.Kind = KindPostTool
+		f.run(f.trying(nil, func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+			f.hub.note("the try starts")
+			f.run(f.trying(nil, f.quickGit(nil)), time.Hour)
+			f.hub.note("the try ends")
+			return nil, errors.New("git failed")
+		}), time.Hour)
+		if calls := f.hub.calls(); !slices.Equal(calls, []string{"status reduced", "scoped one-call", "the try starts", "status reduced", "scoped one-call", "the try ends"}) {
+			t.Fatalf("calls %v", calls)
+		}
+	})
+	t.Run("a hook that started before the try", func(t *testing.T) {
+		f := newScopeFixture(t)
+		f.warm()
+		f.reduced(0)
+		f.ev.Kind = KindPostTool
+		f.run(func(ctx context.Context, root string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+			f.reduced(time.Minute)
+			return f.quickGit(nil)(ctx, root, scope, a)
+		}, time.Hour)
+		if calls := f.hub.calls(); !slices.Equal(calls, []string{"status reduced", "scoped one-call"}) {
+			t.Fatalf("calls %v", calls)
+		}
+	})
+}
+
+// A hook that its client ends has no time for a try. It books none, so the next hook can make it
+// (ADR 018 decision 4).
+func TestAHookThatHasToEndBooksNoTry(t *testing.T) {
+	f := newScopeFixture(t)
+	f.reduced(0)
+	before, _ := f.breaker()
+	ctx, end := context.WithCancel(context.Background())
+	end()
+	f.r.Status = f.quickGit(nil)
+	f.r.tryDue(ctx, f.m, f.repo, true)
+	if after, _ := f.breaker(); after != before || len(f.hub.calls()) != 0 {
+		t.Fatalf("breaker %+v, then %+v, calls %v", before, after, f.hub.calls())
+	}
+}
+
+// Git gets the rest of the reconcile's budget for a try, and never the end of the hook's own
+// deadline: there the hook would answer without what the hub said (ADR 018, D3).
+func TestATryLeavesTheHookTimeToAnswer(t *testing.T) {
+	for _, own := range []time.Duration{50 * time.Minute, 2 * time.Hour} {
+		t.Run(own.String(), func(t *testing.T) {
+			f := newScopeFixture(t)
+			f.warm()
+			f.reduced(0)
+			f.ev.Kind = KindPostTool
+			parent, cancel := handTimeout(context.Background(), own)
+			defer cancel()
+			var budget context.Context
+			f.r.shellTimeout = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+				ctx, cancel := handTimeout(parent, d)
+				budget = ctx
+				return ctx, cancel
+			}
+			var got time.Time
+			f.runIn(parent, f.trying(nil, func(ctx context.Context, _ string, _ gitinfo.Scope, _ *gitinfo.Attempt) (map[string]string, error) {
+				got, _ = ctx.Deadline()
+				return nil, nil
+			}), time.Hour)
+			want, _ := budget.Deadline()
+			if own < time.Hour {
+				last, _ := parent.Deadline()
+				want = last.Add(-tryReserve)
+			}
+			if !got.Equal(want) {
+				t.Fatalf("git had to end at %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// A try that runs into the end of the budget is stopped from the hook's own path. When the hook has
+// its output back, the kill is sent and no other git can start for the try (ADR 018).
+func TestATryIsStoppedBeforeTheHookReturns(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.reduced(0)
+	f.ev.Kind = KindPostTool
+	var try context.Context
+	f.run(f.trying(nil, func(ctx context.Context, root string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+		try = ctx
+		return f.slowGit(time.Hour)(ctx, root, scope, a)
+	}), time.Hour)
+	if _, err := gitinfo.Status(try, f.repo.Worktree); err == nil || !strings.Contains(err.Error(), "stopped before git started") {
+		t.Fatalf("a git of the try could still start: %v", err)
+	}
+}
+
+// Where a try is due and no hook has had the time for it for ten minutes, the next hook runs the
+// full status in place of the reduced one. Otherwise a worktree whose reduced reconcile always
+// takes more than half of the budget would stay reduced for good (ADR 018 decision 4).
+func TestATryThatNeverHasTheTimeIsMadeInstead(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.ev.Kind = KindPostTool
+	due, succeeded := f.now(), f.now().Add(-time.Hour)
+	f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, Reason: "tripped", NextFullMS: due.UnixMilli(), CooldownMS: time.Minute.Milliseconds(), LastFullOKMS: succeeded.UnixMilli()})
+	before, _ := f.breaker()
+	parent, cancel := handTimeout(context.Background(), time.Hour/2)
+	defer cancel()
+	git := f.trying(nil, f.quickGit(nil))
+
+	f.at(due.Add(breakerCap - time.Millisecond))
+	f.runIn(parent, git, time.Hour)
+	if b, _ := f.breaker(); b != before {
+		t.Fatalf("within ten minutes: %+v", b)
+	}
+	f.at(due.Add(breakerCap))
+	f.runIn(parent, git, time.Hour)
+	if b, _ := f.breaker(); b != (breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull, LastFullOKMS: succeeded.UnixMilli()}) {
+		t.Fatalf("after ten minutes: %+v", b)
+	}
+	f.runIn(parent, git, time.Hour)
+	if calls := f.hub.calls(); !slices.Equal(calls, []string{"status reduced", "scoped one-call", "status reduced", "scoped one-call", "status full", "one-call"}) {
+		t.Fatalf("calls %v", calls)
 	}
 }
 
@@ -369,7 +601,7 @@ func TestReducedScopeIsChosenOnlyWhenItCanBeVouchedFor(t *testing.T) {
 	}{
 		{"a reduced breaker within its cooldown", func(f *scopeFixture) { f.reduced(time.Minute) }, "status reduced"},
 		{"a reduced breaker at the end of a cooldown of the cap", func(f *scopeFixture) { f.reduced(breakerCap) }, "status reduced"},
-		{"the cooldown over", func(f *scopeFixture) { f.reduced(0) }, "status full"},
+		{"the cooldown over, before a command", func(f *scopeFixture) { f.reduced(0) }, "status reduced"},
 		{"a next attempt past the cap, from a clock that moved", func(f *scopeFixture) { f.reduced(breakerCap + time.Millisecond) }, "status full"},
 		{"a full breaker", func(f *scopeFixture) { f.m.SetBreaker(f.key(), breaker{V: 1, Scope: scopeFull}) }, "status full"},
 		{"no breaker", func(*scopeFixture) {}, "status full"},
@@ -537,6 +769,7 @@ func TestAColdCacheRegistersBeforeChoosingTheScope(t *testing.T) {
 	// And one past its budget trips as any full status does, doubling the cooldown.
 	slowOlder := newScopeFixture(t)
 	slowOlder.reduced(time.Minute)
+	slowOlder.at(slowOlder.now().Add(time.Second))
 	slowOlder.hub.incapable = true
 	out, state := slowOlder.run(slowOlder.slowGit(tripBudget), tripBudget)
 	if calls := slowOlder.hub.calls(); !isAllow(out) || !slices.Equal(calls, []string{"register", "status full"}) {
@@ -722,8 +955,8 @@ func (b *barrierMemory) Breaker(worktree string) (breaker, bool) {
 func TestConcurrentHooksLeaveABreakerTheNextHookFollows(t *testing.T) {
 	t.Run("two trips from one reading", func(t *testing.T) {
 		f := newScopeFixture(t)
-		now := f.now().UnixMilli()
-		f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, NextFullMS: now, CooldownMS: time.Minute.Milliseconds()})
+		// A next try too far away is not trusted, so both hooks run full from this breaker.
+		f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, NextFullMS: f.now().Add(24 * time.Hour).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
 		arrived, proceed := make(chan struct{}), make(chan struct{})
 		var wg sync.WaitGroup
 		for range 2 {
@@ -772,7 +1005,7 @@ func TestConcurrentHooksLeaveABreakerTheNextHookFollows(t *testing.T) {
 
 	t.Run("a trip written after a full success", func(t *testing.T) {
 		f := newScopeFixture(t)
-		f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, NextFullMS: f.now().UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
+		f.warm()
 		started, succeeded := make(chan struct{}), make(chan struct{})
 		slow := f.r
 		slow.ShellDeadline = 500 * time.Millisecond
@@ -790,7 +1023,12 @@ func TestConcurrentHooksLeaveABreakerTheNextHookFollows(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Go(func() { slow.reconcile(context.Background(), f.ev, &runState{}) })
 		<-started
-		f.run(f.quickGit(map[string]string{"a.txt": "??"}), time.Hour)
+		f.reduced(0)
+		after := f.ev
+		after.Kind = KindPostTool
+		quick := f.r
+		quick.Status, quick.ShellDeadline = f.quickGit(map[string]string{"a.txt": "??"}), time.Hour
+		quick.reconcile(context.Background(), after, &runState{})
 		if b, _ := f.breaker(); b.Scope != scopeFull {
 			t.Fatalf("no reset: %+v", b)
 		}
@@ -818,24 +1056,71 @@ func TestConcurrentHooksLeaveABreakerTheNextHookFollows(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Go(func() { slow.reconcile(context.Background(), f.ev, &runState{}) })
 		<-started
-		// A hook that starts once the cooldown is over tries full, and it finishes.
+		// Another hook tries full once the cooldown is over, and it finishes.
+		after := f.ev
+		after.Kind = KindPostTool
 		due := f.r
 		due.Now = func() time.Time { return f.now().Add(time.Minute) }
 		due.Status, due.ShellDeadline = f.quickGit(map[string]string{"a.txt": "??"}), time.Hour
-		due.reconcile(context.Background(), f.ev, &runState{})
+		due.reconcile(context.Background(), after, &runState{})
 		close(release)
 		wg.Wait()
 		if b, _ := f.breaker(); b.Scope != scopeFull || f.r.reducedDue(f.repo) {
 			t.Fatalf("breaker %+v", b)
 		}
-		if len(f.hub.oneCall) != 1 || len(f.hub.scopedOneCall) != 1 || f.hub.scopedOneCall[0].Scope.Mode != "dirty" {
+		if len(f.hub.oneCall) != 0 || len(f.hub.scopedOneCall) != 2 || f.hub.scopedOneCall[1].Kind != "before" || f.hub.scopedOneCall[1].Scope.Mode != "dirty" {
 			t.Fatalf("calls %v", f.hub.calls())
 		}
 	})
 }
 
+// Full statuses that ran at the same time and all failed are one trip. A hook leaves a trip alone
+// that is newer than its own status, and one that is later than now comes from a clock that moved
+// (ADR 018 decision 4).
+func TestFullStatusesThatFailTogetherAreOneTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		later    time.Duration // from the first trip to the end of the second status, which takes 20 ms
+		cooldown time.Duration
+	}{
+		{"the second one started before the trip", 10 * time.Millisecond, time.Minute},
+		{"the second one started at the trip", tripBudget, 2 * time.Minute},
+		{"the second one started after the trip", time.Second, 2 * time.Minute},
+		{"the clock went back in between", -time.Hour, 2 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScopeFixture(t)
+			started, tripped := make(chan struct{}), make(chan struct{})
+			second := f.r
+			second.ShellDeadline = tripBudget
+			second.Status = func(ctx context.Context, _ string, _ gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+				deadline, _ := ctx.Deadline()
+				a.Begin(ctx, deadline.Add(-tripBudget))
+				close(started)
+				<-tripped
+				passDeadline(ctx)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			var wg sync.WaitGroup
+			wg.Go(func() { second.reconcile(context.Background(), f.ev, &runState{}) })
+			<-started
+			f.run(f.slowGit(tripBudget), tripBudget)
+			first, _ := f.breaker()
+			f.at(f.now().Add(tc.later))
+			close(tripped)
+			wg.Wait()
+			b, _ := f.breaker()
+			if b.Scope != scopeReduced || b.CooldownMS != tc.cooldown.Milliseconds() || (tc.cooldown == time.Minute) != (b == first) {
+				t.Fatalf("breaker %+v, then %+v", first, b)
+			}
+		})
+	}
+}
+
 // Every client's output stays valid on the reduced path: a warning the hub gives reaches the
-// model, and a snapshot not taken, or a trip, fails open (ADR 018, D3).
+// model, whatever becomes of a try that follows, and a snapshot not taken, or a trip, fails open
+// (ADR 018, D3).
 func TestEveryClientsOutputIsValidInReducedScope(t *testing.T) {
 	for _, client := range Clients {
 		t.Run(string(client), func(t *testing.T) {
@@ -844,15 +1129,36 @@ func TestEveryClientsOutputIsValidInReducedScope(t *testing.T) {
 			f.warm()
 			f.ev.Client, f.ev.Kind = client, KindPostTool
 			f.hub.message = "Shell edit detected. x.go is held. Iris detects these changes and cannot undo them."
-			if out, _ := f.run(f.quickGit(map[string]string{"x.go": " M"}), time.Hour); out.Exit != 0 || !strings.Contains(string(out.Stdout), "cannot undo") {
-				t.Fatalf("warning: %#v", out)
+			warned, _ := f.run(f.quickGit(map[string]string{"x.go": " M"}), time.Hour)
+			if warned.Exit != 0 || !strings.Contains(string(warned.Stdout), "cannot undo") {
+				t.Fatalf("warning: %#v", warned)
+			}
+			for name, full := range map[string]gitStandIn{
+				"finishes":   f.quickGit(nil),
+				"is stopped": f.slowGit(time.Hour),
+				"panics": func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+					panic("git")
+				},
+			} {
+				f.reduced(0)
+				out, state := f.run(f.trying(map[string]string{"x.go": " M"}, full), time.Hour)
+				if string(out.Stdout) != string(warned.Stdout) || out.Exit != warned.Exit {
+					t.Fatalf("a try that %s: %#v", name, out)
+				}
+				if _, err := state.snapshot(); err != nil {
+					t.Fatalf("a try that %s was recorded as a failure: %v", name, err)
+				}
+				if seen := state.observations(); (name == "panics") != slices.Equal(seen, []string{string(failPanicShell)}) || name != "panics" && len(seen) != 0 {
+					t.Fatalf("a try that %s: observed %v", name, seen)
+				}
 			}
 			allow := Encode(f.ev, Decision{Action: ActionAllow})
+			f.reduced(time.Minute)
 			f.r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{}, errors.New("unreadable") }
 			if out, _ := f.run(f.quickGit(nil), time.Hour); string(out.Stdout) != string(allow.Stdout) || out.Exit != allow.Exit {
 				t.Fatalf("no snapshot: %#v", out)
 			}
-			f.reduced(0)
+			f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull})
 			if out, _ := f.run(f.slowGit(tripBudget), tripBudget); string(out.Stdout) != string(allow.Stdout) || out.Exit != allow.Exit {
 				t.Fatalf("a trip: %#v", out)
 			}
@@ -860,6 +1166,28 @@ func TestEveryClientsOutputIsValidInReducedScope(t *testing.T) {
 				t.Fatalf("breaker %+v", b)
 			}
 		})
+	}
+}
+
+// Every client sends an event after a command. A client that sent only the one before it would
+// never try the full status again, and its worktrees would stay in reduced scope (ADR 018
+// decision 4).
+func TestEveryClientHasAnEventAfterACommand(t *testing.T) {
+	captures := map[Client]string{
+		ClientClaude: "PostToolUse-bash.json", ClientCodex: "PostToolUse-bash.json", ClientCopilot: "postToolUse-bash.json",
+		ClientCursor: "afterShellExecution.json", ClientAntigravity: "post_tool_use_wake.json", ClientGrok: "PostToolUse-shell.json",
+		ClientKimi: "posttooluse.json",
+	}
+	for _, client := range Clients {
+		payload, err := os.ReadFile(filepath.Join("testdata", string(client), captures[client]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		event, _, _ := strings.Cut(strings.TrimSuffix(captures[client], ".json"), "-")
+		ev, err := Decode(client, strings.TrimSuffix(event, "_wake"), payload)
+		if err != nil || ev.Kind != KindPostTool || ev.ToolClass != ClassShell {
+			t.Errorf("%s: kind %q, class %q, %v", client, ev.Kind, ev.ToolClass, err)
+		}
 	}
 }
 
@@ -906,8 +1234,9 @@ func TestABreakerBelongsToTheWorktreeNotThePath(t *testing.T) {
 }
 
 // Doctor's hints are the breakers hooks keep, sorted by worktree and read as a hook reads them:
-// a file a hook would ignore is left out, a reduced worktree is never shown as full, and one is
-// due only while a hook there would run reduced (ADR 018 decision 6).
+// a file a hook would ignore is left out, a reduced worktree is never shown as full, reduced scope
+// is suggested only while a hook there would run reduced, and a try is due only once its cooldown is
+// over (ADR 018 decision 6).
 func TestScopeHintsAreWhatTheNextHookActsOn(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "hub.token")
 	if hints := ScopeHints(token, time.Now()); hints != nil {
@@ -927,8 +1256,8 @@ func TestScopeHintsAreWhatTheNextHookActsOn(t *testing.T) {
 	m.Remember("claude", "s", 3)
 	want := []ScopeHint{
 		{Worktree: "/a", LastFullOK: at(-time.Minute)},
-		{Worktree: "/b", Reduced: true, Due: true, Reason: reason, NextFull: at(time.Minute), LastFullOK: at(-time.Hour)},
-		{Worktree: "/c", Reduced: true, Reason: reason, NextFull: at(-time.Second)},
+		{Worktree: "/b", Reduced: true, Suggested: true, Reason: reason, NextFull: at(time.Minute), LastFullOK: at(-time.Hour)},
+		{Worktree: "/c", Reduced: true, Suggested: true, Due: true, Reason: reason, NextFull: at(-time.Second)},
 		{Worktree: "/d", Reduced: true, Reason: reason, NextFull: at(breakerCap + time.Second)},
 	}
 	if got := ScopeHints(token, now); !reflect.DeepEqual(got, want) {
@@ -977,13 +1306,47 @@ func TestAStalledBreakerWriteStillReturnsValidOutput(t *testing.T) {
 	}
 }
 
+// A try whose booking stalls cannot hold the hook past the reconcile's budget either, and what the
+// hub said is returned (ADR 018, D3).
+func TestAStalledBookingStillReturnsTheHubsAnswer(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.reduced(0)
+	f.ev.Kind = KindPostTool
+	f.hub.message = "Shell edit detected."
+	entered, release, wrote, over := make(chan time.Time), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	f.r.Memory = stallMemory{fileMemory: f.m, entered: entered, release: release, wrote: wrote}
+	f.r.shellTimeout = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+		ctx, cancel := handTimeout(parent, d)
+		go func() {
+			<-entered
+			passDeadline(ctx)
+		}()
+		return ctx, cancel
+	}
+	out, state := f.run(f.trying(nil, func(ctx context.Context, _ string, _ gitinfo.Scope, _ *gitinfo.Attempt) (map[string]string, error) {
+		defer close(over)
+		return nil, ctx.Err()
+	}), time.Hour)
+	if _, err := state.snapshot(); err != nil || !strings.Contains(string(out.Stdout), "Shell edit detected.") {
+		t.Fatalf("%v: %s", err, out.Stdout)
+	}
+	close(release)
+	<-wrote
+	<-over
+	if b, _ := f.breaker(); b.CooldownMS != time.Minute.Milliseconds() {
+		t.Fatalf("the held booking: %+v", b)
+	}
+}
+
 // A full status that finished is no trip, even when the write that returns the worktree to full
 // stalls past the deadline: git was done. Once the write lands, the worktree is full.
 func TestAStalledResetAfterAFullStatusIsNoTrip(t *testing.T) {
 	for _, route := range []string{"split", "combined", "cold cache"} {
 		t.Run(route, func(t *testing.T) {
 			f := newScopeFixture(t)
-			f.reduced(0)
+			// A next try too far away is not trusted, so the hook runs full from this breaker.
+			f.reduced(24 * time.Hour)
 			wantCalls := []string{"register", "status full"}
 			switch route {
 			case "split":
@@ -1070,14 +1433,14 @@ func hookGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// A reduced reconcile against a real hub and real git. The snapshot goes on the scoped route with
-// the submodule set; a tracked edit inside the submodule is left out, as reduced scope says, and
-// an edit beside it is still seen. A proof repaired after a lost answer keeps the Execution, so
-// the next snapshot compares with the reduced baseline it already had (ADR 018).
-func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
-	const remote = "https://example.com/team/scope.git"
+const scopeRemote = "https://example.com/team/scope.git"
+
+// realScope is a repository with a submodule, submod, and the client of a scratch hub at url.
+func realScope(t *testing.T) (super string, client *hubclient.Client, url string) {
+	t.Helper()
 	base := t.TempDir()
-	sub, super := filepath.Join(base, "sub"), filepath.Join(base, "super")
+	sub := filepath.Join(base, "sub")
+	super = filepath.Join(base, "super")
 	for _, dir := range []string{sub, super} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -1094,20 +1457,28 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 	hookGit(t, super, "add", "top.txt")
 	hookGit(t, super, "submodule", "-q", "add", sub, "submod")
 	hookGit(t, super, "commit", "-qm", "submod")
-	hookGit(t, super, "remote", "add", "origin", remote)
+	hookGit(t, super, "remote", "add", "origin", scopeRemote)
 
 	database, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = database.Close() }()
+	t.Cleanup(func() { _ = database.Close() })
 	server := httptest.NewUnstartedServer(nil)
 	server.Config.Handler = hub.New(database, "secret", []string{server.Listener.Addr().String()})
 	server.Start()
-	defer server.Close()
-	client := &hubclient.Client{Config: hubURL(server.URL)}
+	t.Cleanup(server.Close)
+	return super, &hubclient.Client{Config: hubURL(server.URL)}, server.URL
+}
+
+// A reduced reconcile against a real hub and real git. The snapshot goes on the scoped route with
+// the submodule set; a tracked edit inside the submodule is left out, as reduced scope says, and
+// an edit beside it is still seen. A proof repaired after a lost answer keeps the Execution, so
+// the next snapshot compares with the reduced baseline it already had (ADR 018).
+func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
+	super, client, url := realScope(t)
 	ctx := context.Background()
-	holder, err := client.RegisterSession(ctx, hubclient.SessionRequest{Client: "codex", SessionID: "holder", Host: "testhost", CWD: "/other", Worktree: "/other", RemoteURL: remote})
+	holder, err := client.RegisterSession(ctx, hubclient.SessionRequest{Client: "codex", SessionID: "holder", Host: "testhost", CWD: "/other", Worktree: "/other", RemoteURL: scopeRemote})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1118,7 +1489,7 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 	m := fileMemory{dir: t.TempDir(), now: time.Now, mono: stands, restrict: func(string) error { return nil }}
 	r := Runner{Hub: client, Memory: m, ShellDeadline: time.Hour, Getenv: func(key string) string {
 		if key == "IRIS_HUB_URL" {
-			return server.URL
+			return url
 		}
 		return ""
 	}}.withHubProfile()
@@ -1128,8 +1499,8 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 	}
 	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().Add(breakerCap / 2).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
 	ev := Event{Client: ClientClaude, Kind: KindPreTool, SessionID: "shell", CWD: super, ToolClass: ClassShell}
-	if out := r.reconcile(ctx, ev, &runState{}); !isAllow(out) || !m.Capable(server.URL) {
-		t.Fatalf("before: capable %t: %s", m.Capable(server.URL), out.Stdout)
+	if out := r.reconcile(ctx, ev, &runState{}); !isAllow(out) || !m.Capable(url) {
+		t.Fatalf("before: capable %t: %s", m.Capable(url), out.Stdout)
 	}
 	write := func(path, body string) {
 		t.Helper()
@@ -1177,6 +1548,73 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 	out = r.reconcile(ctx, ev, &runState{})
 	if text := string(out.Stdout); !strings.Contains(text, "later.txt") || strings.Contains(text, "shared.txt") {
 		t.Fatalf("after the repair: %s", text)
+	}
+}
+
+// A try that finishes leaves the next command in full scope from its first snapshot, here with a
+// real hub and real git. The first command runs reduced, so nothing sees its edit inside the
+// submodule. The next one starts from a full snapshot that has it. That one is not compared with
+// the reduced one before it, so the edit is not taken for the second command's (ADR 018).
+func TestATryThatFinishesLeavesTheNextCommandInFullScope(t *testing.T) {
+	super, client, url := realScope(t)
+	ctx := context.Background()
+	m := fileMemory{dir: t.TempDir(), now: time.Now, mono: stands, restrict: func(string) error { return nil }}
+	r := Runner{Hub: client, Memory: m, ShellDeadline: time.Hour, Getenv: func(key string) string {
+		if key == "IRIS_HUB_URL" {
+			return url
+		}
+		return ""
+	}}.withHubProfile()
+	repo, err := gitinfo.Find(super)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
+	ev := Event{Client: ClientClaude, SessionID: "shell", CWD: super, ToolClass: ClassShell}
+	hook := func(kind Kind) {
+		t.Helper()
+		ev.Kind = kind
+		state := &runState{}
+		out := r.reconcile(ctx, ev, state)
+		if stage, err := state.snapshot(); err != nil || !isAllow(out) {
+			t.Fatalf("%s: %s: %v: %s", kind, stage, err, out.Stdout)
+		}
+	}
+	// command is a command that writes files, with its two hooks, and gives what is claimed then.
+	command := func(files ...string) []string {
+		t.Helper()
+		hook(KindPreTool)
+		for _, file := range files {
+			if err := os.WriteFile(filepath.Join(super, file), []byte("changed\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hook(KindPostTool)
+		seen, err := client.RegisterSession(ctx, hubclient.SessionRequest{Client: "codex", SessionID: "watcher", Host: "testhost", CWD: "/other", Worktree: "/other", RemoteURL: scopeRemote})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var claimed []string
+		for _, claim := range seen.Claims {
+			claimed = append(claimed, claim.Path)
+		}
+		slices.Sort(claimed)
+		return claimed
+	}
+	if claimed := command("top.txt", "submod/inner.txt"); !slices.Equal(claimed, []string{"top.txt"}) {
+		t.Fatalf("claimed after the reduced command: %v", claimed)
+	}
+	if b, _ := m.Breaker(worktreeKey(repo)); b.Scope != scopeFull || b.LastFullOKMS == 0 {
+		t.Fatalf("the try did not finish: %+v", b)
+	}
+	if claimed := command("second.txt"); !slices.Equal(claimed, []string{"second.txt", "top.txt"}) {
+		t.Fatalf("claimed after the first full command: %v", claimed)
+	}
+	// Full scope sees inside the submodule again: its edit goes away, and comes back.
+	hookGit(t, filepath.Join(super, "submod"), "checkout", "-q", "inner.txt")
+	command()
+	if claimed := command("submod/inner.txt"); !slices.Equal(claimed, []string{"second.txt", "submod", "top.txt"}) {
+		t.Fatalf("claimed after an edit inside the submodule: %v", claimed)
 	}
 }
 

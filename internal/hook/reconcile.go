@@ -203,6 +203,7 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 	var out Output
 	select {
 	case out = <-done:
+		r.tryFull(parent, ctx, budget, ev, state, run, git)
 	case <-ctx.Done():
 		// The kill is sent from here before this shell path returns: left to os/exec's own
 		// goroutine, it could come too late, and git would go on after the hook (ADR 018). This

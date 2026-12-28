@@ -277,3 +277,34 @@ after any hook exited.
   Wait returns. Wait reaps git, then waits for its output to be copied. If the budget ends in
   between, Stop can send the first and only signal to a group whose leader is already reaped.
   It reaches another process group only if the number was recycled before that signal.
+
+**A try costs no snapshot** (the hook's side, 2026-12-28, #974; amends decision 4).
+- Until now a hook that found the cooldown over ran the full status in place of the reduced one.
+  Where the full status never fits, that hook lost its snapshot, about every ten minutes. On one
+  laptop 103 of 375 late hooks within a day and a half were late in `git status`, and on another
+  host all 23 within four hours.
+- Now every hook in a tripped worktree sends its reduced snapshot, also when the cooldown is over.
+  After a command the hook then tries the full status, in what is left of the same budget. If the
+  try finishes, the worktree returns to full scope, and the next command starts from a full
+  snapshot. If not, the cooldown doubles as before. By then the hook has the hub's answer, and it
+  returns that answer whatever becomes of the try. A failed try is not recorded as a late hook.
+- There is no try before a command. The command would wait for it, and changes that others made in
+  the meantime would be taken for the command's. Every client sends an event after a command.
+- The try is booked in the breaker's file before it starts, as if it had failed. So the hooks beside
+  it don't try too, and nothing has to be written at the deadline.
+- A try needs half of the budget, as a trip does. With less it is not made and stays due. When it
+  has been due for ten minutes and there is still too little time, the next hook runs the full
+  status in place of the reduced one, as before. Otherwise a worktree whose reduced reconcile
+  always takes more than half of the budget would never return to full scope.
+- A try ends at least 200 ms before the hook's own deadline. At that deadline the hook would answer
+  without what the hub said.
+- Full statuses that run at the same time and all fail are one trip: a hook leaves a trip alone that
+  is newer than its own status. Before, each of them doubled the cooldown that the one before it had
+  just written.
+- What it still costs: a try that fails takes the rest of one command's budget, at most once a
+  cooldown.
+- What it cannot do: a try has less time than the full status of a later hook would have, by the
+  time that the reduced snapshot took. So a worktree whose full status only just fits stays in
+  reduced scope. That also keeps it from changing back and forth. A command that is running while
+  the scope changes only gets a new baseline (decision 2). And an older Iris on the same computer
+  shares the breaker's file, and its hooks still lose a snapshot when they find a try due.

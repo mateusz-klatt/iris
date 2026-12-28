@@ -71,7 +71,9 @@ const (
 
 // A real `iris hook` whose full git status cannot finish in its budget exits on time with valid
 // output and leaves no git running, and the trip it wrote outlives it: the next hook process
-// runs a reduced status and sends its snapshot on the scoped route (ADR 018).
+// runs a reduced status and sends its snapshot on the scoped route. Once the cooldown is over, a
+// hook sends that snapshot first and tries the full status afterwards, and leaves no git running
+// either (ADR 018).
 func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	if os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" {
 		// TestMain clears inherited credentials; the parent passes its scratch hub under names
@@ -202,23 +204,29 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	if calls := readGitLog(); !strings.Contains(calls, "--ignore-submodules=untracked") || strings.Contains(calls, "--ignore-submodules=dirty") {
 		t.Fatalf("first hook ran:\n%s", calls)
 	}
-	raw, _ := os.ReadFile(pids)
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatalf("pids %q", raw)
+	// killed checks that the one full status since the last call is gone. The hook sends the kill
+	// before it returns, but it does not wait for git to exit, and a killed git is a zombie until
+	// its new parent reaps it. So this waits, within a bound, and counts a zombie as gone; a git
+	// still running then is one the hook left behind.
+	killed := func() {
+		t.Helper()
+		raw, _ := os.ReadFile(pids)
+		_ = os.Remove(pids)
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			t.Fatalf("pids %q", raw)
+		}
+		if state := gitRunning(t, pid, 5*time.Second); state != "" {
+			t.Fatalf("the killed git %d is still running: %s", pid, state)
+		}
 	}
-	// The hook sends the kill before it returns, but it does not wait for git to exit, and a
-	// killed git is a zombie until its new parent reaps it. So this waits, within a bound, and
-	// counts a zombie as gone; a git still running then is one the hook left behind.
-	if state := gitRunning(t, pid, 5*time.Second); state != "" {
-		t.Fatalf("the killed git %d is still running: %s", pid, state)
-	}
+	killed()
 	breakers, _ := filepath.Glob(filepath.Join(filepath.Dir(token), "sessions", "breaker-*"))
 	if len(breakers) != 1 {
 		t.Fatalf("breakers %v", breakers)
 	}
 	hints := hook.ScopeHints(token, time.Now())
-	if len(hints) != 1 || !hints[0].Due || !strings.Contains(hints[0].Reason, coldShellBudget.String()) {
+	if len(hints) != 1 || !hints[0].Suggested || hints[0].Due || !strings.Contains(hints[0].Reason, coldShellBudget.String()) {
 		t.Fatalf("hints %+v", hints)
 	}
 
@@ -231,9 +239,42 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	if calls := readGitLog(); !strings.Contains(calls, "ls-files --stage -z") || !strings.Contains(calls, "--ignore-submodules=dirty") || strings.Contains(calls, "--ignore-submodules=untracked") {
 		t.Fatalf("second hook ran:\n%s", calls)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !strings.Contains(strings.Join(routes, "\n"), "POST /v1/shell/scoped") {
-		t.Fatalf("routes %v", routes)
+	scoped := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Count(strings.Join(routes, "\n"), "POST /v1/shell/scoped")
+	}
+	sent := scoped()
+	if sent != 1 {
+		t.Fatalf("%d reduced snapshots: %v", sent, routes)
+	}
+
+	// End the cooldown. The next hook tries the full status, which passes the budget again.
+	raw, err := os.ReadFile(breakers[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept map[string]any
+	if err = json.Unmarshal(raw, &kept); err != nil {
+		t.Fatal(err)
+	}
+	kept["next_full_ms"] = time.Now().UnixMilli()
+	raw, _ = json.Marshal(kept)
+	if err = os.WriteFile(breakers[0], raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, took = runChild("PostToolUse", false); out != "{}\n" || took > coldDeadline+time.Second {
+		t.Fatalf("third hook: %q in %v", out, took)
+	}
+	reduced, full, found := strings.Cut(readGitLog(), "--ignore-submodules=dirty")
+	if !found || strings.Contains(reduced, "--ignore-submodules=untracked") || strings.Count(full, "--ignore-submodules=untracked") != 1 {
+		t.Fatalf("third hook ran:\n%s\nand then:\n%s", reduced, full)
+	}
+	killed()
+	if scoped() != sent+1 {
+		t.Fatalf("the reduced snapshot was not sent: %v", routes)
+	}
+	if hints = hook.ScopeHints(token, time.Now()); len(hints) != 1 || !hints[0].Suggested || hints[0].Due {
+		t.Fatalf("hints after the try %+v", hints)
 	}
 }
