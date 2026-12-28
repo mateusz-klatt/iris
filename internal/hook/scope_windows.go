@@ -8,9 +8,8 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
-// Windows takes no reduced snapshot and keeps no breaker (ADR 018). When the deadline stops git
-// there, what git started can outlive it (command_windows.go), and a rename, which the breaker
-// file is replaced with, is not documented as atomic. Every shell reconcile there runs in full
+// Windows takes no reduced snapshot and keeps no breaker (ADR 018): a rename, which the breaker
+// file is replaced with, is not documented as atomic there. Every shell reconcile there runs in full
 // scope, as before, and nothing about a hub's capabilities is kept.
 //
 // fromGit says that err came from git status rather than the hub.
@@ -28,5 +27,7 @@ func (Runner) fullSucceeded(ctx context.Context, _ *runState, _ gitinfo.Repo) er
 
 func (Runner) tripIfSlow(context.Context, context.Context, time.Duration, *runState, *shellRun) {}
 
-func (Runner) tryFull(context.Context, context.Context, time.Duration, Event, *runState, *shellRun, *gitinfo.Stopper) {
+func (Runner) tryFull(context.Context, context.Context, time.Duration, Event, *runState, *shellRun, func()) {
 }
+
+func (Runner) fullInstead(context.Context, Event, *shellRun) {}

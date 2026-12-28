@@ -248,8 +248,9 @@ after any hook exited.
 **No reduced scope on Windows** (the hook's side; amends decisions 1 and 4).
 - On Windows a hook takes no reduced snapshot and keeps no breaker. Every reconcile there runs
   full scope as before, and doctor shows no shell scope.
-- When the deadline stops git there, what git started can outlive it, which has not been
-  measured. A rename, which replaces the breaker file, is not documented as atomic there.
+- When the deadline stopped git there, what git had started could outlive it, which had not been
+  measured. "On Windows, git ends with the hook" below has the measurement and changed that. A
+  rename, which replaces the breaker file, is not documented as atomic there.
 - So on Windows a checkout whose full status does not fit its budget still detects nothing for
   each shell command.
 
@@ -269,42 +270,80 @@ after any hook exited.
   gone, since a killed git stays one until its new parent reaps it.
 - Stop and os/exec may both cancel a git, and only the first sends the signal. A second, sent
   after git was killed and reaped, could reach another process group that took the same number.
-- What this cannot do: reach a process that left git's process group, or, on Windows, what the
-  process Go started started itself, as before. A start that stalls delays the kill for as long as
-  it stalls. When the hook's own deadline of 1.5 s ends the run first, the hook returns before the
-  shell path can send the kill. The one signal can still come after git was reaped, whether
-  sent by os/exec or Stop. A git that ended by itself stays registered until it is removed after
-  Wait returns. Wait reaps git, then waits for its output to be copied. If the budget ends in
-  between, Stop can send the first and only signal to a group whose leader is already reaped.
-  It reaches another process group only if the number was recycled before that signal.
+- What this cannot do: reach a process that left git's process group. On Windows it reaches only
+  the process that Go started, and the next amendment is about the rest. A start that stalls delays
+  the kill for as long as it stalls. When the hook's own deadline of 1.5 s ends the run first, the
+  hook returns before the shell path can send the kill. The one signal can still come after git was
+  reaped, whether sent by os/exec or Stop. A git that ended by itself stays registered until it is
+  removed after Wait returns. Wait reaps git, then waits for its output to be copied. If the budget
+  ends in between, Stop can send the first and only signal to a group whose leader is already
+  reaped. It reaches another process group only if the number was recycled before that signal.
+
+**On Windows, git ends with the hook** (the hook's side; 2026-12-28; amends "No reduced scope on
+Windows" and "The kill is sent before the hook returns").
+- Most programs find Git for Windows as `cmd\git.exe`, a small launcher that starts the real git
+  and waits for it. The kill reached only the launcher. Measured on Windows 11 with Git 2.56.1, in a
+  checkout with seven submodules: after each of 12 hooks that gave up on a status, one or two git
+  processes went on for 190 to 268 ms, until the status was done. Git Bash finds the real `git.exe`
+  first. There the kill reached that git and not the one it had started in a submodule. With three
+  larger submodules, that one went on for 80 to 174 ms after each of 24 hooks.
+- So the hook command joins a job object of its own before it does anything else. What it starts is
+  born in that job, git's first child included. While a git is unfinished, the job is set to end
+  with its last handle, and only the hook holds one. Windows therefore ends every unfinished git,
+  with all that it started, together with the hook, whether the hook returned, crashed or was
+  killed by its client. In the same measurements nothing was left after any hook.
+- A git that was sent a stop stays unfinished, even if it had just ended by itself. The stop reaches
+  only that git, and the hook can learn of its end while what it started still runs.
+- Only the hook command does this. A process cannot leave a job, and `iris watch`, `iris mcp`,
+  `iris doctor` and the hub live longer and start other programs.
+- A job for git alone was the other way. Go's `os/exec` can only start git suspended, put it into
+  the job and then resume it. A hook that is killed in between leaves a suspended git for good, and
+  that holds the checkout's directory. Finding the thread to resume in the list of all threads, as
+  `iris doctor` does, took 63 ms with 5,800 threads on the computer, and over a second for 20 hooks
+  at once. Windows can start a process in a job, but not through `os/exec`, so Iris would need code
+  of its own for git's input and output.
+- What this cannot do: where Windows refuses the job, a late git goes on after the hook, as before.
+  If it refused only a change of the limit, a late git could go on, or what a finished git left
+  running could end with the hook. What a late git has just started to stay, such as its file
+  system monitor (`core.fsmonitor=true`), ends with the hook too, and before this change it stayed.
+  So where a status never fits, the hooks alone never get that monitor running. An ordinary git
+  command starts it outside the job, and then it stays. After a git that finished in time, what it
+  left running stays, unless another git of the same hook is late.
 
 **A try costs no snapshot** (the hook's side, 2026-12-28, #974; amends decision 4).
 - Until now a hook that found the cooldown over ran the full status in place of the reduced one.
   Where the full status never fits, that hook lost its snapshot, about every ten minutes. On one
   laptop 103 of 375 late hooks within a day and a half were late in `git status`, and on another
   host all 23 within four hours.
-- Now every hook in a tripped worktree sends its reduced snapshot, also when the cooldown is over.
-  After a command the hook then tries the full status, in what is left of the same budget. If the
-  try finishes, the worktree returns to full scope, and the next command starts from a full
-  snapshot. If not, the cooldown doubles as before. By then the hook has the hub's answer, and it
-  returns that answer whatever becomes of the try. A failed try is not recorded as a late hook.
+- Now a hook takes its reduced snapshot first, also when the cooldown is over. If it is a hook after
+  a command and its reconcile ended in time, it then tries the full status in what is left of the
+  same budget. If git finishes, the worktree returns to full scope, and the next command starts from
+  a full snapshot. The hook already has the hub's answer by then, and gives it whatever becomes of
+  the try. A try that fails is not a late hook.
 - There is no try before a command. The command would wait for it, and changes that others made in
-  the meantime would be taken for the command's. Every client sends an event after a command.
-- The try is booked in the breaker's file before it starts, as if it had failed. So the hooks beside
-  it don't try too, and nothing has to be written at the deadline.
-- A try needs half of the budget, as a trip does. With less it is not made and stays due. When it
-  has been due for ten minutes and there is still too little time, the next hook runs the full
-  status in place of the reduced one, as before. Otherwise a worktree whose reduced reconcile
-  always takes more than half of the budget would never return to full scope.
-- A try ends at least 200 ms before the hook's own deadline. At that deadline the hook would answer
-  without what the hub said.
+  the meantime would be taken for the command's. Each client that Iris supports has an event after a
+  command.
+- A try is booked in the breaker's file before git starts, with the longer cooldown that a failure
+  would bring. So a hook that reads the file later doesn't try too, and nothing has to be written at
+  the deadline. The file is still a hint without a lock: two hooks that read it at the same moment
+  can both try, and a booking can replace a success that another hook wrote in between.
+- A try needs half of the budget, as a trip does. With less it is not made and stays due.
+- In two cases the full status still runs in place of the reduced one, as before. The first is a
+  reduced reconcile that ran out of the budget itself while a try was due, so its snapshot was lost
+  anyway. The second is a try that has been due for ten minutes without enough time for it. The hook
+  after a command notes this in the breaker's file (`full_next`), and hooks then run full until a
+  full status succeeds or trips again. Otherwise a worktree with a slow reduced reconcile would never
+  return to full scope. In the second case a full status that doesn't fit costs one snapshot, every
+  eleven to twenty minutes.
+- Git has to end 200 ms before the hook's own deadline, because at that deadline the hook would
+  answer without what the hub said. A git whose start stalls cannot be stopped yet. The hook then
+  gives its answer 100 ms before its deadline, and that git can go on after it, as it can after a
+  reconcile that ran out of its budget.
 - Full statuses that run at the same time and all fail are one trip: a hook leaves a trip alone that
-  is newer than its own status. Before, each of them doubled the cooldown that the one before it had
-  just written.
-- What it still costs: a try that fails takes the rest of one command's budget, at most once a
-  cooldown.
-- What it cannot do: a try has less time than the full status of a later hook would have, by the
-  time that the reduced snapshot took. So a worktree whose full status only just fits stays in
-  reduced scope. That also keeps it from changing back and forth. A command that is running while
-  the scope changes only gets a new baseline (decision 2). And an older Iris on the same computer
-  shares the breaker's file, and its hooks still lose a snapshot when they find a try due.
+  came after it had chosen its own full status. Before, each of them doubled the cooldown that the
+  one before it had just written.
+- What it still costs: a try that fails takes the rest of one command's budget.
+- What it cannot do: a worktree stays in reduced scope while its full status doesn't fit beside the
+  reduced reconcile, even if it would fit alone. A command that is running while the scope changes
+  only gets a new baseline (decision 2). An older Iris on the same computer shares the breaker's
+  file, and its hooks still run the full status in place of the reduced one when a try is due.

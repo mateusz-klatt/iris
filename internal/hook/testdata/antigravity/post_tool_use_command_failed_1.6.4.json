@@ -1,0 +1,25 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/3f94d9a0-852c-46f7-a9ff-e5cef4760b78",
+  "conversationId": "3f94d9a0-852c-46f7-a9ff-e5cef4760b78",
+  "cwd": "/workspace/project",
+  "error": "",
+  "hookEventName": "PostToolUse",
+  "lastUserInput": "Run these three shell commands with your command tool, one call each, one after another, exactly as written, and do nothing else: 1) echo probe > a.txt   2) echo probe > b.txt; exit 3   3) true",
+  "modelName": "gemini-4-neon-low",
+  "result": "Command exited with code 3.\n\nNo output from the command.",
+  "rootConversationId": "3f94d9a0-852c-46f7-a9ff-e5cef4760b78",
+  "stepIdx": 5,
+  "toolCall": {
+    "args": {
+      "CommandLine": "echo probe > b.txt; exit 3",
+      "WaitMsBeforeAsync": 5000,
+      "toolSummary": "Write probe to b.txt and exit 3"
+    },
+    "id": "call_11136209912598088542",
+    "name": "run_command"
+  },
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/3f94d9a0-852c-46f7-a9ff-e5cef4760b78/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/workspace/project"
+  ]
+}

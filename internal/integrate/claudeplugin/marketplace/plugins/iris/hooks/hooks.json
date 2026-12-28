@@ -48,6 +48,18 @@
         ]
       }
     ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__IRIS__",
+            "args": ["hook", "--client", "claude", "--event", "PostToolUseFailure"],
+            "timeout": 3
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

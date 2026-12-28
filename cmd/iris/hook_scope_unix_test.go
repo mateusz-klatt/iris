@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
@@ -72,8 +74,9 @@ const (
 // A real `iris hook` whose full git status cannot finish in its budget exits on time with valid
 // output and leaves no git running, and the trip it wrote outlives it: the next hook process
 // runs a reduced status and sends its snapshot on the scoped route. Once the cooldown is over, a
-// hook sends that snapshot first and tries the full status afterwards, and leaves no git running
-// either (ADR 018).
+// hook sends that snapshot first and tries the full status afterwards. That one is stopped, too, and
+// the hook still gives the hub's warning (ADR 018). Its budget ends when that git has started, and
+// not by the clock, so a slow computer changes nothing.
 func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	if os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" {
 		// TestMain clears inherited credentials; the parent passes its scratch hub under names
@@ -81,6 +84,20 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 		_ = os.Setenv("IRIS_HUB_URL", os.Getenv("IRIS_CHILD_HUB_URL"))
 		_ = os.Setenv("IRIS_TOKEN_FILE", os.Getenv("IRIS_CHILD_TOKEN_FILE"))
 		args := []string{"--client", "claude", "--event", os.Getenv("IRIS_CHILD_EVENT")}
+		if os.Getenv("IRIS_CHILD_UNTIL_GIT") == "1" {
+			hookShellTimeout = func(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+				ctx, end := context.WithTimeout(ctx, d)
+				go func() {
+					for ctx.Err() == nil {
+						if raw, _ := os.ReadFile(os.Getenv("IRIS_FAKE_GIT_PIDS")); bytes.HasSuffix(raw, []byte("\n")) {
+							end()
+						}
+						time.Sleep(time.Millisecond)
+					}
+				}()
+				return ctx, end
+			}
+		}
 		if os.Getenv("IRIS_CHILD_UNHURRIED") == "1" {
 			// The reduced hook is checked for what it does. With the real budgets, a loaded
 			// machine spent the 300 ms loopback budget on the registration alone, so the hook
@@ -119,6 +136,8 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	}
 	git(super, "submodule", "-q", "add", sub, "lib")
 	git(super, "commit", "-qm", "lib")
+	const remote = "https://example.com/team/trip.git"
+	git(super, "remote", "add", "origin", remote)
 
 	fake := filepath.Join(base, "bin")
 	if err = os.Mkdir(fake, 0o700); err != nil {
@@ -153,9 +172,10 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 
 	payload, _ := json.Marshal(map[string]any{"session_id": "trip", "cwd": super, "tool_name": "Bash", "tool_use_id": "t", "tool_input": map[string]string{"command": "make"}})
 	exe, _ := os.Executable()
-	// runChild runs one real hook process. An unhurried one gets a minute for its whole run and
-	// for its shell reconcile; the cold one gets coldDeadline and coldShellBudget.
-	runChild := func(event string, unhurried bool) (string, time.Duration) {
+	// runChild runs one real hook process. The cold one gets coldDeadline and coldShellBudget. With
+	// IRIS_CHILD_UNHURRIED it gets a minute for its whole run and for its shell reconcile, and with
+	// IRIS_CHILD_UNTIL_GIT that reconcile ends once a full status has started.
+	runChild := func(event string, settings ...string) (string, time.Duration) {
 		t.Helper()
 		cmd := exec.Command(exe, "-test.run=^TestAHookThatTripsLeavesTheNextOneReduced$")
 		cmd.Env = append(os.Environ(), "IRIS_TEST_HOOK_CHILD=1", "IRIS_CHILD_EVENT="+event,
@@ -163,9 +183,7 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 			"PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"IRIS_REAL_GIT="+realGit, "IRIS_FAKE_GIT_LOG="+gitLog, "IRIS_FAKE_GIT_PIDS="+pids,
 			"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
-		if unhurried {
-			cmd.Env = append(cmd.Env, "IRIS_CHILD_UNHURRIED=1")
-		}
+		cmd.Env = append(cmd.Env, settings...)
 		cmd.Stdin = bytes.NewReader(payload)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -197,7 +215,7 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 
 	// The cold trip: the full status passes the cold budget and is killed. The time includes
 	// starting the test binary, so it allows a second beyond the hook's own deadline.
-	out, took := runChild("PreToolUse", false)
+	out, took := runChild("PreToolUse")
 	if out != "{}\n" || took > coldDeadline+time.Second {
 		t.Fatalf("first hook: %q in %v", out, took)
 	}
@@ -233,7 +251,7 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	// The next hook process runs reduced: it registers to learn the capability, then sends. It
 	// runs unhurried, because this checks what it does, and the trip above already holds the real
 	// budgets to account.
-	if out, _ = runChild("PostToolUse", true); out != "{}\n" {
+	if out, _ = runChild("PostToolUse", "IRIS_CHILD_UNHURRIED=1"); out != "{}\n" {
 		t.Fatalf("second hook: %q", out)
 	}
 	if calls := readGitLog(); !strings.Contains(calls, "ls-files --stage -z") || !strings.Contains(calls, "--ignore-submodules=dirty") || strings.Contains(calls, "--ignore-submodules=untracked") {
@@ -246,10 +264,25 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	}
 	sent := scoped()
 	if sent != 1 {
-		t.Fatalf("%d reduced snapshots: %v", sent, routes)
+		t.Fatalf("%d reduced snapshots, want one", sent)
 	}
 
-	// End the cooldown. The next hook tries the full status, which passes the budget again.
+	// The next command writes a file that another session holds, so the hub has something to say.
+	client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: func(key string) string {
+		return map[string]string{"IRIS_HUB_URL": scratch.URL, "IRIS_TOKEN_FILE": token}[key]
+	}}}
+	holder, err := client.RegisterSession(t.Context(), hubclient.SessionRequest{Client: "codex", SessionID: "holder", Host: "elsewhere", CWD: "/elsewhere", Worktree: "/elsewhere", RemoteURL: remote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.Touch(t.Context(), hubclient.TouchRequest{ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "held", Paths: []string{"held.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(super, "held.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// End the cooldown. The hook tries the full status, which is still running at the end of the
+	// budget, and gives the hub's answer all the same.
 	raw, err := os.ReadFile(breakers[0])
 	if err != nil {
 		t.Fatal(err)
@@ -263,16 +296,16 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	if err = os.WriteFile(breakers[0], raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, took = runChild("PostToolUse", false); out != "{}\n" || took > coldDeadline+time.Second {
-		t.Fatalf("third hook: %q in %v", out, took)
+	if out, _ = runChild("PostToolUse", "IRIS_CHILD_UNHURRIED=1", "IRIS_CHILD_UNTIL_GIT=1"); !json.Valid([]byte(out)) || !strings.Contains(out, "held.txt") {
+		t.Fatalf("third hook: %q", out)
 	}
 	reduced, full, found := strings.Cut(readGitLog(), "--ignore-submodules=dirty")
 	if !found || strings.Contains(reduced, "--ignore-submodules=untracked") || strings.Count(full, "--ignore-submodules=untracked") != 1 {
 		t.Fatalf("third hook ran:\n%s\nand then:\n%s", reduced, full)
 	}
 	killed()
-	if scoped() != sent+1 {
-		t.Fatalf("the reduced snapshot was not sent: %v", routes)
+	if now := scoped(); now != sent+1 {
+		t.Fatalf("%d reduced snapshots, want %d", now, sent+1)
 	}
 	if hints = hook.ScopeHints(token, time.Now()); len(hints) != 1 || !hints[0].Suggested || hints[0].Due {
 		t.Fatalf("hints after the try %+v", hints)

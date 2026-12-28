@@ -1600,8 +1600,9 @@ cannot undo. In a shared worktree attribution is impossible, so it stays silent 
 At the time limit Iris kills git's whole process group on Linux and macOS, so the status that
 git runs inside a submodule stops with it. A process that has left the group, or work the kernel
 will not interrupt, can still run past the limit, and the hook sends the kill without waiting to
-see it land. On Windows only the process Iris started is killed, so what it started can outlive
-the limit; that has not been measured there.
+see it land. On Windows that kill reaches only the process Iris started, often git's launcher. The
+hook is in a job object of its own there, and Windows ends an unfinished git, with all that it
+started, when the hook ends (ADR 018).
 
 The hub skips unusable status paths, such as a Unix filename with a backslash or a leading drive
 prefix, and still records the usable subset (empty when none are usable) as the baseline so later
@@ -1654,16 +1655,17 @@ recording a bare `*exec.ExitError`; if the reconcile deadline passes first, that
 precedence and records `shell reconciliation passed its deadline` while still leaving the
 breaker untripped. A git that has just exited while its output is still being read can trip it
 falsely. The breaker then suggests reduced scope until a full status has finished in time again.
-One is tried a minute after the trip, and then after twice as long each time, up to ten minutes.
-The hook after a command makes that try, once its reduced snapshot is sent and if half of its
-budget is left, so a try that fails costs time and no snapshot. With hooks running at once, this
-schedule is only approximate. A hook takes the suggestion only when its hub said in an answer that
-it takes reduced snapshots, nothing in its environment points git at another repository or index,
-and the index exists. It sends the snapshot only when the index,
-read before the gitlink listing and again after the status, is one generation: the same device,
-inode, size, modification and change times, and checksum at its end. It never resends a failed
-scoped call on the plain route. `iris doctor` shows what each breaker suggests. Windows takes no
-reduced snapshot and keeps no breaker.
+The next one is due a minute after the trip, and each that fails doubles that time, up to ten
+minutes. A hook after a command tries it once its reduced reconcile has ended, if half of the budget
+is left, so a try that fails costs time and no snapshot. Where the reduced reconcile runs out of the
+budget itself, or there has not been enough time for ten minutes, the next hook runs the full status
+in place of the reduced one, and that can cost a snapshot. With hooks running at once, this schedule
+is only approximate. A hook takes the suggestion only when its hub said in an answer that it takes
+reduced snapshots, nothing in its environment points git at another repository or index, and the
+index exists. It sends the snapshot only when the index, read before the gitlink listing and again
+after the status, is one generation: the same device, inode, size, modification and change times,
+and checksum at its end. It never resends a failed scoped call on the plain route. `iris doctor`
+shows what each breaker suggests. Windows takes no reduced snapshot and keeps no breaker.
 
 `iris guard` is a cooperative pre-commit check, installed per repository on request. It first
 skips the checkout where each claim was made, including a claim made in the same submodule
@@ -2490,6 +2492,24 @@ command in `tool_input.command` and writes files as freely, as `Set-Content` doe
 same shell path: a write is detected afterwards and reported, not refused beforehand. Until this
 was measured, the tool was unknown to Iris, so its writes went unreconciled and unreported.
 
+A command can change files and then fail, as when an agent edits a file and runs the tests in one
+command. Its files are claimed like those of a command that succeeds. What the client fires for it
+differs:
+
+| Client | After a command that failed | Evidence |
+|---|---|---|
+| Claude Code | `PostToolUseFailure`, and no `PostToolUse` | captured on 2.1.358 on Linux and macOS |
+| Codex | `PostToolUse` | captured on 0.180.0 on Linux |
+| Antigravity | `PostToolUse` | captured on 1.6.4 on Linux |
+| Kimi | `PostToolUseFailure`, and no `PostToolUse` | documentation and program of 2.11.1, not captured |
+| Grok | `PostToolUse` | documentation, not captured |
+| Copilot, Cursor | not captured for a shell command | |
+
+Iris registers the event for a failure in Claude Code, Kimi, Copilot and Cursor. In Grok it comes
+only when a tool could not start or an MCP tool returned an error, so Iris does not register it
+there. A client that fired both events for one command would get no second claim, because the second
+finds nothing changed since the first.
+
 ## 4. Known gaps
 
 - The test suite passes on Windows and macOS in CI, and some real clients have been measured
@@ -2545,6 +2565,15 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
   measured on 2.1.319, 590 ms after the call, carrying only the task id, while the command ran
   on. A file its command writes later is not reconciled or claimed, and the same holds for Bash
   with `run_in_background`. The pre-commit guard is the checkpoint for those writes.
+- Claude Code fires no event for a command that the user cancels while it runs
+  ([documentation](https://code.claude.com/docs/en/hooks#posttoolusefailure)). The next command
+  takes the files as it finds them for its starting point, so what the cancelled one had changed is
+  not claimed. The pre-commit guard is the checkpoint for those writes too.
+- Kimi does not wait for the hook of a command that failed (read in the program of 2.11.1). If the
+  next command starts first, what the failed one had changed is not claimed, as above. If the hook
+  is slower than the whole next command, the hub takes its older status for the newer one, and can
+  release what that command has just claimed. Without the hook nothing of a failed command would
+  ever be claimed.
 
 ## 5. Invariants the tests must prove
 
