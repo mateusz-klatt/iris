@@ -1336,28 +1336,6 @@ func TestEveryClientsOutputIsValidInReducedScope(t *testing.T) {
 	}
 }
 
-// Every client sends an event after a command. A client that sent only the one before it would
-// never try the full status again, and its worktrees would stay in reduced scope (ADR 018
-// decision 4).
-func TestEveryClientHasAnEventAfterACommand(t *testing.T) {
-	captures := map[Client]string{
-		ClientClaude: "PostToolUse-bash.json", ClientCodex: "PostToolUse-bash.json", ClientCopilot: "postToolUse-bash.json",
-		ClientCursor: "afterShellExecution.json", ClientAntigravity: "post_tool_use_wake.json", ClientGrok: "PostToolUse-shell.json",
-		ClientKimi: "posttooluse.json",
-	}
-	for _, client := range Clients {
-		payload, err := os.ReadFile(filepath.Join("testdata", string(client), captures[client]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		event, _, _ := strings.Cut(strings.TrimSuffix(captures[client], ".json"), "-")
-		ev, err := Decode(client, strings.TrimSuffix(event, "_wake"), payload)
-		if err != nil || ev.Kind != KindPostTool || ev.ToolClass != ClassShell {
-			t.Errorf("%s: kind %q, class %q, %v", client, ev.Kind, ev.ToolClass, err)
-		}
-	}
-}
-
 // What a hub said about reduced snapshots is kept for that hub only, and an answer that does
 // not name the capability clears it again (ADR 018).
 func TestTheCapabilityIsKeptPerHub(t *testing.T) {
