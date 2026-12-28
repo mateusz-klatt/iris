@@ -227,7 +227,7 @@ func (t *transaction) descends(a, b string) (bool, error) {
 	return count > 0, err
 }
 func (t *transaction) policy(repo string) (casePolicy, action string, err error) {
-	err = t.row("SELECT case_policy,conflict_action FROM Repository WHERE id=?", repo).Scan(&casePolicy, &action)
+	err = t.row("SELECT case_policy,conflict_action FROM Repository WHERE id=? AND "+notResources("id"), repo).Scan(&casePolicy, &action)
 	return
 }
 

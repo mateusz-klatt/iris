@@ -50,7 +50,7 @@ func isResourceKey(key string) bool { return strings.HasPrefix(key, "/") }
 // notResources is a query's condition that column doesn't name the record of the shared resources.
 // No list of projects or claims shows that record, and no operation on a project finds it.
 func notResources(column string) string {
-	return column + " NOT IN (SELECT repository_id FROM RepositoryAlias WHERE alias='" + resourcesAlias + "')"
+	return column + "<>COALESCE((SELECT repository_id FROM RepositoryAlias WHERE alias='" + resourcesAlias + "'),'')"
 }
 
 // resourceNames lists every name, sorted, and the record that holds them. The record is "" until
@@ -105,14 +105,17 @@ func (t *transaction) reservation(repo, name string) ([]claim, error) {
 	return t.queryClaims(claimsSQL+" AND c.path_key=?", repo, resourceKey(name))
 }
 
-func reserved(c claim) *Error {
-	return &Error{"conflict", "a session holds this resource", map[string]any{"resource": c.Path, "holder": c.Holder, "host": c.Host, "expires_at": timestamp(c.Expiry)}}
+func reserved(c claim, message string) *Error {
+	return &Error{"conflict", message, map[string]any{"resource": c.Path, "holder": c.Holder, "host": c.Host, "expires_at": timestamp(c.Expiry)}}
 }
 
 // claimResource reserves a resource for the calling Execution, or starts the time of its reservation
 // again from now. An Execution whose ancestor holds the resource is told so and gets no fence: it
 // may work under that reservation and can't give it away. Anybody else is refused and waits.
 func (t *transaction) claimResource(r Request) (map[string]any, error) {
+	if t.scope != nil {
+		return nil, fail("forbidden", "a member's computer can't reserve a shared resource")
+	}
 	e, err := t.live(r.ExecutionID, r.Generation)
 	if err != nil {
 		return nil, err
@@ -122,7 +125,14 @@ func (t *transaction) claimResource(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	if found {
-		return t.replayExplicit(e, out)
+		if out, err = t.replayExplicit(e, out); err != nil {
+			return nil, err
+		}
+		// Another call can have started the time again since, also with a shorter one.
+		var expiry sql.NullInt64
+		err = t.row("SELECT expires_ms FROM Claim WHERE fence=?", out["fence"]).Scan(&expiry)
+		out["expires_at"] = timestamp(expiry)
+		return out, err
 	}
 	name, err := cleanResource(r.Resource)
 	if err != nil {
@@ -188,7 +198,7 @@ func (t *transaction) reservedByAnother(e execution, c claim) (map[string]any, e
 		return nil, err
 	}
 	// The refusal is returned after the commit, so the wait is kept.
-	t.refused = reserved(c)
+	t.refused = reserved(c, "another session holds this resource; you get a notification when it is free")
 	return nil, t.refreshConsoles(c.Repo)
 }
 
@@ -214,16 +224,17 @@ func (t *transaction) removeResource(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	if len(held) > 0 {
-		return nil, reserved(held[0])
+		return nil, reserved(held[0], "a session holds this resource")
 	}
 	_, err = t.exec("DELETE FROM RepositoryAlias WHERE alias=?", resourcePrefix+name)
 	return map[string]any{"resource": name}, err
 }
 
 // resourcesSQL lists every name with its live reservation, if there is one, and the number of sessions
-// that wait for it. Its arguments are the time twice and connectorLiveArgs.
+// that wait for it. A wait ends after the reservation, so one is live here if its session is. The
+// arguments are the time and connectorLiveArgs.
 const resourcesSQL = `SELECT substr(n.alias,10),COALESCE(h.fence,0),COALESCE(h.execution_id,''),COALESCE(h.agent_id,''),COALESCE(h.holder,''),COALESCE(h.label,''),COALESCE(h.project,''),COALESCE(h.host_id,''),h.expires_ms,
- (SELECT COUNT(*) FROM Waiter w JOIN Execution x ON x.id=w.execution_id WHERE w.repository_id=n.repository_id AND w.path_key=h.path_key AND w.expires_ms>? AND x.state='active')
+ (SELECT COUNT(*) FROM Waiter w JOIN Execution x ON x.id=w.execution_id WHERE w.repository_id=n.repository_id AND w.path_key=h.path_key AND x.state='active')
  FROM RepositoryAlias n LEFT JOIN (SELECT c.fence,c.path,c.path_key,c.expires_ms,e.id AS execution_id,e.repository_id AS project,e.host_id,a.id AS agent_id,a.name AS holder,a.label
   FROM Claim c JOIN Execution e ON e.id=c.execution_id JOIN Agent a ON a.id=e.agent_id
   WHERE c.repository_id=(SELECT repository_id FROM RepositoryAlias WHERE alias='` + resourcesAlias + `') AND c.revoked_ms IS NULL AND c.expires_ms>? AND ` + connectorLiveSQL + `) h ON h.path=substr(n.alias,10)
@@ -233,7 +244,7 @@ const resourcesSQL = `SELECT substr(n.alias,10),COALESCE(h.fence,0),COALESCE(h.e
 // claim it is. With console it is there for all, beside the holder's IDs and project.
 func (t *transaction) listResources(own string, console bool) ([]map[string]any, error) {
 	live := t.connectorLiveArgs()
-	rows, err := t.rows(resourcesSQL, append([]any{live[0], live[0]}, live...)...)
+	rows, err := t.rows(resourcesSQL, append([]any{live[0]}, live...)...)
 	if err != nil {
 		return nil, err
 	}

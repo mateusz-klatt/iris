@@ -35,7 +35,7 @@ var memberOperations = map[string]bool{
 	"status": true, "hooks_seen": true, "ui_doctor_put": true,
 	"sessions": true, "sessions_outside": true, "sessions_end": true, "succeed": true, "bind": true, "heartbeat": true, "end": true,
 	"check": true, "reconcile": true, "reconcile_scoped": true, "touch": true, "touch_files": true,
-	"claim": true, "claim_files": true, "claim_batch": true, "release": true,
+	"claim": true, "claim_files": true, "claim_batch": true, "claim_resource": true, "release": true,
 	"delegate_invite": true, "delegate_accept": true, "delegate_release": true,
 	"messages": true, "vote_open": true, "vote_cast": true, "votes": true, "inbox": true, "inbox_receipt": true, "ack": true, "receipts": true,
 	"read_body": true, "read_message_body": true, "history": true, "thread": true,

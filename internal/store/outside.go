@@ -29,6 +29,9 @@ func (t *transaction) sessionOutside(r Request) (map[string]any, error) {
 // outsideContext is host's context, made in this transaction when there is none. Two records with
 // the marker are refused rather than one chosen by row order; only the owner makes a second one.
 func (t *transaction) outsideContext(host string) (string, error) {
+	if outsideAlias(host) == resourcesAlias {
+		return "", fail("bad_request", "the hub uses this host name for its shared resources")
+	}
 	rows, err := t.rows("SELECT repository_id FROM RepositoryAlias WHERE alias=?", outsideAlias(host))
 	if err != nil {
 		return "", err

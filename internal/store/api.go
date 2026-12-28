@@ -475,7 +475,7 @@ func (t *transaction) freedRewind(e execution) (int64, error) {
 }
 
 func (t *transaction) legacyWaitClaims() ([]claim, error) {
-	rows, err := t.rows("SELECT c.path,c.kind FROM Claim c JOIN Execution e ON e.id=c.execution_id WHERE c.revoked_ms IS NULL AND e.state='active'")
+	rows, err := t.rows("SELECT c.path,c.kind FROM Claim c JOIN Execution e ON e.id=c.execution_id WHERE c.revoked_ms IS NULL AND e.state='active' AND " + notResources("c.repository_id"))
 	if err != nil {
 		return nil, err
 	}
