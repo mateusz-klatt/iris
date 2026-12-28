@@ -256,7 +256,7 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 			}
 			return ""
 		},
-	}).Run()
+	}).WithTestTimeStopped().Run()
 	if snap, err := sessions.Told("antigravity", "conv-told"); err != nil || !snap.Identity.Pending || snap.Identity.Cursor != 10 {
 		t.Fatalf("expected hook told snapshot at cursor 10, got %+v, err=%v", snap, err)
 	}
@@ -562,7 +562,7 @@ func TestAntigravityWaitSupersedesInProcessGuardsCrossProcessAndStopsWhenDisable
 			return ""
 		},
 		Ancestor: r1.Ancestor,
-	}).Run()
+	}).WithTestTimeStopped().Run()
 	mu.Lock()
 	hasMail = true
 	mu.Unlock()
@@ -1327,7 +1327,7 @@ func TestAntigravityWaitSeparateRPCBudgetsOfflineLossAndSupersededLoss(t *testin
 			return ""
 		},
 		Ancestor: rSup.Ancestor,
-	}).Run()
+	}).WithTestTimeStopped().Run()
 	supPhase.Store(1)
 	_ = rSup.Heartbeat(t.Context(), "shim")
 	close(supWSDrop)
