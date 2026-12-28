@@ -81,6 +81,22 @@ func TestStreamMarkChangesWithTheNextRead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, true},
+		{"its session is forgotten", func(t *testing.T, f fixture) {
+			call(t, f.s, "end", f.reader)
+			call(t, f.s, "forget", Request{Agent: f.mailbox})
+		}, true},
+		{"its session gets another mailbox", func(t *testing.T, f fixture) {
+			if _, err := f.s.db.Exec(`UPDATE Agent SET event_seq=(SELECT MAX(event_seq) FROM Agent);
+ UPDATE Execution SET agent_id=(SELECT agent_id FROM Execution WHERE id=?) WHERE id=?`, f.other.ExecutionID, f.reader.ExecutionID); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"its project is merged into another one", func(t *testing.T, f fixture) {
+			access(t, f, "operator", false) // a merge asks for the members' grants to be removed first
+			into := call(t, f.s, "sessions", Request{Client: "codex", Host: "host", SessionID: "elsewhere", Cwd: "/src/other", Worktree: "/src/other",
+				RemoteURL: "https://example.com/team/other.git", RootCommit: "other"})
+			call(t, f.s, "merge", mergeRequest(f.repo, into["repository_id"].(string), false))
+		}, false},
 		{"its token is revoked", func(t *testing.T, f fixture) {
 			if _, err := f.s.RevokeToken(t.Context(), "laptop"); err != nil {
 				t.Fatal(err)
