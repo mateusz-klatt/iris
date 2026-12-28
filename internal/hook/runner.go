@@ -317,17 +317,16 @@ func (r Runner) Run() Output {
 	case <-after(deadline):
 		cancel()
 		var ready bool
-		if out, ready = state.ready(); ready {
-			break
+		if out, ready = state.ready(); !ready {
+			if mstage, merr := state.mandatoryStatus(context.DeadlineExceeded); merr != nil {
+				failureStage, failure = mstage, merr
+			} else {
+				failureStage, _ = state.snapshot()
+				failure = context.DeadlineExceeded
+			}
+			observations = state.observations()
+			return allow
 		}
-		if mstage, merr := state.mandatoryStatus(context.DeadlineExceeded); merr != nil {
-			failureStage, failure = mstage, merr
-		} else {
-			failureStage, _ = state.snapshot()
-			failure = context.DeadlineExceeded
-		}
-		observations = state.observations()
-		return allow
 	}
 	failureStage, failure = state.snapshot()
 	out.Stderr = append(out.Stderr, state.receiptLine()...)

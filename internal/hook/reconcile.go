@@ -203,12 +203,13 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 			answer(allow)
 		}
 	}()
+	write := func() {}
 	select {
-	case write := <-run.aside:
-		write()
+	case write = <-run.aside:
 	case <-done:
 	case <-ctx.Done():
 	}
+	write()
 	select {
 	case <-done:
 	case <-ctx.Done():
