@@ -9,7 +9,7 @@ doctor's current end-marker scan; evening: ADR 038 stage 1a hub-side create-or-r
 route, migration 029 provenance, and reverted ADR 037 schema startup refusal). Decision 1 is
 amended on 2026-12-26 by ADR 048 slice 2 (migration `051`, per-agent event retention). Since
 2026-12-27 the sweep commits in steps, and since 2026-12-28 it looks for old events without the
-writer (#974).
+writer and keeps the predecessor of a live session (#974).
 
 ## Problem
 
@@ -667,3 +667,20 @@ wait grew with the number of events that stay, not with the few hundred that go.
   the clock.
 - **Step 4** worked out the set of removable repositories five times, and each time it read every retry
   record. It now does so once.
+
+## Amendment of 2026-12-28: a live session keeps its predecessor (#974)
+
+When a client's session was lost and it continues it with exact proof, the answer can get lost. The
+client then sends the same proof again, and the hub checks it against the lost Execution (ADR 039). The
+sweep didn't know about that link. If the lost Execution was last seen more than 30 days ago and nothing
+else named it, a sweep between the two requests deleted it, and the retry got `lost` although the new
+session was live.
+
+- The sweep now keeps a lost Execution that an active one in the same repository names in
+  `prior_execution_id`, also while the active one is recovering after a hub start. So a live session
+  keeps at most one old Execution. The hub refuses any other predecessor as proof, so one that ended,
+  or lies in another repository, goes as before.
+- Once the new session has ended or is lost, the retry can't get it back, and the ordinary rules decide
+  about the old Execution. Otherwise each generation would keep the one before it.
+- The index of migration `029` serves the check, so nothing changes in the schema. An older hub sweeps
+  as before.

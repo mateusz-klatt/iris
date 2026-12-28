@@ -294,6 +294,26 @@ func TestSucceedReplaysShimAndHookWinnersWithoutSideEffects(t *testing.T) {
 	})
 }
 
+// A client that never got the answer to its succession sends the same proof again. A sweep in between
+// must leave the hub what it checks that proof against, however old it is. Once the new session is
+// over, the proof can't get it back, and the old one goes as it always did.
+func TestASuccessionIsReplayedAfterASweep(t *testing.T) {
+	s, clock, _ := testStore(t)
+	req, _ := successionFixture(t, s, clock, Request{Client: "claude", Host: "host", SessionID: "S", Cwd: "/repo/w", Worktree: "/repo/w", ClientPID: 42, ClientPIDStartMS: 100})
+	clock.advance(finishedHorizon)
+	child := call(t, s, "succeed", req)
+	if removed := sweep(t, s); removed["executions"] != 0 {
+		t.Fatal("the sweep took the predecessor of a live session", removed)
+	}
+	if again := call(t, s, "succeed", req); again["execution_id"] != child["execution_id"] {
+		t.Fatalf("the retry got another session: %v, want %v", again, child)
+	}
+	call(t, s, "end", Request{ExecutionID: child["execution_id"].(string), Generation: 2})
+	if removed := sweep(t, s); removed["executions"] != 1 {
+		t.Fatal("the predecessor of an ended session stayed", removed)
+	}
+}
+
 func TestSucceedRecoveryBoundaryAndSuccessorStallCredit(t *testing.T) {
 	s, clock, file := testStore(t)
 	registration := Request{Client: "codex", Host: "host", SessionID: "S", Cwd: "/repo/w", Worktree: "/repo/w", Source: "hook"}

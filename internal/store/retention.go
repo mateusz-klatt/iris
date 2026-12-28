@@ -24,6 +24,12 @@ const (
 	expireConsoleOperations = `DELETE FROM ConsoleOperation WHERE retry_ms<?`
 )
 
+// heirNeedsIt says that x is the lost Execution that a live session continues. A client that never got
+// the answer to its succession sends the same proof again, and the hub checks it against x (ADR 039).
+// It refuses a predecessor that ended or lies in another repository, so those are not needed.
+const heirNeedsIt = `(x.state='lost' AND EXISTS (SELECT 1 FROM Execution c
+  WHERE c.prior_execution_id=x.id AND c.state='active' AND c.repository_id=x.repository_id))`
+
 // An Execution is history while mail, a claim or another Execution names it, so it stays.
 //
 // removableExecutions lists what is left. It reads each referring table once: Ack, Claim and
@@ -33,7 +39,8 @@ const removableExecutions = `SELECT x.id FROM Execution x WHERE x.id IS NOT NULL
  AND x.id NOT IN (SELECT execution_id FROM Delivery WHERE execution_id IS NOT NULL)
  AND x.id NOT IN (SELECT execution_id FROM Ack)
  AND x.id NOT IN (SELECT execution_id FROM Claim)
- AND x.id NOT IN (SELECT parent_id FROM Execution WHERE parent_id IS NOT NULL)`
+ AND x.id NOT IN (SELECT parent_id FROM Execution WHERE parent_id IS NOT NULL)
+ AND NOT ` + heirNeedsIt
 
 // executionRemovable asks the same about one Execution.
 const executionRemovable = `SELECT EXISTS(SELECT 1 FROM Execution x WHERE x.id=? AND x.state<>'active' AND x.last_seen_ms<?
@@ -41,7 +48,8 @@ const executionRemovable = `SELECT EXISTS(SELECT 1 FROM Execution x WHERE x.id=?
  AND NOT EXISTS (SELECT 1 FROM Delivery WHERE execution_id=x.id)
  AND NOT EXISTS (SELECT 1 FROM Ack WHERE execution_id=x.id)
  AND NOT EXISTS (SELECT 1 FROM Claim WHERE execution_id=x.id)
- AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.parent_id=x.id))`
+ AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.parent_id=x.id)
+ AND NOT ` + heirNeedsIt + `)`
 
 const retireAgents = `UPDATE Agent SET retired_ms=?1
  WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
