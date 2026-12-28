@@ -1473,13 +1473,7 @@ cannot discover an unknown rewrite, join hosts or repair existing splits.
 such as SSH aliases, `insteadOf` rewrites and relative remotes, stay scoped to that host and
 path. A match on root commit alone, which is what forks look like, and unresolved
 contradictions are only suggestions for a human. Without a remote the identity is
-local to the path. If `origin` is a folder on the same computer, the client says so (`folder::` before the
-path), and the hub looks it up among the paths that it knows on that host, under the rules above. So a
-clone of a local folder belongs to the repository that the hub knows for that folder. As with a checkout
-at a reused path, that can be the project that was there before, while a root commit is unknown. Only the
-client can tell a folder: `D:/src/shop` is one on Windows, and an SSH host on Linux. A folder under
-another name than `origin` says nothing, because it can be a second project, from which this one took
-something over. A session outside any git checkout has no repository identity: it belongs to its
+local to the path. A session outside any git checkout has no repository identity: it belongs to its
 host's context, a record marked `outside:<host>` that learns no alias and that git resolution never
 finds. An active Execution keeps its record across the two kinds (ADR 034), and after a loss the
 same client process registering on the outside route still returns to its repository instead of
@@ -1488,6 +1482,22 @@ folder (`memories` in `CODEX_HOME`, or else in `~/.codex`) counts as outside git
 repository there itself, anew every few days, and each history would otherwise become a project. Repeated
 registration learns aliases but preserves its active
 Execution, mailbox and claims. A changed known root requires operator repair.
+
+A clone of a local folder belongs to the repository that the hub knows for that folder. If the address of
+`origin` is a folder on the same computer, the client sends its path as `origin_folder`, and the hub looks it
+up among the paths that it knows on that host, under the rules above. Only the client can tell a folder:
+`D:/src/shop` is one on Windows, and an SSH host on Linux. A folder under another name than `origin` says
+nothing, because it can be a second project, from which this one took something over.
+
+The repository learns nothing from such a clone, because each request names the folder again. The clone's own
+path is often a scratch folder, where another project's checkout can be next, and a new history can begin in
+it. There are three limits:
+- As with a checkout at a reused path, the clone can join the project that was in the folder before, while a
+  root commit is unknown.
+- The hub knows a folder only by the paths that it learned. A clone that was made through another link or from
+  another such clone stays on its own, and so does one that was opened before the folder.
+- An older client's session gives the clone a repository of its own, also for the sessions after it, until
+  `iris admin merge` joins the two.
 
 `iris admin unalias --repository <id> [--dry-run]` removes exact aliases a repository learned from
 another checkout (ADR 032). `iris admin merge --from <id> --into <id> [--dry-run]` explicitly repairs an existing

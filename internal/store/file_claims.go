@@ -17,7 +17,9 @@ type ClaimGroup struct {
 	WorktreeID string `json:"worktree_id,omitempty"`
 	CommonDir  string `json:"common_dir,omitempty"`
 	RemoteURL  string `json:"remote_url,omitempty"`
-	RootCommit string `json:"root_commit,omitempty"`
+	// OriginFolder is where the checkout was cloned from, if that is a folder on the same host (#986).
+	OriginFolder string `json:"origin_folder,omitempty"`
+	RootCommit   string `json:"root_commit,omitempty"`
 	// Branch is the checkout's branch when the client observed one. An older client
 	// omits it; the claim then says the branch is unknown rather than borrowing the
 	// session's branch (ADR 037).
@@ -31,7 +33,7 @@ type ClaimGroup struct {
 
 // checkout is g's checkout on host, as a registration from there would describe it.
 func (g ClaimGroup) checkout(host string) Request {
-	return Request{Host: host, Cwd: g.Worktree, Worktree: g.Worktree, WorktreeID: g.WorktreeID, CommonDir: g.CommonDir, RemoteURL: g.RemoteURL, RootCommit: g.RootCommit}
+	return Request{Host: host, Cwd: g.Worktree, Worktree: g.Worktree, WorktreeID: g.WorktreeID, CommonDir: g.CommonDir, RemoteURL: g.RemoteURL, OriginFolder: g.OriginFolder, RootCommit: g.RootCommit}
 }
 
 // pathPlan is one exact path a place will grant, with the checkout it was read
@@ -286,7 +288,8 @@ func (t *transaction) fileRepository(e execution, g ClaimGroup) (string, string,
 		}
 		// It is the Execution's own worktree, so its repository learns from it as a registration
 		// from there would (ADR 032), without redirecting any checkout continuity.
-		return e.Repo, shown, t.rememberRepository(r, e.Repo)
+		_, err := t.rememberRepository(r, e.Repo)
+		return e.Repo, shown, err
 	}
 	repo, ambiguous, err := t.resolveRepository(r)
 	if err == nil {

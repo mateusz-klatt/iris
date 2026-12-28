@@ -12,33 +12,50 @@ import (
 // the system config are not read: a hook must not walk beyond the git dir,
 // so a value set only there is reported as absent.
 func (r Repo) ConfigValue(section, key string) (string, bool) {
-	b, err := os.ReadFile(filepath.Join(r.CommonDir, "config"))
-	if err != nil {
+	values := configValues(r.CommonDir, "["+section+"]", key)
+	if len(values) == 0 {
 		return "", false
 	}
-	want := "[" + strings.ToLower(section) + "]"
-	var current, value string
-	found := false
+	return values[len(values)-1], true
+}
+
+// configValues reads every value of one key in the section that begins with header.
+func configValues(common, header, key string) []string {
+	b, err := os.ReadFile(filepath.Join(common, "config"))
+	if err != nil {
+		return nil
+	}
+	var values []string
+	inside := false
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			current = strings.ToLower(line)
+		if strings.HasPrefix(line, "[") {
+			// Git allows a comment or a key behind a header. Neither is read here, but the section before ends.
+			inside = sameHeader(line, header)
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
-		if current != want || !strings.EqualFold(strings.TrimSpace(k), key) {
+		if !inside || !strings.EqualFold(strings.TrimSpace(k), key) {
 			continue
 		}
 		if !ok {
 			// A key with no value is true in git.
 			v = "true"
 		}
-		value, found = configString(v), true
+		values = append(values, configString(v))
 	}
-	return value, found
+	return values
+}
+
+// sameHeader compares two section headers. To git their case doesn't matter, except in the quoted name:
+// [remote "Origin"] is another remote than origin.
+func sameHeader(a, b string) bool {
+	section, name, _ := strings.Cut(a, `"`)
+	wantSection, wantName, _ := strings.Cut(b, `"`)
+	return strings.EqualFold(section, wantSection) && name == wantName
 }
 
 // configString decodes a value as git writes it. Double quotes keep

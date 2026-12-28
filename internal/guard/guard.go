@@ -231,7 +231,7 @@ func Classify(ctx context.Context, dir string, hub *hubclient.Client) (Report, e
 	}
 	result, err := checkPaths(ctx, hub, hubclient.CheckRequest{
 		CommonDir: repo.CommonDir, Host: host, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID,
-		RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Branch: branch, Paths: paths,
+		RemoteURL: repo.RemoteURL, OriginFolder: repo.OriginFolder, RootCommit: repo.RootCommit, Branch: branch, Paths: paths,
 	})
 	if err != nil {
 		return Report{}, err

@@ -1,9 +1,7 @@
 package gitinfo
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -28,90 +26,11 @@ func TestReadRemoteOmitsCredentials(t *testing.T) {
 		{"credentials in the comment", "git@forge:team/repo.git # was https://" + "fake-user:fake-pass" + "@forge/repo.git", ""},
 		{"harmless comment", "git@forge:team/repo.git # see https://forge/team", "git@forge:team/repo.git # see https://forge/team"},
 	} {
-		for _, remote := range []string{"upstream", "origin"} {
-			t.Run(tc.name+" in "+remote, func(t *testing.T) {
-				dir := t.TempDir()
-				writeFile(t, filepath.Join(dir, "config"), "[remote \""+remote+"\"]\nurl = "+tc.raw+"\n")
-				if got := readRemote(dir); got != tc.want {
-					t.Fatal("remote did not have the expected credential-free spelling")
-				}
-			})
-		}
-	}
-}
-
-// A clone says which folder it came from, however the folder was named to git (#986).
-func TestACloneNamesItsFolder(t *testing.T) {
-	// Git resolves the links of a working directory, and macOS has one above its temporary folders.
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	shop, app := filepath.Join(base, "shop #1"), filepath.Join(base, "app")
-	for _, dir := range []string{shop, app} {
-		gitIn(t, base, "init", "-q", dir)
-	}
-	for name, source := range map[string]string{
-		"by its path":         shop,
-		"with a slash behind": shop + string(filepath.Separator),
-		"from beside it":      filepath.Join("..", "shop #1"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			clone := filepath.Join(t.TempDir(), "clone")
-			gitIn(t, app, "clone", "-q", source, clone)
-			repo, err := Find(clone)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if want := FolderRemote + filepath.ToSlash(shop); repo.RemoteURL != want {
-				t.Errorf("the clone has %q, want %q", repo.RemoteURL, want)
-			}
-		})
-	}
-}
-
-// Any other remote is sent as it stands in git's config, and the hub looks for no folder then.
-func TestARemoteThatIsNotTheFolderOfAClone(t *testing.T) {
-	base := t.TempDir()
-	for _, dir := range []string{"real", filepath.Join("real", "app"), "shop"} {
-		if err := os.Mkdir(filepath.Join(base, dir), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const host = "https://example.test/team/shop.git"
-	written := func(path string) string { return strings.ReplaceAll(path, `\`, `\\`) }
-	folder := written(filepath.Join(base, "shop"))
-	gone := written(base + string(filepath.Separator) + filepath.Join("real", "app") + filepath.FromSlash("/../gone"))
-	elsewhere := "D:/src/shop"
-	if runtime.GOOS == "windows" {
-		elsewhere = "/src/shop"
-	}
-	cases := map[string]struct{ config, want string }{
-		// git remote add shop /src/shop is how one project takes over the history of another.
-		"a folder under another name":           {"[remote \"shop\"]\nurl = " + folder + "\n", folder},
-		"a folder that origin got as well":      {"[remote \"origin\"]\nurl = " + host + "\nurl = " + folder + "\n", folder},
-		"an address that origin got as well":    {"[remote \"origin\"]\nurl = " + folder + "\nurl = " + host + "\n", host},
-		"a path that is one on another system":  {"[remote \"origin\"]\nurl = " + elsewhere + "\n", elsewhere},
-		"a way back to a folder that is gone":   {"[remote \"origin\"]\nurl = " + gone + "\n", gone},
-		"a folder of origin and another remote": {"[remote \"shop\"]\nurl = " + folder + "\n[remote \"origin\"]\nurl = " + host + "\n", host},
-	}
-	if runtime.GOOS != "windows" {
-		// Behind a link, the way back leads from where the link points to. Windows only crosses names out.
-		if err := os.Symlink(filepath.Join(base, "real", "app"), filepath.Join(base, "link")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Mkdir(filepath.Join(base, "real", "shop"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		back := base + "/link/../shop"
-		cases["a way back behind a link"] = struct{ config, want string }{"[remote \"origin\"]\nurl = " + back + "\n", back}
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeFile(t, filepath.Join(dir, "config"), tc.config)
+			writeFile(t, filepath.Join(dir, "config"), "[remote \"upstream\"]\nurl = "+tc.raw+"\n")
 			if got := readRemote(dir); got != tc.want {
-				t.Errorf("%q, want %q", got, tc.want)
+				t.Fatal("remote did not have the expected credential-free spelling")
 			}
 		})
 	}

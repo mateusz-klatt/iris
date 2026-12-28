@@ -32,6 +32,7 @@ type SessionRequest struct {
 	Worktree         string `json:"worktree"`
 	WorktreeID       string `json:"worktree_id"` // device and inode of the root; see gitinfo.Repo
 	RemoteURL        string `json:"remote_url"`
+	OriginFolder     string `json:"origin_folder,omitempty"` // see gitinfo.Repo
 	RootCommit       string `json:"root_commit"`
 	Branch           string `json:"branch"`
 	ParentSessionID  string `json:"parent_session_id"`
@@ -156,11 +157,12 @@ type TouchResponse struct {
 // ClaimGroup is one checkout's share of a grouped touch (ADR 033): the paths of a tool call that
 // lie in that checkout, relative to its worktree, with what the hook read of the checkout.
 type ClaimGroup struct {
-	Worktree   string `json:"worktree"`
-	WorktreeID string `json:"worktree_id,omitempty"`
-	CommonDir  string `json:"common_dir,omitempty"`
-	RemoteURL  string `json:"remote_url,omitempty"`
-	RootCommit string `json:"root_commit,omitempty"`
+	Worktree     string `json:"worktree"`
+	WorktreeID   string `json:"worktree_id,omitempty"`
+	CommonDir    string `json:"common_dir,omitempty"`
+	RemoteURL    string `json:"remote_url,omitempty"`
+	OriginFolder string `json:"origin_folder,omitempty"`
+	RootCommit   string `json:"root_commit,omitempty"`
 	// Branch is optional. An older client omits it and the hub records the branch
 	// as unknown rather than borrowing another checkout's branch (ADR 037).
 	Branch string   `json:"branch,omitempty"`
@@ -635,14 +637,15 @@ func ValidateURL(raw string) error {
 
 // CheckRequest identifies a worktree without creating an Execution or taking claims.
 type CheckRequest struct {
-	CommonDir  string   `json:"common_dir"`
-	Host       string   `json:"host"`
-	Worktree   string   `json:"worktree"`
-	WorktreeID string   `json:"worktree_id"`
-	RemoteURL  string   `json:"remote_url"`
-	RootCommit string   `json:"root_commit"`
-	Branch     string   `json:"branch,omitempty"` // the guard's local observation, used only as a hint
-	Paths      []string `json:"paths"`
+	CommonDir    string   `json:"common_dir"`
+	Host         string   `json:"host"`
+	Worktree     string   `json:"worktree"`
+	WorktreeID   string   `json:"worktree_id"`
+	RemoteURL    string   `json:"remote_url"`
+	OriginFolder string   `json:"origin_folder,omitempty"`
+	RootCommit   string   `json:"root_commit"`
+	Branch       string   `json:"branch,omitempty"` // the guard's local observation, used only as a hint
+	Paths        []string `json:"paths"`
 }
 
 // Advisory is an exempt automatic overlap. An older guard has no field for it

@@ -56,11 +56,12 @@ exceed 500 live claims per Execution. Older hubs and message size limits omit `d
  "source":"hook","generation":0}
 ```
 
-`remote_url` is the address of `origin`, or of the first remote if there is no `origin`. If `origin` is a
-folder on the same computer, the client sends `folder::` and the absolute path with slashes, such as
-`folder::/src/shop` or `folder::D:/src/shop`. The checkout then belongs to the repository that the hub knows
-for that folder ([D11](architecture.md#d11-repository-identity-and-paths)). The hub doesn't look up a path
-without `folder::`, as older clients send it. The other requests with a `remote_url` take the same form.
+`remote_url` is the address of `origin`, or of the first remote if there is no `origin`. If the address of
+`origin` is a folder on the same computer, the client also sends its absolute path with slashes as
+`origin_folder`, such as `/src/shop` or `D:/src/shop`. The checkout then belongs to the repository that the
+hub knows for that folder ([D11](architecture.md#d11-repository-identity-and-paths)). The hub doesn't guess
+this from `remote_url`, which is all that an older client sends. A touch group, the `checkout` of an explicit
+claim and `POST /v1/guard/check` take `origin_folder`, too.
 
 Registration `source` is exactly `hook`, `mcp`, `shim` or `watch`. An empty or omitted source stays
 valid as a legacy non-hook source; any other value gets `bad_request`. `retry_generation` and
@@ -1832,7 +1833,7 @@ A heartbeat or a watch monitor does not count. It is advice, not a health check.
 
 ## Cooperative Git and shell checks
 
-`POST /v1/guard/check` accepts `host`, `worktree`, `worktree_id`, `common_dir`, `remote_url`,
+`POST /v1/guard/check` accepts `host`, `worktree`, `worktree_id`, `common_dir`, `remote_url`, `origin_folder`,
 `root_commit`, literal repository-relative `paths`, and an optional `branch` hint. It creates no Execution, takes no
 claims and allocates no repository: a checkout it cannot place returns `ambiguous` when several
 repositories could be it and `not_found` when none is known, and the CLI then warns and allows

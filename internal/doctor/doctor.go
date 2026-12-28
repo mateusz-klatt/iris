@@ -1276,7 +1276,7 @@ func repositoryPolicyLines(ctx context.Context, base, token, host, dir string, h
 	if !authenticated {
 		return "", claimScopeText("")
 	}
-	body, _ := json.Marshal(hubclient.CheckRequest{CommonDir: repo.CommonDir, Host: host, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID, RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Paths: []string{}})
+	body, _ := json.Marshal(hubclient.CheckRequest{CommonDir: repo.CommonDir, Host: host, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID, RemoteURL: repo.RemoteURL, OriginFolder: repo.OriginFolder, RootCommit: repo.RootCommit, Paths: []string{}})
 	res, err := hubRequest(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/guard/check", token, bytes.NewReader(body), hc)
 	if err != nil {
 		return "", claimScopeText("")

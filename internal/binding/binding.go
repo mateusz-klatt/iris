@@ -901,6 +901,7 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 		req.Worktree = repo.Worktree
 		req.WorktreeID = repo.WorktreeID
 		req.RemoteURL = repo.RemoteURL
+		req.OriginFolder = repo.OriginFolder
 		req.RootCommit = repo.RootCommit
 		req.Branch = repo.Branch
 		response, err = r.Hub.RegisterSession(ctx, req)

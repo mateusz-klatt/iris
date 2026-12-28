@@ -96,17 +96,23 @@ func fileClaim(b binding.Bound, raw string) (map[string]any, bool, error) {
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	checkout := map[string]any{
-		"worktree":    place.Worktree,
-		"worktree_id": place.WorktreeID,
-		"common_dir":  place.CommonDir,
-		"remote_url":  place.RemoteURL,
-		"root_commit": place.RootCommit,
-		"branch":      place.Branch,
-		"paths":       []string{},
-		"prefix":      prefix,
-	}
+	checkout := checkoutGroup(place, prefix)
+	checkout["paths"] = []string{}
 	return checkout, true, nil
+}
+
+// checkoutGroup says which checkout a claim's path lies in, and where that checkout lies in the session's.
+func checkoutGroup(place gitinfo.Repo, prefix string) map[string]any {
+	return map[string]any{
+		"worktree":      place.Worktree,
+		"worktree_id":   place.WorktreeID,
+		"common_dir":    place.CommonDir,
+		"remote_url":    place.RemoteURL,
+		"origin_folder": place.OriginFolder,
+		"root_commit":   place.RootCommit,
+		"branch":        place.Branch,
+		"prefix":        prefix,
+	}
 }
 
 // fileClaimBatch splits a multi-path claim call into own-repository entries and checkout groups,
@@ -130,16 +136,9 @@ func fileClaimBatch(b binding.Bound, items []ClaimItem) ([]ClaimItem, []map[stri
 		if !seen {
 			idx = len(groups)
 			byGroup[k] = idx
-			groups = append(groups, map[string]any{
-				"worktree":    place.Worktree,
-				"worktree_id": place.WorktreeID,
-				"common_dir":  place.CommonDir,
-				"remote_url":  place.RemoteURL,
-				"root_commit": place.RootCommit,
-				"branch":      place.Branch,
-				"prefix":      prefix,
-				"claims":      []ClaimItem{item},
-			})
+			group := checkoutGroup(place, prefix)
+			group["claims"] = []ClaimItem{item}
+			groups = append(groups, group)
 		} else {
 			groups[idx]["claims"] = append(groups[idx]["claims"].([]ClaimItem), item)
 		}

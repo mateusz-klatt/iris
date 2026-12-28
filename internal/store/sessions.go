@@ -45,6 +45,7 @@ type Request struct {
 	Receipt          bool      `json:"receipt"`
 	Receipts         []Receipt `json:"receipts"`
 	RemoteURL        string    `json:"remote_url"`
+	OriginFolder     string    `json:"origin_folder,omitempty"` // where this checkout was cloned from; see gitinfo.Repo
 	RootCommit       string    `json:"root_commit"`
 	Branch           string    `json:"branch"`
 	ParentSessionID  string    `json:"parent_session_id"`
@@ -321,15 +322,10 @@ func remoteAlias(raw string) string {
 }
 
 // folderAliases are the aliases under which the hub knows the folder that a checkout was cloned from: a
-// checkout, a git directory, or a checkout that only its linked worktrees have registered. They are nil
-// unless the client says that its origin is a folder (gitinfo.FolderRemote).
+// checkout, a git directory, or a checkout that only its linked worktrees have registered.
 func folderAliases(r Request) []string {
-	folder, cloned := strings.CutPrefix(r.RemoteURL, gitinfo.FolderRemote)
-	if !cloned {
-		return nil
-	}
 	host := r.Host + ":"
-	return []string{"local:" + host + folder, "gitdir:" + host + folder, "gitdir:" + host + strings.TrimSuffix(folder, "/") + "/.git"}
+	return []string{"local:" + host + r.OriginFolder, "gitdir:" + host + r.OriginFolder, "gitdir:" + host + strings.TrimSuffix(r.OriginFolder, "/") + "/.git"}
 }
 
 // localRepositoryAliases stay host-scoped, including machine-relative remotes.
@@ -345,11 +341,10 @@ func localRepositoryAliases(r Request) []string {
 // checkoutRepositoryAlias records an unknown-root resolution's explicit local
 // continuity, separately from historical path/gitdir aliases. Quoted fields keep
 // colons, quotes and other path characters from changing the alias boundaries.
-// A folder has no FolderRemote before it here, as older clients sent it.
 func checkoutRepositoryAlias(r Request) string {
 	remote := remoteAlias(r.RemoteURL)
 	if remote == "" {
-		remote = "literal:" + strings.TrimPrefix(gitinfo.StripRemoteCredentials(r.RemoteURL), gitinfo.FolderRemote)
+		remote = "literal:" + gitinfo.StripRemoteCredentials(r.RemoteURL)
 	}
 	return fmt.Sprintf("checkout:%q:%q:%q:%q", r.Host, strings.ReplaceAll(r.Worktree, "\\", "/"), strings.ReplaceAll(r.CommonDir, "\\", "/"), remote)
 }
@@ -417,8 +412,8 @@ func (t *transaction) resolveRepository(r Request) (repo string, ambiguous bool,
 		return t.repositoryCandidate([]string{remote}, r.RootCommit)
 	}
 	// A clone of a folder on the same host belongs to the folder's repository (#986).
-	if folder := folderAliases(r); folder != nil {
-		return t.repositoryCandidate(folder, r.RootCommit)
+	if r.OriginFolder != "" {
+		return t.repositoryCandidate(folderAliases(r), r.RootCommit)
 	}
 	return "", false, nil
 }
@@ -455,7 +450,7 @@ func isolatedAlias(repo string) string { return "isolated:" + repo }
 // adoptRepository records what a resolution of r to repo learned: its aliases, and the
 // checkout continuity of an unknown-root request.
 func (t *transaction) adoptRepository(r Request, repo string) error {
-	if err := t.rememberRepository(r, repo); err != nil {
+	if learned, err := t.rememberRepository(r, repo); err != nil || !learned {
 		return err
 	}
 	// Registration and the commit guard resolve checkout continuity. A refresh
@@ -479,7 +474,18 @@ func (t *transaction) adoptRepository(r Request, repo string) error {
 // A member's token teaches the hub only where its own host keeps the repository. The remote and the
 // root place other hosts' checkouts too, so a member could name them for a repository that nobody
 // has opened yet, and its first session would then join the member's (ADR 051).
-func (t *transaction) rememberRepository(r Request, repo string) error {
+//
+// The clone of one of the repository's folders teaches it nothing, because each request names that folder
+// again. The clone's own path is often a scratch folder, where another project's checkout can be next, and
+// a new history can begin in it (#986).
+func (t *transaction) rememberRepository(r Request, repo string) (learned bool, err error) {
+	if r.OriginFolder != "" {
+		folder := folderAliases(r)
+		var clone bool
+		if err = t.row("SELECT EXISTS(SELECT 1 FROM RepositoryAlias WHERE repository_id=? AND alias IN (?,?,?))", repo, folder[0], folder[1], folder[2]).Scan(&clone); err != nil || clone {
+			return false, err
+		}
+	}
 	if t.scope != nil {
 		r.RemoteURL, r.RootCommit = "", ""
 	}
@@ -490,15 +496,15 @@ func (t *transaction) rememberRepository(r Request, repo string) error {
 	if r.RootCommit != "" {
 		aliases = append(aliases, "root:"+r.RootCommit)
 		if _, err := t.exec("UPDATE Repository SET root_commit=? WHERE id=? AND root_commit=''", r.RootCommit, repo); err != nil {
-			return err
+			return false, err
 		}
 		if _, err := t.exec("DELETE FROM RepositoryAlias WHERE alias=? AND repository_id=?", isolatedAlias(repo), repo); err != nil {
-			return err
+			return false, err
 		}
 	}
 	var isolated int
 	if err := t.row("SELECT COUNT(*) FROM RepositoryAlias WHERE alias=? AND repository_id=?", isolatedAlias(repo), repo).Scan(&isolated); err != nil {
-		return err
+		return false, err
 	}
 	learn := "INSERT OR IGNORE INTO RepositoryAlias VALUES(?1,?2)"
 	if isolated != 0 {
@@ -506,10 +512,10 @@ func (t *transaction) rememberRepository(r Request, repo string) error {
 	}
 	for _, alias := range aliases {
 		if _, err := t.exec(learn, alias, repo); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // resume renews a session and, after a hub restart, moves it into the current epoch.
@@ -670,7 +676,7 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 			if root != "" && r.RootCommit != "" && root != r.RootCommit {
 				return nil, fail("conflict", "this active Execution belongs to another repository history; end the session or ask the owner to repair the split with iris admin merge")
 			}
-			if err := t.rememberRepository(r, e.Repo); err != nil {
+			if _, err := t.rememberRepository(r, e.Repo); err != nil {
 				return nil, err
 			}
 			if _, err := t.adoptExecutionKey(&e, r.Worktree, r.WorktreeID); err != nil {

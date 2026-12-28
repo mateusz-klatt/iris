@@ -19,21 +19,18 @@ var ErrNotRepo = errors.New("not a git worktree")
 // directory is in a checkout Iris cannot place, not outside git (ADR 034).
 var ErrUnreadable = errors.New("a .git above this directory cannot be read")
 
-// FolderRemote stands before the folder on this computer that a checkout was cloned from, as in
-// folder::/src/shop and folder::D:/src/shop. The hub looks only such a folder up among the ones it knows,
-// because it can't tell by itself: D:/src/shop is a folder on Windows, and the SSH host D on Linux. To
-// git the form would be a remote helper called folder, so no remote's address has it.
-const FolderRemote = "folder::"
-
 // Repo is the identity a hook can learn without executing git.
 type Repo struct {
-	Worktree   string // absolute worktree root
-	GitDir     string // this worktree's git directory
-	CommonDir  string // shared git directory
-	RemoteURL  string // origin, or the first remote, with credentials removed; see FolderRemote
-	RootCommit string // empty when the root is not cheap to read
-	Branch     string // empty when HEAD is detached
-	HeadOID    string // HEAD commit OID when resolved without git; empty on unborn or reftable
+	Worktree  string // absolute worktree root
+	GitDir    string // this worktree's git directory
+	CommonDir string // shared git directory
+	RemoteURL string // origin, or the first remote, with credentials removed
+	// OriginFolder is the folder on this computer that origin names, with slashes, and otherwise empty. The hub
+	// can't tell by itself: D:/src/shop is a folder on Windows, and the SSH host D on Linux.
+	OriginFolder string
+	RootCommit   string // empty when the root is not cheap to read
+	Branch       string // empty when HEAD is detached
+	HeadOID      string // HEAD commit OID when resolved without git; empty on unborn or reftable
 	// WorktreeID names the worktree root by device and inode, the same through every path to
 	// it; empty where it cannot be measured.
 	WorktreeID string
@@ -122,14 +119,15 @@ func readRepo(worktree, gitDir string) (Repo, error) {
 	}
 	branch, sha := readHEAD(gitDir, common)
 	return Repo{
-		Worktree:   worktree,
-		GitDir:     gitDir,
-		CommonDir:  common,
-		RemoteURL:  readRemote(common),
-		RootCommit: rootCommit(common, sha),
-		Branch:     branch,
-		HeadOID:    sha,
-		WorktreeID: directoryID(worktree),
+		Worktree:     worktree,
+		GitDir:       gitDir,
+		CommonDir:    common,
+		RemoteURL:    readRemote(common),
+		OriginFolder: originFolder(common),
+		RootCommit:   rootCommit(common, sha),
+		Branch:       branch,
+		HeadOID:      sha,
+		WorktreeID:   directoryID(worktree),
 	}, nil
 }
 
@@ -216,7 +214,7 @@ func readRemote(common string) string {
 		return ""
 	}
 	var section string
-	var origin, first, folder string
+	var origin, first string
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
@@ -226,11 +224,11 @@ func readRemote(common string) string {
 			section = strings.ToLower(line)
 			continue
 		}
-		key, raw, ok := strings.Cut(line, "=")
+		key, val, ok := strings.Cut(line, "=")
 		if !ok || strings.TrimSpace(key) != "url" {
 			continue
 		}
-		val := unquote(strings.TrimSpace(raw))
+		val = unquote(strings.TrimSpace(val))
 		if val == "" || !strings.Contains(section, "[remote ") {
 			continue
 		}
@@ -238,42 +236,13 @@ func readRemote(common string) string {
 			first = val
 		}
 		if strings.Contains(section, `"origin"`) {
-			// Only origin says where a clone came from. Under another name a folder can be a second project,
-			// from which this one took something over, and the two would become one (#986). So can the folder
-			// of an origin with two addresses.
-			folder = ""
-			if origin == "" {
-				folder = sourceFolder(configString(raw))
-			}
 			origin = val
 		}
-	}
-	if folder != "" {
-		return FolderRemote + folder
 	}
 	if origin != "" {
 		return StripRemoteCredentials(origin)
 	}
 	return StripRemoteCredentials(first)
-}
-
-// sourceFolder is remote, with slashes, if it is the path of a folder on this computer, and otherwise "".
-func sourceFolder(remote string) string {
-	// Two slashes and a login are a misspelled address, also where the system would take them for a path.
-	if !filepath.IsAbs(remote) || StripRemoteCredentials(remote) != remote {
-		return ""
-	}
-	folder := filepath.Clean(remote)
-	if strings.Contains(remote, "..") {
-		// git clone ../shop leaves /src/app/../shop. Clean only crosses names out, and that is another folder
-		// if app is a link. So the disk has to agree.
-		named, _ := os.Stat(remote)
-		cleaned, _ := os.Stat(folder)
-		if !os.SameFile(named, cleaned) {
-			return ""
-		}
-	}
-	return filepath.ToSlash(folder)
 }
 
 func unquote(s string) string {
