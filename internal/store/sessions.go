@@ -322,16 +322,16 @@ func remoteAlias(raw string) string {
 
 // folderAliases are the aliases under which the hub knows the folder that a clone was made from: a
 // checkout, a git directory, or a checkout that only its linked worktrees have registered. They are
-// nil unless the remote is an absolute path on the host's own disks. A network share, //server/share,
-// stays out, because Clean takes it for a local folder. Git's config doubles the backslashes of a
+// nil unless the remote is an absolute path that names a folder of the host by itself. A network
+// share, //server/share, does not. Neither does a path with "..", which can lead elsewhere through a
+// link. Clean drops slashes at the end, and doubled ones: git's config doubles the backslashes of a
 // Windows path.
 func folderAliases(r Request) []string {
-	remote := strings.ReplaceAll(strings.TrimSpace(r.RemoteURL), "\\", "/")
-	folder := path.Clean(remote)
-	if strings.HasPrefix(remote, "//") || !gitinfo.IsAbs(folder) {
+	folder := strings.ReplaceAll(r.RemoteURL, "\\", "/")
+	if strings.HasPrefix(folder, "//") || strings.Contains(folder+"/", "/../") || !gitinfo.IsAbs(folder) {
 		return nil
 	}
-	folder = r.Host + ":" + folder
+	folder = r.Host + ":" + path.Clean(folder)
 	return []string{"local:" + folder, "gitdir:" + folder, "gitdir:" + folder + "/.git"}
 }
 

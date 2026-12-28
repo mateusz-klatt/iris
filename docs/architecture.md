@@ -1476,8 +1476,9 @@ contradictions are only suggestions for a human. Without a remote the identity i
 local to the path. A remote that is an absolute path is looked up among the paths that the hub
 knows on the same host, under the rules above. So a clone of a local folder belongs to the
 repository that the hub knows for that folder. As with a checkout at a reused path, that can be
-the project that was there before, while a root commit is unknown. A clone of a network share
-stays on its own. A session outside any git checkout has no repository identity: it belongs to its
+the project that was there before, while a root commit is unknown. A clone of a network share, or
+of a path with `..`, stays on its own. A session outside any git checkout has no repository
+identity: it belongs to its
 host's context, a record marked `outside:<host>` that learns no alias and that git resolution never
 finds. An active Execution keeps its record across the two kinds (ADR 034), and after a loss the
 same client process registering on the outside route still returns to its repository instead of

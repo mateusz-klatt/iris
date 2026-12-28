@@ -19,7 +19,6 @@ func TestACloneOfAFolderBelongsToItsRepository(t *testing.T) {
 		"a checkout known by its worktree": {"/src/shop-fix", "/src/shop/.git", "/src/shop"},
 		"a folder on Windows":              {"D:/src/shop", "D:/src/shop/.git", `D:\src\shop`},
 		"a folder as git's config has it":  {"D:/src/shop", "D:/src/shop/.git", `D:\\src\\shop`},
-		"a path with a way back":           {"/src/shop", "/src/shop/.git", "/src/other/../shop"},
 	} {
 		for _, root := range []string{"", "root"} {
 			t.Run(name+", root "+root, func(t *testing.T) {
@@ -69,6 +68,8 @@ func TestAFolderRemoteNeverGuessesARepository(t *testing.T) {
 		"neither of the two histories":   {"home", "/src/iris", "three", []string{"one", "two"}},
 		"a path relative to a drive":     {"home", `D:src\iris`, "", []string{"root"}},
 		"a share with the same names":    {"home", `\\src\iris`, "", []string{"root"}},
+		"a path with a way back":         {"home", "/src/other/../iris", "", []string{"root"}},
+		"a path that ends with one":      {"home", "/src/iris/sub/..", "", []string{"root"}},
 		"a remote that isn't a location": {"home", "origin", "", []string{"root"}},
 	} {
 		t.Run(name, func(t *testing.T) {
