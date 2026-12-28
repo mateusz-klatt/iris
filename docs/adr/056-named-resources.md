@@ -77,7 +77,9 @@ without a person to ask.
 ### What agents and people see
 
 - `claims` lists every known name beside the claims of the project, the free ones too.
-- At the start of a session, one line names the resources, if there are any.
+- At the start of a session, one line names the resources, if there are any. It needs `session_succession`, which is
+  off by default, because the hub's answer without it is frozen
+  ([ADR 043](043-multi-path-explicit-claims.md)). A session without the line finds the names in `claims`.
 - The console shows them at the top of "Reservations".
 - A resource is never listed among the claims, and the record that holds them is never listed among the projects.
 
@@ -99,7 +101,9 @@ No migration.
 - **A newer client on an older hub:** the hub doesn't know the route, and the tool says that the hub is older.
 - **An older client on a newer hub** can't take a resource. `claims` passes the list on, so its session sees who
   holds what.
-- **The way back** is the image alone, because the schema stays. The older hub keeps the rows and doesn't use them.
+- **The way back** is the image alone, because the schema stays. The older hub keeps the names. A reservation ends
+  there as any other claim does. An operator sees the record as a context outside git, with the host
+  `shared resources` and no name.
 
 ## Limits
 

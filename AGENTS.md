@@ -50,7 +50,8 @@ fails.
 
 If the `claim` tool has `resource`, reserve the computer before heavy work, for example
 `resource: "home/heavy"`. Renew it before its time is over, and release it when the work ends
-(ADR 056).
+(ADR 056). Whoever runs the work reserves the computer. If you start another CLI for that work, let it
+reserve, or tell it that it works under your reservation.
 
 ## Commits
 
