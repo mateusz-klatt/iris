@@ -102,22 +102,30 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	return removed, nil
 }
 
-// sweepHistory prunes events, retry records and finished claims, and saves the clocks.
+// sweepHistory prunes events, retry records and finished claims, and saves the clocks. It lists the
+// events without holding the writer, because that means reading all of them.
 func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) error {
+	// One reading serves the whole step. With two, an event that came of age in between
+	// would be deleted without its mark, and a monitor would miss it without a reset.
+	now := s.clock.Now()
+	ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	var events string
+	err := s.readTransact(ctx, func(t *transaction) error {
+		return t.row(sweepListEventsSQL, ms(eventHorizon), ms(eventSettled)).Scan(&events)
+	})
+	if err != nil {
+		return err
+	}
 	return s.transact(ctx, func(t *transaction) error {
-		// One reading serves the whole step. With two, an event that came of age in between
-		// would be deleted without its mark, and a monitor would miss it without a reset.
-		now := t.s.clock.Now()
-		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
 		retryCutoff := t.retryNow() - operationHorizon.Milliseconds()
-		if _, err := t.exec(sweepPruneMarksSQL, ms(eventHorizon), ms(eventSettled)); err != nil {
+		if _, err := t.exec(sweepPruneMarksSQL, ms(eventHorizon), ms(eventSettled), events); err != nil {
 			return err
 		}
 		steps := []struct {
 			name, query string
 			args        []any
 		}{
-			{"events", sweepDeleteEventsSQL, []any{ms(eventHorizon), ms(eventSettled)}},
+			{"events", sweepDeleteEventsSQL, []any{ms(eventHorizon), ms(eventSettled), events}},
 			{"operations", expireOperations, []any{retryCutoff}},
 			{"operations", expireConsoleOperations, []any{retryCutoff}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
@@ -230,9 +238,13 @@ func (s *Store) sweepRepositories(ctx context.Context, removed map[string]int64)
 		if _, err := t.exec(purgeRetiredAgents); err != nil {
 			return err
 		}
-		// Grant and alias removal does not change eligibility. The same set is
-		// therefore safe to use until the final repository delete.
-		repos := set{removableRepositories, []any{t.s.clock.Now().Add(-finishedHorizon).UnixMilli()}}
+		// Working out the set reads every retry record, so it is done once, and what follows
+		// takes the repositories from this list.
+		var empty string
+		if err := t.row("SELECT json_group_array(id) FROM ("+removableRepositories+")", t.s.clock.Now().Add(-finishedHorizon).UnixMilli()).Scan(&empty); err != nil {
+			return err
+		}
+		repos := set{"SELECT value FROM json_each(?)", []any{empty}}
 		if err := t.revokeRepositoryConsoleAccess(repos); err != nil {
 			return err
 		}

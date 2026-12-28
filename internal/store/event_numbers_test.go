@@ -177,15 +177,22 @@ func TestPerAgentRetentionAndSweepQueryPlan(t *testing.T) {
 		t.Fatalf("expected reset for fast after pruning: %v", got)
 	}
 
-	// Verify sweep CTE computes Cursor/Execution floor once, not correlated per Event.
-	for _, tc := range []struct{ name, query string }{
-		{"sweepPruneMarksSQL", sweepPruneMarksSQL},
-		{"sweepDeleteEventsSQL", sweepDeleteEventsSQL},
+	// Verify sweep CTE computes Cursor/Execution floor once, not correlated per Event. Only the
+	// list may read every Event. The other two hold the writer, so they look up what it names (#974).
+	for _, tc := range []struct {
+		name, query, events string
+		args                []any
+	}{
+		{"sweepListEventsSQL", sweepListEventsSQL, "SCAN Event", []any{int64(1), int64(2)}},
+		{"sweepPruneMarksSQL", sweepPruneMarksSQL, "SEARCH Event USING INTEGER PRIMARY KEY", []any{int64(1), int64(2), "[1]"}},
+		{"sweepDeleteEventsSQL", sweepDeleteEventsSQL, "SEARCH Event USING INTEGER PRIMARY KEY", []any{int64(1), int64(2), "[1]"}},
 	} {
-		plan := consoleExplainLines(t, s.db, tc.query, []any{int64(1), int64(2)})
-		joined := strings.Join(plan, "\n")
-		if !strings.Contains(joined, "MATERIALIZE floor") {
-			t.Errorf("%s did not materialize floor CTE once:\n%s", tc.name, joined)
+		plan := strings.Join(consoleExplainLines(t, s.db, tc.query, tc.args), "\n")
+		if !strings.Contains(plan, "MATERIALIZE floor") {
+			t.Errorf("%s did not materialize floor CTE once:\n%s", tc.name, plan)
+		}
+		if !strings.Contains(plan, tc.events) {
+			t.Errorf("%s doesn't read the events by %q:\n%s", tc.name, tc.events, plan)
 		}
 	}
 }
