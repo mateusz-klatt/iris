@@ -535,8 +535,8 @@ days with no Agent mailboxes and no retained mail. Keep the repository while any
 mail or a receipt depends on it, including mail across repositories. Measure the interval from
 the emptiness timestamp persisted on the repository. Clear it when a mailbox or mail returns.
 A tombstone is historical attribution and does not reset the emptiness clock. Start the clock
-for an already empty legacy repository when emptiness is first recorded. For a silent repository the
-clock started with its last sign of life (decision 11).
+for an already empty legacy repository when emptiness is first recorded. A silent repository does not
+wait for this clock (decision 11).
 
 Keep the repository while any `Agent` row still references it through the required foreign key
 `Agent.repository_id`. A surviving `Event.agent_id` reference can keep a tombstone after all of
@@ -724,10 +724,12 @@ It makes no difference whether the last session ended or was lost. A mailbox can
 session nor a stored end, from before migration `033`. It counts as silent, because a session's row only
 goes when it hasn't been seen for 30 days.
 
-**How it goes.** Step 2 of the sweep retires the mailboxes and dates the repository as empty for 30 days,
-in one transaction. Then steps 3 and 4 remove the sessions, the mailboxes and the repository by the rules
-that they had before. So all of it usually goes in one sweep. If something still names a part, that part and
-the repository wait, as in decision 10. A session with subagents, for example, goes one sweep after them.
+**How it goes.** Step 2 of the sweep retires the mailboxes, and step 3 removes the sessions. Step 4 looks
+again whether the repository is silent, in the transaction that removes it, and then doesn't wait for the 30
+days of decision 10. So all of it usually goes in one sweep. If something still names a part, that part and
+the repository wait, and the next sweep looks again. A session with subagents, for example, goes one sweep
+after them. A retired mailbox still says when the repository was last used. If the repository is still stored
+and no mailbox is, the date of decision 10 decides.
 
 **What stays as it was.** In a repository that has mail, that lives or that somebody has set up, a lost
 mailbox starts no clock, because its client can be asleep. An ended mailbox there retires after 30 days, and
@@ -742,8 +744,11 @@ if that leaves the repository empty, its own 30 days start then. The record of t
   mailbox's label and tone, and a merge by `iris admin merge`: two checkouts that only the merge had joined
   become two repositories again.
 - **Somebody comes back during the sweep.** A session that registers before step 2 has its old mailbox back,
-  and nothing is silent. One that registers later gets a new mailbox. This clears the repository's date, so
-  step 4 leaves it alone.
+  and nothing is silent. One that registers later gets a new mailbox, and step 4 leaves the repository alone.
+- **Somebody sets it up during the sweep.** Access that an account gets, or a setting that changes, counts if
+  it commits before step 4. The repository then stays, and the account stays signed in. If its mailboxes have
+  retired by then, it is empty like any other repository, and its 30 days count from when they retired. The
+  same holds after a deletion that had to wait and after a sweep that failed.
 - **After a restore, or when the hub was off for long.** The 30 days are wall time. A session that was active
   in the copy recovers or is lost at the start, and its repository has 30 more days. A repository whose
   sessions were all over in the copy can go with the first sweep, although somebody worked in it after the

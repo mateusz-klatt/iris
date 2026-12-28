@@ -56,14 +56,15 @@ const usedSince = `(x.state='active' OR x.last_seen_ms>?1 OR EXISTS (SELECT 1 FR
 
 // silentRepositories lists the repositories that only their old mailboxes keep: nobody has set them up,
 // they hold no mail, and nobody has worked there since the cutoff. How the last session went makes no
-// difference, and neither does whether it is still stored.
+// difference, and neither does whether it is still stored. A retired mailbox still says when that was, so
+// a repository stays on the list until a sweep has removed it.
 //
 // The conditions about mail are those of the view RetentionEmptyRepository. With fewer, mailboxes would
 // retire in a repository that then stays.
 const silentRepositories = `SELECT r.id FROM Repository r
  WHERE r.case_policy='folded' AND r.conflict_action='deny' AND r.auto_claim_scope='repository' AND r.contact_agent_id IS NULL
  AND NOT EXISTS (SELECT 1 FROM ConsoleRepositoryAccess WHERE repository_id=r.id)
- AND EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id AND retired_ms IS NULL)
+ AND EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id AND (client='human' OR latest_terminal_ms>?1))
  AND NOT EXISTS (SELECT 1 FROM Claim WHERE repository_id=r.id AND (revoked_ms IS NULL OR revoked_ms>?1))
  AND NOT EXISTS (SELECT 1 FROM Waiter WHERE repository_id=r.id AND expires_ms>?1)
@@ -93,8 +94,10 @@ const purgeRetiredAgents = `DELETE FROM Agent WHERE retired_ms IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM ConsoleOperation o, json_each(o.recipient_ids_json) j
   WHERE o.tombstone=0 AND o.message_id IS NOT NULL AND o.result_json IS NOT NULL AND j.value=Agent.id)`
 
+// removableRepositories lists the empty repositories that nothing names any more, if they have been empty
+// since the cutoff or are among the silent ones.
 const removableRepositories = `SELECT r.id FROM Repository r
- WHERE r.empty_since_ms<=? AND r.id IN (SELECT id FROM RetentionEmptyRepository)
+ WHERE (r.empty_since_ms<=?1 OR r.id IN (SELECT value FROM json_each(?2))) AND r.id IN (SELECT id FROM RetentionEmptyRepository)
  AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM Execution WHERE repository_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM Claim WHERE repository_id=r.id)
@@ -187,8 +190,8 @@ func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (
 		// moment a repository became empty.
 		now := t.s.clock.Now().UnixMilli()
 		cutoff = now - finishedHorizon.Milliseconds()
-		var silent string
-		if err := t.row("SELECT json_group_array(id) FROM ("+silentRepositories+")", cutoff).Scan(&silent); err != nil {
+		silent, err := t.silentRepositories(cutoff)
+		if err != nil {
 			return err
 		}
 		res, err := t.exec(retireAgents, now, cutoff, silent)
@@ -200,17 +203,18 @@ func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (
  (SELECT id FROM Agent WHERE retired_ms IS NOT NULL)`); err != nil {
 			return err
 		}
-		// A silent repository has been empty for long enough already, so it goes with this sweep. For any
-		// other that is empty now, the time starts here.
-		if _, err = t.execQuiet("UPDATE Repository SET empty_since_ms=? WHERE id IN (SELECT value FROM json_each(?))", cutoff, silent); err != nil {
-			return err
-		}
 		if err = t.recordEmptyRepositories(now); err != nil {
 			return err
 		}
 		return t.announceCleanup(removed["agents"])
 	})
 	return cutoff, err
+}
+
+// silentRepositories returns the ids of the silent repositories as a JSON array.
+func (t *transaction) silentRepositories(cutoff int64) (ids string, err error) {
+	err = t.row("SELECT json_group_array(id) FROM ("+silentRepositories+")", cutoff).Scan(&ids)
+	return ids, err
 }
 
 // announceCleanup gives the legacy console, which reads the Event cursor, one change to observe
@@ -275,16 +279,24 @@ func (s *Store) sweepExecutions(ctx context.Context, cutoff int64, removed map[s
 }
 
 // sweepRepositories deletes the retired mailboxes that nothing refers to any more, and then the
-// repositories that have been empty long enough, with their aliases and console grants.
+// repositories that have been empty long enough or are silent, with their aliases and console grants.
 func (s *Store) sweepRepositories(ctx context.Context, removed map[string]int64) error {
 	return s.transact(ctx, func(t *transaction) error {
+		cutoff := t.s.clock.Now().Add(-finishedHorizon).UnixMilli()
+		// Which repositories are silent is asked again here: since their mailboxes retired, somebody can
+		// have been given access to one or have changed its settings. It is asked before the mailboxes
+		// go, because they say when the repository was last used.
+		silent, err := t.silentRepositories(cutoff)
+		if err != nil {
+			return err
+		}
 		if _, err := t.exec(purgeRetiredAgents); err != nil {
 			return err
 		}
 		// Working out the set reads every retry record, so it is done once, and what follows
 		// takes the repositories from this list.
 		var empty string
-		if err := t.row("SELECT json_group_array(id) FROM ("+removableRepositories+")", t.s.clock.Now().Add(-finishedHorizon).UnixMilli()).Scan(&empty); err != nil {
+		if err := t.row("SELECT json_group_array(id) FROM ("+removableRepositories+")", cutoff, silent).Scan(&empty); err != nil {
 			return err
 		}
 		repos := set{"SELECT value FROM json_each(?)", []any{empty}}

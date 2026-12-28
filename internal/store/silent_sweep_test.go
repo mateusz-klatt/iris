@@ -1,17 +1,21 @@
 package store
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// lostProject registers the only session of a repository and lets it get lost after an hour. The loss
-// is then the repository's last sign of life.
-func lostProject(t *testing.T, s *Store, clock *fakeClock, name string) (repo, agent string) {
+// lostProject registers the only session of a repository, with its subagents, and lets it get lost after
+// an hour. The loss is then the repository's last sign of life.
+func lostProject(t *testing.T, s *Store, clock *fakeClock, name string, subagents ...string) (repo, agent string) {
 	t.Helper()
 	_, out := thirdReadRepository(t, s, name)
+	for _, sub := range subagents {
+		call(t, s, "sessions", Request{Client: "codex", Host: "read-host", SessionID: sub, ParentSessionID: name, Cwd: "/read/" + name, Worktree: "/read/" + name, RemoteURL: "https://example.invalid/" + name + ".git", RootCommit: name, Source: "hook"})
+	}
 	clock.advance(time.Hour)
 	call(t, s, "expire", Request{})
 	return out["repository_id"].(string), out["agent"].(map[string]any)["id"].(string)
@@ -156,17 +160,129 @@ func TestSignsOfLifeCountForThirtyDays(t *testing.T) {
 	}
 }
 
-// A repository that was empty before keeps its own date, also when a retired mailbox is still stored. It
-// has been empty since then, and not since its last sign of life.
-func TestARepositoryThatWasEmptyBeforeKeepsItsDate(t *testing.T) {
+// A retired mailbox still says when its repository was last used. So a repository that was emptied before,
+// for example by an older hub, is silent as long as one is stored. Without any it goes by its date.
+func TestAnEmptiedRepositoryIsSilentWhileAMailboxIsStored(t *testing.T) {
 	s, clock, _ := testStore(t)
-	repo, agent := lostProject(t, s, clock, "emptied")
+	silent, _ := lostProject(t, s, clock, "silent")
+	dated, agent := lostProject(t, s, clock, "dated")
 	clock.advance(finishedHorizon)
 	yesterday := clock.Now().Add(-24 * time.Hour).UnixMilli()
-	retentionWrite(t, s, "UPDATE Agent SET retired_ms=? WHERE id=?", yesterday, agent)
-	retentionWrite(t, s, "UPDATE Repository SET empty_since_ms=? WHERE id=?", yesterday, repo)
-	if got := sweep(t, s); got["agents"] != 0 || got["repositories"] != 0 || rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND empty_since_ms=?", repo, yesterday) != 1 {
-		t.Fatal("the repository lost its date", got)
+	retentionWrite(t, s, "UPDATE Agent SET retired_ms=?", yesterday)
+	retentionWrite(t, s, "UPDATE Repository SET empty_since_ms=?", yesterday)
+	retentionWrite(t, s, "DELETE FROM Execution WHERE agent_id=?", agent)
+	retentionWrite(t, s, "DELETE FROM Agent WHERE id=?", agent)
+	stored := func(repo string) int {
+		return rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND empty_since_ms=?", repo, yesterday)
+	}
+	if got := sweep(t, s); got["agents"] != 0 || stored(silent) != 0 || stored(dated) != 1 {
+		t.Fatal("want only the silent repository gone", got)
+	}
+	clock.advance(finishedHorizon - 24*time.Hour - time.Millisecond)
+	if got := sweep(t, s); stored(dated) != 1 {
+		t.Fatal("the other one went before its date", got)
+	}
+	clock.advance(time.Millisecond)
+	if got := sweep(t, s); stored(dated) != 0 {
+		t.Fatal("the other one stayed after its date", got)
+	}
+}
+
+// A session goes one sweep after its subagents. A silent repository waits for it, and then it goes too.
+func TestASilentRepositoryWaitsForItsLastSession(t *testing.T) {
+	s, clock, _ := testStore(t)
+	repo, _ := lostProject(t, s, clock, "gone", "helper")
+	clock.advance(finishedHorizon + time.Millisecond)
+	if got := sweep(t, s); got["agents"] != 2 || got["executions"] != 1 || got["repositories"] != 0 {
+		t.Fatal("want both mailboxes retired and only the subagent's session gone", got)
+	}
+	if got := sweep(t, s); got["executions"] != 1 || got["repositories"] != 1 || rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=?", repo) != 0 {
+		t.Fatal("want the session and the repository gone", got)
+	}
+}
+
+// Whoever sets a silent repository up before it goes keeps it, also when its mailboxes have retired by
+// then: with access for an account, which stays signed in, or with a setting. It is empty like any other
+// repository then, and its 30 days started when the mailboxes retired.
+func TestASilentRepositoryThatIsSetUpInTimeStays(t *testing.T) {
+	for _, when := range []struct {
+		name     string
+		subagent []string
+		lock     int  // the transaction of the first sweep that has to wait for it, or 0
+		fails    bool // the sweep ends at that transaction
+	}{
+		{"before its sessions go", nil, 3, false},
+		{"before the deletion", nil, 4, false},
+		{"after a deletion that had to wait", []string{"helper"}, 0, false},
+		{"after a sweep that failed", nil, 4, true},
+	} {
+		for what, change := range map[string]func(s *Store, repo string, reader ConsoleAccount) error{
+			"access": func(s *Store, repo string, reader ConsoleAccount) error {
+				_, err := s.ReplaceConsoleAccess(t.Context(), reader.ID, reader.EditRevision, "member", false, []ConsoleGrant{{RepositoryID: repo, Mode: "ro"}})
+				return err
+			},
+			"a conflict action": func(s *Store, repo string, _ ConsoleAccount) error {
+				return s.SetRepositoryPolicy(t.Context(), repo, "folded", "warn")
+			},
+			"a claim scope": func(s *Store, repo string, _ ConsoleAccount) error {
+				setUp(t, s, repo)
+				return nil
+			},
+		} {
+			t.Run(what+" "+when.name, func(t *testing.T) {
+				s, clock, _ := testStore(t)
+				reader := createTestConsoleAccount(t, s, "Reader", "member")
+				repo, _ := lostProject(t, s, clock, "gone", when.subagent...)
+				clock.advance(finishedHorizon + time.Millisecond)
+				// What the repository and the account look like, or nothing once the repository is gone.
+				state := func() (now string) {
+					_ = s.db.QueryRow(`SELECT json_array(r.auto_claim_scope,r.conflict_action,a.auth_version,(SELECT COUNT(*) FROM ConsoleRepositoryAccess WHERE repository_id=r.id))
+ FROM Repository r, ConsoleAccount a WHERE r.id=?`, repo).Scan(&now)
+					return now
+				}
+				var made string
+				set := func() {
+					if err := change(s, repo, reader); err != nil {
+						t.Fatal(err)
+					}
+					made = state()
+				}
+				locks := 0
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				observed := withLockObserver(ctx, lockObserver{
+					beforeLock: func() {
+						if locks++; locks != when.lock {
+							return
+						}
+						if when.fails {
+							cancel()
+						} else {
+							set()
+						}
+					},
+					afterUnlock: func(time.Duration, time.Duration) {},
+				})
+				if _, err := s.Sweep(observed); (err != nil) != when.fails {
+					t.Fatal("the first sweep:", err)
+				}
+				if made == "" {
+					set()
+					sweep(t, s)
+				}
+				if rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE retired_ms IS NULL") != 0 || state() != made {
+					t.Fatalf("after the sweep %q, set up as %q", state(), made)
+				}
+				clock.advance(finishedHorizon - time.Millisecond)
+				if sweep(t, s); state() != made {
+					t.Fatalf("within its 30 days %q, set up as %q", state(), made)
+				}
+				clock.advance(time.Millisecond)
+				if sweep(t, s); state() != "" {
+					t.Fatalf("after its 30 days %q", state())
+				}
+			})
+		}
 	}
 }
 
