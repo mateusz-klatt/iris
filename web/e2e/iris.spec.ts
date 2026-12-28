@@ -796,6 +796,17 @@ test("rows of mail stay low, the unread filter asks the hub, and a vote opens it
   await page.goto(`/#/activity?repository_id=${forks[1]}`);
   await expect(rows.last()).toContainText(`Also related to hestia · ${forks[1]}`);
   await expectLowRows(140, 135, 115);
+  // Only the name of the project is cut. Some languages have the reason after it.
+  const related = page.locator(".thread-related");
+  for (const [language, reason] of [["日本語", `hestia · ${forks[1]} にも関連`], ["فارسی", `به hestia · ${forks[1]} هم مربوط است`], ["English", `Also related to hestia · ${forks[1]}`]]) {
+    await page.locator(".locale-picker-trigger").click();
+    await page.locator(".locale-picker-option").filter({ hasText: language! }).click();
+    await expect(related.last()).toHaveText(reason!);
+    expect(await related.evaluateAll((badges) => badges.map((badge) => {
+      const name = badge.querySelector("bdi")!;
+      return { reasonCut: badge.scrollWidth > badge.clientWidth, nameCut: name.scrollWidth > name.clientWidth };
+    }))).toEqual(Array(3).fill({ reasonCut: false, nameCut: true }));
+  }
   await page.goto("/#/activity");
   await expect(rows.last()).not.toContainText("Also related");
 

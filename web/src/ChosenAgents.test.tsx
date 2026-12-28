@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import type { Agent, OutgoingMessage, Overview, Repository, WatchFrame } from "./api";
+import type { Agent, OutgoingMessage, Overview, Repository, ThreadMessage, WatchFrame } from "./api";
 import { reviewAndSend } from "./test/send";
 import { agentsRoute, operatorSession, server, sessionOverview, threadDetail } from "./test/server";
 import { useChosenAgents } from "./useChosenAgents";
@@ -22,7 +22,8 @@ function startHub(role: "operator" | "member") {
       { id: "rp_iris", name: "iris", alias_count: 0, console_access: "rw" },
       { id: "rp_other", name: "other", alias_count: 0, console_access: role === "member" ? "ro" : "rw" },
     ] satisfies Repository[],
-    sender: { sender: "claude-host", sender_id: "ag_claude" },
+    /** What the messages of the conversation differ in from the one of the fixture. */
+    messages: [{}] as Partial<ThreadMessage>[],
     sent: [] as OutgoingMessage[],
     /** What the console asked about agents by their ID. */
     questions: () => asked.filter((query) => query.has("id")).map((query) => decodeURIComponent(String(query))),
@@ -66,7 +67,7 @@ function startHub(role: "operator" | "member") {
     }, asked, 2),
     http.get("*/v1/ui/threads/ms_root", () => HttpResponse.json({
       ...threadDetail,
-      messages: [{ ...threadDetail.messages[0]!, ...hub.sender, repository_id: "rp_iris" }],
+      messages: hub.messages.map((change) => ({ ...threadDetail.messages[0]!, repository_id: "rp_iris", ...change })),
     })),
     http.post("*/v1/ui/messages", async ({ request }) => {
       hub.sent.push(await request.json() as OutgoingMessage);
@@ -385,14 +386,14 @@ describe("chosen recipients", () => {
   });
 
   describe("a member's reply to an agent whose session has ended", () => {
-    const openReply = async (sender: { sender: string; sender_id: string }, prepare: (hub: ReturnType<typeof startHub>) => void = () => {}) => {
+    const openReply = async (messages: Partial<ThreadMessage>[], prepare: (hub: ReturnType<typeof startHub>) => void = () => {}) => {
       const console = await openConsole("member");
-      console.hub.sender = sender;
+      console.hub.messages = messages;
       prepare(console.hub);
       await console.user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
       return { ...console, reply: within((await screen.findByRole("heading", { name: "Reply" })).closest("form")!) };
     };
-    const codexOne = { sender: "codex-one", sender_id: "ag_one" };
+    const codexOne = [{ sender: "codex-one", sender_id: "ag_one" }];
 
     it("goes to them, though no list has them", async () => {
       const { hub, user, reply } = await openReply(codexOne);
@@ -403,6 +404,23 @@ describe("chosen recipients", () => {
       await reviewAndSend(user, reply, "Reply");
       await waitFor(() => expect(hub.sent).toHaveLength(1));
       expect(hub.sent[0]).toMatchObject({ to: ["ag_one"], reply_to: "ms_root", body: "Thank you." });
+    });
+
+    it("goes to them after one's own message to them, not to the agent that wrote before", async () => {
+      const { hub, user, reply } = await openReply([
+        {},
+        {
+          id: "ms_mine", sender: "human", sender_id: undefined, sender_account_id: "ca_operator",
+          recipients: [{ name: "codex-one", id: "ag_one", state: "acked" }, { name: "codex-two", id: "ag_two", state: "acked", duplicate_of: "codex-one" }],
+        },
+      ]);
+      expect(await reply.findByRole("checkbox", { name: /^codex-one/ })).toBeChecked();
+      await user.click(reply.getByRole("textbox", { name: "Message" }));
+      await user.paste("And one more thing.");
+      expectChosen(reply, "codex-one");
+      await reviewAndSend(user, reply, "Reply");
+      await waitFor(() => expect(hub.sent).toHaveLength(1));
+      expect(hub.sent[0]).toMatchObject({ to: ["ag_one"], reply_to: "ms_mine" });
     });
 
     it.each([["before the first word", ""], ["after it", "Thank you."]])("isn't written anew by an answer, a page of agents or an overview, %s", async (_, typed) => {
@@ -451,7 +469,7 @@ describe("chosen recipients", () => {
     });
 
     it("names an agent to whom this account can't write", async () => {
-      const { reply } = await openReply({ sender: "codex-two", sender_id: "ag_two" }, (hub) => hub.change("ag_two", { repository_id: "rp_other" }));
+      const { reply } = await openReply([{ sender: "codex-two", sender_id: "ag_two" }], (hub) => hub.change("ag_two", { repository_id: "rp_other" }));
       expect(await reply.findByRole("alert")).toHaveTextContent("codex-two (ag_two)");
       expect(reply.getByRole("button", { name: "Review" })).toBeDisabled();
     });

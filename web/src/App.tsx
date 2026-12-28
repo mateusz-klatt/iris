@@ -204,30 +204,6 @@ const accountRetryWindow = 10 * 60 * 1000;
 // operatorName is the sender name the hub gives the console's own messages.
 const operatorName = "human";
 
-// replyDraft starts a reply to a thread. It answers the other party: the latest sender who is not
-// the operator, or, in a thread only the operator has written to, whom they wrote to. Answering
-// the latest sender would address a follow-up after the operator's own message back to them.
-// A member chooses agents by ID, so theirs has the IDs that came with the messages. It must follow no
-// list of agents: each new one would write the draft anew. An agent without an ID can't get the
-// reply, and the form says so with its name.
-function replyDraft(messages: ThreadMessage[], member: boolean, t: TFunction): Draft | null {
-  const last = messages.at(-1);
-  if (last === undefined) {
-    return null;
-  }
-  const address = (name: string, id: string | undefined) => member && id !== undefined ? id : name;
-  const other = [...messages].reverse().find((message) => message.sender !== operatorName);
-  const to = other !== undefined
-    ? address(other.sender, other.sender_id)
-    : last.recipients.filter(({ name }) => name !== operatorName).map(({ name, id }) => address(name, id)).join(", ");
-  return newDraft({
-    to,
-    subject: replySubject(last.subject, t, Boolean(last.reply_to), maximumSubjectBytes),
-    replyTo: last.id,
-    offered: true,
-  });
-}
-
 // suggestedPeople is who a reply to a message names until the person decides: its author, or, for
 // their own message, whom it named. Only those who can still be named (ADR 046).
 function suggestedPeople(parent: ThreadMessage, me: string, people: Person[]): string[] {
@@ -235,16 +211,29 @@ function suggestedPeople(parent: ThreadMessage, me: string, people: Person[]): s
   return people.map((person) => person.id).filter((id) => id !== me && named.includes(id));
 }
 
+// replySuggestion starts a reply to the last message of a thread. An agent's message is answered to
+// that agent. One from the console is followed up with the agents that it went to, never with one that
+// wrote before and was left out. So mail between people suggests no agent: bringing one in would start
+// another thread. Where a handover gave one session two of the addresses, the one that the hub marks
+// as the duplicate is left out, because a reply to both would arrive twice.
+// A member chooses agents by ID, so theirs has the IDs that came with the messages. It must follow no
+// list of agents: each new one would write the draft anew. An agent without an ID can't get the
+// reply, and the form says so with its name.
 function replySuggestion(messages: ThreadMessage[], member: boolean, me: string, people: Person[], t: TFunction): Draft | null {
-  const draft = replyDraft(messages, member, t);
-  if (draft === null) {
+  const parent = messages.at(-1);
+  if (parent === undefined) {
     return null;
   }
-  const parent = messages.at(-1)!;
-  // A reply to a person's message that reached no agent suggests none: bringing one in would start
-  // another thread. Whom it named may no longer be shown, so that cannot decide.
-  const onlyPeople = parent.sender_account_id !== undefined && parent.recipients.length === 0;
-  return { ...draft, ...(onlyPeople ? { to: "" } : {}), people: suggestedPeople(parent, me, people) };
+  const agents = parent.sender === operatorName
+    ? parent.recipients.filter(({ name, duplicate_of }) => name !== operatorName && duplicate_of === undefined)
+    : [{ name: parent.sender, id: parent.sender_id }];
+  return newDraft({
+    to: agents.map(({ name, id }) => member && id !== undefined ? id : name).join(", "),
+    people: suggestedPeople(parent, me, people),
+    subject: replySubject(parent.subject, t, Boolean(parent.reply_to), maximumSubjectBytes),
+    replyTo: parent.id,
+    offered: true,
+  });
 }
 
 // unreadDeliveriesToOperator counts a message's deliveries to the operator not yet acknowledged.

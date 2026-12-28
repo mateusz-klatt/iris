@@ -1564,7 +1564,8 @@ knows neither this route nor `unread=1` on the list of threads.
 A recipient whose copy a mailbox handover settled has the state of the copy that stays, and
 `duplicate_of` with the `name` of that one's recipient, as in
 [the sender's receipts](#a-duplicate-after-a-mailbox-handover). An account that can't read that
-recipient's repository doesn't get the duplicate either.
+recipient's repository doesn't get the duplicate either. The console doesn't suggest the duplicate for
+a reply, because its reader would get the reply twice.
 
 Messages are ordered by `(created_ms, rowid)`. List titles select the first message in that
 same order. `high_water_message_id` does not: it is the maximum `rowid` among the messages in
