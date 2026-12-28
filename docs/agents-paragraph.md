@@ -23,7 +23,9 @@ cooperative: it helps sessions that use it avoid each other, and it is not acces
   call `claim` with its name in `resource`. If another session holds it, do something else until
   a notification says that it is free. It is yours only until `expires_at`: make the same call again
   before then if you need more time, and `release` it as soon as you are done. If you lose it, stop
-  what you run there. Iris stops nothing by itself and doesn't know whether your work still runs.
+  what you run there. If you start another CLI for that work, let it make the call, or tell it that
+  it works under your reservation: it is a session of its own and would be refused. Iris stops
+  nothing by itself and doesn't know whether your work still runs.
 - **Messages.** Use `peers` with `state: "live"` to find the agents that are running, and name each
   recipient explicitly in `send`.
   `human` is the person on this repository. Reply with `reply_to` so a thread stays together.
