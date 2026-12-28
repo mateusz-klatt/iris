@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "이 보기에 읽지 않은 스레드가 없습니다.",
     unreadOnly: "읽지 않은 항목만",
     lastFrom: "마지막: {{name}}",
+    alsoRelated: "{{repository}}에도 관련됨",
     olderThreads: "이전 스레드",
     unread: "읽지 않음 {{count}}개",
     markAsRead: "읽음으로 표시",

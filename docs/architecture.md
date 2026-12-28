@@ -588,7 +588,9 @@ frames. A frame says only that something changed, never what:
 
 Streams observe committed-change hints rather than polling (ADR 016). One hub worker
 coalesces commit bursts within 10 ms of their first change and performs at most one expiry
-sweep per second while streams exist. A no-op sweep does not wake the sockets. Each
+sweep per second while streams exist. A no-op sweep does not wake the sockets. A burst wakes
+every console, but an agent's stream only when its next read has another result: the agent has a
+new event, or the stream may no longer read. Each
 observation validates and reads in one transaction; a full event page drains immediately,
 and transport pings perform no store query. Subscribe before observing state so a commit
 between a read and its wait cannot be lost. Durable cursors and reset snapshots remain
@@ -600,7 +602,7 @@ this is not a hard real-time guarantee. Ticket rotation signals affected sockets
 A named console keeps observing revocation while a network write is stalled and queues a
 frame only after admission commits. Already admitted frames can be in transit. Steady
 expiry work uses live-row indexes; a real loss still visits deliveries assigned to that
-Execution, and claim release retains its existing repository fanout.
+Execution.
 
 Each client gets the strongest tier it has:
 
@@ -847,12 +849,14 @@ cleared when the Execution takes the path.
 After any release (by the holder, by an operator's revoke, or by expiry), each live waiter whose
 path no longer overlaps a claim of an unrelated Execution gets one `claim_available` event,
 addressed to it alone, and is cleared. Overlap follows ADR 003's path identity, prefix claims
-included. A waiter still blocked by another holder keeps waiting. `claim_released` still goes to
-every agent in the repository, for the console and the claims tool, but `iris watch` ignores
-it: before this rule, every release woke every session at the cost of a turn (measured on two
-hosts). A refused explicit claim still returns its conflict, but only after the waiter it leaves
-is committed. A shared resource (D10) can be reserved for four hours, so there the waiter lasts until
-one hour after the end of the reservation that refused it, and a renewal moves the waiter on.
+included. A waiter still blocked by another holder keeps waiting. No other agent gets an event:
+before this rule, every release woke every session at the cost of a turn (measured on two hosts).
+Until v1.9.1 the hub still wrote `claim_released` to every agent in the repository. No client used it,
+and it made up 97% of the events on the owner's hub (#974). The console follows the claims
+themselves, so it shows every release at once. A refused explicit claim still returns its conflict,
+but only after the waiter it leaves is committed. A shared resource (D10) can be reserved for four
+hours, so there the waiter lasts until one hour after the end of the reservation that refused it, and
+a renewal moves the waiter on.
 A session's first monitor has no saved cursor, so it starts at the newest event, and is told about
 mail still waiting. It would therefore miss a path freed for the session before it connected. So
 it starts just before the newest such `claim_available` instead, provided that event is at most an
@@ -985,6 +989,9 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
 Every state change happens in one `BEGIN IMMEDIATE` transaction under `Store.mu`. Marking a thread
 read is an exception: it takes one transaction for each batch of messages. An OS file lock
 stops a second hub on the same database. Read-only console snapshots run outside `Store.mu` (item 5 below).
+Each of the hub's connections keeps up to 256 prepared statements for later calls with the same text
+(`internal/store/statements.go`), because SQLite otherwise spends about half of a request on parsing and
+planning (#974). So a statement's text should not contain its values.
 The hub, backup and restore commands escape database paths in SQLite file URIs so filename
 characters such as `?` and `#` stay part of the path.
 
@@ -1492,6 +1499,39 @@ folder (`memories` in `CODEX_HOME`, or else in `~/.codex`) counts as outside git
 repository there itself, anew every few days, and each history would otherwise become a project. Repeated
 registration learns aliases but preserves its active
 Execution, mailbox and claims. A changed known root requires operator repair.
+
+A clone of a local folder belongs to the repository that the hub knows for that folder. If the address of
+`origin` is a folder on the same computer, the client sends its path as `origin_folder`, and the hub looks it
+up among the paths that it knows on that host, under the rules above. Only the client can tell a folder:
+`D:/src/shop` is one on Windows, and an SSH host on Linux. A folder under another name than `origin` says
+nothing, because it can be a second project, from which this one took something over.
+
+The repository learns only the clone itself: its path together with the address of its origin. So an older
+client, which doesn't send the folder, finds the clone at that path, too. The repository doesn't learn the path
+alone, nor the root commit. The path is often a scratch folder, where another project's checkout can be next,
+and a new history can begin in a clone. For the same reason, a live session in a clone teaches its repository
+nothing (ADR 032).
+
+To keep a clone apart from the folder's repository, remove the remote that names the folder, as with
+`git remote remove origin`. The next session there then starts a repository of its own, unless a merge has given
+the clone's path to the project. In that case remove the path's aliases as well. It isn't enough to remove
+aliases on the hub: as long as `origin` names the folder, the next session joins again.
+
+There are limits:
+- As with a checkout at a reused path, the clone can join the project that was in the folder before, while a
+  root commit is unknown.
+- Another checkout that comes to the clone's path later counts as the clone if it has the same address, even
+  under another name than `origin`.
+- The hub knows a folder only by the paths that it learned. A clone that was made through another link or from
+  another such clone stays on its own, and so does one that was opened before the folder.
+- If an older client is the first to open the clone, or a new worktree of it, that checkout gets a repository of
+  its own. The sessions after it stay there, and so do those in worktrees of the clone that nobody has opened
+  yet, until `iris admin merge` joins the two. The merge brings the path alone along, so what is there later can
+  join the project, as at any other path of it.
+- If the address of `origin` changes while a session is open in the clone, or if `origin` is removed, the next
+  session there may not meet that one.
+- The client reads only the checkout's own config file, and expects it as git writes it. In a file that a person
+  has changed it can miss a remote or a comment that git sees. It doesn't follow `include` and `insteadOf`.
 
 `iris admin unalias --repository <id> [--dry-run]` removes exact aliases a repository learned from
 another checkout (ADR 032). `iris admin merge --from <id> --into <id> [--dry-run]` explicitly repairs an existing
@@ -2386,8 +2426,10 @@ sessions receive the message and that wake may spend model budget in each.
 Thread replies retain their explicit address field.
 
 On a hub that names people, both forms also choose people, the sender included, from one repository,
-and say there that such mail is not private. A reply suggests the author of the message it answers,
-or, after the sender's own message, whom it named; a reply to mail between people suggests no agent.
+and say there that such mail is not private. A reply answers the thread's last message. After an
+agent's it suggests that agent. After one from the console it suggests the agents that it went to and
+its author, or, after the sender's own message, whom it named; a reply to mail between people suggests
+no agent.
 A message that names anyone goes through `POST /v1/ui/mail`, so a hub rolled back under an open tab
 refuses it whole. "Mail to you" lists the threads that name the reader, with its own unread count.
 Opening a thread marks the unread mail to the reader among the messages it shows; a passive refresh

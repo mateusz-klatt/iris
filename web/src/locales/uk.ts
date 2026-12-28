@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "У цьому поданні немає непрочитаних ланцюжків.",
     unreadOnly: "Лише непрочитані",
     lastFrom: "останнє: {{name}}",
+    alsoRelated: "Стосується також: {{repository}}",
     olderThreads: "Старіші ланцюжки",
     unread: "Непрочитаних: {{count}}",
     markAsRead: "Позначити як прочитане",

@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Tässä näkymässä ei ole lukemattomia ketjuja.",
     unreadOnly: "Vain lukemattomat",
     lastFrom: "viimeisin: {{name}}",
+    alsoRelated: "Liittyy myös: {{repository}}",
     olderThreads: "Vanhemmat ketjut",
     unread: "Lukemattomia: {{count}}",
     markAsRead: "Merkitse luetuksi",

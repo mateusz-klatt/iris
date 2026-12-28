@@ -109,12 +109,15 @@ test("an operator grants read and send access with keyboard controls and explici
   const beta = page.getByRole("combobox", { name: betaAccess, exact: true });
   await expect(alpha).toHaveValue("");
   await expect(beta).toHaveValue("");
+  // On macOS an arrow key opens a list instead of changing its value. A letter chooses the next
+  // option that begins with it on every system.
   await alpha.focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("r");
   await page.keyboard.press("Tab");
   await expect(alpha).toHaveValue("ro");
   await beta.focus();
-  await page.keyboard.press("End");
+  await page.keyboard.press("r");
+  await page.keyboard.press("r");
   await page.keyboard.press("Tab");
   await expect(beta).toHaveValue("rw");
   await fitsScreen(page);

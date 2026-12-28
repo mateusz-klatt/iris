@@ -53,6 +53,24 @@ func TestConfigValueReadsTheRepositoryConfigAsGitDoes(t *testing.T) {
 	if _, ok := r.ConfigValue("core", "missing"); ok {
 		t.Fatal("found a missing key")
 	}
+	// Git reads a key behind the header, but not one in a comment there. [core "x"] is another section.
+	for _, tc := range []struct{ config, want string }{
+		{"[core] bare = one", "one"},
+		{"[core]bare=one\n[core]\nbare = two", "two"},
+		{"[core] ; bare = one\nbare = two", "two"},
+		{"[core]\nbare = one\n[core] # bare = two", "one"},
+		{"[core]\nbare = one\n[core \"x\"]\nbare = two", "one"},
+		{"[core]\nbare = one\n[core \"]\"] bare = two", "one"},
+		{"[core]\nbare = one\n[core \"\"]\nbare = two", "one"},
+		{"[core]\nbare = one\n[iris] bare = two", "one"},
+	} {
+		if err := os.WriteFile(filepath.Join(common, "config"), []byte(tc.config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := r.ConfigValue("core", "bare"); v != tc.want {
+			t.Errorf("%q: %q, want %q", tc.config, v, tc.want)
+		}
+	}
 	if _, ok := (Repo{CommonDir: filepath.Join(common, "none")}).ConfigValue("core", "bare"); ok {
 		t.Fatal("found a key without a config file")
 	}

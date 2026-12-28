@@ -285,7 +285,7 @@ describe("named console", () => {
     serveAccount("rw");
     const sent: unknown[] = [];
     server.use(
-      http.get("*/v1/ui/threads/:id", () => HttpResponse.json({ ...threadDetail, messages: [{ ...threadDetail.messages[0], sender: "outside-directory" }] })),
+      http.get("*/v1/ui/threads/:id", () => HttpResponse.json({ ...threadDetail, messages: [{ ...threadDetail.messages[0], sender: "outside-directory", sender_id: undefined }] })),
       http.post("*/v1/ui/messages", async ({ request }) => { sent.push(await request.json()); return new HttpResponse(null, { status: 204 }); }),
     );
     const user = userEvent.setup();

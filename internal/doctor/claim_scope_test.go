@@ -2,10 +2,15 @@ package doctor
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
 func TestDoctorReportsTheClaimAutoScope(t *testing.T) {
@@ -33,6 +38,20 @@ func TestDoctorReportsTheClaimAutoScope(t *testing.T) {
 				t.Fatalf("case %q scope %q", caseWarning, scope)
 			}
 		})
+	}
+	// The hub finds the project of a clone by the folder that it was made from.
+	source := t.TempDir()
+	if out, err := exec.Command("git", "-C", checkout, "remote", "add", "origin", source).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var asked hubclient.CheckRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&asked)
+	}))
+	defer srv.Close()
+	repositoryPolicyLines(ctx, srv.URL, "token", "this-host", checkout, srv.Client(), true)
+	if asked.OriginFolder != filepath.ToSlash(source) {
+		t.Errorf("the doctor asked about %+v", asked)
 	}
 	if got, scope := repositoryPolicyLines(ctx, "http://127.0.0.1:9", "", "this-host", checkout, trapHub(t), false); got != "" || !strings.HasPrefix(scope, "unknown.") {
 		t.Fatalf("hub without an authenticated connection reported case %q and scope %q", got, scope)

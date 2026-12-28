@@ -19,6 +19,10 @@ const inboxBudget = 512 << 10
 // Address resolution always uses the stored name or id of a current mailbox.
 const mailAgentLabel = `CASE WHEN a.client='human' THEN 'human' WHEN a.retired_ms IS NOT NULL THEN a.name||' (retired)' ELSE a.name END`
 
+// mailAddress is the ID of an Agent joined as a, if mail can go to that ID. A person's mailbox and a
+// retired one have none.
+const mailAddress = `CASE WHEN a.client='human' OR a.retired_ms IS NOT NULL THEN '' ELSE a.id END`
+
 // duplicateOfLabel names the recipient that has the copy which stays, from its Agent joined as r,
 // for a copy that a handover settled (D6). It is empty for every other delivery. Mail is handed over
 // only between the mailboxes of one client process, so it never names a person.

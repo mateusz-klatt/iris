@@ -26,13 +26,16 @@ import (
 func TestAnOwnExecutionNamesItsRepositoryAndAHubRefusalIsSaid(t *testing.T) {
 	hub := &scriptedHub{binds: []string{"unbound"}}
 	r := resolverFor(t, hub, "grok", map[string]string{"GROK_SESSION_ID": "s2"}, proc.Ancestor{})
-	if out, err := exec.Command("git", "-C", r.CWD, "init", "-q", "-b", "trunk").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
+	source := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "trunk"}, {"remote", "add", "origin", source}} {
+		if out, err := exec.Command("git", append([]string{"-C", r.CWD}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
 	}
 	if _, err := r.Resolve(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if hub.session.Worktree == "" || hub.session.CommonDir == "" || hub.session.Branch != "trunk" {
+	if hub.session.Worktree == "" || hub.session.CommonDir == "" || hub.session.Branch != "trunk" || hub.session.OriginFolder != filepath.ToSlash(source) {
 		t.Fatalf("%+v", hub.session)
 	}
 	refusing := &scriptedHub{binds: []string{"unbound"}, register: "denied"}

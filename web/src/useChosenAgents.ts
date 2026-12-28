@@ -44,8 +44,7 @@ export interface ChosenAgents {
  *
  * Its answer counts more than a page that was loaded earlier: an agent that it no longer has is gone.
  * It holds until the next one, also while the form is not on the screen or a question fails. Until the
- * first answer an agent keeps the record that the form last had of it. Only forms may use the result. A
- * suggested reply follows the loaded agents, and an answer must not write it anew.
+ * first answer an agent keeps the record that the form last had of it.
  */
 export function useChosenAgents(chosen: string[], loaded: Agent[], overview: Agent[], order: number): ChosenAgents {
   const [answers, setAnswers] = useState<Answers>(() => new Map());

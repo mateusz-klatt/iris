@@ -198,12 +198,13 @@ repository.
   keeps its encrypted cursor in all cases.
 - **Arguments:** required `fence` (integer, `minimum: 1`).
 - **Idempotency:** requires `operator` role. An unknown `fence` returns `not_found`. When
-  `Claim.revoked_ms` is `NULL`, the store sets `revoked_ms`, emits `claim_released`, wakes
-  repository waiters (`t.released`) and returns `{"fence": <fence>, "repository_id": "<id>", "revoked": true}`.
+  `Claim.revoked_ms` is `NULL`, the store sets `revoked_ms`, wakes repository waiters
+  (`t.wakeWaiters`) and returns `{"fence": <fence>, "repository_id": "<id>", "revoked": true}`.
   When the claim row exists with `revoked_ms IS NOT NULL` (already released, expired or revoked),
-  the store emits no duplicate `claim_released` event and wakes no waiter, returning
+  the claim stays as it is and no waiter is woken. The answer is
   `{"fence": <fence>, "repository_id": "<id>", "revoked": false}`. The browser route
-  `POST /v1/ui/claims/{fence}/revoke` shares this idempotent store behavior.
+  `POST /v1/ui/claims/{fence}/revoke` shares this idempotent store behavior. (Until v1.9.1 the first
+  revoke also wrote a `claim_released` event for every agent in the repository, #974.)
 
 #### 6. `set_presence` (`ui_presence`, `iris.operate`, operator only)
 

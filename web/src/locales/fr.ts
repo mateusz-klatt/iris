@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Aucun fil non lu dans cette vue.",
     unreadOnly: "Non lus uniquement",
     lastFrom: "dernier : {{name}}",
+    alsoRelated: "Concerne aussi {{repository}}",
     olderThreads: "Fils plus anciens",
     unread: "Non lus : {{count}}",
     markAsRead: "Marquer comme lu",

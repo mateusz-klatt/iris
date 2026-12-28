@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "এই ভিউতে কোনো অপঠিত থ্রেড নেই।",
     unreadOnly: "শুধু অপঠিত",
     lastFrom: "সর্বশেষ: {{name}}",
+    alsoRelated: "এটির সঙ্গেও সম্পর্কিত: {{repository}}",
     olderThreads: "পুরোনো থ্রেড",
     unread: "{{count}}টি অপঠিত",
     markAsRead: "পঠিত হিসেবে চিহ্নিত করুন",

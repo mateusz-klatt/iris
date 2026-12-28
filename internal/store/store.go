@@ -391,7 +391,7 @@ func newStreamID() string {
 // Open opens a store with no external enforcement marker. A persisted SQLite enforcement
 // policy still applies.
 func Open(filename string, clock Clock) (*Store, error) {
-	return openDatabase(filename, clock, "sqlite")
+	return openDatabase(filename, clock, statementDriver)
 }
 
 // OpenWithHostTokens opens a store with an explicit startup requirement for host-bound
@@ -400,7 +400,7 @@ func Open(filename string, clock Clock) (*Store, error) {
 // above it) to a compatibility backup does not move it. A persisted enforcement policy
 // applies in either case.
 func OpenWithHostTokens(filename string, clock Clock, marker string, requireHostTokens bool) (*Store, error) {
-	return openDatabaseWithHostTokens(filename, clock, "sqlite", marker, requireHostTokens)
+	return openDatabaseWithHostTokens(filename, clock, statementDriver, marker, requireHostTokens)
 }
 
 // openDatabase permits tests to wrap the real driver at its I/O boundary.
@@ -1093,7 +1093,7 @@ func (t *transaction) expire() error {
 // it, ends their claims and every expired one, and frees the mail they had fetched.
 func (t *transaction) settleLost(lost []string, now int64) error {
 	// A lost session changes what the console shows even when it held no claims, so it moves
-	// the event cursor the console refreshes on. Its claims, if any, are announced below.
+	// the event cursor the console refreshes on. Its claims, if any, end below.
 	// This one event, not one per Execution, is also how a stream learns that its
 	// Execution is lost. The UPDATE that marked it runs through rows, which does not notify.
 	// The event wakes the stream; its next read fails the liveness check and closes
@@ -1126,7 +1126,7 @@ func (t *transaction) settleLost(lost []string, now int64) error {
 		if _, err = t.exec("UPDATE Claim SET revoked_ms=? WHERE fence=?", now, x.f); err != nil {
 			return err
 		}
-		if err = t.released(x.r, fmt.Sprint(x.f)); err != nil {
+		if err = t.wakeWaiters(x.r); err != nil {
 			return err
 		}
 	}
@@ -1237,16 +1237,6 @@ func (t *transaction) eventAt(agent, ex, kind, object, worktreeKey, repo string)
 	}
 	t.notify = true
 	return nil
-}
-func (t *transaction) repoEvent(repo, kind, object string) error {
-	if _, err := t.exec(`UPDATE Agent SET event_seq=event_seq+1 WHERE repository_id=? AND retired_ms IS NULL`, repo); err != nil {
-		return err
-	}
-	_, err := t.exec(`INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT ?,id,?,?,event_seq FROM Agent WHERE repository_id=? AND retired_ms IS NULL`, kind, object, t.s.clock.Now().UnixMilli(), repo)
-	if err == nil {
-		t.notify = true
-	}
-	return err
 }
 func (t *transaction) cached(e execution, key, route string, request Request) (map[string]any, bool, error) {
 	if key == "" {

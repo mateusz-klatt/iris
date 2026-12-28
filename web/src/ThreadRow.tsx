@@ -14,6 +14,8 @@ const shownNames = 2;
 interface Props {
   item: ThreadSummary;
   repositories: Repository[];
+  /** The repository that the whole list is about, or "". */
+  repositoryId: string;
   /** The participant that the whole list is about, or "". */
   participant: string;
   selected: boolean;
@@ -44,9 +46,11 @@ function others(item: ThreadSummary, participant: string): [key: string, name: R
 }
 
 /** One conversation in the list of mail. */
-export function ThreadRow({ item, repositories, participant, selected, onOpen }: Props) {
+export function ThreadRow({ item, repositories, repositoryId, participant, selected, onOpen }: Props) {
   const { t, i18n } = useTranslation();
   const repository = repositories.find((candidate) => candidate.id === item.repository_id);
+  // A conversation of another project is in this one's list if a message was sent from here or to here.
+  const related = repository === undefined || repository.id === repositoryId ? undefined : repositories.find((candidate) => candidate.id === repositoryId);
   const last = item.last_message;
   const names = others(item, participant);
   const hidden = names.length - shownNames;
@@ -81,13 +85,16 @@ export function ThreadRow({ item, repositories, participant, selected, onOpen }:
           <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
         </span>
       ) : null}
-      {names.length === 0 && item.to_you === undefined && item.unread === 0 ? null : (
+      {names.length === 0 && related === undefined && item.to_you === undefined && item.unread === 0 ? null : (
         <span className="thread-row-bottom">
           {names.length === 0 ? null : (
             <span className="thread-participants">
               <span>{names.slice(0, shownNames).map(([key, name], index) => <Fragment key={key}>{index > 0 ? ", " : null}<bdi>{name}</bdi></Fragment>)}</span>
               {hidden > 0 ? <span dir="ltr">{`+${hidden}`}</span> : null}
             </span>
+          )}
+          {related === undefined ? null : (
+            <span className="thread-related"><Isolated text={(slots) => t("operator.alsoRelated", slots)} values={{ repository: recordChoice(related, repositories, t) }} /></span>
           )}
           {item.to_you === undefined ? null : (
             <span className="thread-to-you" data-unread={unreadToYou > 0 ? "yes" : "no"}>

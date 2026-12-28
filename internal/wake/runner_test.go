@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -626,7 +627,52 @@ func TestRunnerStreamHintsOnlyAttentionButRetainsEveryReconnectCursor(t *testing
 	})
 }
 
-func TestRunnerReconnectBackoffCapsAndResetsOnlyAfterAFrame(t *testing.T) {
+// A quiet stream is cut without a frame when the hub or a proxy restarts. That is no failure to connect.
+// Without the rule for it each cut doubled the delay, and after five of them every wake could come half a
+// minute late.
+func TestRunnerReconnectsSoonAfterAQuietStreamThatStayedUp(t *testing.T) {
+	const longest = 4 * time.Second
+	for name, tc := range map[string]struct {
+		lasts  time.Duration
+		delays []time.Duration
+	}{
+		"for the longest delay":  {longest, []time.Duration{time.Second, time.Second, time.Second, time.Second}},
+		"for a little less":      {longest - time.Millisecond, []time.Duration{time.Second, 2 * time.Second, longest, longest}},
+		"not at all, but opened": {0, []time.Duration{time.Second, 2 * time.Second, longest, longest}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var ended time.Time
+				var delays []time.Duration
+				source := runnerSource{connect: func(context.Context, binding.WakeTarget, int64, string) (eventConnection, error) {
+					if !ended.IsZero() {
+						delays = append(delays, time.Since(ended))
+					}
+					if len(delays) == len(tc.delays) {
+						cancel()
+					}
+					conn := newRunnerStream()
+					conn.read = func(context.Context) (eventFrame, error) {
+						time.Sleep(tc.lasts)
+						ended = time.Now()
+						return eventFrame{}, errStateTest
+					}
+					return conn, nil
+				}}
+				r := runnerFixture(t, &runnerResolver{}, source)
+				r.reconnectMax = longest
+				r.followStream(ctx, runnerTarget(), make(chan struct{}, 1))
+				if !slices.Equal(delays, tc.delays) {
+					t.Fatalf("waited %v before connecting again, want %v", delays, tc.delays)
+				}
+			})
+		})
+	}
+}
+
+func TestRunnerReconnectBackoffCapsAndResetsAfterAFrame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		var calls []time.Duration

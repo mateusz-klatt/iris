@@ -52,11 +52,11 @@ const detail = {
   messages: [
     {
       id: "ms_authored", sender: "human", sender_account_id: "ca_author", sender_username: "author", sender_display_name: "Earlier author",
-      repository_id: "rp_origin", recipients: [{ name: "codex-target", state: "acked", repository_id: "rp_target", agent_id: "ag_target" }],
+      repository_id: "rp_origin", recipients: [{ name: "codex-target", id: "ag_target", state: "acked" }],
       subject: summary.subject, body: "An attributed shared message.", created_at: "2026-11-09T09:00:00Z",
     },
     {
-      id: "ms_reply", sender: "codex-target", repository_id: "rp_target", recipients: [{ name: "human", state: "pending", repository_id: "rp_origin", agent_id: "ag_human" }],
+      id: "ms_reply", sender: "codex-target", sender_id: "ag_target", repository_id: "rp_target", recipients: [{ name: "human", state: "pending" }],
       subject: summary.subject, body: "Please review the shared reply.", created_at: summary.last_at,
     },
   ],

@@ -56,6 +56,15 @@ exceed 500 live claims per Execution. Older hubs and message size limits omit `d
  "source":"hook","generation":0}
 ```
 
+`remote_url` is the address of `origin`, or of the first remote if there is no `origin`. If the address of
+`origin` is a folder on the same computer, the client also sends its absolute path with slashes as
+`origin_folder`, such as `/src/shop` or `D:/src/shop`. The checkout then belongs to the repository that the
+hub knows for that folder ([D11](architecture.md#d11-repository-identity-and-paths)). The hub doesn't guess
+the folder from `remote_url`, which is all that an older client sends. It does remember the clone by its path
+and its `remote_url`, though, so an older client finds a clone that a newer one has opened. The hub ignores
+`origin_folder` without a `remote_url`, or with one that another computer can use. A touch group, the
+`checkout` of an explicit claim and `POST /v1/guard/check` take `origin_folder`, too.
+
 Registration `source` is exactly `hook`, `mcp`, `shim` or `watch`. An empty or omitted source stays
 valid as a legacy non-hook source; any other value gets `bad_request`. `retry_generation` and
 `ended_through` must not be negative.
@@ -156,12 +165,12 @@ touch and shell reconcile requests, and to events reads with `attention=1`, carr
 
 `POST /v1/sessions/outside` registers a session that runs outside any git checkout, with the same
 fields less the checkout's: a request that names a `worktree`, `common_dir`, `worktree_id`,
-`remote_url` or `root_commit` is refused with `bad_request`. A request on `POST /v1/sessions` that
-names none of them is taken the same way, as older clients send it. Such a session belongs to its
-host's context, one record for every session outside git on that host, and its answer, like every
-bind and heartbeat answer of its Execution, carries `"outside_git":true`. An active Execution keeps
-its record whichever route reattaches it. A hub from before this route answers `not_found` with
-"unknown API route" (ADR 034).
+`remote_url`, `origin_folder` or `root_commit` is refused with `bad_request`. A request on
+`POST /v1/sessions` that names none of them is taken the same way, as older clients send it. Such a
+session belongs to its host's context, one record for every session outside git on that host, and its
+answer, like every bind and heartbeat answer of its Execution, carries `"outside_git":true`. An active
+Execution keeps its record whichever route reattaches it. A hub from before this route answers
+`not_found` with "unknown API route" (ADR 034).
 
 Set `IRIS_EPHEMERAL=1` in a client's environment before starting a throwaway checkout session.
 Only the exact value `1` enables the option. With it, `iris hook` and MCP fallback registration
@@ -189,7 +198,9 @@ hub requires `hook_seen_ms > 0` on the recovering Execution and, when `client_pi
 `client_pid_start_ms` is present (Rung-3 process-bound sessions), checks that both match the
 Execution's recorded client process.
 Recovery keeps claim ownership and expiry but rotates fence numbers; use the `claims`
-in the reattachment response. Old fence numbers and tokens are invalid.
+in the reattachment response. After an ordinary restart, the numbers and tokens from before it are
+invalid. After a restore from a backup, a number can come up again, and so can a whole token if the
+backup had no restore marker (ADR 006).
 
 Generation-related registration conflicts return HTTP 409 with code `lost` and integer
 `error.details.highest_generation`. It is the maximum generation across all retained states
@@ -1042,10 +1053,11 @@ token with subprotocol `iris.v1`, or subprotocols `iris.wake` and the ticket. Ea
 {"stream":"<uuid>","cursor":124,"kind":"inbox_changed"}
 ```
 
-Frames never carry message text. Kinds so far: `inbox_changed`, `claim_released`, `reset`,
-`inbox_read`, which moves the cursor past mail already fetched and needs no attention, and
-`claim_available`. That last one is sent only to an Execution that was refused a path, once the
-path is free (D7). `claim_released` goes to every agent in the repository and is not a wake.
+Frames never carry message text. Kinds so far: `inbox_changed`, `reset`, `inbox_read`, which moves
+the cursor past mail already fetched and needs no attention, and `claim_available`. That last one is
+sent only to an Execution that was refused a path, once the path is free (D7). Hubs before v1.9.1
+also sent `claim_released` for every release, to every agent in the repository. Such events stay in
+the log for up to a week after the upgrade, so a client still has to read past them. They are no wake.
 
 A monitor (`consumer_id=iris-watch`) with no saved cursor starts at the newest event, because a new
 session is a new Execution and must not hear the agent's history again. There is one exception: a
@@ -1554,7 +1566,9 @@ the order and the pages.
 ```
 
 `repository_id` is the repository of the message that gives the row its title. It is left out when the
-account can read that message only through its recipients. `last_message` says who wrote the message
+account can read that message only through its recipients. A list for one repository also has the threads
+in which a message went to it from another one. Such a row can name the other one, and the console then
+adds "Also related to" with the repository of the list. `last_message` says who wrote the message
 that `last_at` dates, the last one visible in the view: `sender`, the agent's `label` if it has one
 that the account may see, and the same optional attribution as the title. A connector's `threads` has
 neither field.
@@ -1599,9 +1613,14 @@ untrusted text. Search and following a message link do not acknowledge deliverie
 visible message with the greatest Message `rowid`:
 
 ```json
-{"id":"ms_...","high_water_message_id":"ms_...","messages":[{"id":"ms_...","sender":"...",
-  "recipients":[{"name":"...","state":"acked"}],"subject":"...","body":"...","created_at":"..."}]}
+{"id":"ms_...","high_water_message_id":"ms_...","messages":[{"id":"ms_...","sender":"...","sender_id":"ag_...",
+  "recipients":[{"name":"...","id":"ag_...","state":"acked"}],"subject":"...","body":"...","created_at":"..."}]}
 ```
+
+`sender_id` and a recipient's `id` are the agent IDs to which mail can go. A person's mailbox and a retired
+one have none, and neither has a sender whose repository the account can't read. The console suggests a
+member's reply by these IDs, so it needs no list that has the agent. A connector's `thread` leaves them out,
+because its pages have a limit of bytes.
 
 When the thread begins with a question that agents vote on, the answer has `vote` too, with the fields that the
 connector's [`votes`](#mcp-endpoint) gives a person. The console shows the options and the count below the
@@ -1618,7 +1637,8 @@ knows neither this route nor `unread=1` on the list of threads.
 A recipient whose copy a mailbox handover settled has the state of the copy that stays, and
 `duplicate_of` with the `name` of that one's recipient, as in
 [the sender's receipts](#a-duplicate-after-a-mailbox-handover). An account that can't read that
-recipient's repository doesn't get the duplicate either.
+recipient's repository doesn't get the duplicate either. The console doesn't suggest the duplicate for
+a reply, because its reader would get the reply twice.
 
 Messages are ordered by `(created_ms, rowid)`. List titles select the first message in that
 same order. `high_water_message_id` does not: it is the maximum `rowid` among the messages in
@@ -1895,7 +1915,7 @@ A heartbeat or a watch monitor does not count. It is advice, not a health check.
 
 ## Cooperative Git and shell checks
 
-`POST /v1/guard/check` accepts `host`, `worktree`, `worktree_id`, `common_dir`, `remote_url`,
+`POST /v1/guard/check` accepts `host`, `worktree`, `worktree_id`, `common_dir`, `remote_url`, `origin_folder`,
 `root_commit`, literal repository-relative `paths`, and an optional `branch` hint. It creates no Execution, takes no
 claims and allocates no repository: a checkout it cannot place returns `ambiguous` when several
 repositories could be it and `not_found` when none is known, and the CLI then warns and allows
@@ -2727,8 +2747,12 @@ part of an alias, so an entry can differ from the alias in the request. A share 
 like `//server@SSL/share` looks the same as one: the server is shown only if the hub has an agent of
 that host. `checkout:(malformed, alias 3)` stands for the third alias of the request: a `checkout:`
 alias that does not have the form that Iris writes, that has an escaped character in its host ID, or
-that has a credential in place of a path. The `outside:<host>` marker of a host's context is refused
-with `conflict` (ADR 034). Only the owner token may call this route.
+that has a credential in place of a path. A `clone:` alias, which names a clone of a local folder by its
+host, its path and the address of its origin, is treated the same way. With a client that sends
+`origin_folder`, the next session in the clone brings that alias back.
+[D11](architecture.md#d11-repository-identity-and-paths) says how to keep the clone apart. The
+`outside:<host>` marker of a host's context is refused with `conflict` (ADR 034). Only the owner token
+may call this route.
 
 `iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the response. A lone `-`
 reads the aliases from standard input, one a line, and empty lines don't count (ADR 032).

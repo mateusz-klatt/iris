@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "لا توجد سلاسل رسائل غير مقروءة في هذا العرض.",
     unreadOnly: "غير المقروءة فقط",
     lastFrom: "الأخيرة: {{name}}",
+    alsoRelated: "مرتبطة أيضًا بمشروع {{repository}}",
     olderThreads: "سلاسل رسائل أقدم",
     unread: "غير المقروءة: {{count}}",
     markAsRead: "وضع علامة مقروء",

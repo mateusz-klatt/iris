@@ -3,6 +3,7 @@ package gitinfo
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -12,33 +13,46 @@ import (
 // the system config are not read: a hook must not walk beyond the git dir,
 // so a value set only there is reported as absent.
 func (r Repo) ConfigValue(section, key string) (string, bool) {
-	b, err := os.ReadFile(filepath.Join(r.CommonDir, "config"))
-	if err != nil {
+	values := configValues(r.CommonDir, section, "", key)
+	if len(values) == 0 {
 		return "", false
 	}
-	want := "[" + strings.ToLower(section) + "]"
-	var current, value string
-	found := false
+	return configString(values[len(values)-1]), true
+}
+
+// configHeader begins a section. Git allows a key or a comment behind it on the same line.
+var configHeader = regexp.MustCompile(`^\[([^\]"\s]+)(?:\s+("(?:[^"\\]|\\.)*"))?\](.*)$`)
+
+// configValues finds every value of one key, as it is written there. configString decodes it. The name of a
+// section has its quotes, because [core ""] isn't [core]. To git the case of a section and of a key doesn't
+// matter, but that of a name does: [remote "Origin"] isn't origin.
+func configValues(common, section, name, key string) []string {
+	b, err := os.ReadFile(filepath.Join(common, "config"))
+	if err != nil {
+		return nil
+	}
+	var values []string
+	inside := false
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			current = strings.ToLower(line)
-			continue
+		if strings.HasPrefix(line, "[") {
+			header := configHeader.FindStringSubmatch(line)
+			inside = header != nil && strings.EqualFold(header[1], section) && header[2] == name
+			if inside {
+				line = strings.TrimSpace(header[3])
+			}
 		}
 		k, v, ok := strings.Cut(line, "=")
-		if current != want || !strings.EqualFold(strings.TrimSpace(k), key) {
-			continue
+		if !inside || !strings.EqualFold(strings.TrimSpace(k), key) {
+			continue // a comment, too: no key begins with # or ;
 		}
 		if !ok {
 			// A key with no value is true in git.
 			v = "true"
 		}
-		value, found = configString(v), true
+		values = append(values, v)
 	}
-	return value, found
+	return values
 }
 
 // configString decodes a value as git writes it. Double quotes keep

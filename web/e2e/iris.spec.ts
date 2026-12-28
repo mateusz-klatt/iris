@@ -793,19 +793,36 @@ test("rows of mail stay low, the unread filter asks the hub, and a vote opens it
         .filter((part) => part.getBoundingClientRect().left < inside.left - 1 || part.getBoundingClientRect().right > inside.right + 1).length,
     };
   }));
-  for (const dir of ["ltr", "rtl"]) {
-    await page.evaluate((next) => { document.documentElement.dir = next; }, dir);
-    const [toYou, long, plain] = await measure();
-    // A line of the subject is about 20 pixels, and so is each of the two lines below it.
-    expect(plain!.height).toBeLessThanOrEqual(95);
-    expect(toYou!.height).toBeLessThanOrEqual(120);
-    expect(long!.height).toBeLessThanOrEqual(115);
-    for (const row of [toYou, long, plain]) {
-      expect(row).toMatchObject({ timeBesideSubject: true, outside: 0 });
+  const expectLowRows = async (...heights: number[]) => {
+    for (const dir of ["ltr", "rtl"]) {
+      await page.evaluate((next) => { document.documentElement.dir = next; }, dir);
+      for (const [index, row] of (await measure()).entries()) {
+        expect(row.height).toBeLessThanOrEqual(heights[index]!);
+        expect(row).toMatchObject({ timeBesideSubject: true, outside: 0 });
+      }
+      await expectLayoutToFit(page);
     }
-    await expectLayoutToFit(page);
+    await page.evaluate(() => { document.documentElement.dir = "ltr"; });
+  };
+  // A line of the subject is about 20 pixels, and so is each of the two lines below it.
+  await expectLowRows(120, 115, 95);
+  // In the list of another project each row says why it is there. On a phone that takes a line more.
+  await page.goto(`/#/activity?repository_id=${forks[1]}`);
+  await expect(rows.last()).toContainText(`Also related to hestia · ${forks[1]}`);
+  await expectLowRows(140, 135, 115);
+  // Only the name of the project is cut. Some languages have the reason after it.
+  const related = page.locator(".thread-related");
+  for (const [language, reason] of [["日本語", `hestia · ${forks[1]} にも関連`], ["فارسی", `به hestia · ${forks[1]} هم مربوط است`], ["English", `Also related to hestia · ${forks[1]}`]]) {
+    await page.locator(".locale-picker-trigger").click();
+    await page.locator(".locale-picker-option").filter({ hasText: language! }).click();
+    await expect(related.last()).toHaveText(reason!);
+    expect(await related.evaluateAll((badges) => badges.map((badge) => {
+      const name = badge.querySelector("bdi")!;
+      return { reasonCut: badge.scrollWidth > badge.clientWidth, nameCut: name.scrollWidth > name.clientWidth };
+    }))).toEqual(Array(3).fill({ reasonCut: false, nameCut: true }));
   }
-  await page.evaluate(() => { document.documentElement.dir = "ltr"; });
+  await page.goto("/#/activity");
+  await expect(rows.last()).not.toContainText("Also related");
 
   await page.getByRole("checkbox", { name: "Only unread" }).check();
   await expect(page).toHaveURL(/#\/activity\?unread=1$/);

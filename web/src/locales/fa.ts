@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "در این نما رشتهٔ خوانده‌نشده‌ای نیست.",
     unreadOnly: "فقط خوانده‌نشده‌ها",
     lastFrom: "آخرین: {{name}}",
+    alsoRelated: "به {{repository}} هم مربوط است",
     olderThreads: "رشته‌های قدیمی‌تر",
     unread: "{{count}} خوانده‌نشده",
     markAsRead: "علامت‌گذاری به‌عنوان خوانده‌شده",

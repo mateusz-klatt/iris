@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "V tomto zobrazení nie sú žiadne neprečítané vlákna.",
     unreadOnly: "Iba neprečítané",
     lastFrom: "posledná: {{name}}",
+    alsoRelated: "Týka sa aj: {{repository}}",
     olderThreads: "Staršie vlákna",
     unread: "Neprečítané: {{count}}",
     markAsRead: "Označiť ako prečítané",

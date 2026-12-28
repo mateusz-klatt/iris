@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Tidak ada utas yang belum dibaca dalam tampilan ini.",
     unreadOnly: "Hanya yang belum dibaca",
     lastFrom: "terakhir: {{name}}",
+    alsoRelated: "Juga terkait dengan {{repository}}",
     olderThreads: "Utas lebih lama",
     unread: "{{count}} belum dibaca",
     markAsRead: "Tandai telah dibaca",

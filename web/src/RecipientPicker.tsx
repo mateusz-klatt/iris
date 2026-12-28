@@ -9,6 +9,7 @@ type Grouping = "project" | "host" | "client";
 export function RecipientPicker({
   agents,
   awaited = [],
+  named = (ids) => ids,
   selected,
   onChange,
   allowHuman = true,
@@ -28,6 +29,8 @@ export function RecipientPicker({
   agents: Agent[];
   /** Selected agents that the hub has yet to answer about. They aren't missing before it did. */
   awaited?: string[];
+  /** What to call selected agents that can't be chosen, for example because this account only reads there. */
+  named?: (ids: string[]) => string[];
   selected: string[];
   onChange: (ids: string[]) => void;
   allowHuman?: boolean;
@@ -117,7 +120,7 @@ export function RecipientPicker({
       })}
     </div>
     {matches.length === 0 && !showHuman ? <p>{t("compose.noRecipientResults")}</p> : null}
-    {missing.length > 0 ? <p role="alert">{t("compose.directory.refreshed")} {t("compose.clearRecipients")}: {missing.join(", ")}</p> : null}
+    {missing.length > 0 ? <p role="alert">{t("compose.directory.refreshed")} {t("compose.clearRecipients")}: {named(missing).join(", ")}</p> : null}
     {shownAgentIds.length > 0 || selected.length > 0 ? <div className="recipient-picker-actions">
       {shownAgentIds.length > 0 ? <button type="button" className="secondary-button" disabled={toAdd.length === 0} onClick={() => onChange([...selected, ...toAdd])}>{t("compose.selectAllShown")}</button> : null}
       {selected.length > 0 ? <button type="button" className="secondary-button" onClick={() => onChange([])}>{t("compose.clearRecipients")}</button> : null}

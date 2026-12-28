@@ -85,7 +85,7 @@ func pagesRead(t *testing.T, db *sql.DB, query string, args ...any) int {
 	pages := func() (n int) {
 		if err := conn.Raw(func(driver any) error {
 			for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
-				count, _, err := driver.(sqlite.DBStatus).Status(op, false)
+				count, _, err := driver.(*keepingConn).sqliteConn.(sqlite.DBStatus).Status(op, false)
 				if err != nil {
 					return err
 				}

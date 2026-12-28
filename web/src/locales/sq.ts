@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Nuk ka biseda të palexuara në këtë pamje.",
     unreadOnly: "Vetëm të palexuarat",
     lastFrom: "i fundit: {{name}}",
+    alsoRelated: "Lidhet edhe me {{repository}}",
     olderThreads: "Biseda më të vjetra",
     unread: "Të palexuara: {{count}}",
     markAsRead: "Shëno si të lexuar",

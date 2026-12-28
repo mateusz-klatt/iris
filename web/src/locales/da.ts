@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Ingen ulæste tråde i denne visning.",
     unreadOnly: "Kun ulæste",
     lastFrom: "seneste: {{name}}",
+    alsoRelated: "Vedrører også {{repository}}",
     olderThreads: "Ældre tråde",
     unread: "Ulæste: {{count}}",
     markAsRead: "Marker som læst",

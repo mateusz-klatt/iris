@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -46,6 +47,7 @@ type Request struct {
 	Receipt          bool      `json:"receipt"`
 	Receipts         []Receipt `json:"receipts"`
 	RemoteURL        string    `json:"remote_url"`
+	OriginFolder     string    `json:"origin_folder,omitempty"` // where this checkout was cloned from; see gitinfo.Repo
 	RootCommit       string    `json:"root_commit"`
 	Branch           string    `json:"branch"`
 	ParentSessionID  string    `json:"parent_session_id"`
@@ -325,6 +327,32 @@ func remoteAlias(raw string) string {
 	return "remote:" + host + port + "/" + repoPath
 }
 
+// cloneAlias names a checkout by its path and the address of its origin. Only an address that no other
+// computer knows needs that, as that of a clone of a local folder (#986). What is later at the same path has
+// another origin, or none.
+func cloneAlias(r Request) string {
+	if r.RemoteURL == "" || remoteAlias(r.RemoteURL) != "" {
+		return ""
+	}
+	return cloneAt(r.Host, r.Worktree) + ":" + strconv.Quote(r.RemoteURL)
+}
+
+// cloneAt is how the alias of any clone at path begins, up to the colon before its origin.
+func cloneAt(host, path string) string {
+	return fmt.Sprintf("clone:%q:%q", host, strings.ReplaceAll(path, "\\", "/"))
+}
+
+// folderAliases are the aliases under which the hub knows the folder that a checkout was cloned from: a
+// checkout, a git directory, or a checkout that only its linked worktrees have registered. The folder counts
+// only with the address that it was read from, because the clone is remembered by that.
+func folderAliases(r Request) []string {
+	if r.OriginFolder == "" || cloneAlias(r) == "" {
+		return nil
+	}
+	host := r.Host + ":"
+	return []string{"local:" + host + r.OriginFolder, "gitdir:" + host + r.OriginFolder, "gitdir:" + host + strings.TrimSuffix(r.OriginFolder, "/") + "/.git"}
+}
+
 // localRepositoryAliases stay host-scoped, including machine-relative remotes.
 func localRepositoryAliases(r Request) []string {
 	local := "local:" + r.Host + ":" + strings.ReplaceAll(r.Worktree, "\\", "/")
@@ -393,6 +421,12 @@ func (t *transaction) repositoryCandidate(aliases []string, root string) (repo s
 // answers "" when no existing repository is safe to choose, and says whether candidates were
 // ambiguous, the remote's included.
 func (t *transaction) resolveRepository(r Request) (repo string, ambiguous bool, err error) {
+	if clone := cloneAlias(r); clone != "" {
+		// A clone stays where its folder brought it, also for an older client, which doesn't name the folder.
+		if repo, _, err = t.repositoryCandidate([]string{clone}, r.RootCommit); err != nil || repo != "" {
+			return repo, false, err
+		}
+	}
 	repo, ambiguous, err = t.repositoryCandidate(localRepositoryAliases(r), r.RootCommit)
 	if err != nil {
 		return "", false, err
@@ -402,10 +436,17 @@ func (t *transaction) resolveRepository(r Request) (repo string, ambiguous bool,
 			return "", false, err
 		}
 	}
-	if remote := remoteAlias(r.RemoteURL); repo == "" && !ambiguous && remote != "" {
+	if repo != "" || ambiguous {
+		return repo, ambiguous, nil
+	}
+	if remote := remoteAlias(r.RemoteURL); remote != "" {
 		return t.repositoryCandidate([]string{remote}, r.RootCommit)
 	}
-	return repo, ambiguous, nil
+	// A clone of a folder on the same host belongs to the folder's repository (#986).
+	if folder := folderAliases(r); len(folder) > 0 {
+		return t.repositoryCandidate(folder, r.RootCommit)
+	}
+	return "", false, nil
 }
 
 // repository resolves a registering checkout's repository, allocating one when none is safe
@@ -437,23 +478,58 @@ func (t *transaction) repository(r Request) (string, error) {
 // repository leaves a mapping that marks nothing, and no lookup ever asks for it.
 func isolatedAlias(repo string) string { return "isolated:" + repo }
 
-// adoptRepository records what a resolution of r to repo learned: its aliases, and the
-// checkout continuity of an unknown-root request.
+// adoptRepository records what a resolution of r to repo learned: its aliases, or that it is a
+// clone, and the checkout continuity of an unknown-root request.
 func (t *transaction) adoptRepository(r Request, repo string) error {
-	if err := t.rememberRepository(r, repo); err != nil {
+	clone, err := t.isClone(r, repo)
+	if err != nil {
+		return err
+	}
+	if clone {
+		_, err = t.exec("INSERT OR IGNORE INTO RepositoryAlias VALUES(?,?)", cloneAlias(r), repo)
+	} else {
+		err = t.rememberRepository(r, repo)
+	}
+	if err != nil {
 		return err
 	}
 	// Registration and the commit guard resolve checkout continuity. A refresh
 	// of an older active Execution must not redirect it after an observed rewrite.
 	checkout := checkoutRepositoryAlias(r)
-	if _, err := t.exec("DELETE FROM RepositoryAlias WHERE alias=? AND repository_id<>?", checkout, repo); err != nil {
+	if _, err = t.exec("DELETE FROM RepositoryAlias WHERE alias IN (?,?) AND repository_id<>?", checkout, cloneAlias(r), repo); err != nil {
 		return err
 	}
 	if r.RootCommit == "" {
-		_, err := t.exec("INSERT OR IGNORE INTO RepositoryAlias VALUES(?,?)", checkout, repo)
+		_, err = t.exec("INSERT OR IGNORE INTO RepositoryAlias VALUES(?,?)", checkout, repo)
+	}
+	return err
+}
+
+// isClone says whether the repository knows r as a clone, or as one of its folders the one that r comes from.
+// Such a clone teaches it neither its path nor its root: the path is often a scratch folder, where another
+// project's checkout can be next, and a new history can begin in it (#986).
+func (t *transaction) isClone(r Request, repo string) (clone bool, err error) {
+	alias := cloneAlias(r)
+	if alias == "" {
+		return false, nil
+	}
+	known, _ := json.Marshal(append(folderAliases(r), alias)) // strings always encode
+	err = t.row("SELECT EXISTS(SELECT 1 FROM RepositoryAlias WHERE repository_id=? AND alias IN (SELECT value FROM json_each(?)))", repo, string(known)).Scan(&clone)
+	return clone, err
+}
+
+// learnFromCheckout lets an active Execution's own checkout teach its repository, unless it is a clone, or was
+// one: by now another project's checkout can be at the clone's path (#986).
+func (t *transaction) learnFromCheckout(r Request, e execution) error {
+	clone, err := t.isClone(r, e.Repo)
+	if err == nil && !clone {
+		err = t.row("SELECT EXISTS(SELECT 1 FROM RepositoryAlias WHERE repository_id=?1 AND alias BETWEEN ?2||':' AND ?2||';')",
+			e.Repo, cloneAt(e.Host, e.Worktree)).Scan(&clone)
+	}
+	if err != nil || clone {
 		return err
 	}
-	return nil
+	return t.rememberRepository(r, e.Repo)
 }
 
 // rememberRepository publishes newly learned identity for both a new session and
@@ -655,7 +731,7 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 			if root != "" && r.RootCommit != "" && root != r.RootCommit {
 				return nil, fail("conflict", "this active Execution belongs to another repository history; end the session or ask the owner to repair the split with iris admin merge")
 			}
-			if err := t.rememberRepository(r, e.Repo); err != nil {
+			if err := t.learnFromCheckout(r, e); err != nil {
 				return nil, err
 			}
 			if _, err := t.adoptExecutionKey(&e, r.Worktree, r.WorktreeID); err != nil {

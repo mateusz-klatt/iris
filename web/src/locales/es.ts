@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "No hay hilos sin leer en esta vista.",
     unreadOnly: "Solo sin leer",
     lastFrom: "último: {{name}}",
+    alsoRelated: "También relacionada con {{repository}}",
     olderThreads: "Hilos anteriores",
     unread: "{{count}} sin leer",
     markAsRead: "Marcar como leído",
