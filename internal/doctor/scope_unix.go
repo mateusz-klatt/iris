@@ -15,10 +15,9 @@ func scopeReport(tokenFile string, now time.Time) []string {
 	return scopeLines(hook.ScopeHints(tokenFile, now))
 }
 
-// scopeLines says, for each worktree with a breaker, which scope it suggests and why, and the
-// last full status recorded as succeeding there; then what reduced scope and the hint cannot do.
-// A reduced worktree is never shown as full: one whose cooldown is over says that its next
-// command tries full scope again.
+// scopeLines says, for each worktree with a breaker, which scope it suggests and why, when the next
+// full attempt is due, and the last one recorded as succeeding there; then what reduced scope and
+// the hint cannot do.
 func scopeLines(hints []hook.ScopeHint) []string {
 	if len(hints) == 0 {
 		return nil
@@ -27,10 +26,14 @@ func scopeLines(hints []hook.ScopeHint) []string {
 	for _, h := range hints {
 		var line string
 		switch {
-		case h.Due:
-			line = fmt.Sprintf("%s: the breaker suggests reduced scope until %s, because %s", h.Worktree, h.NextFull.Format(time.RFC3339), h.Reason)
+		case h.Suggested:
+			next := h.NextFull.Format(time.RFC3339)
+			if h.Due {
+				next = "now"
+			}
+			line = fmt.Sprintf("%s: the breaker suggests reduced scope, because %s; next full attempt due: %s", h.Worktree, h.Reason, next)
 		case h.Reduced:
-			line = fmt.Sprintf("%s: the breaker tripped because %s, and the next shell command tries full scope again", h.Worktree, h.Reason)
+			line = fmt.Sprintf("%s: the breaker tripped because %s, and now suggests full scope again", h.Worktree, h.Reason)
 		default:
 			line = h.Worktree + ": the breaker suggests full scope"
 		}

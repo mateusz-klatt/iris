@@ -14,22 +14,25 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hook"
 )
 
-// Each worktree's line says which scope its breaker suggests and why, and the last full status
-// recorded as succeeding there. A reduced worktree whose cooldown is over still says the breaker
-// tripped, with the full attempt to come, and the limits follow the lines (ADR 018 decision 6).
+// Each worktree's line says which scope its breaker suggests and why, when the next full attempt is
+// due, and the last one recorded as succeeding there. A breaker that tripped and suggests full scope
+// all the same, for one attempt or because a clock moved, says that instead. The limits follow the
+// lines (ADR 018 decision 6).
 func TestDoctorNamesEachWorktreesShellScope(t *testing.T) {
 	next := time.Date(2026, 11, 10, 12, 1, 0, 0, time.UTC)
 	finished := time.Date(2026, 11, 10, 11, 0, 0, 0, time.UTC)
 	const reason = "a full git status passed its 300ms budget"
 	got := scopeLines([]hook.ScopeHint{
 		{Worktree: "/a", LastFullOK: finished},
-		{Worktree: "/b", Reduced: true, Due: true, Reason: reason, NextFull: next},
-		{Worktree: "/c", Reduced: true, Reason: reason, NextFull: next, LastFullOK: finished},
+		{Worktree: "/b", Reduced: true, Suggested: true, Reason: reason, NextFull: next},
+		{Worktree: "/c", Reduced: true, Suggested: true, Due: true, Reason: reason, NextFull: next, LastFullOK: finished},
+		{Worktree: "/d", Reduced: true, Reason: reason, NextFull: next},
 	})
 	want := []string{
 		"/a: the breaker suggests full scope; last recorded full status that succeeded: 2026-11-10T11:00:00Z",
-		"/b: the breaker suggests reduced scope until 2026-11-10T12:01:00Z, because " + reason + "; last recorded full status that succeeded: none",
-		"/c: the breaker tripped because " + reason + ", and the next shell command tries full scope again; last recorded full status that succeeded: 2026-11-10T11:00:00Z",
+		"/b: the breaker suggests reduced scope, because " + reason + "; next full attempt due: 2026-11-10T12:01:00Z; last recorded full status that succeeded: none",
+		"/c: the breaker suggests reduced scope, because " + reason + "; next full attempt due: now; last recorded full status that succeeded: 2026-11-10T11:00:00Z",
+		"/d: the breaker tripped because " + reason + ", and now suggests full scope again; last recorded full status that succeeded: none",
 		scopeLimits,
 	}
 	if !slices.Equal(got, want) {
@@ -61,10 +64,10 @@ func TestDoctorReadsTheBreakersBesideTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := scopeReport(token, now)
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "/w: the breaker suggests reduced scope until 2026-11-10T12:01:00Z") || lines[1] != scopeLimits {
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "/w: the breaker suggests reduced scope, because a full git status passed its 300ms budget; next full attempt due: 2026-11-10T12:01:00Z") || lines[1] != scopeLimits {
 		t.Fatalf("lines %q", lines)
 	}
-	if out := (Result{Scope: lines}).Format(); !strings.Contains(out, "shell scope: /w: the breaker suggests reduced scope until") || !strings.Contains(out, "shell scope: limits:") {
+	if out := (Result{Scope: lines}).Format(); !strings.Contains(out, "shell scope: /w: the breaker suggests reduced scope, because") || !strings.Contains(out, "shell scope: limits:") {
 		t.Fatalf("not printed:\n%s", out)
 	}
 }

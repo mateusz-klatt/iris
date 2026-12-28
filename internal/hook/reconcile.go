@@ -83,7 +83,7 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 	if !ok {
 		return allow
 	}
-	parent, budget, run := ctx, r.shellLimit(), &shellRun{}
+	parent, budget, run := ctx, r.shellLimit(), &shellRun{aside: make(chan func())}
 	timeout := r.shellTimeout
 	if timeout == nil {
 		timeout = context.WithTimeout
@@ -115,7 +115,10 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		}
 		return state.fail(err, out)
 	}
-	done := make(chan Output, 1)
+	done := make(chan struct{})
+	// The worker puts its output aside before it says that it is done, so no deadline can come in
+	// between and lose it.
+	answer := func(out Output) { state.answered(out); close(done) }
 	// The first stage is set before the goroutine starts. On a loaded machine the budget can run
 	// out before the goroutine first runs, and a budget spent at no stage would read as a broken
 	// hook instead of a slow one.
@@ -132,16 +135,16 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		// Keep the same fail-open guarantee as the main hook, including dependency panics.
 		defer func() {
 			if recover() != nil {
-				done <- settle(failPanicShell, allow)
+				answer(settle(failPanicShell, allow))
 			}
 		}()
 		repo, err := r.repoFor(ev)
 		if errors.Is(err, gitinfo.ErrNotRepo) {
-			done <- allow // outside a worktree the hook does nothing (D3, rule 5)
+			answer(allow) // outside a worktree the hook does nothing (D3, rule 5)
 			return
 		}
 		if err != nil {
-			done <- settle(err, allow)
+			answer(settle(err, allow))
 			return
 		}
 		run.setRepo(repo)
@@ -155,7 +158,7 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		out, fromGit, err := r.shell(ctx, hub, ev, repo, state, run)
 		if fromGit {
 			// A failed git status fails open without the hub's context.
-			done <- settle(err, allow)
+			answer(settle(err, allow))
 			return
 		}
 		if err == errEndedGeneration {
@@ -163,21 +166,21 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 			if ev.Kind == KindPreTool {
 				decision = Decision{Action: ActionDeny, Reason: endedSessionRefused}
 			}
-			done <- settle(err, Encode(ev, decision))
+			answer(settle(err, Encode(ev, decision)))
 			return
 		}
 		if hubclient.IsCode(err, "lost") {
 			// A recovering session without its proof must not run unclaimed changes past it, as
 			// an edit may not. After the call, only a warning is possible.
 			if ev.Kind == KindPreTool {
-				done <- Encode(ev, Decision{Action: ActionDeny, Reason: shellRefused})
+				answer(Encode(ev, Decision{Action: ActionDeny, Reason: shellRefused}))
 				return
 			}
-			done <- settle(err, Encode(ev, Decision{Action: ActionWarn, Context: shellRecovering}))
+			answer(settle(err, Encode(ev, Decision{Action: ActionWarn, Context: shellRecovering})))
 			return
 		}
 		if err != nil {
-			done <- settle(err, r.failOpen(state, ev, err, allow))
+			answer(settle(err, r.failOpen(state, ev, err, allow)))
 			return
 		}
 		if out.Skipped > 0 {
@@ -193,17 +196,29 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		}
 		switch {
 		case out.Message != "":
-			done <- Encode(ev, Decision{Action: ActionWarn, Context: strings.TrimSpace(out.Message + "\n" + note)})
+			answer(Encode(ev, Decision{Action: ActionWarn, Context: strings.TrimSpace(out.Message + "\n" + note)}))
 		case note != "":
-			done <- Encode(ev, Decision{Action: ActionAllow, Context: note})
+			answer(Encode(ev, Decision{Action: ActionAllow, Context: note}))
 		default:
-			done <- allow
+			answer(allow)
 		}
 	}()
-	var out Output
+	write := func() {}
 	select {
-	case out = <-done:
+	case write = <-run.aside:
+	case <-done:
 	case <-ctx.Done():
+	}
+	write()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	// An answer that is there counts, also one that came together with the end of the budget.
+	out, answered := state.ready()
+	if answered {
+		r.tryFull(parent, ctx, budget, ev, state, run)
+	} else {
 		// The kill is sent from here before this shell path returns: left to os/exec's own
 		// goroutine, it could come too late, and git would go on after the hook (ADR 018). This
 		// return path does not wait for git to exit, so the hook keeps its deadline unless a start
@@ -277,7 +292,7 @@ func shellPhase(ev Event) string {
 // edit's does, proof and its retry included, and reconciles in a second call.
 // fromGit says that err came from git status rather than the hub.
 func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, phase string) (out hubclient.CheckResponse, fromGit bool, err error) {
-	run.setFull()
+	run.setFull(r.now())
 	var taken map[string]string
 	attempt := r.newRegistrationAttempt(ctx, state, ev, "shell session")
 	var witness shellWitness

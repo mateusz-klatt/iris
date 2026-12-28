@@ -2,23 +2,35 @@ package hook
 
 import (
 	"sync"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 // shellRun is what the reconcile's worker shares with the hook while it runs: the worktree,
-// whether the status is a full one, and that status's Attempt. The hook reads them when the
+// when it chose a full status, and that status's Attempt. The hook reads them when the
 // deadline passes, as the worker may still be waiting for git. Only a system that keeps a
 // breaker reads them (ADR 018).
 type shellRun struct {
 	mu      sync.Mutex
 	repo    gitinfo.Repo
-	full    bool
+	full    time.Time // by the Runner's clock; zero while the status is not a full one
 	attempt gitinfo.Attempt
+	// aside takes a write from the worker. The hook makes it while the worker goes on, so a slow
+	// disk does not hold the snapshot.
+	aside chan func()
 }
 
 func (s *shellRun) setRepo(repo gitinfo.Repo) { s.mu.Lock(); s.repo = repo; s.mu.Unlock() }
-func (s *shellRun) setFull()                  { s.mu.Lock(); s.full = true; s.mu.Unlock() }
+
+// setFull keeps the first time it is given, which is that of the choice.
+func (s *shellRun) setFull(at time.Time) {
+	s.mu.Lock()
+	if s.full.IsZero() {
+		s.full = at
+	}
+	s.mu.Unlock()
+}
 
 // shellScopeUnknown is what a reduced reconcile records when it sends nothing because the index
 // changed between its reads, or it or its gitlinks could not be read whole. Like a status past

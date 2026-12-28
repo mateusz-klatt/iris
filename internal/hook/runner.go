@@ -311,23 +311,27 @@ func (r Runner) Run() Output {
 		}()
 		ch <- r.execute(ctx, state)
 	}()
+	var out Output
 	select {
-	case out := <-ch:
-		failureStage, failure = state.snapshot()
-		out.Stderr = append(out.Stderr, state.receiptLine()...)
-		observations = state.observations()
-		return out
+	case out = <-ch:
 	case <-after(deadline):
 		cancel()
-		if mstage, merr := state.mandatoryStatus(context.DeadlineExceeded); merr != nil {
-			failureStage, failure = mstage, merr
-		} else {
-			failureStage, _ = state.snapshot()
-			failure = context.DeadlineExceeded
+		var ready bool
+		if out, ready = state.ready(); !ready {
+			if mstage, merr := state.mandatoryStatus(context.DeadlineExceeded); merr != nil {
+				failureStage, failure = mstage, merr
+			} else {
+				failureStage, _ = state.snapshot()
+				failure = context.DeadlineExceeded
+			}
+			observations = state.observations()
+			return allow
 		}
-		observations = state.observations()
-		return allow
 	}
+	failureStage, failure = state.snapshot()
+	out.Stderr = append(out.Stderr, state.receiptLine()...)
+	observations = state.observations()
+	return out
 }
 
 func (r Runner) execute(ctx context.Context, state *runState) Output {

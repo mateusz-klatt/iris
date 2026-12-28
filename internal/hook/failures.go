@@ -242,6 +242,8 @@ type runState struct {
 	mandatoryStage string
 	mandatoryErr   error
 	localVeto      bool
+	// answer is the output of a shell reconcile that has ended; see answered.
+	answer *Output
 }
 
 func (s *runState) shaped(shape *PayloadShape) { s.mu.Lock(); s.shape = shape; s.mu.Unlock() }
@@ -280,6 +282,18 @@ func (s *runState) observations() []string {
 }
 
 func (s *runState) received(b []byte) { s.mu.Lock(); s.receipt = b; s.mu.Unlock() }
+
+// answered keeps the output of a shell reconcile. Run gives it at the hook's own deadline, so nothing
+// that the hook still does for the worktree's scope can lose it (ADR 018).
+func (s *runState) answered(out Output) { s.mu.Lock(); s.answer = &out; s.mu.Unlock() }
+func (s *runState) ready() (Output, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answer == nil {
+		return Output{}, false
+	}
+	return *s.answer, true
+}
 
 func (s *runState) at(stage string) { s.mu.Lock(); s.stage = stage; s.mu.Unlock() }
 func (s *runState) enterMandatory(stage string) {
