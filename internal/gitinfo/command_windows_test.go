@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -85,17 +89,20 @@ func TestTheJobEndsWithTheProcessOnlyWhileAGitIsUnfinished(t *testing.T) {
 	expectJobLimits(t, "after the last git", 0)
 }
 
+// stops are the two ways to stop a git.
+var stops = []struct {
+	name string
+	stop func(cancel context.CancelFunc, stopper *Stopper)
+}{
+	{"by its Stopper", func(_ context.CancelFunc, stopper *Stopper) { stopper.Stop() }},
+	{"by its context", func(cancel context.CancelFunc, _ *Stopper) { cancel() }},
+}
+
 // Stopping git ends the process that Go started, and with the real git.exe only that one, so its
 // end says nothing about what it started: the job still ends with this process, whoever stopped
 // git, and also after another git has finished.
 func TestAGitThatWasStoppedStaysUnfinished(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		stop func(cancel context.CancelFunc, stopper *Stopper)
-	}{
-		{"by its Stopper", func(_ context.CancelFunc, stopper *Stopper) { stopper.Stop() }},
-		{"by its context", func(cancel context.CancelFunc, _ *Stopper) { cancel() }},
-	} {
+	for _, tc := range stops {
 		t.Run(tc.name, func(t *testing.T) {
 			tieForTest(t)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -113,6 +120,77 @@ func TestAGitThatWasStoppedStaysUnfinished(t *testing.T) {
 				t.Fatal(err)
 			}
 			expectJobLimits(t, "after another git", jobEnds)
+		})
+	}
+}
+
+// firstWrite closes its channel at the first write.
+type firstWrite struct {
+	sync.Once
+	seen chan struct{}
+}
+
+func (w *firstWrite) Write(p []byte) (int, error) {
+	w.Do(func() { close(w.seen) })
+	return len(p), nil
+}
+
+// Most programs find cmd\git.exe, a launcher. Stopping it leaves the real git, which still has the
+// pipe for its output, and here waits for more input. Wait returns all the same, whoever stopped
+// the launcher. A hook that tries a full status waits for its end and must keep to its budget.
+func TestWaitReturnsWhileTheGitBehindAStoppedLauncherGoesOn(t *testing.T) {
+	out, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(filepath.FromSlash(strings.TrimSpace(string(out))), "..", "..", "..", "cmd")
+	if _, err := os.Stat(filepath.Join(launcher, "git.exe")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", launcher+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, tc := range stops {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx, stopper := WithStopper(ctx)
+			root := t.TempDir()
+			if err := run(ctx, gitCommand(ctx, root, "init", "-q", "--template=")); err != nil {
+				t.Fatal(err)
+			}
+			stdin, ask, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer := &firstWrite{seen: make(chan struct{})}
+			git := gitCommand(ctx, root, "cat-file", "--batch-check")
+			git.Stdin, git.Stdout = stdin, answer
+			finish, err := start(ctx, git)
+			_ = stdin.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ended := make(chan error, 1)
+			go func() { ended <- git.Wait() }()
+			// The real git runs once it has answered.
+			if _, err := ask.WriteString("nothing\n"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-answer.seen:
+			case err := <-ended:
+				t.Fatalf("git ended without an answer: %v", err)
+			}
+			tc.stop(cancel, stopper)
+			select {
+			case err := <-ended:
+				if err == nil {
+					t.Error("a stopped git reported success")
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("Wait still waits for the git behind the launcher")
+			}
+			_ = ask.Close() // ends that git
+			finish()
 		})
 	}
 }

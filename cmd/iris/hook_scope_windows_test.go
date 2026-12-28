@@ -29,7 +29,8 @@ const lateBudget = hangLimit / 2
 // submodule's file system monitor what changed, and that is this test binary, which never answers.
 // The first hook trips the breaker, and the next one, another process, sends a reduced snapshot,
 // for which git leaves the submodule alone. Once the cooldown is over, a hook sends that snapshot
-// first and tries the full status afterwards. Nothing of a late git is left (ADR 018).
+// first and tries the full status afterwards. The hooks find git's launcher, as most do, and end
+// with their budget, although the real git goes on until then. Nothing of a late git is left (ADR 018).
 func TestALateSubmoduleLeavesTheNextHookReduced(t *testing.T) {
 	if how := os.Getenv("IRIS_CHILD_HOW"); how != "" {
 		_ = os.Setenv("IRIS_HUB_URL", os.Getenv("IRIS_CHILD_HUB_URL"))
@@ -47,6 +48,8 @@ func TestALateSubmoduleLeavesTheNextHookReduced(t *testing.T) {
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	launcher, _ := gitPrograms(t)
+	t.Setenv("PATH", filepath.Dir(launcher)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	super := filepath.Join(t.TempDir(), "super")
 	lib := filepath.Join(super, "lib")
 	git := func(dir string, args ...string) {

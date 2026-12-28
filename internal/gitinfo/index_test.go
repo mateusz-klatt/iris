@@ -66,7 +66,8 @@ func TestAMissingIndexHasNoID(t *testing.T) {
 }
 
 // Git can publish another index while a hook reads the one before it, which on Windows only works
-// because the hook shares the file for deletion. The hook has the identity of the one it opened.
+// because the hook shares the file for deletion. The hook has the identity of the one it opened. On
+// Windows this test needs git 2.48 or later and a volume with POSIX renames, as NTFS has.
 func TestGitReplacesAnIndexThatIsBeingRead(t *testing.T) {
 	root := t.TempDir()
 	git := func(args ...string) {

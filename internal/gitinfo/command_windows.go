@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -58,14 +59,21 @@ func EndWithThisProcess() {
 	tied.job = job
 }
 
+// stoppedWait bounds how long Wait goes on reading what a stopped git writes. Nobody uses that any
+// more, but behind a launcher that was killed the real git goes on and keeps the pipe open.
+const stoppedWait = 10 * time.Millisecond
+
 // launch starts cmd. Until the caller calls ended, after Wait, cmd counts as unfinished, and for good
-// if it was stopped: where PATH has the real git.exe before the launcher, the kill ends that git
-// alone, so Wait can return while what it started goes on.
+// if it was stopped: the kill ends only the launcher or, where PATH has the real git.exe before it,
+// that git alone. So Wait returns while the rest goes on.
 func launch(cmd *exec.Cmd) (ended func(), err error) {
 	var stopped atomic.Bool
 	kill := cmd.Cancel
 	cmd.Cancel = func() error {
-		stopped.Store(true) // before the kill, because Wait can return right after it
+		// Both come before the kill, because Wait can return right after it. The delay is not set from
+		// the start, because it would also cut off a git that has finished while the computer is busy.
+		stopped.Store(true)
+		cmd.WaitDelay = stoppedWait
 		return kill()
 	}
 	countUnfinished(1)

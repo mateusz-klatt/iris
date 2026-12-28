@@ -382,8 +382,12 @@ Windows").
 - The hook opens the index so that git can replace it meanwhile. Go's `os.Open` doesn't allow that,
   and then a `git add` that ends in that moment can fail with "unable to write new index file". It
   takes a git that renames with POSIX semantics (since 2.48) and a volume that knows them. Otherwise
-  git finds the file in use and tries again some milliseconds later, and the hook has it open for
-  less than one. The breaker's file is read in the same way.
+  git finds the file in use and tries again some milliseconds later, and the hook usually has it open
+  for less than one. The breaker's file is read in the same way.
+- A full status that a hook tries after its answer is stopped with the budget here, too. The stop
+  reaches the launcher or the first git (above), and the real git behind a launcher keeps the pipe for
+  its output open. The hook reads that pipe for 10 ms more and then returns. What is left of git ends
+  with it.
 - With `index.skipHash`, a rewrite in place that keeps the size can stay unseen for longer than
   elsewhere, because Windows may update the times of a file only when its writer closes it. Git
   itself always replaces the index.
