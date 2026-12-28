@@ -111,9 +111,11 @@ func TestDispatchHookIntegrateDoctorAndServiceUsage(t *testing.T) {
 	_, _ = w.Write([]byte("{"))
 	_ = w.Close()
 	os.Stdin = r
-	t.Cleanup(func() { os.Stdin = oldIn })
-	if code := dispatch([]string{"hook", "--client", "kimi", "--event", "PreToolUse"}); code != 0 {
-		t.Fatal(code)
+	ties, oldTie := 0, tieGits
+	tieGits = func() { ties++ }
+	t.Cleanup(func() { os.Stdin = oldIn; tieGits = oldTie })
+	if code := dispatch([]string{"hook", "--client", "kimi", "--event", "PreToolUse"}); code != 0 || ties != 1 {
+		t.Fatalf("hook %d, and it tied its gits to itself %d times", code, ties)
 	}
 
 	_, errText := capture(t, func() {
@@ -150,6 +152,9 @@ func TestDispatchHookIntegrateDoctorAndServiceUsage(t *testing.T) {
 	})
 	if !strings.Contains(errText, "usage: iris integrate") || !strings.Contains(errText, "unknown client") || !strings.Contains(errText, "usage: iris doctor") || !strings.Contains(errText, "usage: iris healthcheck") || !strings.Contains(errText, "usage: iris service") {
 		t.Fatal(errText)
+	}
+	if ties != 1 {
+		t.Fatalf("another command than hook tied its gits to itself: %d times in all", ties)
 	}
 }
 

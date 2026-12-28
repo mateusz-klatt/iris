@@ -1600,8 +1600,9 @@ cannot undo. In a shared worktree attribution is impossible, so it stays silent 
 At the time limit Iris kills git's whole process group on Linux and macOS, so the status that
 git runs inside a submodule stops with it. A process that has left the group, or work the kernel
 will not interrupt, can still run past the limit, and the hook sends the kill without waiting to
-see it land. On Windows only the process Iris started is killed, so what it started can outlive
-the limit; that has not been measured there.
+see it land. On Windows that kill reaches only the process Iris started, often git's launcher. The
+hook is in a job object of its own there, and Windows ends an unfinished git, with all that it
+started, when the hook ends (ADR 018).
 
 The hub skips unusable status paths, such as a Unix filename with a backslash or a leading drive
 prefix, and still records the usable subset (empty when none are usable) as the baseline so later

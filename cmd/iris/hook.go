@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
@@ -25,7 +26,12 @@ var (
 	hookConfigAfter func(time.Duration) <-chan time.Time
 )
 
+// tieGits keeps a late git from going on after the hook on Windows. A process cannot undo it, so
+// only the hook command calls it, and a test that runs that command in its own process replaces it.
+var tieGits = gitinfo.EndWithThisProcess
+
 func runHook(args []string) int {
+	tieGits()
 	return runHookIO(args, os.Stdin, os.Stdout, os.Stderr, os.Getenv, hook.DefaultDeadline)
 }
 
