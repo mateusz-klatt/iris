@@ -1499,17 +1499,26 @@ up among the paths that it knows on that host, under the rules above. Only the c
 `D:/src/shop` is one on Windows, and an SSH host on Linux. A folder under another name than `origin` says
 nothing, because it can be a second project, from which this one took something over.
 
-The repository learns only the clone itself: its path and its git directory, each together with the address
-of its origin. So an older client, which doesn't send the folder, finds the clone there, too. The repository
-doesn't learn the path alone, nor the root commit. The path is often a scratch folder, where another project's
-checkout can be next, and a new history can begin in a clone. For the same reason, a live session in a clone
-teaches its repository nothing (ADR 032). There are limits:
+The repository learns only the clone itself: its path together with the address of its origin. So an older
+client, which doesn't send the folder, finds the clone at that path, too. The repository doesn't learn the path
+alone, nor the root commit. The path is often a scratch folder, where another project's checkout can be next,
+and a new history can begin in a clone. For the same reason, a live session in a clone teaches its repository
+nothing (ADR 032).
+
+To keep a clone apart from the folder's repository, remove its origin with `git remote remove origin`. The next
+session there then starts a repository of its own. It isn't enough to remove the clone's alias on the hub,
+because the next session brings it back for as long as `origin` names the folder.
+
+There are limits:
 - As with a checkout at a reused path, the clone can join the project that was in the folder before, while a
   root commit is unknown.
+- Another checkout that comes to the clone's path later counts as the clone if it has the same address, even
+  under another name than `origin`.
 - The hub knows a folder only by the paths that it learned. A clone that was made through another link or from
   another such clone stays on its own, and so does one that was opened before the folder.
-- If an older client opens the clone first, the clone gets a repository of its own, also for the sessions after
-  it, until `iris admin merge` joins the two.
+- If an older client is the first to open the clone, or a new worktree of it, that checkout gets a repository of
+  its own, also for the sessions after it, until `iris admin merge` joins the two. The merge brings the path
+  alone along, so what is there later can join the project, as at any other path of it.
 - If the address of `origin` changes while a session is open in the clone, or if `origin` is removed, the next
   session there may not meet that one.
 - The client reads the address as the checkout's own config file has it. It doesn't follow `include` and

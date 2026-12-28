@@ -168,9 +168,9 @@ fields less the checkout's: a request that names a `worktree`, `common_dir`, `wo
 `remote_url`, `origin_folder` or `root_commit` is refused with `bad_request`. A request on
 `POST /v1/sessions` that names none of them is taken the same way, as older clients send it. Such a
 session belongs to its host's context, one record for every session outside git on that host, and its
-answer, like every bind and heartbeat answer of its Execution, carries `"outside_git":true`. An active Execution keeps
-its record whichever route reattaches it. A hub from before this route answers `not_found` with
-"unknown API route" (ADR 034).
+answer, like every bind and heartbeat answer of its Execution, carries `"outside_git":true`. An active
+Execution keeps its record whichever route reattaches it. A hub from before this route answers
+`not_found` with "unknown API route" (ADR 034).
 
 Set `IRIS_EPHEMERAL=1` in a client's environment before starting a throwaway checkout session.
 Only the exact value `1` enables the option. With it, `iris hook` and MCP fallback registration
@@ -2737,8 +2737,10 @@ like `//server@SSL/share` looks the same as one: the server is shown only if the
 that host. `checkout:(malformed, alias 3)` stands for the third alias of the request: a `checkout:`
 alias that does not have the form that Iris writes, that has an escaped character in its host ID, or
 that has a credential in place of a path. A `clone:` alias, which names a clone of a local folder by its
-host, its path and the address of its origin, is treated the same way. The `outside:<host>` marker of a host's context is refused
-with `conflict` (ADR 034). Only the owner token may call this route.
+host, its path and the address of its origin, is treated the same way. The next session in the clone brings
+that alias back. What keeps the clone apart is to remove its `origin`
+([D11](architecture.md#d11-repository-identity-and-paths)). The `outside:<host>` marker of a host's context
+is refused with `conflict` (ADR 034). Only the owner token may call this route.
 
 `iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the response. A lone `-`
 reads the aliases from standard input, one a line, and empty lines don't count (ADR 032).

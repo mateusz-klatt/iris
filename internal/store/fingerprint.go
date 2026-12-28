@@ -78,8 +78,8 @@ type requestV0113 struct {
 	RetryGeneration  int64             `json:"retry_generation,omitempty"`
 }
 
-// claimGroupV0113 is a v0.1.13 checkout group. Branch is not a field. Neither is OriginFolder, which comes
-// from RemoteURL: the hub reads it only with that, and finds the clone by it from then on (cloneAliases).
+// claimGroupV0113 is a v0.1.13 checkout group. Branch is not a field. Neither is OriginFolder, which is what
+// RemoteURL names on the client's computer.
 type claimGroupV0113 struct {
 	Worktree   string   `json:"worktree"`
 	WorktreeID string   `json:"worktree_id,omitempty"`
@@ -167,11 +167,9 @@ func (t *transaction) operationHash(e execution, route string, r Request) ([]byt
 		prepared := batchClaimFingerprintFrom(route, r)
 		for i := range prepared.Groups {
 			g := &prepared.Groups[i]
-			worktree, common, err := t.normalizeCheckoutFields(e, g.Worktree, g.WorktreeID, g.CommonDir, g.RemoteURL, g.RootCommit)
-			if err != nil {
+			if err := t.normalizeEstablished(e, r.Groups[i], &g.Worktree, &g.CommonDir); err != nil {
 				return nil, err
 			}
-			g.Worktree, g.CommonDir = worktree, common
 		}
 		return hashBatchClaim(prepared), nil
 	}
@@ -183,16 +181,15 @@ func (t *transaction) operationHash(e execution, route string, r Request) ([]byt
 	}
 	prepared := requestV0113From(r)
 	for i := range prepared.Groups {
-		if err := t.normalizeEstablished(&prepared.Groups[i], e); err != nil {
+		g := &prepared.Groups[i]
+		if err := t.normalizeEstablished(e, r.Groups[i], &g.Worktree, &g.CommonDir); err != nil {
 			return nil, err
 		}
 	}
-	if prepared.Checkout != nil {
-		c := *prepared.Checkout
-		if err := t.normalizeEstablished(&c, e); err != nil {
+	if c := prepared.Checkout; c != nil {
+		if err := t.normalizeEstablished(e, *r.Checkout, &c.Worktree, &c.CommonDir); err != nil {
 			return nil, err
 		}
-		prepared.Checkout = &c
 	}
 	return hashV0113(route, prepared), nil
 }
@@ -297,54 +294,35 @@ func hashBatchClaim(b batchClaimFingerprint) []byte {
 	return sum[:]
 }
 
-// normalizeEstablished rewrites a group to the path this host first named, and
+// normalizeEstablished rewrites g's worktree to the path this host first named, and
 // drops the common-dir spelling, only when the worktree id already names that
 // checkout for the same remote and root. Without an id, or when the id now
 // names another history, the path stays so two checkouts cannot share a hash.
-func (t *transaction) normalizeEstablished(g *claimGroupV0113, e execution) error {
-	worktree, common, err := t.normalizeCheckoutFields(e, g.Worktree, g.WorktreeID, g.CommonDir, g.RemoteURL, g.RootCommit)
+//
+// Another checkout than the Execution's also has to be one of a repository this hub can
+// already name. An ambiguous or unknown checkout is not established.
+func (t *transaction) normalizeEstablished(e execution, g ClaimGroup, worktree, common *string) error {
+	if g.WorktreeID == "" || g.Worktree == "" {
+		return nil
+	}
+	var first, remote, root string
+	err := t.row("SELECT worktree,remote_url,root_commit FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", e.Host, g.WorktreeID).Scan(&first, &remote, &root)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	g.Worktree, g.CommonDir = worktree, common
+	if remote != gitinfo.StripRemoteCredentials(g.RemoteURL) || root != g.RootCommit {
+		return nil
+	}
+	if !sameWorktree(first, e.Worktree) {
+		r := g.checkout(e.Host)
+		r.Cwd, r.Worktree = first, first
+		if repo, ambiguous, err := t.resolveRepository(r); err != nil || ambiguous || repo == "" {
+			return err
+		}
+	}
+	*worktree, *common = first, ""
 	return nil
-}
-
-func (t *transaction) normalizeCheckoutFields(e execution, worktree, worktreeID, commonDir, remoteURL, rootCommit string) (string, string, error) {
-	if worktreeID == "" || worktree == "" {
-		return worktree, commonDir, nil
-	}
-	var first, remote, root string
-	err := t.row("SELECT worktree,remote_url,root_commit FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", e.Host, worktreeID).Scan(&first, &remote, &root)
-	if errors.Is(err, sql.ErrNoRows) {
-		return worktree, commonDir, nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if remote != gitinfo.StripRemoteCredentials(remoteURL) || root != rootCommit {
-		return worktree, commonDir, nil
-	}
-	if sameWorktree(first, e.Worktree) {
-		return first, "", nil
-	}
-	known, err := t.knownCheckout(e, first, &claimGroupV0113{
-		WorktreeID: worktreeID, CommonDir: commonDir, RemoteURL: remoteURL, RootCommit: rootCommit,
-	})
-	if err != nil || !known {
-		return worktree, commonDir, err
-	}
-	return first, "", nil
-}
-
-// knownCheckout reports whether canonical is a checkout of a repository this hub
-// can already name. An ambiguous or unknown checkout is not established, so its
-// path and common dir stay part of the request.
-func (t *transaction) knownCheckout(e execution, canonical string, g *claimGroupV0113) (bool, error) {
-	r := Request{Host: e.Host, Cwd: canonical, Worktree: canonical, WorktreeID: g.WorktreeID, CommonDir: g.CommonDir, RemoteURL: g.RemoteURL, RootCommit: g.RootCommit}
-	repo, ambiguous, err := t.resolveRepository(r)
-	if err != nil {
-		return false, err
-	}
-	return repo != "" && !ambiguous, nil
 }

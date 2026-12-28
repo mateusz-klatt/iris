@@ -45,12 +45,12 @@ func TestACloneOfAFolderBelongsToItsRepository(t *testing.T) {
 					CommonDir: tc.common, RemoteURL: rewriteRemote, RootCommit: "root"})
 				call(t, s, "claim", claimRequest(sessionIn(original), "held", "held.go", "exact"))
 				clone := folderClone("home", "clone", tc.clone, tc.source, root)
-				linked := fromOlderClient(clone, "linked")
-				linked.Cwd, linked.Worktree = tc.clone+"-fix", tc.clone+"-fix"
+				linked := clone
+				linked.SessionID, linked.Cwd, linked.Worktree = "linked", tc.clone+"-fix", tc.clone+"-fix"
 				// The hub remembers the clone. So an older client finds it there, too, which doesn't name the folder.
 				older := fromOlderClient(clone, "older")
 				older.Worktree, older.CommonDir = strings.ReplaceAll(clone.Worktree, `\`, "/"), ""
-				for _, r := range []Request{clone, older, linked} {
+				for _, r := range []Request{clone, older, linked, fromOlderClient(linked, "older, linked")} {
 					got := call(t, s, "sessions", r)
 					if got["repository_id"] != original["repository_id"] {
 						t.Fatalf("%s: the clone got repository %v, want %v", r.SessionID, got["repository_id"], original["repository_id"])
@@ -84,7 +84,7 @@ func TestARepositoryRemembersACloneOnlyWithItsOrigin(t *testing.T) {
 			s, _, _ := testStore(t)
 			own, another := twoProjects(t, s)
 			shop, other := own["repository_id"].(string), another["repository_id"].(string)
-			want := append(aliasesOf(t, s, shop), `clone:"home":"/tmp/scratch":"/src/shop"`, `clone:"home":"/tmp/scratch/.git":"/src/shop"`)
+			want := append(aliasesOf(t, s, shop), `clone:"home":"/tmp/scratch":"/src/shop"`)
 			if root == "" {
 				want = append(want, `checkout:"home":"/tmp/scratch":"/tmp/scratch/.git":"literal:/src/shop"`)
 			}
@@ -172,16 +172,21 @@ func TestASessionLearnsNothingFromWhatReplacedItsClone(t *testing.T) {
 }
 
 // A clone can begin a history of its own, and come back. A client can't always read the root commit, so
-// without one the checkout stays where the hub saw it last.
+// without one the checkout stays where the hub saw it last. A session that has been open since before says
+// nothing about the next one.
 func TestACloneIsWhereItsLastKnownHistoryIs(t *testing.T) {
 	s, _, _ := testStore(t)
 	shop := call(t, s, "sessions", rewriteRegistration("home", "original", "root"))["repository_id"]
+	live := folderClone("home", "live", "/tmp/clone", "/src/iris", "")
 	var left any
 	for i, step := range []struct {
 		root   string
 		inShop bool
 	}{{"root", true}, {"", true}, {"fresh", false}, {"", false}, {"root", true}, {"", true}} {
 		for _, session := range []string{"newer", "older"} {
+			if repo := call(t, s, "sessions", live)["repository_id"]; repo != shop {
+				t.Fatalf("step %d: the live session is in %v, want %v", i, repo, shop)
+			}
 			r := folderClone("home", session, "/tmp/clone", "/src/iris", step.root)
 			r.SessionID += string(rune('a' + i))
 			if session == "older" {
@@ -198,6 +203,27 @@ func TestACloneIsWhereItsLastKnownHistoryIs(t *testing.T) {
 				left = repo
 			}
 		}
+	}
+}
+
+// Another worktree of a clone can have another history. Each of the two stays where the hub saw it last.
+func TestTheWorktreesOfACloneDontMoveEachOther(t *testing.T) {
+	s, _, _ := testStore(t)
+	shop := call(t, s, "sessions", rewriteRegistration("home", "original", "root"))["repository_id"]
+	open := func(session, worktree, root string) any {
+		r := folderClone("home", session, "/tmp/clone", "/src/iris", root)
+		r.Cwd, r.Worktree = worktree, worktree
+		return call(t, s, "sessions", r)["repository_id"]
+	}
+	if open("first", "/tmp/clone", "root") != shop {
+		t.Fatal("the clone isn't in the folder's repository")
+	}
+	own := open("fresh", "/tmp/clone", "fresh")
+	if own == shop || open("linked", "/tmp/clone-fix", "root") != shop {
+		t.Fatal("two histories are in one repository, or one is in two")
+	}
+	if clone, linked := open("next", "/tmp/clone", ""), open("next linked", "/tmp/clone-fix", ""); clone != own || linked != shop {
+		t.Errorf("the clone is in %v, want %v, and its worktree in %v, want %v", clone, own, linked, shop)
 	}
 }
 
@@ -256,6 +282,9 @@ func TestARetryKnowsACloneByItsOrigin(t *testing.T) {
 			linked.Worktree, linked.CommonDir = "/link/scratch", "/link/scratch/.git"
 			call(t, s, operation, request(sessionIn(another), groupOf(linked)))
 			call(t, s, operation, request(sessionIn(another), groupOf(fromOlderClient(linked, ""))))
+			// The owner can remove what the hub remembers. The folder still says that it's the same clone.
+			call(t, s, "unalias", Request{RepositoryID: own["repository_id"].(string), Aliases: []string{`clone:"home":"/tmp/scratch":"/src/shop"`}})
+			call(t, s, operation, request(sessionIn(another), groupOf(linked)))
 			if n := count(t, s, "SELECT COUNT(*) FROM Claim"); n != held {
 				t.Errorf("%d claims after the retries, want %d", n, held)
 			}
@@ -354,6 +383,7 @@ func TestAMembersCloneOfAFolderNeedsWriteAccess(t *testing.T) {
 		t.Fatalf("the clone got repository %v, want %v", got["repository_id"], h.repos["beta"])
 	}
 	h.grant(t, "beta", "ro")
+	h.refuses(t, "sessions", fromOlderClient(clone, "older"))
 	elsewhere := folderClone(memberHost, "elsewhere", "/tmp/elsewhere", "/src/beta", "")
 	h.refuses(t, "sessions", elsewhere)
 	elsewhere.RemoteURL, elsewhere.OriginFolder = "/src/unknown", "/src/unknown"

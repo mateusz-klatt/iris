@@ -21,10 +21,11 @@ func (r Repo) ConfigValue(section, key string) (string, bool) {
 }
 
 // configHeader begins a section. Git allows a key or a comment behind it on the same line.
-var configHeader = regexp.MustCompile(`^\[([^\]"\s]+)(?:\s+"((?:[^"\\]|\\.)*)")?\](.*)$`)
+var configHeader = regexp.MustCompile(`^\[([^\]"\s]+)(?:\s+("(?:[^"\\]|\\.)*"))?\](.*)$`)
 
-// configValues finds every value of one key, as it is written there. configString decodes it. To git the case
-// of a section and of a key doesn't matter, but that of a name does: [remote "Origin"] isn't origin.
+// configValues finds every value of one key, as it is written there. configString decodes it. The name of a
+// section has its quotes, because [core ""] isn't [core]. To git the case of a section and of a key doesn't
+// matter, but that of a name does: [remote "Origin"] isn't origin.
 func configValues(common, section, name, key string) []string {
 	b, err := os.ReadFile(filepath.Join(common, "config"))
 	if err != nil {

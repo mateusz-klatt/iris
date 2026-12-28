@@ -12,15 +12,17 @@ import (
 // second project, from which this one took something over, and the two would become one (#986). So can the
 // folder of an origin with two addresses.
 //
-// remote is the address that the hub gets, and the folder has to be the same one. It isn't if a login was
-// removed from it, or if it is that of a remote called Origin.
+// remote is the address that the hub gets, and it has to be the one that git reads. It isn't if a login was
+// removed from it, if a comment is behind it, if it goes on in the next line, or if it is that of a remote
+// called Origin.
 func originFolder(common, remote string) string {
-	addresses := configValues(common, "remote", "origin", "url")
-	if len(addresses) != 1 || unquote(strings.TrimSpace(addresses[0])) != remote || goesOn(addresses[0]) {
+	addresses := configValues(common, "remote", `"origin"`, "url")
+	addresses = append(addresses, configValues(common, "remote.origin", "", "url")...) // the older way to write it
+	if len(addresses) != 1 {
 		return ""
 	}
 	address := configString(addresses[0])
-	if !filepath.IsAbs(address) {
+	if address != configString(`"`+remote+`"`) || !filepath.IsAbs(address) {
 		return ""
 	}
 	folder := filepath.Clean(address)
@@ -34,9 +36,4 @@ func originFolder(common, remote string) string {
 		}
 	}
 	return filepath.ToSlash(folder)
-}
-
-// goesOn says that git reads the next line as a part of this value, too, which configValues doesn't.
-func goesOn(value string) bool {
-	return (len(value)-len(strings.TrimRight(value, `\`)))%2 != 0
 }

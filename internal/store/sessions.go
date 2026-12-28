@@ -327,19 +327,14 @@ func remoteAlias(raw string) string {
 	return "remote:" + host + port + "/" + repoPath
 }
 
-// cloneAliases name a checkout by its two paths, each bound to the address of its origin. Only an address
-// that no other computer knows needs them, as that of a clone of a local folder (#986). What is later at the
-// same path has another origin, or none.
-func cloneAliases(r Request) []string {
+// cloneAlias names a checkout by its path and the address of its origin. Only an address that no other
+// computer knows needs that, as that of a clone of a local folder (#986). What is later at the same path has
+// another origin, or none.
+func cloneAlias(r Request) string {
 	if r.RemoteURL == "" || remoteAlias(r.RemoteURL) != "" {
-		return nil
+		return ""
 	}
-	origin := ":" + strconv.Quote(r.RemoteURL)
-	aliases := []string{cloneAt(r.Host, r.Worktree) + origin}
-	if r.CommonDir != "" {
-		aliases = append(aliases, cloneAt(r.Host, r.CommonDir)+origin)
-	}
-	return aliases
+	return cloneAt(r.Host, r.Worktree) + ":" + strconv.Quote(r.RemoteURL)
 }
 
 // cloneAt is how the alias of any clone at path begins, up to the colon before its origin.
@@ -348,9 +343,10 @@ func cloneAt(host, path string) string {
 }
 
 // folderAliases are the aliases under which the hub knows the folder that a checkout was cloned from: a
-// checkout, a git directory, or a checkout that only its linked worktrees have registered.
+// checkout, a git directory, or a checkout that only its linked worktrees have registered. The folder counts
+// only with the address that it was read from, because the clone is remembered by that.
 func folderAliases(r Request) []string {
-	if r.OriginFolder == "" {
+	if r.OriginFolder == "" || cloneAlias(r) == "" {
 		return nil
 	}
 	host := r.Host + ":"
@@ -425,10 +421,9 @@ func (t *transaction) repositoryCandidate(aliases []string, root string) (repo s
 // answers "" when no existing repository is safe to choose, and says whether candidates were
 // ambiguous, the remote's included.
 func (t *transaction) resolveRepository(r Request) (repo string, ambiguous bool, err error) {
-	clone := cloneAliases(r)
-	if len(clone) > 0 {
+	if clone := cloneAlias(r); clone != "" {
 		// A clone stays where its folder brought it, also for an older client, which doesn't name the folder.
-		if repo, _, err = t.repositoryCandidate(clone, r.RootCommit); err != nil || repo != "" {
+		if repo, _, err = t.repositoryCandidate([]string{clone}, r.RootCommit); err != nil || repo != "" {
 			return repo, false, err
 		}
 	}
@@ -447,9 +442,8 @@ func (t *transaction) resolveRepository(r Request) (repo string, ambiguous bool,
 	if remote := remoteAlias(r.RemoteURL); remote != "" {
 		return t.repositoryCandidate([]string{remote}, r.RootCommit)
 	}
-	// A clone of a folder on the same host belongs to the folder's repository (#986). The folder counts only
-	// with the address that it was read from, because the clone is remembered by that.
-	if folder := folderAliases(r); len(clone) > 0 && len(folder) > 0 {
+	// A clone of a folder on the same host belongs to the folder's repository (#986).
+	if folder := folderAliases(r); len(folder) > 0 {
 		return t.repositoryCandidate(folder, r.RootCommit)
 	}
 	return "", false, nil
@@ -484,33 +478,55 @@ func (t *transaction) repository(r Request) (string, error) {
 // repository leaves a mapping that marks nothing, and no lookup ever asks for it.
 func isolatedAlias(repo string) string { return "isolated:" + repo }
 
-// adoptRepository records what a resolution of r to repo learned: its aliases, and the
-// checkout continuity of an unknown-root request.
+// adoptRepository records what a resolution of r to repo learned: its aliases, or that it is a
+// clone, and the checkout continuity of an unknown-root request.
 func (t *transaction) adoptRepository(r Request, repo string) error {
-	if err := t.rememberRepository(r, repo); err != nil {
+	clone, err := t.isClone(r, repo)
+	if err != nil {
+		return err
+	}
+	if clone {
+		_, err = t.exec("INSERT OR IGNORE INTO RepositoryAlias VALUES(?,?)", cloneAlias(r), repo)
+	} else {
+		err = t.rememberRepository(r, repo)
+	}
+	if err != nil {
 		return err
 	}
 	// Registration and the commit guard resolve checkout continuity. A refresh
 	// of an older active Execution must not redirect it after an observed rewrite.
 	checkout := checkoutRepositoryAlias(r)
-	for _, alias := range append(cloneAliases(r), checkout) {
-		if _, err := t.exec("DELETE FROM RepositoryAlias WHERE alias=? AND repository_id<>?", alias, repo); err != nil {
-			return err
-		}
-	}
-	if r.RootCommit == "" {
-		_, err := t.exec("INSERT OR IGNORE INTO RepositoryAlias VALUES(?,?)", checkout, repo)
+	if _, err = t.exec("DELETE FROM RepositoryAlias WHERE alias IN (?,?) AND repository_id<>?", checkout, cloneAlias(r), repo); err != nil {
 		return err
 	}
-	return nil
+	if r.RootCommit == "" {
+		_, err = t.exec("INSERT OR IGNORE INTO RepositoryAlias VALUES(?,?)", checkout, repo)
+	}
+	return err
 }
 
-// learnFromCheckout lets an active Execution's own checkout teach its repository, unless the repository knows
-// the checkout as a clone. By now another project's checkout can be at the clone's path (#986).
+// isClone says whether the repository knows r as a clone, or as one of its folders the one that r comes from.
+// Such a clone teaches it neither its path nor its root: the path is often a scratch folder, where another
+// project's checkout can be next, and a new history can begin in it (#986).
+func (t *transaction) isClone(r Request, repo string) (clone bool, err error) {
+	alias := cloneAlias(r)
+	if alias == "" {
+		return false, nil
+	}
+	known, _ := json.Marshal(append(folderAliases(r), alias)) // strings always encode
+	err = t.row("SELECT EXISTS(SELECT 1 FROM RepositoryAlias WHERE repository_id=? AND alias IN (SELECT value FROM json_each(?)))", repo, string(known)).Scan(&clone)
+	return clone, err
+}
+
+// learnFromCheckout lets an active Execution's own checkout teach its repository, unless it is a clone, or was
+// one: by now another project's checkout can be at the clone's path (#986).
 func (t *transaction) learnFromCheckout(r Request, e execution) error {
-	var clone bool
-	if err := t.row("SELECT EXISTS(SELECT 1 FROM RepositoryAlias WHERE repository_id=?1 AND alias BETWEEN ?2||':' AND ?2||';')",
-		e.Repo, cloneAt(e.Host, e.Worktree)).Scan(&clone); err != nil || clone {
+	clone, err := t.isClone(r, e.Repo)
+	if err == nil && !clone {
+		err = t.row("SELECT EXISTS(SELECT 1 FROM RepositoryAlias WHERE repository_id=?1 AND alias BETWEEN ?2||':' AND ?2||';')",
+			e.Repo, cloneAt(e.Host, e.Worktree)).Scan(&clone)
+	}
+	if err != nil || clone {
 		return err
 	}
 	return t.rememberRepository(r, e.Repo)
@@ -525,9 +541,6 @@ func (t *transaction) learnFromCheckout(r Request, e execution) error {
 // root place other hosts' checkouts too, so a member could name them for a repository that nobody
 // has opened yet, and its first session would then join the member's (ADR 051).
 func (t *transaction) rememberRepository(r Request, repo string) error {
-	if clone, err := t.rememberClone(r, repo); err != nil || clone {
-		return err
-	}
 	if t.scope != nil {
 		r.RemoteURL, r.RootCommit = "", ""
 	}
@@ -558,26 +571,6 @@ func (t *transaction) rememberRepository(r Request, repo string) error {
 		}
 	}
 	return nil
-}
-
-// rememberClone remembers a clone of one of the repository's folders, and says whether r is one. Such a clone
-// teaches the repository nothing else, neither its path nor its root: the path is often a scratch folder,
-// where another project's checkout can be next, and a new history can begin in it (#986).
-func (t *transaction) rememberClone(r Request, repo string) (clone bool, err error) {
-	aliases := cloneAliases(r)
-	if len(aliases) == 0 {
-		return false, nil
-	}
-	known, _ := json.Marshal(append(folderAliases(r), aliases...)) // strings always encode
-	if err = t.row("SELECT EXISTS(SELECT 1 FROM RepositoryAlias WHERE repository_id=? AND alias IN (SELECT value FROM json_each(?)))", repo, string(known)).Scan(&clone); err != nil || !clone {
-		return false, err
-	}
-	for _, alias := range aliases {
-		if _, err = t.exec("INSERT OR IGNORE INTO RepositoryAlias VALUES(?,?)", alias, repo); err != nil {
-			return false, err
-		}
-	}
-	return true, nil
 }
 
 // resume renews a session and, after a hub restart, moves it into the current epoch.

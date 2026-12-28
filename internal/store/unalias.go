@@ -63,7 +63,7 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 // cleanRepositoryAlias has cleaned. A host ID can contain an @, but no colon and no backslash.
 var ownCheckout = regexp.MustCompile(`^checkout:"[^":\\]*":(` + quotedCheckoutField + `):(` + quotedCheckoutField + `):"(?:literal|remote):`)
 
-// ownClone is the form of cloneAliases: a host, a path and the address of the origin.
+// ownClone is the form of cloneAlias: a host, a path and the address of the origin.
 var ownClone = regexp.MustCompile(`^clone:"[^":\\]*":(` + quotedCheckoutField + `):(` + quotedCheckoutField + `)$`)
 
 // webDAVPort is what Windows puts after a server's name for a share that it reaches over HTTPS or

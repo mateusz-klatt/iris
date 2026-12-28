@@ -91,16 +91,21 @@ and commits didn't meet the claims in `/src/shop`.
    clone in the repository that it knows for that path on that host, under the rules for any local alias. A root
    commit that contradicts, or two candidates, still keep the clone on its own.
 2. **The repository learns the clone, not its path.** It stores
-   `clone:"<host>":"<path>":"<address of origin>"` for the checkout and one for its git directory, among the
-   other aliases, so no migration is needed. The hub looks for these first. An older client sends no
-   `origin_folder`, but the same address, so it finds the clone as well. What is at that path later has another
-   origin or none, and is placed on its own merits.
+   `clone:"<host>":"<path>":"<address of origin>"` among the other aliases, so no migration is needed. The hub
+   looks for this one first. An older client sends no `origin_folder`, but the same address, so it finds the
+   clone as well. What is at that path later has another origin or none, and is placed on its own merits.
 3. **A live session in a clone teaches its repository nothing.** Under decision 1, a repeated registration from
    the Execution's own worktree does. But a session can outlive its clone, and by then the path can hold another
-   project. So a repository with a `clone:` alias for that worktree learns nothing from the session, neither from
-   a registration nor from an edit there.
+   project, or another history has begun in the clone. So the repository learns nothing from a registration or an
+   edit there if it has a `clone:` alias for that worktree, or the folder that the request names. Only a new
+   session, the commit guard and an edit by a session from another checkout store the alias.
+4. **A person keeps a clone apart in the clone.** `git remote remove origin` does it from the next session on.
+   Removing the alias (decision 5 above) doesn't, because `origin` still names the folder, and the next session
+   brings the alias back.
 
-Two simpler ways failed in tests. When the repository learned the clone's path as it does for any checkout, a
-test repository that was made in the same scratch folder afterwards joined the project and gave it its root
-commit. When it learned nothing at all, an older client in the same clone made one more repository, and the next
-commits there were checked against that one.
+Three other ways failed in tests or in review. When the repository learned the clone's path as it does for any
+checkout, a test repository that was made in the same scratch folder afterwards joined the project and gave it
+its root commit. When it learned nothing at all, an older client in the same clone made one more repository, and
+the next commits there were checked against that one. With a second alias for the clone's git directory, an older
+client would also find the clone's other worktrees. But those can have another history, and each would then move
+the sessions of the others.

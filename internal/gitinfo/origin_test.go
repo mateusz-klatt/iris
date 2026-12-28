@@ -62,7 +62,8 @@ func TestOnlyTheFolderOfAnOriginIsNamed(t *testing.T) {
 	cases := map[string]struct{ config, want string }{
 		"a folder":                                     {origin(folder), shop},
 		"a folder in a section with a capital":         {"[Remote \"origin\"]\nurl = " + folder + "\n", shop},
-		"a folder and a comment behind it":             {origin(folder + " # the clone's source"), shop},
+		"a folder in quotes":                           {origin(`"` + folder + ` #1"`), shop + " #1"},
+		"a folder and a comment behind it":             {origin(folder + " #1"), ""},
 		"a folder and other keys of other sections":    {"[url]\nurl = " + other + "\n[branch \"origin\"]\nurl = " + other + "\n" + origin(folder), shop},
 		"a folder with a backslash at its end":         {origin(folder + `\\`), filepath.ToSlash(filepath.Clean(filepath.Join(base, "shop") + `\`))},
 		"a folder with two dots in its name":           {origin(folder + "..old"), shop + "..old"},
@@ -76,6 +77,7 @@ func TestOnlyTheFolderOfAnOriginIsNamed(t *testing.T) {
 		"a host and a folder":                          {origin(host, folder), ""},
 		"two folders":                                  {origin(folder, folder), ""},
 		"two folders, one behind the header":           {origin(folder) + "[remote \"origin\"] url = " + other + "\n", ""},
+		"two folders, one in an older section":         {origin(folder) + "[Remote.Origin]\nurl = " + other + "\n", ""},
 		"a folder whose name goes on in the next line": {origin(folder+`\`) + "op\n", ""},
 		"an address without a value":                   {"[remote \"origin\"]\nurl\n", ""},
 		"a folder under another name":                  {"[remote \"shop\"]\nurl = " + folder + "\n", ""},

@@ -61,6 +61,7 @@ func TestConfigValueReadsTheRepositoryConfigAsGitDoes(t *testing.T) {
 		{"[core]\nbare = one\n[core] # bare = two", "one"},
 		{"[core]\nbare = one\n[core \"x\"]\nbare = two", "one"},
 		{"[core]\nbare = one\n[core \"]\"] bare = two", "one"},
+		{"[core]\nbare = one\n[core \"\"]\nbare = two", "one"},
 		{"[core]\nbare = one\n[iris] bare = two", "one"},
 	} {
 		if err := os.WriteFile(filepath.Join(common, "config"), []byte(tc.config), 0o600); err != nil {
