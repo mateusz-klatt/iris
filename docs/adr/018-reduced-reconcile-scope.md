@@ -315,11 +315,11 @@ Windows" and "The kill is sent before the hook returns").
   Where the full status never fits, that hook lost its snapshot, about every ten minutes. On one
   laptop 103 of 375 late hooks within a day and a half were late in `git status`, and on another
   host all 23 within four hours.
-- Now that hook runs reduced, too. A hook after a command whose reduced reconcile ended in time then
-  tries the full status in what is left of the same budget. If git finishes in that time, the worktree
-  returns to full scope, and the next command starts from a full snapshot.
-- The hook puts its answer aside before the try and gives it whatever becomes of the try, at its own
-  deadline at the latest. A try that fails is not recorded as a late hook.
+- Now that hook runs reduced, too. A hook after a command whose reduced reconcile ended in time, also
+  with an error, then tries the full status in what is left of the same budget. If git finishes in that
+  time, the worktree returns to full scope, and the next command starts from a full snapshot.
+- The hook puts its answer aside as soon as it has one and gives it whatever becomes of the try, at its
+  own deadline at the latest. A try that fails is not recorded as a late hook.
 - There is no try before a command. The command would wait for it, and changes that others made in
   the meantime would be taken for the command's. Each client that Iris supports has an event after a
   command.
@@ -329,9 +329,11 @@ Windows" and "The kill is sent before the hook returns").
   reconcile that ran out of its budget.
 - One hook still runs the full status in place of the reduced one where no hook has the time for a
   try. A hook after a command that finds a full status due notes since when, in the breaker's file
-  (`waiting_ms`) and before its reduced reconcile. The first hook ten minutes later runs the full
-  status. Without this, a worktree whose reduced reconcile is slow would never return to full scope.
-  If the full status doesn't fit then, it costs a snapshot, at most one in eleven minutes.
+  (`waiting_ms`) and beside its reduced reconcile. The first command ten minutes later begins with the
+  full status. Without this, a worktree whose reduced reconcile is slow would never return to full
+  scope. If the full status doesn't fit then, it costs a snapshot, at most one in eleven minutes.
+- That hook is always one before a command. After a command, the full snapshot could not be compared
+  with the reduced one before it (decision 2), and nothing would be claimed for that command.
 - Both are booked in the breaker's file before git starts, with the longer cooldown that a failure
   would bring. So hooks that read the file later run reduced, and a git that fails needs no write.
   Only a try whose booking took the time is still due, and that hook puts the file back. The file
@@ -339,12 +341,15 @@ Windows" and "The kill is sent before the hook returns").
   full status, and a write can replace what another hook wrote in between, a success too.
 - A hook records no trip if another trip or a booking came since it chose full scope. Before, full
   statuses that ran at the same time and all failed doubled the cooldown one after the other.
-- What it still costs: a try that fails can take the rest of one command's budget.
+- What it costs: a try that fails can take the rest of one command's budget. And the worktree returns
+  to full scope one command later than before, so that command's edits inside submodules are not
+  claimed.
 - What it cannot do: a worktree stays in reduced scope while its full status, with the start of git,
   doesn't fit beside the reduced reconcile, even if it would fit alone. A command that is running
   while the scope changes only gets a new baseline (decision 2). An older Iris on the same computer
   shares the breaker's file, and its hooks still run the full status in place of the reduced one when
-  a try is due.
+  a try is due. And as before, where a hook before a command comes late, the snapshot after that
+  command is compared with an older one, so what others changed in between is claimed for the command.
 
 **No reduced scope without submodules** (the hook's side, 2026-12-28, #1014; amends decisions 1 and 4).
 - Reduced scope leaves out what is inside submodules. In a worktree without any, both statuses look at

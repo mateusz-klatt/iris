@@ -109,7 +109,7 @@ func (f *scopeFixture) breaker() (breaker, bool) { return f.m.Breaker(f.key()) }
 
 // reducedDue is whether a hook before a command would run reduced in repo now.
 func (f *scopeFixture) reducedDue(repo gitinfo.Repo) bool {
-	return f.r.reducedDue(Event{Kind: KindPreTool}, repo, &runState{}, &shellRun{})
+	return f.r.reducedDue(context.Background(), Event{Kind: KindPreTool}, repo, &runState{}, &shellRun{})
 }
 
 // waiting is the breaker of a reduced worktree whose cooldown is over, and where hooks have found the
@@ -443,7 +443,14 @@ func TestATryIsMadeOnlyWhereItCostsNoSnapshot(t *testing.T) {
 		{name: "within the cooldown", setup: func(f *scopeFixture) { f.reduced(time.Millisecond) }, calls: sent, want: untouched},
 		{name: "more than half of the budget left", own: half + time.Minute, calls: tried, want: booked},
 		{name: "less than half of the budget left", own: half, calls: sent, want: waiting},
+		{name: "less than half of the budget left, though the hook itself has more", setup: func(f *scopeFixture) {
+			f.r.shellTimeout = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+				return handTimeout(parent, d/2)
+			}
+		}, own: 2 * time.Hour, calls: sent, want: waiting},
 		{name: "less than half of the budget left, as for a hook before it", setup: func(f *scopeFixture) { f.waiting(time.Minute) }, own: half, calls: sent, want: untouched},
+		{name: "less than half of the budget left, as for all hooks for ten minutes", setup: func(f *scopeFixture) { f.waiting(breakerCap) }, own: half, calls: sent, want: untouched},
+		{name: "enough time at last", setup: func(f *scopeFixture) { f.waiting(breakerCap) }, calls: tried, want: booked},
 		{name: "less than half of the budget left, and a hook before it whose clock was ahead", setup: func(f *scopeFixture) { f.waiting(-time.Hour) }, own: half, calls: sent, want: waiting},
 		// Without this try a worktree with too many submodules would never get out of reduced scope.
 		{name: "a snapshot that could not be taken", setup: func(f *scopeFixture) {
@@ -497,7 +504,7 @@ func TestATryIsMadeOnlyWhereItCostsNoSnapshot(t *testing.T) {
 			want := before
 			switch tc.want {
 			case booked:
-				want.CooldownMS, want.NextFullMS = time.Minute.Milliseconds(), f.now().Add(time.Minute).UnixMilli()
+				want.CooldownMS, want.NextFullMS, want.WaitingMS = time.Minute.Milliseconds(), f.now().Add(time.Minute).UnixMilli(), 0
 			case waiting:
 				want.WaitingMS = f.now().UnixMilli()
 			}
@@ -530,7 +537,7 @@ func TestATryIsBookedBeforeItStarts(t *testing.T) {
 	t.Run("a hook that started before the try", func(t *testing.T) {
 		f := newScopeFixture(t)
 		f.warm()
-		f.reduced(0)
+		f.waiting(time.Minute)
 		f.ev.Kind = KindPostTool
 		f.run(func(ctx context.Context, root string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
 			f.reduced(time.Minute)
@@ -696,24 +703,31 @@ func TestAHookWaitsForTheGitOfItsTry(t *testing.T) {
 	}
 }
 
-// Whatever stalls in a try, the hook gives the hub's answer at its own deadline, and records no
-// failure (ADR 018, D3).
-func TestATryThatStallsLosesNoAnswer(t *testing.T) {
-	for _, stalls := range []string{"the booking", "git"} {
+// Whatever a hook still does for the worktree's scope, it gives the hub's answer at its own deadline
+// and records no failure, also where that work stalls (ADR 018, D3).
+func TestAStallLosesNoAnswer(t *testing.T) {
+	for _, stalls := range []string{"the note", "the booking", "git"} {
 		t.Run(stalls, func(t *testing.T) {
 			f := newScopeFixture(t)
 			f.warm()
-			before := f.waiting(time.Minute)
-			want := before // the hook had no time left after a booking that stalled, so it put the breaker back
+			f.reduced(0)
+			want, _ := f.breaker()
+			want.WaitingMS = f.now().UnixMilli()
+			if stalls != "the note" {
+				// This hook has no time left after a booking that stalled, so it puts the breaker back.
+				want = f.waiting(time.Minute)
+			}
 			f.hub.message = "Shell edit detected."
 			f.env["IRIS_TOKEN_FILE"] = tokenFile(t)
 			entered, release, finished := make(chan time.Time), make(chan struct{}), make(chan struct{})
+			goOn := sync.OnceFunc(func() { close(release) })
+			defer goOn()
 			r := f.r
 			r.ClientName, r.EventName = "claude", "PostToolUse"
 			r.Stdin = strings.NewReader(fmt.Sprintf(`{"session_id":"s","cwd":%q,"tool_name":"Bash","tool_input":{"command":"make"},"tool_response":{}}`, f.repo.Worktree))
 			r.Status, r.ShellDeadline = f.trying(nil, f.quickGit(nil)), time.Hour
 			if stalls == "git" {
-				want = before.booked(f.now())
+				want = want.booked(f.now())
 				r.Status = f.trying(nil, func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 					entered <- time.Now()
 					<-release
@@ -722,18 +736,30 @@ func TestATryThatStallsLosesNoAnswer(t *testing.T) {
 			} else {
 				r.Memory = &stallMemory{fileMemory: f.m, entered: entered, release: release, wrote: make(chan struct{})}
 			}
-			// The hook's own deadline fires once the try has stalled.
-			r.after = func(time.Duration) <-chan time.Time { return entered }
-			r.runFinished = finished
-			out := r.Run()
+			// The hook's own deadline fires once the hub has answered and the stall has begun.
+			answered, deadline := make(chan struct{}), make(chan time.Time)
+			r.shellFinished, r.runFinished = answered, finished
+			r.after = func(time.Duration) <-chan time.Time { return deadline }
+			go func() {
+				now := <-entered
+				<-answered
+				deadline <- now
+			}()
+			var out Output
+			returned := make(chan struct{})
+			go func() {
+				defer close(returned)
+				out = r.Run()
+			}()
+			waitFor(t, returned, "the hook's answer")
 			if out.Exit != 0 || !strings.Contains(string(out.Stdout), "Shell edit detected.") {
 				t.Fatalf("%#v", out)
 			}
 			if failures, err := ReadRecentFailures(f.env["IRIS_TOKEN_FILE"], 10); err != nil || len(failures) != 0 {
 				t.Fatalf("recorded %+v: %v", failures, err)
 			}
-			close(release)
-			waitFor(t, finished, "the end of the try")
+			goOn()
+			waitFor(t, finished, "the end of the hook's work")
 			if b, _ := f.breaker(); b != want {
 				t.Fatalf("breaker %+v, want %+v", b, want)
 			}
@@ -741,9 +767,77 @@ func TestATryThatStallsLosesNoAnswer(t *testing.T) {
 	}
 }
 
-// Where hooks have found a try due for ten minutes and none had the time for it, the next hook runs
-// the full status in place of the reduced one. Otherwise a worktree whose reduced reconcile always
-// takes more than half of the budget would stay reduced for good (ADR 018 decision 4).
+// The hook notes since when a full status is due beside its reduced reconcile, so a slow disk holds
+// neither the snapshot nor the hub's answer, even if that comes together with the end of the budget
+// (ADR 018).
+func TestASlowNoteHoldsNoSnapshot(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.reduced(0)
+	want, _ := f.breaker()
+	want.WaitingMS = f.now().UnixMilli()
+	f.ev.Kind = KindPostTool
+	f.hub.message = "Shell edit detected."
+	entered, release, answered := make(chan time.Time, 1), make(chan struct{}), make(chan struct{})
+	goOn := sync.OnceFunc(func() { close(release) })
+	defer goOn()
+	f.r.Memory = &stallMemory{fileMemory: f.m, entered: entered, release: release, wrote: make(chan struct{})}
+	f.r.shellFinished = answered
+	budget := f.budget()
+	var out Output
+	var state *runState
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		out, state = f.run(f.quickGit(nil), time.Hour)
+	}()
+	waitFor(t, answered, "the hub's answer")
+	if len(entered) != 1 {
+		t.Fatal("the hook wrote no note")
+	}
+	passDeadline(*budget)
+	goOn()
+	waitFor(t, returned, "the end of the hook")
+	if _, err := state.snapshot(); err != nil || !strings.Contains(string(out.Stdout), "Shell edit detected.") {
+		t.Fatalf("%v: %s", err, out.Stdout)
+	}
+	if calls := f.hub.calls(); !slices.Equal(calls, []string{"status reduced", "scoped one-call"}) {
+		t.Fatalf("calls %v", calls)
+	}
+	if b, _ := f.breaker(); b != want {
+		t.Fatalf("breaker %+v, want %+v", b, want)
+	}
+}
+
+// A hook whose budget ended before it chose a scope leaves no note: nobody waits for one any more.
+func TestAHookThatIsLateToChooseLeavesNoNote(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.reduced(0)
+	before, _ := f.breaker()
+	f.ev.Kind = KindPostTool
+	budget, returned, finished := f.budget(), make(chan struct{}), make(chan struct{})
+	f.r.Find = func(string) (gitinfo.Repo, error) {
+		passDeadline(*budget)
+		<-returned
+		return f.repo, nil
+	}
+	f.r.shellFinished = finished
+	_, state := f.run(f.quickGit(nil), time.Hour)
+	if stage, err := state.snapshot(); stage != "shell repository" || failureText(err) != shellOverBudget {
+		t.Fatalf("late in %q: %v", stage, err)
+	}
+	close(returned)
+	waitFor(t, finished, "the end of the hook's work")
+	if after, _ := f.breaker(); after != before {
+		t.Fatalf("breaker %+v, then %+v", before, after)
+	}
+}
+
+// Where hooks have found a try due for ten minutes and none had the time for it, the next command
+// begins with the full status in place of the reduced one. Otherwise a worktree whose reduced reconcile
+// always takes more than half of the budget would stay reduced for good. The hook after a command still
+// runs reduced, so that its snapshot can be compared with the one before (ADR 018 decision 4).
 func TestATryThatNeverHasTheTimeIsMadeInstead(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -770,17 +864,20 @@ func TestATryThatNeverHasTheTimeIsMadeInstead(t *testing.T) {
 			first := f.now().Add(time.Hour)
 			want.WaitingMS = first.UnixMilli()
 			f.ev.Kind = KindPostTool
-			for _, now := range []time.Time{first, first.Add(breakerCap - time.Millisecond)} {
-				f.at(now)
+			for _, hook := range []struct {
+				kind  Kind
+				after time.Duration
+			}{{KindPostTool, 0}, {KindPreTool, breakerCap - time.Millisecond}, {KindPostTool, breakerCap}} {
+				f.at(first.Add(hook.after))
+				f.ev.Kind = hook.kind
 				f.runIn(parent, git, time.Hour)
 				if b, _ := f.breaker(); b != want {
-					t.Fatalf("%v after the first hook: %+v, want %+v", now.Sub(first), b, want)
+					t.Fatalf("%s %v after the first hook: %+v, want %+v", hook.kind, hook.after, b, want)
 				}
 			}
-			f.at(first.Add(breakerCap))
 			f.ev.Kind, f.r.Memory = KindPreTool, f.m
 			f.runIn(parent, git, time.Hour)
-			if calls := f.hub.calls(); !slices.Equal(calls, []string{"status reduced", "scoped one-call", "status reduced", "scoped one-call", "status full", "one-call"}) {
+			if calls := f.hub.calls(); !slices.Equal(calls, []string{"status reduced", "scoped one-call", "status reduced", "scoped one-call", "status reduced", "scoped one-call", "status full", "one-call"}) {
 				t.Fatalf("calls %v", calls)
 			}
 			if b, _ := f.breaker(); b != (breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull, LastFullOKMS: f.now().UnixMilli()}) {
