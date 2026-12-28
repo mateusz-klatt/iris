@@ -194,6 +194,33 @@ func TestNobodyWaitsForTheGitBehindAStoppedLauncher(t *testing.T) {
 	}
 }
 
+// A git that ended before the deadline is not late, even if its caller sees both at once.
+func TestAGitThatEndedInTimeIsNotLate(t *testing.T) {
+	ctx, _ := WithStopper(t.Context())
+	git := gitCommand(ctx, t.TempDir(), "version")
+	var out strings.Builder
+	git.Stdout = &out
+	finish, err := start(ctx, git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(git.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = windows.CloseHandle(process) }()
+	if event, err := windows.WaitForSingleObject(process, windows.INFINITE); event != windows.WAIT_OBJECT_0 {
+		t.Fatalf("waiting for git: %#x, %v", event, err)
+	}
+	deadline, pass := context.WithCancel(ctx)
+	pass()
+	err = wait(deadline, git)
+	finish()
+	if err != nil || !strings.HasPrefix(out.String(), "git version ") {
+		t.Fatalf("%q, %v", out.String(), err)
+	}
+}
+
 // The process holds the only handle of its one job: a second call takes no other, and no child can
 // inherit it. A handle left in a git would keep the job, and so that git, after the process.
 func TestOnlyThisProcessHoldsTheJob(t *testing.T) {
