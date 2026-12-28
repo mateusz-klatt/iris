@@ -203,7 +203,8 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 	var out Output
 	select {
 	case out = <-done:
-		r.tryFull(parent, ctx, budget, ev, state, run, git.Stop)
+		state.answered(out)
+		r.tryFull(parent, ctx, budget, ev, state, run)
 	case <-ctx.Done():
 		// The kill is sent from here before this shell path returns: left to os/exec's own
 		// goroutine, it could come too late, and git would go on after the hook (ADR 018). This
@@ -216,7 +217,6 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 			timeoutErr = merr
 		}
 		out = settle(timeoutErr, allow)
-		r.fullInstead(parent, ev, run)
 	}
 	r.tripIfSlow(parent, ctx, budget, state, run)
 	return out
@@ -301,7 +301,7 @@ func (r Runner) newShellCall(ctx context.Context, state *runState, ev Event) she
 // registered already goes on with that session.
 // fromGit says that err came from git status rather than the hub.
 func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, call shellCall) (out hubclient.CheckResponse, fromGit bool, err error) {
-	r.startFull(state, repo, run)
+	run.setFull(r.now())
 	phase, attempt, witness, hasWitness := call.phase, call.attempt, call.witness, call.hasWitness
 	var taken map[string]string
 	if combined, ok := hub.(sessionShellHub); ok && call.session == nil {

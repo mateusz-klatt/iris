@@ -232,7 +232,7 @@ process of its own. Two commands typed into an open Claude Code session bring th
 
 1. `/reload-plugins` takes hooks that the new version has added or changed.
 2. `/mcp reconnect plugin:iris:iris` starts `iris mcp` again, and with it the tools of the new version.
-   With `claude -p` this command is refused. There each new call starts `iris mcp` again anyway.
+   With `claude -p` this command is refused, but each new `claude -p` starts `iris mcp` again anyway.
 
 The session keeps its name and its claims (measured on Linux with Claude Code 2.1.358, from Iris 1.8.2
 to 1.9.1). The monitor that announces new mail runs the old program until the session ends. That is
@@ -357,10 +357,11 @@ worktree to use a reduced scope (ADR 018). A reduced status leaves tracked edits
 out, so the rest of the worktree can be reconciled again, if the hub takes reduced snapshots and the
 reduced status itself fits the budget. Hooks try a full status again from time to time, and one that
 finishes in time ends the reduced scope. Doctor prints a `shell scope:` line for the worktree: the
-scope its breaker suggests and why, when the next full attempt is due, and the last recorded one that
-succeeded. A last `shell scope: limits:` line says what reduced scope does not see and when a hook
-runs full scope anyway. A reduced snapshot the hook could not take, because the index changed while it
-was read, is graded like a reconcile past its budget. On Windows every reconcile runs full scope.
+scope its breaker suggests, and the last recorded full status that succeeded. For reduced scope the
+line also says why, and when the next full attempt is due. A last `shell scope: limits:` line says
+what reduced scope does not see and when a hook runs full scope anyway. A reduced snapshot the hook
+could not take, because the index changed while it was read, is graded like a reconcile past its
+budget. On Windows every reconcile runs full scope.
 
 `iris doctor --live` can run ready clients graded `ok`, `silent` or `slow` when their binaries
 are available. It keeps current readiness separate from the historical grade: recent failures

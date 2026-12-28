@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,8 +125,11 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				if out.Exit != 0 || diffCalls != 1 || strings.Contains(string(out.Stdout), "Shell edit detected") {
 					t.Fatalf("reduced staged-only exit=%d diffCalls=%d stdout=%s", out.Exit, diffCalls, out.Stdout)
 				}
-				if claimed := claimedIn(t, client, "https://example.invalid/team/proj.git", strings.Repeat("b", 40)); claimed != nil {
-					t.Fatalf("the hub claimed %v, though the command had only moved the head", claimed)
+				// The hub took that snapshot without a claim: a file that is new after it is the only one claimed.
+				statusMap = map[string]string{"lib": "M ", "a.txt": "A ", "new.txt": "??"}
+				run("PostToolUse", "tc-2")
+				if claimed := claimedIn(t, client, "https://example.invalid/team/proj.git", strings.Repeat("b", 40)); !slices.Equal(claimed, []string{"new.txt"}) {
+					t.Fatalf("the hub claimed %v, want only new.txt", claimed)
 				}
 			})
 		}
