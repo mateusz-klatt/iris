@@ -320,31 +320,16 @@ func remoteAlias(raw string) string {
 	return "remote:" + host + port + "/" + repoPath
 }
 
-// A folder on a host's own disks is a path from a drive, or one from the root and without a backslash,
-// which is part of a name there. A network share, \\server\share or //server/share, is neither.
-var (
-	driveFolder = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
-	rootFolder  = regexp.MustCompile(`^/(?:[^/\\][^\\]*)?$`)
-)
-
-// folderAliases are the aliases under which the hub knows the folder that a clone was made from: a
-// checkout, a git directory, or a checkout that only its linked worktrees have registered. They are
-// nil unless the remote is a folder of the kind that the clone's own is: Windows and WSL on one computer
-// can have the same host name, but on Windows /src/shop is on the current drive, and for WSL D:/src/shop
-// is on the SSH host D. A path with ".." has none, because it can lead elsewhere through a link. Clean
-// drops slashes at the end, and doubled ones: git's config doubles the backslashes of a Windows path.
+// folderAliases are the aliases under which the hub knows the folder that a checkout was cloned from: a
+// checkout, a git directory, or a checkout that only its linked worktrees have registered. They are nil
+// unless the client says that its origin is a folder (gitinfo.FolderRemote).
 func folderAliases(r Request) []string {
-	folder := strings.ReplaceAll(r.RemoteURL, "\\", "/")
-	onDrive := driveFolder.MatchString(r.RemoteURL) && driveFolder.MatchString(r.Worktree)
-	fromRoot := rootFolder.MatchString(r.RemoteURL) && rootFolder.MatchString(r.Worktree)
-	if (!onDrive && !fromRoot) || strings.Contains(folder+"/", "/../") {
+	folder, cloned := strings.CutPrefix(r.RemoteURL, gitinfo.FolderRemote)
+	if !cloned {
 		return nil
 	}
-	if folder = path.Clean(folder); !strings.Contains(folder, "/") {
-		folder += "/" // the root of a drive: Clean makes D: of it, and a checkout there registers D:/
-	}
 	host := r.Host + ":"
-	return []string{"local:" + host + folder, "gitdir:" + host + folder, "gitdir:" + host + path.Join(folder, ".git")}
+	return []string{"local:" + host + folder, "gitdir:" + host + folder, "gitdir:" + host + strings.TrimSuffix(folder, "/") + "/.git"}
 }
 
 // localRepositoryAliases stay host-scoped, including machine-relative remotes.
@@ -360,10 +345,11 @@ func localRepositoryAliases(r Request) []string {
 // checkoutRepositoryAlias records an unknown-root resolution's explicit local
 // continuity, separately from historical path/gitdir aliases. Quoted fields keep
 // colons, quotes and other path characters from changing the alias boundaries.
+// A folder has no FolderRemote before it here, as older clients sent it.
 func checkoutRepositoryAlias(r Request) string {
 	remote := remoteAlias(r.RemoteURL)
 	if remote == "" {
-		remote = "literal:" + gitinfo.StripRemoteCredentials(r.RemoteURL)
+		remote = "literal:" + strings.TrimPrefix(gitinfo.StripRemoteCredentials(r.RemoteURL), gitinfo.FolderRemote)
 	}
 	return fmt.Sprintf("checkout:%q:%q:%q:%q", r.Host, strings.ReplaceAll(r.Worktree, "\\", "/"), strings.ReplaceAll(r.CommonDir, "\\", "/"), remote)
 }
