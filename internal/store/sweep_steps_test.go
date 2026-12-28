@@ -190,6 +190,40 @@ func TestTheSweepMarksEveryEventItDeletes(t *testing.T) {
 	}
 }
 
+// The sweep lists the events before it takes the writer, and checks them again once it has it. So a
+// monitor that moves in between misses nothing: an event it goes back to stays, and one it has just
+// passed goes with the next sweep.
+func TestTheSweepRemovesOnlyListedEventsThatNoMonitorNeeds(t *testing.T) {
+	for name, cursor := range map[string]struct{ listed, held int }{
+		"a monitor goes back": {1001, 1000},
+		"a monitor goes on":   {1000, 1001},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, clock, _ := testStore(t)
+			session(t, s, 1)
+			retentionWrite(t, s, "DELETE FROM Event")
+			retentionWrite(t, s, `WITH n(i) AS (VALUES(1000),(1001))
+ INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT 'claim_changed',agent_id,'passed',?,i FROM n,Execution`, clock.Now().Add(-2*eventSettled).UnixMilli())
+			retentionWrite(t, s, "INSERT INTO Cursor(consumer_id,execution_id,seq) SELECT 'monitor',id,? FROM Execution", cursor.listed)
+			locks := 0
+			ctx := withLockObserver(t.Context(), lockObserver{
+				beforeLock: func() {
+					if locks++; locks == 1 {
+						retentionWrite(t, s, "UPDATE Cursor SET seq=?", cursor.held)
+					}
+				},
+				afterUnlock: func(time.Duration, time.Duration) {},
+			})
+			if removed, err := s.Sweep(ctx); err != nil || removed["events"] != 1 {
+				t.Fatal("want one of the two events removed:", removed, err)
+			}
+			if rowCount(t, s, "SELECT COUNT(*) FROM Event e JOIN Agent a ON a.id=e.agent_id WHERE e.agent_seq=1001 AND a.pruned_through=1000") != 1 {
+				t.Fatal("want the later event kept, and the mark right before it")
+			}
+		})
+	}
+}
+
 // SQLite allows NULL in a TEXT primary key. Such a row is left alone and stops nothing.
 func TestTheSweepPassesOverAnExecutionWithoutAnID(t *testing.T) {
 	s, clock, _ := testStore(t)
