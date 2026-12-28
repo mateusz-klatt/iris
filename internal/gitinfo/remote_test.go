@@ -36,6 +36,31 @@ func TestReadRemoteOmitsCredentials(t *testing.T) {
 	}
 }
 
+// The hub takes a clone of a folder for the project in that folder. Under another name than origin the
+// folder can be a second project: git remote add shop /src/shop is how one project takes over the
+// history of another (#986).
+func TestAFolderCountsOnlyAsOrigin(t *testing.T) {
+	const host = "[remote \"github\"]\nurl = https://example.test/team/app.git\n"
+	for remote, folders := range map[string][]string{
+		"origin": {"/src/shop", "/", "D:/src/shop", `D:\\src\\shop`},
+		"shop":   {"/src/shop", "/", "D:/src/shop", `D:\\src\\shop`},
+	} {
+		for _, folder := range folders {
+			want := ""
+			if remote == "origin" {
+				want = folder
+			}
+			for name, config := range map[string]string{"alone": "", "before a host": host} {
+				dir := t.TempDir()
+				writeFile(t, filepath.Join(dir, "config"), "[remote \""+remote+"\"]\nurl = "+folder+"\n"+config)
+				if got := readRemote(dir); got != want {
+					t.Errorf("%s is %s, %s: %q, want %q", remote, folder, name, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestStripRemoteCredentials(t *testing.T) {
 	// The parts are joined here so that no test value looks like a real credential in a URL.
 	const login, secret = "fake-user", "fake-pass"

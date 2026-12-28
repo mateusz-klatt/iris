@@ -1473,9 +1473,10 @@ cannot discover an unknown rewrite, join hosts or repair existing splits.
 such as SSH aliases, `insteadOf` rewrites and relative remotes, stay scoped to that host and
 path. A match on root commit alone, which is what forks look like, and unresolved
 contradictions are only suggestions for a human. Without a remote the identity is
-local to the path. A remote that is an absolute path is looked up among the paths that the hub
-knows on the same host, under the rules above. So a clone of a local folder belongs to the
-repository that the hub knows for that folder. As with a checkout at a reused path, that can be
+local to the path. A remote `origin` that is an absolute path is looked up among the paths that the
+hub knows on the same host, under the rules above. So a clone of a local folder belongs to the
+repository that the hub knows for that folder. A folder under another name counts for nothing: it can
+be a second project, from which this one took something over. As with a checkout at a reused path, that can be
 the project that was there before, while a root commit is unknown. A clone of a network share, or
 of a path with `..`, stays on its own. A session outside any git checkout has no repository
 identity: it belongs to its

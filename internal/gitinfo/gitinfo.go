@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -24,7 +25,7 @@ type Repo struct {
 	Worktree   string // absolute worktree root
 	GitDir     string // this worktree's git directory
 	CommonDir  string // shared git directory
-	RemoteURL  string // origin, or the first remote, with credentials removed
+	RemoteURL  string // origin, or the first remote if that isn't a folder, with credentials removed
 	RootCommit string // empty when the root is not cheap to read
 	Branch     string // empty when HEAD is detached
 	HeadOID    string // HEAD commit OID when resolved without git; empty on unborn or reftable
@@ -238,8 +239,16 @@ func readRemote(common string) string {
 	if origin != "" {
 		return StripRemoteCredentials(origin)
 	}
+	// Only origin says from which folder a clone was made. Under any other name a folder can be another
+	// project, from which this one took something over, and the two would become one (#986).
+	if folder.MatchString(first) {
+		return ""
+	}
 	return StripRemoteCredentials(first)
 }
+
+// folder is a remote for which the hub looks among the folders of the same computer.
+var folder = regexp.MustCompile(`^(?:[A-Za-z]:[/\\]|/(?:[^/\\]|$))`)
 
 func unquote(s string) string {
 	if len(s) >= 2 {
