@@ -56,9 +56,9 @@ admitted before revocation can already be in transit. Frames remain content-free
 Scheduling and store contention can add latency; this is not a hard real-time
 guarantee. The store retains its single transaction mutex and existing authorization
 rules. A real loss can still visit acknowledged deliveries assigned to that
-Execution, and a claim release retains its existing durable-Agent fanout. The
-change removes repeated historical scans during steady idle operation, rather
-than promising every non-idle transition is proportional only to unacked mail.
+Execution. The change removes repeated historical scans during steady idle
+operation, rather than promising every non-idle transition is proportional only
+to unacked mail.
 Expired console-session rows are deleted by the shared maintenance operation,
 not by unrelated domain calls. Without streams the worker is stopped, so those
 rows can remain until another stream or session cleanup. Authentication still

@@ -602,7 +602,7 @@ this is not a hard real-time guarantee. Ticket rotation signals affected sockets
 A named console keeps observing revocation while a network write is stalled and queues a
 frame only after admission commits. Already admitted frames can be in transit. Steady
 expiry work uses live-row indexes; a real loss still visits deliveries assigned to that
-Execution, and claim release retains its existing repository fanout.
+Execution.
 
 Each client gets the strongest tier it has:
 
