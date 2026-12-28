@@ -1,6 +1,7 @@
 package gitinfo
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os/exec"
@@ -13,7 +14,7 @@ import (
 )
 
 // tieForTest calls EndWithThisProcess without putting the test's own process into the job, which
-// it could never leave again.
+// it could never leave again. Gits that other tests stopped don't count.
 func tieForTest(t *testing.T) {
 	t.Helper()
 	assign := assignToJob
@@ -21,6 +22,7 @@ func tieForTest(t *testing.T) {
 		_ = windows.CloseHandle(tied.job)
 		tied.job, assignToJob = 0, assign
 	})
+	tied.unfinished = 0
 	assignToJob = func(_, process windows.Handle) error {
 		if process != windows.CurrentProcess() {
 			t.Errorf("process %v joins the job, not this one", process)
@@ -43,19 +45,22 @@ func jobLimits(t *testing.T) uint32 {
 	return limits.BasicLimitInformation.LimitFlags
 }
 
+// jobEnds is the limit with which Windows ends a job's processes with its last handle.
+const jobEnds = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+
+func expectJobLimits(t *testing.T, when string, want uint32) {
+	t.Helper()
+	if got := jobLimits(t); got != want {
+		t.Fatalf("%s, the job's limits are %#x, want %#x", when, got, want)
+	}
+}
+
 // The job ends with its last handle from before the first unfinished git starts until the last one
 // has finished, with a Stopper or without one. A git that does not start counts for nothing.
 func TestTheJobEndsWithTheProcessOnlyWhileAGitIsUnfinished(t *testing.T) {
 	tieForTest(t)
-	expect := func(when string, want uint32) {
-		t.Helper()
-		if got := jobLimits(t); got != want {
-			t.Fatalf("%s, the job's limits are %#x, want %#x", when, got, want)
-		}
-	}
-	const ends = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	expect("before any git", 0)
-	ctx, stopper := WithStopper(t.Context())
+	expectJobLimits(t, "before any git", 0)
+	ctx, _ := WithStopper(t.Context())
 	first, finishFirst, err := waiting(t, ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -64,19 +69,52 @@ func TestTheJobEndsWithTheProcessOnlyWhileAGitIsUnfinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expect("while two gits wait", ends)
+	expectJobLimits(t, "while two gits wait", jobEnds)
 	if _, err := start(ctx, gitCommand(ctx, filepath.Join(t.TempDir(), "not here"), "version")); err == nil {
 		t.Fatal("a git in a directory that is not there started")
 	}
-	expect("after a start that failed", ends)
-	stopper.Stop()
+	expectJobLimits(t, "after a start that failed", jobEnds)
+	// Neither git was stopped by its context or its Stopper.
+	_ = first.(*exec.Cmd).Process.Kill()
 	_ = first.Wait()
 	finishFirst()
-	expect("while one git still waits", ends)
+	expectJobLimits(t, "while one git still waits", jobEnds)
 	_ = second.(*exec.Cmd).Process.Kill()
 	_ = second.Wait()
 	finishSecond()
-	expect("after the last git", 0)
+	expectJobLimits(t, "after the last git", 0)
+}
+
+// Stopping git ends the process that Go started, and with the real git.exe only that one, so its
+// end says nothing about what it started: the job still ends with this process, whoever stopped
+// git, and also after another git has finished.
+func TestAGitThatWasStoppedStaysUnfinished(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(cancel context.CancelFunc, stopper *Stopper)
+	}{
+		{"by its Stopper", func(_ context.CancelFunc, stopper *Stopper) { stopper.Stop() }},
+		{"by its context", func(cancel context.CancelFunc, _ *Stopper) { cancel() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tieForTest(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx, stopper := WithStopper(ctx)
+			git, finish, err := waiting(t, ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.stop(cancel, stopper)
+			_ = git.Wait()
+			finish()
+			expectJobLimits(t, "after the end of a git that was stopped", jobEnds)
+			if err := run(t.Context(), gitCommand(t.Context(), t.TempDir(), "version")); err != nil {
+				t.Fatal(err)
+			}
+			expectJobLimits(t, "after another git", jobEnds)
+		})
+	}
 }
 
 // The process holds the only handle of its one job: a second call takes no other, and no child can
@@ -105,6 +143,10 @@ func TestGitWorksWhereWindowsRefusesTheJob(t *testing.T) {
 	}{
 		{"no job", func() {
 			createJob = func(*windows.SecurityAttributes, *uint16) (windows.Handle, error) { return 0, refused }
+			assignToJob = func(job, _ windows.Handle) error {
+				t.Errorf("joins the job %v without having one", job)
+				return refused
+			}
 		}},
 		{"no place in it", func() {
 			createJob, assignToJob = create, func(windows.Handle, windows.Handle) error { return refused }

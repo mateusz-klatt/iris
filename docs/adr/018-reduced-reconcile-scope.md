@@ -284,22 +284,28 @@ Windows" and "The kill is sent before the hook returns").
 - Most programs find Git for Windows as `cmd\git.exe`, a small launcher that starts the real git
   and waits for it. The kill reached only the launcher. Measured on Windows 11 with Git 2.56.1, in a
   checkout with seven submodules: after each of 12 hooks that gave up on a status, one or two git
-  processes went on for 190 to 268 ms, until the status was done.
+  processes went on for 190 to 268 ms, until the status was done. Git Bash finds the real `git.exe`
+  first. There the kill reached that git and not the one it had started in a submodule. With three
+  larger submodules, that one went on for 80 to 174 ms after each of 24 hooks.
 - So the hook command joins a job object of its own before it does anything else. What it starts is
   born in that job, git's first child included. While a git is unfinished, the job is set to end
   with its last handle, and only the hook holds one. Windows therefore ends every unfinished git,
   with all that it started, together with the hook, whether the hook returned, crashed or was
-  killed by its client. In the same measurement nothing was left after any of 12 hooks.
+  killed by its client. In the same measurements nothing was left after any hook.
+- A git that was stopped stays unfinished. The real `git.exe` is gone at once, and the hook sees
+  that before what it started has ended.
 - Only the hook command does this. A process cannot leave a job, and `iris watch`, `iris mcp`,
   `iris doctor` and the hub live longer and start other programs.
-- A job for git alone was the other way. Go can only start git suspended, put it into the job and
-  then resume it. A hook that is killed in between leaves a suspended git for good, and that holds
-  the checkout's directory. Finding the thread to resume in the list of all threads, as `iris
-  doctor` does, took 63 ms with 5,800 threads on the computer, and over a second for 20 hooks at
-  once.
+- A job for git alone was the other way. Go's `os/exec` can only start git suspended, put it into
+  the job and then resume it. A hook that is killed in between leaves a suspended git for good, and
+  that holds the checkout's directory. Finding the thread to resume in the list of all threads, as
+  `iris doctor` does, took 63 ms with 5,800 threads on the computer, and over a second for 20 hooks
+  at once. Windows can start a process in a job, but not through `os/exec`, so Iris would need code
+  of its own for git's input and output.
 - What this cannot do: where Windows refuses the job, a late git goes on after the hook, as before.
-  What a late git has just started to stay, such as its file system monitor
-  (`core.fsmonitor=true`), ends with the hook too, and before this change it stayed. So where a
-  status never fits, the hooks alone never get that monitor running. An ordinary git command starts
-  it outside the job, and then it stays. After a git that finished in time, what it left running
-  stays, unless another git of the same hook is late.
+  If it refused only a change of the limit, a late git could go on, or what a finished git left
+  running could end with the hook. What a late git has just started to stay, such as its file
+  system monitor (`core.fsmonitor=true`), ends with the hook too, and before this change it stayed.
+  So where a status never fits, the hooks alone never get that monitor running. An ordinary git
+  command starts it outside the job, and then it stays. After a git that finished in time, what it
+  left running stays, unless another git of the same hook is late.

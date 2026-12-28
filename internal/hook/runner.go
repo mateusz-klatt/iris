@@ -135,6 +135,13 @@ func (r Runner) WithTestLockClock(clock func() time.Time) Runner {
 	return r
 }
 
+// WithTestShellTimeout returns a copy of r whose shell reconciles start their budget with timeout, for
+// tests in other packages that end the budget themselves. Nil leaves it at context.WithTimeout.
+func (r Runner) WithTestShellTimeout(timeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)) Runner {
+	r.shellTimeout = timeout
+	return r
+}
+
 // WithTestTimeStopped returns a copy of r that no time limit ends, for tests in other packages that
 // read what a real hook leaves behind. On a slow machine the real limits could end it first.
 func (r Runner) WithTestTimeStopped() Runner {

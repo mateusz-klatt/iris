@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"io"
 	"os"
@@ -17,6 +18,10 @@ import (
 // child hook raises it when the test checks what a reduced reconcile does, not how fast a loaded
 // machine runs it.
 var hookShellDeadline time.Duration
+
+// hookShellTimeout starts that budget. Nil, as in every real hook, leaves it at context.WithTimeout.
+// A test's child hook replaces it when the test ends the budget itself.
+var hookShellTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 
 // hookAfter, hookLogAfter, and hookConfigAfter replace hook.Runner's deadline, failure-log, and
 // failure-config waits in tests. Nil, as in every real hook, leaves each wait at time.After.
@@ -58,7 +63,7 @@ func runHookIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		Hub:           &hubclient.Client{Config: cfg, HTTP: hubclient.HedgedClient()},
 		Deadline:      deadline,
 		ShellDeadline: hookShellDeadline,
-	}).WithTestWaits(hookAfter, hookLogAfter, hookConfigAfter).Run()
+	}).WithTestWaits(hookAfter, hookLogAfter, hookConfigAfter).WithTestShellTimeout(hookShellTimeout).Run()
 	// An empty write can still wait for the descriptor's write lock.
 	if len(out.Stdout) != 0 {
 		_, _ = stdout.Write(out.Stdout)

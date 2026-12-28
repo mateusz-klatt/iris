@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,45 +66,100 @@ func TestHookPeer(t *testing.T) {
 
 // peerAnswers is whether the process at the other end still lives. It waits for the answer or for
 // the end of the connection, which Windows closes with the process.
-func peerAnswers(conn net.Conn) bool {
+func peerAnswers(t *testing.T, conn net.Conn) bool {
+	t.Helper()
 	_ = conn.SetDeadline(time.Now().Add(hangLimit))
-	if _, err := conn.Write([]byte{'?'}); err != nil {
-		return false
+	_, err := conn.Write([]byte{'?'})
+	if err == nil {
+		_, err = io.ReadFull(conn, make([]byte, 1))
 	}
-	_, err := io.ReadFull(conn, make([]byte, 1))
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("a process neither answers nor ends")
+	}
 	return err == nil
 }
 
+// overBudget is a context that says, when it ends, that its time ran out.
+type overBudget struct{ context.Context }
+
+func (c overBudget) Err() error {
+	if c.Context.Err() == nil {
+		return nil
+	}
+	return context.DeadlineExceeded
+}
+
+// gitPrograms are the two programs of Git for Windows that a hook can find as git: cmd\git.exe, a
+// launcher that waits for the real git, and that one itself, which Git Bash puts first.
+func gitPrograms(t *testing.T) (launcher, real string) {
+	t.Helper()
+	out, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	real = filepath.Join(filepath.FromSlash(strings.TrimSpace(string(out))), "git.exe")
+	launcher = filepath.Join(filepath.Dir(real), "..", "..", "..", "cmd", "git.exe")
+	for _, program := range []string{launcher, real} {
+		if _, err := os.Stat(program); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return launcher, real
+}
+
+// waitForStatus waits until this process has seen the end of the git status it started.
+func waitForStatus() {
+	stacks := make([]byte, 1<<20)
+	for bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("gitinfo.StatusScope(")) {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // Git asks its file system monitor what changed, and here the monitor is this test binary, which
-// never answers: a process that the real git started, below its launcher and a shell. It ends with
-// the hook, whether the hook runs out of time or its client kills it. What the client started
-// beside the hook lives on, and so does what a finished git left running. The last case is the same
-// hook without the tie of the real command, where the monitor goes on: it shows that this test can
-// tell.
+// never answers: a process that the real git started, below a shell and maybe the launcher. It ends
+// with the hook, whether the hook runs out of time, only its shell budget does, or its client kills
+// it. In the second case the hook finds the real git.exe. Stopping it ends that git alone, so the
+// hook sees git's end while the monitor still runs. What the client started beside the hook lives
+// on, and so does what a finished git left running. The last case is the same hook without the tie
+// of the real command, where the monitor goes on: it shows that this test can tell.
 func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 	args := []string{"--client", "claude", "--event", "PreToolUse"}
 	if how := os.Getenv("IRIS_CHILD_HOW"); how != "" {
 		_ = os.Setenv("IRIS_HUB_URL", os.Getenv("IRIS_CHILD_HUB_URL"))
-		// The hook runs out of time when the test closes this connection, not by the clock.
-		hookShellDeadline = hangLimit
-		hookAfter = func(time.Duration) <-chan time.Time {
-			late := make(chan time.Time)
-			go func() {
-				_, _ = io.Copy(io.Discard, connectPeer("hook"))
-				close(late)
-			}()
-			return late
+		// Not the clock ends the hook's time or its shell budget, but the test, when it closes this
+		// connection.
+		conn, ended := connectPeer("hook"), make(chan struct{})
+		go func() { _, _ = io.Copy(io.Discard, conn); close(ended) }()
+		late := make(chan time.Time)
+		hookAfter = func(time.Duration) <-chan time.Time { return late }
+		hookShellTimeout = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+			return context.WithCancel(ctx)
+		}
+		if how == "over budget" {
+			hookShellTimeout = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+				ctx, end := context.WithCancel(ctx)
+				go func() { <-ended; end() }()
+				return overBudget{ctx}, end
+			}
+		} else {
+			go func() { <-ended; close(late) }()
 		}
 		if how == "untied" {
 			os.Exit(runHookIO(args, os.Stdin, os.Stdout, os.Stderr, os.Getenv, hook.DefaultDeadline))
 		}
-		os.Exit(runHook(args))
+		exit := runHook(args)
+		if how == "over budget" {
+			waitForStatus()
+		}
+		os.Exit(exit)
 	}
+	launcher, realGit := gitPrograms(t)
 	hub := httptest.NewServer(http.NotFoundHandler())
 	defer hub.Close()
 	allow := string(hook.FallbackAllow(hook.ClientClaude).Stdout)
 	for _, tc := range []struct {
 		name, how string
+		git       string // the program that the hook finds as git
 		monitor   string // the role of git's monitor
 		fromGit   string // the role of the process that git leaves
 		end       func(hook *exec.Cmd, conn net.Conn)
@@ -109,19 +167,22 @@ func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 		stdout    string
 		lives     bool // whether that process outlives the hook
 	}{
-		{name: "the hook runs out of time", how: "tied", monitor: "monitor", fromGit: "monitor", stdout: allow,
+		{name: "the hook runs out of time", how: "tied", git: launcher, monitor: "monitor", fromGit: "monitor", stdout: allow,
 			end: func(_ *exec.Cmd, conn net.Conn) { _ = conn.Close() }},
-		{name: "the client kills the hook", how: "tied", monitor: "monitor", fromGit: "monitor", exit: 1,
+		{name: "its shell budget runs out, and it sees the end of git", how: "over budget", git: realGit, monitor: "monitor", fromGit: "monitor", stdout: allow,
+			end: func(_ *exec.Cmd, conn net.Conn) { _ = conn.Close() }},
+		{name: "the client kills the hook", how: "tied", git: launcher, monitor: "monitor", fromGit: "monitor", exit: 1,
 			end: func(hook *exec.Cmd, _ net.Conn) { _ = hook.Process.Kill() }},
-		{name: "git finished in time", how: "tied", monitor: "leaves", fromGit: "left", stdout: allow, lives: true,
+		{name: "git finished in time", how: "tied", git: launcher, monitor: "leaves", fromGit: "left", stdout: allow, lives: true,
 			end: func(*exec.Cmd, net.Conn) {}},
-		{name: "a hook that is not tied to its gits", how: "untied", monitor: "monitor", fromGit: "monitor", stdout: allow, lives: true,
+		{name: "a hook that is not tied to its gits", how: "untied", git: launcher, monitor: "monitor", fromGit: "monitor", stdout: allow, lives: true,
 			end: func(_ *exec.Cmd, conn net.Conn) { _ = conn.Close() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", filepath.Dir(tc.git)+string(os.PathListSeparator)+os.Getenv("PATH"))
 			root := t.TempDir()
 			monitor := envPeerRole + "=" + tc.monitor + " '" + filepath.ToSlash(os.Args[0]) + "' -test.run=^TestHookPeer$"
-			for _, args := range [][]string{{"init", "-q", "--template=", "."}, {"config", "core.fsmonitor", monitor}} {
+			for _, args := range [][]string{{"init", "-q", "--template=", "."}, {"config", "core.fsmonitor", monitor}, {"config", "core.fsmonitorHookVersion", "2"}} {
 				git := exec.Command("git", args...)
 				git.Dir = root
 				if out, err := git.CombinedOutput(); err != nil {
@@ -174,10 +235,10 @@ func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 			if got := child.ProcessState.ExitCode(); got != tc.exit || stdout.String() != tc.stdout {
 				t.Errorf("the hook ended with %d and %q, want %d and %q", got, stdout.String(), tc.exit, tc.stdout)
 			}
-			if got := peerAnswers(peers[tc.fromGit]); got != tc.lives {
+			if got := peerAnswers(t, peers[tc.fromGit]); got != tc.lives {
 				t.Errorf("what git left outlives the hook: %v, want %v", got, tc.lives)
 			}
-			if !peerAnswers(peers["beside"]) {
+			if !peerAnswers(t, peers["beside"]) {
 				t.Error("what the client started beside the hook ended with it")
 			}
 		})
