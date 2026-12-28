@@ -109,7 +109,8 @@ then to the other live claims, and finally to inactive agents. `peers_omitted` a
 The arrays may be empty. These lists are for context. Claim checks use the hub's live records.
 
 With the lists, an answer to `"succession_proof":true` also has `resources` in the shape of
-`GET /v1/claims`, if there is any name and the computer may reserve one (ADR 056).
+`GET /v1/claims`, if there is any name and the computer may reserve one (ADR 056). Iris asks for that
+answer only with `session_succession`, which is off by default. Other sessions see the names in `claims`.
 
 With `"succession_proof":true` (and on `POST /v1/sessions/succeed/exact`), `capabilities`
 adds `"succession_proof"` (`["shell_scope","file_claims","batch_claims","succession_proof"]`) and the reply
