@@ -1554,7 +1554,9 @@ the order and the pages.
 ```
 
 `repository_id` is the repository of the message that gives the row its title. It is left out when the
-account can read that message only through its recipients. `last_message` says who wrote the message
+account can read that message only through its recipients. A list for one repository also has the threads
+in which a message went to it from another one. Such a row can name the other one, and the console then
+adds "Also related to" with the repository of the list. `last_message` says who wrote the message
 that `last_at` dates, the last one visible in the view: `sender`, the agent's `label` if it has one
 that the account may see, and the same optional attribution as the title. A connector's `threads` has
 neither field.
@@ -1599,9 +1601,14 @@ untrusted text. Search and following a message link do not acknowledge deliverie
 visible message with the greatest Message `rowid`:
 
 ```json
-{"id":"ms_...","high_water_message_id":"ms_...","messages":[{"id":"ms_...","sender":"...",
-  "recipients":[{"name":"...","state":"acked"}],"subject":"...","body":"...","created_at":"..."}]}
+{"id":"ms_...","high_water_message_id":"ms_...","messages":[{"id":"ms_...","sender":"...","sender_id":"ag_...",
+  "recipients":[{"name":"...","id":"ag_...","state":"acked"}],"subject":"...","body":"...","created_at":"..."}]}
 ```
+
+`sender_id` and a recipient's `id` are the agent IDs to which mail can go. A person's mailbox and a retired
+one have none, and neither has a sender whose repository the account can't read. The console suggests a
+member's reply by these IDs, so it needs no list that has the agent. A connector's `thread` leaves them out,
+because its pages have a limit of bytes.
 
 When the thread begins with a question that agents vote on, the answer has `vote` too, with the fields that the
 connector's [`votes`](#mcp-endpoint) gives a person. The console shows the options and the count below the
@@ -1618,7 +1625,8 @@ knows neither this route nor `unread=1` on the list of threads.
 A recipient whose copy a mailbox handover settled has the state of the copy that stays, and
 `duplicate_of` with the `name` of that one's recipient, as in
 [the sender's receipts](#a-duplicate-after-a-mailbox-handover). An account that can't read that
-recipient's repository doesn't get the duplicate either.
+recipient's repository doesn't get the duplicate either. The console doesn't suggest the duplicate for
+a reply, because its reader would get the reply twice.
 
 Messages are ordered by `(created_ms, rowid)`. List titles select the first message in that
 same order. `high_water_message_id` does not: it is the maximum `rowid` among the messages in

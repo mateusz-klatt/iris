@@ -1,8 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -228,4 +231,40 @@ func TestUnreadInAThreadCountsThisViewsHumanOnly(t *testing.T) {
 func TestTheOperatorCannotWriteFromAnUnknownRepository(t *testing.T) {
 	s, _, irisOut, _, _ := crossRepo(t)
 	refusedWith(t, s, "ui_messages", Request{RepositoryID: "rp_unknown", Key: "x", Body: "x", To: []string{agentName(irisOut)}}, "not_found")
+}
+
+// A member's console sends a reply to the ID that comes with a message, so it needs no list that has
+// the agent (#990). A person's mailbox and a retired one have none, nor has an agent whose repository
+// the member can't read.
+func TestAConversationSaysWhereAReplyGoes(t *testing.T) {
+	s, irisReq, irisOut, sampleReq, sampleOut := crossRepo(t)
+	iris, sample := irisOut["agent"].(map[string]any)["id"].(string), sampleOut["agent"].(map[string]any)["id"].(string)
+	root := call(t, s, "messages", sendTo(sampleReq, "root", "a question", agentName(irisOut)))["message_id"].(string)
+	reply := sendTo(irisReq, "reply", "the answer", agentName(sampleOut), "human")
+	reply.ReplyTo = root
+	call(t, s, "messages", reply)
+	member := createTestConsoleAccount(t, s, "Reader of iris", "member")
+	giveReadGrant(t, s, member, irisOut["repository_id"].(string), "ro")
+	operator := createTestConsoleAccount(t, s, "Operator", "operator")
+
+	shows := func(account ConsoleAccount, want ...string) {
+		t.Helper()
+		var got []string
+		for _, message := range accountRead(t, s, readConsolePrincipal(t, s, account), "ui_thread", Request{Key: root})["messages"].([]map[string]any) {
+			line := fmt.Sprint(message["body"], " from ", message["sender_id"], " to")
+			for _, recipient := range message["recipients"].([]map[string]any) {
+				line += fmt.Sprint(" ", cmp.Or(recipient["id"], recipient["name"]))
+			}
+			got = append(got, line)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%q, want %q", got, want)
+		}
+	}
+	shows(member, "a question from <nil> to "+iris, "the answer from "+iris+" to human")
+	shows(operator, "a question from "+sample+" to "+iris, "the answer from "+iris+" to "+sample+" human")
+	if _, err := s.db.Exec("UPDATE Agent SET retired_ms=1 WHERE id=?", sample); err != nil {
+		t.Fatal(err)
+	}
+	shows(operator, "a question from <nil> to "+iris, "the answer from "+iris+" to "+agentName(sampleOut)+" (retired) human")
 }

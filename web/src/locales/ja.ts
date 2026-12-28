@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "このビューには未読のスレッドがありません。",
     unreadOnly: "未読のみ",
     lastFrom: "最新: {{name}}",
+    alsoRelated: "{{repository}} にも関連",
     olderThreads: "以前のスレッド",
     unread: "未読 {{count}} 件",
     markAsRead: "既読にする",

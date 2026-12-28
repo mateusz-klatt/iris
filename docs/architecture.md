@@ -2386,8 +2386,10 @@ sessions receive the message and that wake may spend model budget in each.
 Thread replies retain their explicit address field.
 
 On a hub that names people, both forms also choose people, the sender included, from one repository,
-and say there that such mail is not private. A reply suggests the author of the message it answers,
-or, after the sender's own message, whom it named; a reply to mail between people suggests no agent.
+and say there that such mail is not private. A reply answers the thread's last message. After an
+agent's it suggests that agent. After one from the console it suggests the agents that it went to and
+its author, or, after the sender's own message, whom it named; a reply to mail between people suggests
+no agent.
 A message that names anyone goes through `POST /v1/ui/mail`, so a hub rolled back under an open tab
 refuses it whole. "Mail to you" lists the threads that name the reader, with its own unread count.
 Opening a thread marks the unread mail to the reader among the messages it shows; a passive refresh

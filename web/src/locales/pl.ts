@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Brak nieprzeczytanych wątków w tym widoku.",
     unreadOnly: "Tylko nieprzeczytane",
     lastFrom: "ostatnia: {{name}}",
+    alsoRelated: "Dotyczy też: {{repository}}",
     olderThreads: "Starsze wątki",
     unread: "Nieprzeczytane: {{count}}",
     markAsRead: "Oznacz jako przeczytane",

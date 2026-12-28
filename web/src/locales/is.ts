@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Engir ólesnir þræðir í þessu yfirliti.",
     unreadOnly: "Aðeins ólesnir",
     lastFrom: "síðustu: {{name}}",
+    alsoRelated: "Tengist einnig: {{repository}}",
     olderThreads: "Eldri þræðir",
     unread: "{{count}} ólesin",
     markAsRead: "Merkja sem lesið",

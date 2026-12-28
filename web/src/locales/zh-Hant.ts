@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "此檢視中沒有未讀的討論串。",
     unreadOnly: "僅顯示未讀",
     lastFrom: "最後一則來自：{{name}}",
+    alsoRelated: "也與 {{repository}} 相關",
     olderThreads: "較早的討論串",
     unread: "{{count}} 則未讀",
     markAsRead: "標記為已讀",

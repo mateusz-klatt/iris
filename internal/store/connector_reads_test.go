@@ -584,3 +584,21 @@ func TestCanceledConnectorProjectionReturnsNoPartialData(t *testing.T) {
 		}
 	}
 }
+
+// A page of a conversation for an assistant has a limit of bytes. It leaves out the IDs that the
+// console sends a reply to.
+func TestAnAssistantsPageOfAConversationHasNoAgentIDs(t *testing.T) {
+	f := newConnectorFixture(t)
+	reader := ConnectorPrincipalFor(f.tokens(t, "iris.read", 1).AccessToken, connectorTestResource)
+	sender, _ := session(t, f.s, 2)
+	sent := call(t, f.s, "messages", sendTo(sender, "one", "hello", f.agent))
+	page, err := f.s.CallAuthorized(t.Context(), reader, "ui_thread", Request{Key: sent["message_id"].(string)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := page["messages"].([]map[string]any)[0]
+	recipient := message["recipients"].([]map[string]any)[0]
+	if message["body"] != "hello" || message["sender_id"] != nil || recipient["name"] == nil || recipient["id"] != nil {
+		t.Fatalf("%v", message)
+	}
+}

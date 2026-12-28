@@ -1111,8 +1111,8 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 	id := r.Key
 	visible, args := t.visibleIn("m", r.RepositoryID)
 	originScope, originArgs := t.repositoryVisibleSQL("m.repository_id")
-	labelScope, labelArgs := t.repositoryVisibleSQL("a.repository_id")
-	messageArgs := append([]any{}, labelArgs...)
+	senderScope, senderArgs := t.repositoryVisibleSQL("a.repository_id")
+	messageArgs := append(append([]any{}, senderArgs...), senderArgs...)
 	messageArgs = append(messageArgs, originArgs...)
 	source := "Message m"
 	filter := " WHERE m.thread_id=? AND " + visible
@@ -1134,7 +1134,7 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 	} else {
 		messageArgs = append(append(messageArgs, id), args...)
 	}
-	rows, err := t.rows(prefix+`SELECT m.id,`+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END,m.subject,m.body,m.created_ms,m.reply_to,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,''),m.rowid FROM `+source+` JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`+filter+` ORDER BY m.created_ms,m.rowid`, messageArgs...)
+	rows, err := t.rows(prefix+`SELECT m.id,`+mailAgentLabel+`,CASE WHEN `+senderScope+` THEN `+mailAddress+` ELSE '' END,CASE WHEN `+senderScope+` THEN a.label ELSE '' END,m.subject,m.body,m.created_ms,m.reply_to,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,''),m.rowid FROM `+source+` JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`+filter+` ORDER BY m.created_ms,m.rowid`, messageArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1146,10 +1146,10 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 	var highWaterRowID int64
 	var highWaterID string
 	for rows.Next() {
-		var mid, sender, senderLabel, subject, body, repo, accountID, username, displayName, correspondence, connector string
+		var mid, sender, senderID, senderLabel, subject, body, repo, accountID, username, displayName, correspondence, connector string
 		var at, rowID int64
 		var reply sql.NullString
-		rows.Scan(&mid, &sender, &senderLabel, &subject, &body, &at, &reply, &repo, &accountID, &username, &displayName, &correspondence, &connector, &rowID)
+		rows.Scan(&mid, &sender, &senderID, &senderLabel, &subject, &body, &at, &reply, &repo, &accountID, &username, &displayName, &correspondence, &connector, &rowID)
 		if rowID > highWaterRowID {
 			highWaterRowID = rowID
 			highWaterID = mid
@@ -1157,6 +1157,10 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 		// The sender's repository, so a thread that crosses repositories shows where each message came from.
 		message := map[string]any{"id": mid, "thread_id": id, "sender": sender, "subject": subject, "body": body, "created_at": timestamp(sql.NullInt64{Int64: at, Valid: true}), "reply_to": reply.String}
 		putText(message, "sender_label", senderLabel)
+		if t.connector == nil {
+			// Where a member's console sends a reply. An assistant's page keeps its room for the text.
+			putText(message, "sender_id", senderID)
+		}
 		if repo != "" {
 			message["repository_id"] = repo
 			if sender == "human" {
@@ -1188,15 +1192,18 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 		recipientQueryArgs = append(recipientQueryArgs, m["id"])
 		recipientQueryArgs = append(recipientQueryArgs, recipientArgs...)
 		// Sends already limit a message to 100 recipients, so this is a complete list.
-		rows, err = t.rows(`SELECT `+mailAgentLabel+`,CASE WHEN `+recipientLabelScope+` THEN a.label ELSE '' END,d.state,`+duplicateOfLabel+` FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id JOIN Agent r ON r.id=d.reader_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name`, recipientQueryArgs...)
+		rows, err = t.rows(`SELECT `+mailAgentLabel+`,`+mailAddress+`,CASE WHEN `+recipientLabelScope+` THEN a.label ELSE '' END,d.state,`+duplicateOfLabel+` FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id JOIN Agent r ON r.id=d.reader_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name`, recipientQueryArgs...)
 		if err != nil {
 			return nil, err
 		}
 		defer func(rows *queryRows) { _ = rows.Close() }(rows)
 		for rows.Next() {
-			var name, label, state, duplicateOf string
-			rows.Scan(&name, &label, &state, &duplicateOf)
+			var name, address, label, state, duplicateOf string
+			rows.Scan(&name, &address, &label, &state, &duplicateOf)
 			recipient := map[string]any{"name": name, "state": state}
+			if t.connector == nil {
+				putText(recipient, "id", address)
+			}
 			putText(recipient, "label", label)
 			putText(recipient, "duplicate_of", duplicateOf)
 			recipients = append(recipients, recipient)

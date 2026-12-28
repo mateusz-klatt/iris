@@ -7,14 +7,15 @@ import { formatWhen, formatWhenShort } from "./i18n";
 import { ThreadRow } from "./ThreadRow";
 
 const iris: Repository = { id: "rp_iris", name: "iris", aliases: [] };
+const sample: Repository = { id: "rp_sample", name: "sample", aliases: [] };
 const anna: MessageAuthor = { sender_account_id: "ca_anna", sender_username: "anna", sender_display_name: "Anna" };
 const bob: MessageAuthor = { sender_account_id: "ca_bob", sender_username: "bob", sender_display_name: "" };
 const carol: Person = { id: "ca_carol", username: "carol", display_name: "Carol" };
 
-function show(fields: Partial<ThreadSummary>, { participant = "", repositories = [iris] } = {}) {
+function show(fields: Partial<ThreadSummary>, { participant = "", repositories = [iris], repositoryId = "" } = {}) {
   const item: ThreadSummary = { id: "ms_root", subject: "Rollout", participants: ["human", "claude-host"], count: 3, last_at: "2026-11-06T10:05:00Z", unread: 0, ...fields };
   const onOpen = vi.fn();
-  render(<ThreadRow item={item} repositories={repositories} participant={participant} selected={false} onOpen={onOpen} />);
+  render(<ThreadRow item={item} repositories={repositories} repositoryId={repositoryId} participant={participant} selected={false} onOpen={onOpen} />);
   const row = screen.getByRole("button", { name: /Open thread: Rollout$/ });
   return { row, onOpen, line: (name: "origin" | "participants") => row.querySelector(`.thread-${name}`)?.textContent };
 }
@@ -60,6 +61,25 @@ describe("a conversation in the list", () => {
     expect(show({}).line("origin")).toBe("3 messages");
     cleanup();
     expect(show({ repository_id: "rp_gone" }).line("origin")).toBe("3 messages");
+  });
+
+  it("says why a conversation of another project is in the list", () => {
+    const repositories = [iris, sample];
+    const badge = () => document.querySelector(".thread-related")?.textContent;
+    const { row, line } = show({ repository_id: "rp_sample", participants: ["claude-host"], last_message: { sender: "claude-host" } }, { repositories, repositoryId: "rp_iris" });
+    expect(line("origin")).toMatch(/^sample/);
+    expect(row.querySelector(".thread-row-bottom")).toHaveTextContent(/^Also related to iris$/);
+    cleanup();
+    // Its own project needs no reason, and neither does the list of all of them.
+    show({ repository_id: "rp_iris" }, { repositories, repositoryId: "rp_iris" });
+    expect(badge()).toBeUndefined();
+    cleanup();
+    show({ repository_id: "rp_sample" }, { repositories });
+    expect(badge()).toBeUndefined();
+    cleanup();
+    // This account can't read the project where it began, so the row names none that would need a reason.
+    show({}, { repositories, repositoryId: "rp_iris" });
+    expect(badge()).toBeUndefined();
   });
 
   it("marks mail to the reader whether or not they have read it, and shared mail only while it is unread", () => {

@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Inga olästa trådar i den här vyn.",
     unreadOnly: "Endast olästa",
     lastFrom: "senaste: {{name}}",
+    alsoRelated: "Gäller även {{repository}}",
     olderThreads: "Äldre trådar",
     unread: "Olästa: {{count}}",
     markAsRead: "Markera som läst",

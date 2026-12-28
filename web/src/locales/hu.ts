@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Ebben a nézetben nincsenek olvasatlan szálak.",
     unreadOnly: "Csak olvasatlan",
     lastFrom: "utolsó: {{name}}",
+    alsoRelated: "Ehhez is kapcsolódik: {{repository}}",
     olderThreads: "Régebbi szálak",
     unread: "{{count}} olvasatlan",
     markAsRead: "Megjelölés olvasottként",

@@ -390,6 +390,7 @@ const resources = {
         emptyUnread: "No unread threads in this view.",
         unreadOnly: "Only unread",
         lastFrom: "last: {{name}}",
+        alsoRelated: "Also related to {{repository}}",
         olderThreads: "Older threads",
         unread: "{{count}} unread",
         markAsRead: "Mark as read",

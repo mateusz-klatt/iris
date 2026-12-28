@@ -101,6 +101,7 @@ export const threadDetail: ThreadDetail = {
     {
       id: "ms_root",
       sender: "claude-host",
+      sender_id: "ag_claude",
       recipients: [{ name: "human", state: "pending" }],
       subject: "Rollout check",
       body: [

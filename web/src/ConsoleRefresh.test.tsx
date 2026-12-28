@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1265,90 +1265,6 @@ describe("console refresh scheduling", () => {
     } finally {
       visibility.restore();
       tracker.stop();
-    }
-  });
-
-  it("resolves a member's stale reply suggestion when overview updates unless edited", async () => {
-    vi.useFakeTimers();
-    const memberSession: AccountSession = {
-      csrf: "member-csrf",
-      created_ms: 1,
-      expires_ms: 9999999999999,
-      account: { id: "ca_member", username: "reader", display_name: "Reader", role: "member", disabled: false, ui_locale: "en", correspondence_locale: "en", edit_revision: 1 },
-    };
-    const baseOverview = {
-      ...sessionOverview,
-      repositories: sessionOverview.repositories.map((repo) => ({ ...repo, console_access: "rw" as const })),
-    };
-    const newAgent = { ...sessionOverview.agents[0]!, id: "ag_codex", name: "codex-new" };
-    const sent: unknown[] = [];
-    for (const editedBeforeUpdate of [false, true]) {
-      window.history.replaceState(null, "", "#/messages");
-      let onFrame: ((frame: WatchFrame) => void) | undefined;
-      let overviewCalls = 0;
-      let threadCalls = 0;
-      const delayedOverview = deferred<Response>();
-      server.use(
-        http.get("*/v1/ui/session", () => HttpResponse.json(memberSession)),
-        http.get("*/v1/ui/overview", () => {
-          overviewCalls++;
-          return overviewCalls === 2 ? delayedOverview.promise : HttpResponse.json(baseOverview);
-        }),
-        http.get("*/v1/ui/threads/:id", () => {
-          threadCalls++;
-          return HttpResponse.json({
-            ...threadDetail,
-            messages: [{ ...threadDetail.messages[0]!, sender: "codex-new" }],
-          });
-        }),
-        http.post("*/v1/ui/messages", async ({ request }) => {
-          sent.push(await request.json());
-          return new HttpResponse(null, { status: 204 });
-        }),
-      );
-      const { unmount } = render(<App connect={(frame) => { onFrame = frame; return () => {}; }} />);
-      await flushFakeNetwork();
-      fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), { target: { value: "rp_iris" } });
-      await flushFakeNetwork();
-
-      // Start an overview refresh before opening so the thread detail resolves against the old directory first.
-      act(() => onFrame?.({ cursor: 2, kind: "changed" }));
-      fireEvent.click(screen.getByRole("button", { name: /Open thread: Rollout check/ }));
-      await flushFakeNetwork();
-      const replyForm = screen.getByRole("heading", { name: "Reply" }).closest("form")!;
-      expect(within(replyForm).getByRole("alert")).toHaveTextContent("codex-new");
-      expect(threadCalls).toBe(1);
-
-      if (editedBeforeUpdate) {
-        fireEvent.change(within(replyForm).getByRole("textbox", { name: "Message" }), { target: { value: "Keep my edit" } });
-        fireEvent.click(within(replyForm).getByRole("checkbox", { name: /claude-host/ }));
-      }
-
-      // Overview adds codex-new without re-fetching thread detail.
-      await act(async () => {
-        delayedOverview.resolve(HttpResponse.json({
-          ...baseOverview,
-          agents: [...baseOverview.agents, newAgent],
-        }));
-      });
-      await flushFakeNetwork();
-      expect(threadCalls).toBe(1);
-
-      if (!editedBeforeUpdate) {
-        expect(within(replyForm).queryByRole("alert")).toBeNull();
-        expect(within(replyForm).getByRole("checkbox", { name: /codex-new/ })).toBeChecked();
-        fireEvent.change(within(replyForm).getByRole("textbox", { name: "Message" }), { target: { value: "Send to resolved id" } });
-        fireEvent.click(within(replyForm).getByRole("button", { name: "Review" }));
-        fireEvent.click(within(replyForm).getByRole("button", { name: "Reply" }));
-        await flushFakeNetwork();
-        expect(sent.at(-1)).toMatchObject({ to: ["ag_codex"], body: "Send to resolved id" });
-      } else {
-        expect(within(replyForm).getByRole("textbox", { name: "Message" })).toHaveValue("Keep my edit");
-        expect(within(replyForm).getByRole("checkbox", { name: /claude-host/ })).toBeChecked();
-        expect(within(replyForm).getByRole("checkbox", { name: /codex-new/ })).not.toBeChecked();
-      }
-      unmount();
-      server.resetHandlers();
     }
   });
 

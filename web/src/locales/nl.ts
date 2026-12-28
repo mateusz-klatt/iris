@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Geen ongelezen gesprekken in deze weergave.",
     unreadOnly: "Alleen ongelezen",
     lastFrom: "laatste: {{name}}",
+    alsoRelated: "Gaat ook over {{repository}}",
     olderThreads: "Oudere gesprekken",
     unread: "{{count}} ongelezen",
     markAsRead: "Markeren als gelezen",

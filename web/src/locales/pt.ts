@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "Não há conversas por ler nesta vista.",
     unreadOnly: "Só por ler",
     lastFrom: "última: {{name}}",
+    alsoRelated: "Também relacionada com {{repository}}",
     olderThreads: "Conversas mais antigas",
     unread: "{{count}} por ler",
     markAsRead: "Marcar como lida",

@@ -219,14 +219,41 @@ describe("console reply draft", () => {
     });
   });
 
-  it("addresses a follow-up to the other party, not back to the operator", async () => {
+  it("addresses a follow-up to whom the operator wrote last, not to the agent that wrote before", async () => {
+    const user = userEvent.setup({ delay: null });
+    const bodies: unknown[] = [];
+    server.use(
+      http.post("*/v1/ui/messages", async ({ request }) => {
+        bodies.push(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
     serveThread([
-      ...threadDetail.messages,
-      message("ms_mine", "human", ["claude-host"]),
+      message("ms_root", "claude-host", ["human"]),
+      message("ms_mine", "human", ["codex-host", "kimi-host"]),
+    ]);
+    const detail = await openThread(watched().connect);
+    await user.type(detail.getByRole("textbox", { name: "Message" }), "And one more thing.");
+    await reviewAndSend(user, detail, "Reply");
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ to: ["codex-host", "kimi-host"], reply_to: "ms_mine" });
+  });
+
+  // After a mailbox handover one session has two of the addresses, and it would get a reply twice.
+  it("leaves out the address whose copy a handover settled", async () => {
+    serveThread([
+      {
+        ...message("ms_root", "human", []),
+        recipients: [
+          { name: "claude-host", state: "acked", duplicate_of: "claude-host-2" },
+          { name: "claude-host-2", state: "acked" },
+          { name: "codex-host", state: "pending" },
+        ],
+      },
     ]);
     const detail = await openThread(watched().connect);
     expect(detail.getByRole("textbox", { name: "Recipients" })).toHaveValue(
-      "claude-host",
+      "claude-host-2, codex-host",
     );
   });
 

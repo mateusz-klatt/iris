@@ -280,6 +280,7 @@ const translation = {
     emptyUnread: "此视图中没有未读的会话。",
     unreadOnly: "仅显示未读",
     lastFrom: "最后一条来自：{{name}}",
+    alsoRelated: "也与 {{repository}} 相关",
     olderThreads: "更早的会话",
     unread: "{{count}} 条未读",
     markAsRead: "标记为已读",
