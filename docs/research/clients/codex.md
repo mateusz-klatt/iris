@@ -12,6 +12,8 @@
 
 [DOCS https://developers.openai.com/codex/hooks/] Additional events: PermissionRequest, Pre/PostCompact, SubagentStart/Stop, Interrupt, Pre/PostModelRequest. Command and `mcp_tool` handlers work; `commandWindows` overrides Windows command text; prompt/agent handlers are skipped. Regex matchers cover tool aliases, start source, compaction trigger, end reason and subagent type. Async handlers cannot control operations or start idle turns. Defaults: 600s, except SessionEnd/Interrupt 1s, maximum 3s. Project trust **and** content-hash hook trust are required; `/hooks` reviews hooks. Hook sources merge across active layers and plugins; managed hooks are trusted by policy.
 
+[MEASURED 2026-12-28, Codex 0.180.0, Linux] A shell command that changes a file and exits with 3 fires the ordinary PostToolUse. There is no event for a tool that failed: `PostToolUseFailure` in the hooks table is refused as an unknown configuration field.
+
 [SOURCE https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/hooks/src/events/pre_tool_use.rs] Exit 0 JSON supports allow/deny and context; exit 2 with stderr blocks. Other errors fail open. `ask` and `continue:false` are unsupported here. SessionStart/UserPromptSubmit context uses `hookSpecificOutput.additionalContext`; Stop continuation uses `decision:block,reason`.
 
 [DOCS https://developers.openai.com/codex/config-basic/] Ordinary settings precedence: CLI, nearest trusted project, selected profile, user, cloud defaults, system, built-ins; managed constraints bound settings. Hooks merge rather than following replacement precedence.

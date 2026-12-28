@@ -20,11 +20,11 @@ func TestAReconcileReturnsOnlyOnceItsFirstOutcomeIsRecorded(t *testing.T) {
 	r.Find = func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: ev.CWD}, nil }
 	r.Memory = newFileMemory(t)
 	var budget context.Context
-	r.shellTimeout = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	r = r.WithTestShellTimeout(func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
 		ctx, end := handTimeout(parent, d)
 		budget = ctx
 		return ctx, end
-	}
+	})
 	held, release, waiting := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	r.settling = func(first bool) {
 		if first {

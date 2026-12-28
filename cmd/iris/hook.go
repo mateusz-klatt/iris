@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"io"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
@@ -17,6 +19,10 @@ import (
 // machine runs it.
 var hookShellDeadline time.Duration
 
+// hookShellTimeout starts that budget. Nil, as in every real hook, leaves it at context.WithTimeout.
+// A test's child hook replaces it when the test ends the budget itself.
+var hookShellTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+
 // hookAfter, hookLogAfter, and hookConfigAfter replace hook.Runner's deadline, failure-log, and
 // failure-config waits in tests. Nil, as in every real hook, leaves each wait at time.After.
 var (
@@ -25,7 +31,12 @@ var (
 	hookConfigAfter func(time.Duration) <-chan time.Time
 )
 
+// tieGits keeps a late git from going on after the hook on Windows. A process cannot undo it, so
+// only the hook command calls it, and a test that runs that command in its own process replaces it.
+var tieGits = gitinfo.EndWithThisProcess
+
 func runHook(args []string) int {
+	tieGits()
 	return runHookIO(args, os.Stdin, os.Stdout, os.Stderr, os.Getenv, hook.DefaultDeadline)
 }
 
@@ -52,7 +63,7 @@ func runHookIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		Hub:           &hubclient.Client{Config: cfg, HTTP: hubclient.HedgedClient()},
 		Deadline:      deadline,
 		ShellDeadline: hookShellDeadline,
-	}).WithTestWaits(hookAfter, hookLogAfter, hookConfigAfter).Run()
+	}).WithTestWaits(hookAfter, hookLogAfter, hookConfigAfter).WithTestShellTimeout(hookShellTimeout).Run()
 	// An empty write can still wait for the descriptor's write lock.
 	if len(out.Stdout) != 0 {
 		_, _ = stdout.Write(out.Stdout)

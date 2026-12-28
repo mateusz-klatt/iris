@@ -77,6 +77,11 @@ Live experiment: nested `kimi -p` runs in a throwaway `$KIMI_CODE_HOME` inside t
   PostToolUse captured. [MEASURED fixtures/log.jsonl] SessionEnd was NOT observed on `-p`
   completion. [MEASURED]
 - Trust: none for user-level hooks; plugins install via TUI `/plugins install` only. [DOCS]
+- A tool that fails: `PostToolUseFailure`, "Triggered after a tool fails or is blocked". [DOCS
+  customization/hooks.html] The program of 2.11.1 fires it instead of PostToolUse when a tool
+  returns an error, and its Bash returns an error for a non-zero exit code. Unlike the entry on
+  async above, it starts this hook without waiting for it. [READ in the installed program on
+  2026-12-28; not run, not captured]
 
 ### A2 Spawn mechanics
 

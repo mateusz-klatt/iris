@@ -51,7 +51,7 @@ func (s *Stopper) Stop() {
 func start(ctx context.Context, cmd *exec.Cmd) (finish func(), err error) {
 	s, ok := ctx.Value(stopperKey{}).(*Stopper)
 	if !ok {
-		return func() {}, cmd.Start()
+		return launch(cmd)
 	}
 	cancel, once, cancelErr := cmd.Cancel, sync.Once{}, error(nil)
 	cmd.Cancel = func() error {
@@ -63,7 +63,8 @@ func start(ctx context.Context, cmd *exec.Cmd) (finish func(), err error) {
 	if s.stopped {
 		return nil, errStopped
 	}
-	if err := cmd.Start(); err != nil {
+	ended, err := launch(cmd)
+	if err != nil {
 		return nil, err
 	}
 	s.running[cmd] = true
@@ -71,6 +72,7 @@ func start(ctx context.Context, cmd *exec.Cmd) (finish func(), err error) {
 		s.mu.Lock()
 		delete(s.running, cmd)
 		s.mu.Unlock()
+		ended()
 	}, nil
 }
 

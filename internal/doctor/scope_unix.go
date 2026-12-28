@@ -15,9 +15,9 @@ func scopeReport(tokenFile string, now time.Time) []string {
 	return scopeLines(hook.ScopeHints(tokenFile, now))
 }
 
-// scopeLines says, for each worktree with a breaker, which scope it suggests and why, when a full
-// status is tried again, and the last one recorded as succeeding there; then what reduced scope
-// and the hint cannot do.
+// scopeLines says, for each worktree with a breaker, which scope it suggests and why, when the next
+// full attempt is due, and the last one recorded as succeeding there; then what reduced scope and
+// the hint cannot do.
 func scopeLines(hints []hook.ScopeHint) []string {
 	if len(hints) == 0 {
 		return nil
@@ -29,9 +29,9 @@ func scopeLines(hints []hook.ScopeHint) []string {
 		case h.Suggested:
 			next := h.NextFull.Format(time.RFC3339)
 			if h.Due {
-				next = "the next shell command"
+				next = "now"
 			}
-			line = fmt.Sprintf("%s: the breaker suggests reduced scope, because %s; next try of a full status: after %s", h.Worktree, h.Reason, next)
+			line = fmt.Sprintf("%s: the breaker suggests reduced scope, because %s; next full attempt due: %s", h.Worktree, h.Reason, next)
 		case h.Reduced:
 			line = fmt.Sprintf("%s: the breaker tripped because %s, and the next shell command tries full scope again", h.Worktree, h.Reason)
 		default:

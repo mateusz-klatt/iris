@@ -44,6 +44,14 @@ set [DOCS]. A timeout on `PreToolUse` lets the tool proceed [DOCS].
 Project hooks need folder trust in interactive mode. The dialog's default selection is
 "No, exit" [MEASURED]. `-p` skips the dialog [MEASURED].
 
+A tool that fails after it has started fires `PostToolUseFailure` and no `PostToolUse` [DOCS
+https://code.claude.com/docs/en/hooks#posttoolusefailure]. A shell command with a non-zero exit code
+is such a failure: `echo probe > b.txt; exit 3` left the file and fired only this event, with
+`error: "Exit code 3"`, `is_interrupt: false` and `duration_ms` beside the fields of `PostToolUse`
+[MEASURED 2026-12-28, 2.1.358, Linux and macOS]. The event takes
+`hookSpecificOutput.additionalContext`. It does not fire for a call that was refused before it
+started, or for a tool that the user cancels while it runs [DOCS same].
+
 ### A2 Spawn mechanics
 
 Hook and stdio MCP server are both direct children of the same `claude` pid [MEASURED].
@@ -69,6 +77,13 @@ headless run still needs the Iris tools allowed by name, as `iris doctor --live`
 A plugin has `.claude-plugin/plugin.json` and can bundle `hooks/hooks.json`, `.mcp.json`,
 `skills/`, `monitors/monitors.json` and `bin/` [DOCS]. Install with `claude plugin marketplace
 add` and `claude plugin install`, both non-interactive [MEASURED `claude plugin --help`].
+
+A plugin from a marketplace in a local folder is read from that folder, not from a copy. An open
+session keeps the hooks it started with when the folder changes. After `/reload-plugins` it runs the
+new ones. The plugin's stdio MCP server and its monitor run on, and no second one starts.
+`/mcp reconnect plugin:<plugin>:<server>` starts the server again with the same
+`CLAUDE_CODE_SESSION_ID`. Only the end of the session ends the monitor. With `-p` the reload works
+and the reconnect is refused [MEASURED 2026-12-28, 2.1.358, Linux].
 
 ### A5 Wake-up: the plugin monitor
 

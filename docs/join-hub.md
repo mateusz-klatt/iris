@@ -221,6 +221,22 @@ iris doctor
 `go install` puts `iris.exe` in `$(go env GOPATH)\bin`, which may not be on PATH. The second line above
 fixes that for this window only. To run `iris` in later windows, add the directory to your user PATH.
 
+## After an update
+
+Replace the `iris` file and run `iris doctor`. Where it says that the configuration differs from what
+`iris integrate` installs, run `iris integrate <client>`. Sessions that start afterwards use the new
+version for everything.
+
+In a session that is already open, every hook runs the new program at once, because each hook is a
+process of its own. Two commands typed into an open Claude Code session bring the rest:
+
+1. `/reload-plugins` takes hooks that the new version has added or changed.
+2. `/mcp reconnect plugin:iris:iris` starts `iris mcp` again, and with it the tools of the new version.
+
+The session keeps its name and its claims (measured on Linux with Claude Code 2.1.358, from Iris 1.8.2
+to 1.9.1). The monitor that announces new mail runs the old program until the session ends. That is
+allowed: a hub serves [clients of earlier 1.x versions](compatibility.md).
+
 ## Checking it
 
 Iris protects edits made on the machine where the client's hooks run. When a client runs its tools
@@ -250,9 +266,10 @@ invalid name never leaves the machine, and it stores no report:
 MCP entry, with the current `iris` path. Doctor renders that configuration without writing anything
 and compares it with the files, so your own hooks beside Iris's and a client's own reformatting do
 not count. When something differs, such as a hook removed by hand, a hook timeout from an older
-Iris, or an `iris` binary that has moved, the row is `needs_human` and names the files: run
-`iris integrate <client>` again. This checks configuration only. It cannot show that the
-client loads it; `iris doctor --live` does that.
+Iris, an event that an older Iris did not register, or an `iris` binary that has moved, the row is
+`needs_human` and names the files: run `iris integrate <client>` again, and see
+[After an update](#after-an-update) for sessions that are open. This checks configuration only. It
+cannot show that the client loads it; `iris doctor --live` does that.
 
 The canary proves one more thing. Doctor runs the configured hook command with a random value in
 `IRIS_DOCTOR_NONCE`, and only `iris hook` answers it, on stderr, for doctor's own `iris-canary`
@@ -338,8 +355,8 @@ When it is a full `git status` that keeps running past the budget, the hook reco
 worktree to use a reduced scope until a full status fits again (ADR 018). A reduced status leaves
 tracked edits inside submodules out, so the rest of the worktree can be reconciled again, if the hub
 takes reduced snapshots and the reduced status itself fits the budget. Doctor then prints a
-`shell scope:` line for the worktree: the scope its breaker suggests and why, when a full status is
-tried again, and the last recorded one that succeeded. A last `shell scope: limits:` line says what
+`shell scope:` line for the worktree: the scope its breaker suggests and why, when the next full
+attempt is due, and the last recorded one that succeeded. A last `shell scope: limits:` line says what
 reduced scope does not see and when a hook runs full scope anyway. A reduced snapshot the hook could
 not take, because the index changed while it was read, is graded like a reconcile past its budget.
 On Windows every reconcile runs full scope.

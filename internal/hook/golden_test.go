@@ -399,6 +399,20 @@ var fixtureWant = map[string]decoded{
 		kind: KindPostTool, session: "00000000-0000-7000-8000-000000000608", cwd: proj,
 		tool: "request_user_input_async", class: ClassOther, call: "call_00000000000000000000000000000608",
 	},
+	// The same command, which changes a file and then exits with 3, on Linux on 2026-12-28 (#1011).
+	// Claude Code has an event of its own for it, the other two send the ordinary one.
+	"claude/PostToolUseFailure-bash-2.1.358.json": {
+		kind: KindPostToolFailure, session: "88fefaf7-3169-4888-b0f3-810d687dcb63", cwd: proj,
+		tool: "Bash", class: ClassShell, command: "echo probe > b.txt; exit 3", call: "toolu_01PfaKbL7MuKjFifZgEjLD6Y",
+	},
+	"codex/PostToolUse-bash-failed-0.180.0.json": {
+		kind: KindPostTool, session: "01a2bd14-0487-7992-ba5a-ad6ed796a86f", cwd: proj,
+		tool: "Bash", class: ClassShell, command: "echo probe > b.txt; exit 3", call: "exec-7dcd9e73-fe87-498f-813d-4ba85f4cfcce",
+	},
+	"antigravity/post_tool_use_command_failed_1.6.4.json": {
+		kind: KindPostTool, session: "3f94d9a0-852c-46f7-a9ff-e5cef4760b78", cwd: proj,
+		tool: "run_command", class: ClassShell, command: "echo probe > b.txt; exit 3", call: "5",
+	},
 
 	"claude/PostToolUse-bash.json":                   {kind: KindPostTool, session: claudeSession, cwd: proj, tool: "Bash", class: ClassShell, command: "printf shell_ok", call: "toolu_01ECwF1dVgjgN9pZRc5Veud4"},
 	"claude/PostToolUse-mcp__iris_probe__probe.json": {kind: KindPostTool, session: claudeSession, cwd: proj, tool: "mcp__iris-probe__probe", class: ClassMCP, call: "toolu_01VZQc8PJf7R4RUQzfncvpbL"},

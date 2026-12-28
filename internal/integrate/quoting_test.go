@@ -326,7 +326,7 @@ func TestOldSpellingCompatibilityOnWindows(t *testing.T) {
 			t.Fatal(err)
 		}
 		files, _ := c.Files(l)
-		events := []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"}
+		events := []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd"}
 
 		writeOld := func() {
 			var body strings.Builder
