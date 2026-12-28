@@ -210,14 +210,23 @@ func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Closing the listener also ends a process that was not accepted yet.
-			defer func() { _ = listener.Close(); _ = beside.Wait() }()
+			defer func() { _ = listener.Close(); _ = beside.Process.Kill(); _ = beside.Wait() }()
 			payload, _ := json.Marshal(map[string]any{"session_id": "late", "cwd": root, "tool_name": "Bash", "tool_use_id": "t", "tool_input": map[string]string{"command": "make"}})
 			var stdout, stderr bytes.Buffer
-			child := exec.Command(os.Args[0], "-test.run=^TestNothingOfGitOutlivesALateHook$")
+			ctx, cancel := context.WithTimeout(t.Context(), hangLimit)
+			defer cancel()
+			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNothingOfGitOutlivesALateHook$")
+			child.WaitDelay = hangLimit
 			child.Env = append(os.Environ(), "IRIS_TEST_HOOK_CHILD=1", "IRIS_CHILD_HOW="+tc.how, "IRIS_CHILD_HUB_URL="+hub.URL)
 			child.Stdin, child.Stdout, child.Stderr = bytes.NewReader(payload), &stdout, &stderr
 			if err := child.Start(); err != nil {
 				t.Fatal(err)
+			}
+			// endHook ends the hook when the test cannot go on, and returns what it wrote to stderr.
+			endHook := func() string {
+				cancel()
+				_ = child.Wait()
+				return stderr.String()
 			}
 
 			peers := map[string]net.Conn{}
@@ -225,19 +234,21 @@ func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 				_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(hangLimit))
 				conn, err := listener.Accept()
 				if err != nil {
-					t.Fatalf("no further process beside %v: %v", peers, err)
+					t.Fatalf("no further process beside %v: %v\n%s", peers, err, endHook())
 				}
 				defer func() { _ = conn.Close() }()
+				_ = conn.SetReadDeadline(time.Now().Add(hangLimit))
 				role := ""
 				for b := []byte{0}; !strings.HasSuffix(role, "\n"); role += string(b) {
 					if _, err := io.ReadFull(conn, b); err != nil {
-						t.Fatalf("a process ended after %q: %v", role, err)
+						t.Fatalf("a process did not say its role, only %q: %v\n%s", role, err, endHook())
 					}
 				}
+				_ = conn.SetReadDeadline(time.Time{})
 				peers[strings.TrimSpace(role)] = conn
 			}
 			if peers["hook"] == nil || peers["beside"] == nil || peers[tc.fromGit] == nil {
-				t.Fatalf("processes: %v", peers)
+				t.Fatalf("processes: %v\n%s", peers, endHook())
 			}
 
 			tc.end(child, peers["hook"])
