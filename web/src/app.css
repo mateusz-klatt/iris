@@ -114,6 +114,8 @@ textarea {
 }
 
 select {
+  /* In WebKit a chosen text that is longer than the box would otherwise widen the page. */
+  overflow: hidden;
   padding: 0 2.25rem 0 0.75rem;
 }
 
