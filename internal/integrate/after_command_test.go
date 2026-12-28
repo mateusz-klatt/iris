@@ -34,7 +34,7 @@ func TestEveryIntegrationRunsIrisAfterACommand(t *testing.T) {
 				t.Fatal(err)
 			}
 			installed := string(mustRead(t, hookFile(t, c, l)))
-			registered := installed
+			var registered string
 			if c.Name() == Kimi {
 				registered = tomlCommand(installed, capture.event)
 			} else {
