@@ -151,6 +151,11 @@ does not reproduce it. For a release it names the image by digest, as
 hosts that build their own image ([below](#building-on-the-host)). The public hub does not run from
 it. Below, `<host-compose>` stands for the host's file.
 
+Don't give the container less than Docker's default CPU weight (`cpu_shares` 1024). The hub needs little
+of the CPU, but every session waits for its answers, and with a lower weight it gets its turn later
+whenever the machine is busy. `docker update --cpu-shares 1024 iris` changes a running container without
+a restart.
+
 To deploy release `<tag>`, in one shell on the hub's machine:
 
 1. Pull and verify the image as described in
