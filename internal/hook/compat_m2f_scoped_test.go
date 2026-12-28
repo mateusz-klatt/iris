@@ -1,4 +1,4 @@
-//go:build compat && !windows
+//go:build compat
 
 package hook
 

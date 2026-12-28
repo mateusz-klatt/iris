@@ -1,5 +1,3 @@
-//go:build !windows
-
 package hook
 
 import (
@@ -80,13 +78,16 @@ func digest(s string) string {
 func (m fileMemory) Capable(hub string) bool { return m.read(m.capability(hub)) == "shell_scope" }
 
 // SetCapable is best effort: a lost write costs one registration before the next reduced
-// snapshot, or one refused request after a rollback.
+// snapshot, or one refused request after a rollback. A hub that is known to take them is not written
+// down again, because every hook that registers comes here, and on Windows a write takes about a
+// millisecond.
 func (m fileMemory) SetCapable(hub string, capable bool) {
-	if !capable {
+	switch {
+	case !capable:
 		_ = os.Remove(m.capability(hub))
-		return
+	case !m.Capable(hub):
+		_ = m.write(m.capability(hub), "shell_scope")
 	}
-	_ = m.write(m.capability(hub), "shell_scope") // best effort, as before: a lost write asks the hub again
 }
 
 // Breaker reads a worktree's breaker. A file that is missing, unreadable or not this version's
@@ -95,8 +96,13 @@ func (m fileMemory) Breaker(worktree string) (breaker, bool) {
 	return readBreaker(m.breakerFile(worktree))
 }
 
+// breakerReadLimit bounds a breaker's file. Most of it is the worktree's path.
+const breakerReadLimit = 64 << 10
+
+// readBreaker does not keep another hook from replacing the file meanwhile, which os.ReadFile
+// would on Windows.
 func readBreaker(path string) (breaker, bool) {
-	raw, err := os.ReadFile(path)
+	raw, err := readRegularBoundedBytesDeadline(path, breakerReadLimit, nil, time.Time{})
 	var b breaker
 	if err != nil || json.Unmarshal(raw, &b) != nil || b.V != 1 || (b.Scope != scopeFull && b.Scope != scopeReduced) {
 		return breaker{}, false
@@ -291,7 +297,7 @@ func (r Runner) reducedDue(ev Event, repo gitinfo.Repo, state *runState, run *sh
 }
 
 // withoutSubmodules is whether the index is the one that a hook has listed without finding a submodule.
-// One that can't be read is not, and the reduced reconcile then says why.
+// One that can't be read is not, and the reduced reconcile then runs full.
 func (r Runner) withoutSubmodules(b breaker, index string) bool {
 	if b.NoSubmodules == "" {
 		return false
@@ -451,7 +457,8 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 	index := filepath.Join(repo.GitDir, "index")
 	before, err := r.indexID(index)
 	if err != nil {
-		return out, true, hookFailure(shellScopeUnknown)
+		// Nothing can vouch for a reduced snapshot here, for example on FAT, which keeps no change time.
+		return r.shellFull(ctx, plain, ev, repo, state, run, call)
 	}
 	set, err := r.gitlinks(ctx, repo.Worktree)
 	if err != nil {

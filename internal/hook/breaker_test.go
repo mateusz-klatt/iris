@@ -1,5 +1,3 @@
-//go:build !windows
-
 package hook
 
 import (
@@ -80,7 +78,7 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 		Hub: f.hub, Memory: f.m,
 		Find:     func(string) (gitinfo.Repo, error) { return f.repo, nil },
 		Gitlinks: func(context.Context, string) ([]string, error) { return []string{"lib"}, nil },
-		IndexID:  func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{Device: 1, Inode: 2, Size: 4}, nil },
+		IndexID:  func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{File: "1:2", Size: 4}, nil },
 		Now:      f.now,
 		Getenv:   func(key string) string { return f.env[key] },
 		// A budget ends only where a stand-in runs it out: a loaded runner once spent all 20 ms
@@ -900,13 +898,12 @@ func TestReducedScopeIsChosenOnlyWhenItCanBeVouchedFor(t *testing.T) {
 }
 
 // A reduced snapshot is sent only when the index read before the gitlinks and after the status
-// is one generation: the same device, inode, size, times and last 32 bytes. Anything else, or a
+// is one generation: the same file, size, times and last 32 bytes. Anything else, or a second
 // read that fails, sends nothing and records why (ADR 018).
 func TestAReducedSnapshotNeedsOneIndexGeneration(t *testing.T) {
-	one := gitinfo.IndexID{Device: 1, Inode: 2, Size: 100, Modified: 3, Changed: 4, Tail: [32]byte{9}}
-	device, inode, size, modified, changed, rewritten, skipHash := one, one, one, one, one, one, one
-	device.Device++
-	inode.Inode++
+	one := gitinfo.IndexID{File: "1:2", Size: 100, Modified: 3, Changed: 4, Tail: [32]byte{9}}
+	file, size, modified, changed, rewritten, skipHash := one, one, one, one, one, one
+	file.File = "1:3"
 	size.Size++
 	modified.Modified++
 	changed.Changed++
@@ -916,20 +913,18 @@ func TestAReducedSnapshotNeedsOneIndexGeneration(t *testing.T) {
 	cases := []struct {
 		name          string
 		first, second gitinfo.IndexID
-		errs          [2]error
+		secondErr     error
 		linksErr      error
 		sent          bool
 	}{
 		{name: "one generation", first: one, second: one, sent: true},
-		{name: "one generation without a checksum, by its five fields", first: skipHash, second: skipHash, sent: true},
-		{name: "another device", first: one, second: device},
-		{name: "another inode", first: one, second: inode},
+		{name: "one generation without a checksum, by its other fields", first: skipHash, second: skipHash, sent: true},
+		{name: "another file", first: one, second: file},
 		{name: "another size", first: one, second: size},
 		{name: "another modification time", first: one, second: modified},
 		{name: "another change time", first: one, second: changed},
-		{name: "rewritten with the same five fields", first: one, second: rewritten},
-		{name: "unreadable before", errs: [2]error{unreadable, nil}},
-		{name: "unreadable after", first: one, errs: [2]error{nil, unreadable}},
+		{name: "rewritten with the same other fields", first: one, second: rewritten},
+		{name: "unreadable after", first: one, secondErr: unreadable},
 		{name: "gitlinks that cannot be read whole", first: one, second: one, linksErr: unreadable},
 	}
 	for _, tc := range cases {
@@ -944,9 +939,9 @@ func TestAReducedSnapshotNeedsOneIndexGeneration(t *testing.T) {
 				}
 				f.hub.note("index")
 				if reads.Add(1) == 1 {
-					return tc.first, tc.errs[0]
+					return tc.first, nil
 				}
-				return tc.second, tc.errs[1]
+				return tc.second, tc.secondErr
 			}
 			f.r.Gitlinks = func(context.Context, string) ([]string, error) {
 				f.hub.note("gitlinks")
@@ -976,6 +971,31 @@ func TestAReducedSnapshotNeedsOneIndexGeneration(t *testing.T) {
 				t.Fatalf("sent %+v", got)
 			}
 		})
+	}
+}
+
+// Where the index has no generation to begin with, as on a file system that keeps no change time, the
+// same hook takes the full status, which needs none. It makes no difference then whether the breaker
+// names an index without submodules (ADR 018).
+func TestAnIndexWithoutAGenerationLeavesTheHookFull(t *testing.T) {
+	for _, named := range []string{"", "another index"} {
+		f := newScopeFixture(t)
+		f.reduced(time.Minute)
+		f.warm()
+		b, _ := f.breaker()
+		b.NoSubmodules = named
+		f.m.SetBreaker(f.key(), b)
+		f.r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{}, errors.New("no change time") }
+		out, state := f.run(f.quickGit(map[string]string{"a.txt": "??"}), time.Hour)
+		if stage, err := state.snapshot(); err != nil || !isAllow(out) {
+			t.Fatalf("named %q: %s: %v: %s", named, stage, err, out.Stdout)
+		}
+		if calls := f.hub.calls(); !slices.Equal(calls, []string{"status full", "one-call"}) {
+			t.Fatalf("named %q: calls %v", named, calls)
+		}
+		if b, _ := f.breaker(); b.Scope != scopeFull || b.NoSubmodules != named {
+			t.Fatalf("named %q, after a full status that finished: %+v", named, b)
+		}
 	}
 }
 
@@ -1421,7 +1441,8 @@ func TestEveryClientsOutputIsValidInReducedScope(t *testing.T) {
 			}
 			allow := Encode(f.ev, Decision{Action: ActionAllow})
 			f.reduced(time.Minute)
-			f.r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{}, errors.New("unreadable") }
+			var reads atomic.Int64 // each of them sees another index
+			f.r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{Size: reads.Add(1)}, nil }
 			if out, _ := f.run(f.quickGit(nil), time.Hour); string(out.Stdout) != string(allow.Stdout) || out.Exit != allow.Exit {
 				t.Fatalf("no snapshot: %#v", out)
 			}
@@ -1448,7 +1469,27 @@ func TestTheCapabilityIsKeptPerHub(t *testing.T) {
 	if _, err := f.r.register(context.Background(), &runState{}, f.ev, f.repo); err != nil || !f.m.Capable(scopeHubURL) {
 		t.Fatalf("a registration answer was not kept: %v", err)
 	}
+	// The same answer again writes nothing.
+	const kept = "shell_scope\nas it was"
+	if err := os.WriteFile(f.m.capability(scopeHubURL), []byte(kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.register(context.Background(), &runState{}, f.ev, f.repo); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(f.m.capability(scopeHubURL)); err != nil || string(raw) != kept {
+		t.Fatalf("an answer that was known was written again: %q, %v", raw, err)
+	}
+	// An answer without the capability clears it, also when the file cannot be read in that moment.
 	f.hub.incapable = true
+	readSessionTextFile = func(string) ([]byte, error) { return nil, errors.New("locked") }
+	t.Cleanup(func() { readSessionTextFile = os.ReadFile })
+	f.m.SetCapable(scopeHubURL, false)
+	readSessionTextFile = os.ReadFile
+	if f.m.Capable(scopeHubURL) {
+		t.Fatal("an answer without the capability left it")
+	}
+	f.m.SetCapable(scopeHubURL, true)
 	if _, err := f.r.register(context.Background(), &runState{}, f.ev, f.repo); err != nil || f.m.Capable(scopeHubURL) || !f.m.Capable(other) {
 		t.Fatalf("an answer without the capability: %v", err)
 	}
@@ -1475,6 +1516,28 @@ func TestABreakerBelongsToTheWorktreeNotThePath(t *testing.T) {
 	g.run(g.slowGit(tripBudget), tripBudget)
 	if b, ok := g.m.Breaker(g.repo.Worktree); !ok || b.Scope != scopeReduced {
 		t.Fatalf("a worktree without an identity: %+v", b)
+	}
+}
+
+// A hook can replace a breaker while another one reads it, and does not have to wait for that. The
+// reader has the one it opened, whole.
+func TestABreakerIsReplacedWhileAHookReadsIt(t *testing.T) {
+	f := newScopeFixture(t)
+	f.reduced(time.Minute)
+	f.m.pause = func(time.Duration) { t.Error("the replacement waited for the reader") }
+	open := generationFileOpen
+	t.Cleanup(func() { generationFileOpen = open })
+	generationFileOpen = func(path string) (*os.File, error) {
+		generationFileOpen = open
+		file, err := open(path)
+		setFullScope(f.m, f.repo, time.UnixMilli(7), "")
+		return file, err
+	}
+	if b, ok := f.breaker(); !ok || b.Scope != scopeReduced || b.Reason != "tripped" {
+		t.Fatalf("read during the replacement: %+v", b)
+	}
+	if b, ok := f.breaker(); !ok || b.Scope != scopeFull || b.LastFullOKMS != 7 {
+		t.Fatalf("read after it: %+v", b)
 	}
 }
 

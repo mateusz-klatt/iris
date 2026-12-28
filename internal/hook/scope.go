@@ -9,8 +9,8 @@ import (
 
 // shellRun is what the reconcile's worker shares with the hook while it runs: the worktree, when it
 // chose a full status, the index in which it found no submodule, and its status's Attempt. The hook
-// reads them when the deadline passes, as the worker may still be waiting for git. Only a system that
-// keeps a breaker reads them (ADR 018).
+// reads them for the worktree's breaker (ADR 018) when the deadline passes, as the worker may still
+// be waiting for git.
 type shellRun struct {
 	mu           sync.Mutex
 	repo         gitinfo.Repo

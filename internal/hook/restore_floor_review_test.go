@@ -689,3 +689,7 @@ func TestRestoreFloorRefusalReportsMarkerDamagedDuringDiagnostics(t *testing.T) 
 		t.Fatalf("refusal damaged retained proof: G%d, %v", generation, readErr)
 	}
 }
+
+func TestReducedShellWithMalformedProofUsesNoRestoredAuthority(t *testing.T) {
+	checkDamagedReviewProof(t, "/v1/shell/scoped", false, false, reduceNextHook)
+}
