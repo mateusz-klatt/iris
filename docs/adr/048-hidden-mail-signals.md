@@ -1,11 +1,13 @@
 # ADR 048: Search and event numbers that don't reveal hidden mail
 
-Status: Accepted. The first slice (the overview's number) and the second slice (per-agent event
-numbers and derived streams, migration `051`) are built. Slices three through five are not
-(issue #676), and the open questions at the end are settled before the slice that needs them. This
-amends [ADR 006](006-retention-and-restore.md) on the retention of events and
-[ADR 017](017-wake-codex-by-queue.md) on the event cursor's high-water mark and stream; slice 3
-will amend [ADR 011](011-agent-history.md) on pages of history.
+Status: Accepted. The first three slices are built: the overview's number, the per-agent event numbers
+and derived streams (migration `051`), and the agents' own search (PR #970). On 2026-12-28 the owner
+[postponed slices four and five](https://github.com/mateusz-klatt/iris/issues/676#issuecomment-8153901595) until
+members who aren't operators use the console with mail that is hidden from them, or the list of threads
+gets slow. The open questions at the end are settled before the slice that needs them. This amends
+[ADR 006](006-retention-and-restore.md) on the retention of events,
+[ADR 017](017-wake-codex-by-queue.md) on the event cursor's high-water mark and stream, and
+[ADR 011](011-agent-history.md) on pages of history.
 
 ## Problem
 
@@ -83,7 +85,7 @@ v1.9.1 nothing writes an event to a whole repository, and `repoEvent` is gone, #
   `event_seq` and `pruned_through` before `boot_epoch` increments and `FeatureEpoch` is updated in
   the same transaction.
 
-### 3. Agents search their own mail, in bounded steps
+### 3. Agents search their own mail, in bounded steps (built)
 
 An agent may search only mail that it sent or received. So the hub:
 
@@ -221,7 +223,7 @@ Each slice is its own pull request with two readers.
 
 1. The overview's number (built).
 2. Event numbers for each agent (built, migration `051`, PR #967 + compat/docs PR).
-3. The agents' search. It needs none of the tables below, and frees the writer lock.
+3. The agents' search (built, PR #970). It needs none of the tables below, and frees the writer lock.
 4. `MessageScope`, looked at together with the slow overview (#778), which asks the same question.
 5. The repositories' indexes, after the measurement below.
 
@@ -232,7 +234,7 @@ Each slice is its own pull request with two readers.
   of the agents' search and the start of a hub with many indexes.
 - **Whether agents in one repository need hiding from each other.** ADR 011 says that agents of one
   operating system user trust each other. If that is enough, they could use their repository's index, and
-  the third slice would shrink to leaving the writer lock. This draft hides them, because `history`
-  promises an agent only its own mail. The seats vote on it before the third slice.
+  the third slice would shrink to leaving the writer lock. This ADR hides them, because `history`
+  promises an agent only its own mail. The seats voted for that before the third slice, 4 to 0.
 - **Backups.** SQLite may renumber rows in `VACUUM INTO`. The shared index already relies on that not
   happening, which has to be checked.
