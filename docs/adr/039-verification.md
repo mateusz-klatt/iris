@@ -15,7 +15,7 @@ Test names beginning with `TestCompat` use the `compat` build tag. The Windows r
 
 ## Generation file ahead of the predecessor
 
-- **M2c, hook.** `TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry` and `TestWindowsOptionalEvidenceWriteFailuresON` exercise optional evidence failures after registration.
+- **M2c, hook.** `TestUnixOptionalEvidenceWriteFailures` and `TestWindowsOptionalEvidenceWriteFailuresON` exercise optional evidence failures after registration.
 - **M2e, binding and hook.** `TestPrepareSuccessionFloorsAndPublishedSuccessor`, `TestM2eLateFloorSurvivesTheRealCAS`, `TestAdvanceShimEvidenceKeepsPredecessor` and `TestAdvanceShimEvidenceAdmitsMatchingChild` cover the higher floor during preparation, recheck and replacement. They cover keeping a floor after the file changes, preserving the predecessor on veto and admitting an already-published child.
 
 ## Pruning before the swap
@@ -35,13 +35,13 @@ Test names beginning with `TestCompat` use the `compat` build tag. The Windows r
 
 ## End marker changes after HTTP
 
-- **M2c, hook.** `TestSessionStartChecksEndMarkerAgainBeforeUsingItsReply`, `TestPreToolEditFileGroupsSeparationAndSessionEnd`, `TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry` and `TestUnixShellEndedChecksAndScopedVetos` cover late end and damage through the hook's reply and dependent-operation paths.
+- **M2c, hook.** `TestSessionStartChecksEndMarkerAgainBeforeUsingItsReply`, `TestPreToolEditFileGroupsSeparationAndSessionEnd`, `TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry` and `TestShellEndedChecksAndScopedVetos` cover late end and damage through the hook's reply and dependent-operation paths.
 - **M2d/M2e, binding and hook.** `TestResolverDiscardsHeartbeatWhenEvidenceChangesInFlight`, `TestAdoptionRechecksEvidenceBeforeHandover`, `TestM2eVetoKeepsObservedFloors` and `TestAdvanceShimEvidenceHonorsEndedFloor` cover the publication veto and the lower-floor control.
 
 ## Exact record and expired end marker
 
 - **M2b, hook.** `TestEndRetirementLifecycleEnablePublishDisableExpireCleanReenable`, `TestEndRetirementAbsentPermutationsAndCleanupFailures` and `TestOFFExpiredEndCleanupUnderLockAndKeepsFloorOnError` cover sweeps, on-demand cleanup, partial removal and OFF-to-ON operation.
-- **M2c, hook.** `TestPreToolEditFileGroupsSeparationAndSessionEnd`, `TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry` and `TestWindowsOptionalEvidenceWriteFailuresON` cover exact end, required marker failure, preserved proof and the doctor observation.
+- **M2c, hook.** `TestPreToolEditFileGroupsSeparationAndSessionEnd`, `TestUnixOptionalEvidenceWriteFailures` and `TestWindowsOptionalEvidenceWriteFailuresON` cover exact end, required marker failure, preserved proof and the doctor observation.
 
 ## Damaged exact record before dispatch
 
@@ -51,13 +51,13 @@ Test names beginning with `TestCompat` use the `compat` build tag. The Windows r
 
 ## Intervening checkout or shell work
 
-- **M2c, hook.** `TestPreToolEditFileGroupsSeparationAndSessionEnd`, `TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry`, `TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry` and `TestUnixShellEndedChecksAndScopedVetos` check the fresh admission before dependent RPCs and the carried floors and retry count.
+- **M2c, hook.** `TestPreToolEditFileGroupsSeparationAndSessionEnd`, `TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry`, `TestUnixOptionalEvidenceWriteFailures`, `TestAReducedRepairKeepsItsFloorAndItsRetry` and `TestShellEndedChecksAndScopedVetos` check the fresh admission before dependent RPCs and the carried floors and retry count.
 - **M2c, hook and doctor.** `TestFreshRegistrationLockContentionWatchdogAndSettleON` and `TestDoctorRow2SilentAndSessionEvidenceWriteFailedNonSilent` check D3 allow and the protection grade when a mandatory check cannot finish.
 - **M2f, hook.** `TestM2fShellStatusRechecksExactEvidence` checks that damage during split full and reduced git status permits the preceding registration and vetoes the dependent reconcile and evidence writes.
 
 ## Optional hook write failure
 
-- **M2c, hook and doctor.** `TestSuccessionON_AdmissionPublicationConflictAndDamage`, `TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors`, `TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry`, `TestWindowsOptionalEvidenceWriteFailuresON` and `TestDoctorRow2SilentAndSessionEvidenceWriteFailedNonSilent` cover claim decisions, exact-pair conflicts, and write-failure versus mandatory-check diagnostics.
+- **M2c, hook and doctor.** `TestSuccessionON_AdmissionPublicationConflictAndDamage`, `TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors`, `TestUnixOptionalEvidenceWriteFailures`, `TestWindowsOptionalEvidenceWriteFailuresON` and `TestDoctorRow2SilentAndSessionEvidenceWriteFailedNonSilent` cover claim decisions, exact-pair conflicts, and write-failure versus mandatory-check diagnostics.
 
 ## Eligibility and boot recovery
 
