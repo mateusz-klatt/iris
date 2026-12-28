@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"regexp"
 	"slices"
 
 	"modernc.org/sqlite"
@@ -17,6 +18,10 @@ const statementDriver = "iris-sqlite"
 // keptStatements is how many statements a connection keeps. The requests of agents need about 125
 // on the writer, which take 0.7 MB.
 const keptStatements = 256
+
+// pragma matches what is never kept. SQLite can carry out a PRAGMA while it prepares it, so one that was
+// prepared and then didn't run would do nothing in the next call.
+var pragma = regexp.MustCompile(`(?i)^\s*PRAGMA\b`)
 
 func init() { sql.Register(statementDriver, statementKeeper{&sqlite.Driver{}}) }
 
@@ -63,6 +68,9 @@ func (c *keepingConn) PrepareContext(ctx context.Context, query string) (driver.
 	if err != nil {
 		return nil, err
 	}
+	if pragma.MatchString(query) {
+		return s, nil
+	}
 	return &keptStatement{s.(sqliteStatement), c, query}, nil
 }
 
@@ -74,7 +82,9 @@ func (c *keepingConn) Close() error {
 }
 
 // keptStatement is idle or in use by one call. A second call with the same text at the same time
-// gets a statement of its own.
+// gets a statement of its own. That holds as long as database/sql prepares the statement for the call,
+// because then it closes the rows first. So the store must not call Prepare or PrepareContext itself: the
+// next call would get a statement that was closed while its rows are still read.
 type keptStatement struct {
 	sqliteStatement
 	conn  *keepingConn

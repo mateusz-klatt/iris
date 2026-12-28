@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,21 +72,28 @@ func (s finishingStatement) Close() error {
 	return s.sqliteStatement.Close()
 }
 
+var preparedDrivers atomic.Int64
+
 // countPrepared registers the store's driver with a count of what SQLite has to prepare.
 func countPrepared(t *testing.T) (string, *preparedStatements) {
 	t.Helper()
 	log := &preparedStatements{}
-	name := "iris-prepared-" + t.Name()
+	name := fmt.Sprint("iris-prepared-", preparedDrivers.Add(1))
 	sql.Register(name, statementKeeper{log})
 	return name, log
 }
+
+const (
+	createT = "CREATE TABLE T(n INTEGER PRIMARY KEY,name TEXT NOT NULL)"
+	insertT = "INSERT INTO T VALUES(?,?)"
+)
 
 // keepingConnection is one connection to a new database with the table T.
 func keepingConnection(t *testing.T) (*sql.Conn, *preparedStatements, string) {
 	t.Helper()
 	name, log := countPrepared(t)
 	file := filepath.Join(t.TempDir(), "kept.db")
-	db, err := openSQLite(name, file, 1, "PRAGMA journal_mode=WAL", "CREATE TABLE T(n INTEGER PRIMARY KEY,name TEXT NOT NULL)")
+	db, err := openSQLite(name, file, 1, "PRAGMA journal_mode=WAL", createT)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,10 +103,10 @@ func keepingConnection(t *testing.T) (*sql.Conn, *preparedStatements, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	run(t, c, "INSERT INTO T VALUES(?,?)", 1, "one")
-	run(t, c, "INSERT INTO T VALUES(?,?)", 2, "two")
-	run(t, c, "INSERT INTO T VALUES(?,?)", 3, "three")
-	if got := log.take(); !slices.Equal(got, []string{"PRAGMA journal_mode=WAL", "CREATE TABLE T(n INTEGER PRIMARY KEY,name TEXT NOT NULL)", "INSERT INTO T VALUES(?,?)"}) {
+	run(t, c, insertT, 1, "one")
+	run(t, c, insertT, 2, "two")
+	run(t, c, insertT, 3, "three")
+	if got := log.take(); !slices.Equal(got, []string{"PRAGMA journal_mode=WAL", createT, insertT}) {
 		t.Fatalf("three inserts prepared %q, want one statement for them", got)
 	}
 	return c, log, file
@@ -216,20 +225,14 @@ func TestKeptStatementStartsAnew(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 			defer cancel()
 			var n int
-			if err := c.QueryRowContext(ctx, count, 1<<40).Scan(&n); err == nil {
-				t.Fatalf("counted to %d in 20 ms", n)
+			if err := c.QueryRowContext(ctx, count, 1<<40).Scan(&n); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("counted to %d in 20 ms, %v", n, err)
 			}
 		}, []any{7}, "7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, log, file := keepingConnection(t)
 			tc.broken(t, c)
-			if got := answer(t, c, tc.query, tc.values...); got != tc.want {
-				t.Errorf("the next call gave %q, want %q", got, tc.want)
-			}
-			if got := log.take(); !slices.Equal(got, []string{tc.query}) {
-				t.Errorf("prepared %q, want the statement once", got)
-			}
 			other, err := sql.Open("sqlite", file)
 			if err != nil {
 				t.Fatal(err)
@@ -238,6 +241,12 @@ func TestKeptStatementStartsAnew(t *testing.T) {
 			var busy, frames, moved int
 			if err = other.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &moved); err != nil || busy != 0 {
 				t.Errorf("the kept statement still reads: busy %d, %v", busy, err)
+			}
+			if got := answer(t, c, tc.query, tc.values...); got != tc.want {
+				t.Errorf("the next call gave %q, want %q", got, tc.want)
+			}
+			if got := log.take(); !slices.Equal(got, []string{tc.query}) {
+				t.Errorf("prepared %q, want the statement once", got)
 			}
 		})
 	}
@@ -275,16 +284,19 @@ func TestKeptStatementFollowsTheSchema(t *testing.T) {
 	}
 }
 
-// SQLite sets this timeout while it prepares the PRAGMA, not while it runs it. So it has to prepare a
-// kept one again for each run.
+// SQLite carries these out while it prepares them. The first call here prepares its PRAGMA but doesn't run
+// it, because of a value that can't be converted. Kept like that, it would do nothing in the third call.
 func TestPragmaActsEachTime(t *testing.T) {
 	c, _, _ := keepingConnection(t)
-	for _, ms := range []string{"1000", "2000", "1000"} {
-		if got := answer(t, c, "PRAGMA busy_timeout="+ms); got != ms {
-			t.Errorf("setting %s answered %s", ms, got)
+	for setting, values := range map[string][2]string{"foreign_keys": {"1", "0"}, "synchronous": {"2", "1"}, "busy_timeout": {"5000", "1000"}} {
+		if _, err := c.ExecContext(t.Context(), "PRAGMA "+setting+"="+values[0], struct{}{}); err == nil {
+			t.Fatal("database/sql converted a value that has no meaning for SQLite")
 		}
-		if got := answer(t, c, "PRAGMA busy_timeout"); got != ms {
-			t.Errorf("the timeout is %s, want %s", got, ms)
+		for _, want := range []string{values[1], values[0], values[1]} {
+			run(t, c, "PRAGMA "+setting+"="+want)
+			if got := answer(t, c, "PRAGMA "+setting); got != want {
+				t.Errorf("%s is %s after it was set to %s", setting, got, want)
+			}
 		}
 	}
 }
@@ -316,6 +328,9 @@ func TestConnectionKeepsTheStatementsUsedLast(t *testing.T) {
 	answer(t, c, list(1), 1)
 	if got := log.take(); !slices.Equal(got, []string{list(1)}) {
 		t.Errorf("prepared %q, want only the statement that was used first", got)
+	}
+	if want := []string{"PRAGMA journal_mode=WAL", createT, insertT, list(1), list(3)}; !slices.Equal(log.finished, want) {
+		t.Errorf("finalized %q, want %q", log.finished, want)
 	}
 }
 
@@ -426,8 +441,8 @@ func TestCanceledRequestKeepsTheWriter(t *testing.T) {
 	log.take()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if _, err = request(ctx, 1<<40); err == nil {
-		t.Fatal("a request ended without an error after its time")
+	if _, err = request(ctx, 1<<40); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a request ended with %v after its time", err)
 	}
 	if after, err := request(t.Context(), 1); err != nil || after != before {
 		t.Errorf("after a canceled request the writer has %q, %v, want %q", after, err, before)
