@@ -1149,7 +1149,7 @@ func (t *transaction) hooksSeen(host, platform string) (map[string]any, error) {
 		return nil, fail("bad_request", "host is required")
 	}
 	rows, err := t.rows(`SELECT client,MAX(hook_seen_ms) FROM Execution WHERE host_id=?1 AND hook_seen_ms>0
- AND (?2='' OR worktree='' OR (worktree GLOB '[A-Za-z]:*' OR substr(worktree,1,2) IN ('//','\\'))=(?2='windows')) GROUP BY client`, host, platform)
+ AND (?2='' OR worktree='' OR (worktree GLOB '[A-Za-z]:*' OR replace(substr(worktree,1,2),'\','/')='//')=(?2='windows')) GROUP BY client`, host, platform)
 	if err != nil {
 		return nil, err
 	}

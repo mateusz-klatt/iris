@@ -205,17 +205,19 @@ func testStoreOnly(t *testing.T) *Store {
 // A stored report that is not JSON is an error, not an empty host.
 func TestACorruptHostReportIsAnError(t *testing.T) {
 	s, _, _ := testStore(t)
-	if _, err := s.db.Exec("INSERT INTO HostReport VALUES('mac','{')"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Call(context.Background(), "ui_doctor_get", Request{}); err == nil {
-		t.Fatal("a corrupt report was read as a host")
-	}
-	// The next doctor replaces it.
-	call(t, s, "ui_doctor_put", Request{Host: "mac", Platform: "darwin", CheckedAt: "2026-12-28T00:00:00Z"})
-	hosts := call(t, s, "ui_doctor_get", Request{})["hosts"].([]map[string]any)
-	if len(hosts) != 1 || hosts[0]["platform"] != "darwin" {
-		t.Fatal(hosts)
+	for _, corrupt := range []string{`{`, `null`, `{"platform":"linux","clients":[],"others":[null]}`} {
+		if _, err := s.db.Exec("INSERT OR REPLACE INTO HostReport VALUES('mac',?)", corrupt); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Call(context.Background(), "ui_doctor_get", Request{}); err == nil {
+			t.Fatalf("%s was read as a host", corrupt)
+		}
+		// The next doctor replaces it.
+		call(t, s, "ui_doctor_put", Request{Host: "mac", Platform: "darwin", CheckedAt: "2026-12-28T00:00:00Z"})
+		hosts := call(t, s, "ui_doctor_get", Request{})["hosts"].([]map[string]any)
+		if len(hosts) != 1 || hosts[0]["platform"] != "darwin" {
+			t.Fatalf("after %s: %v", corrupt, hosts)
+		}
 	}
 }
 

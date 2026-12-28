@@ -57,7 +57,7 @@ func TestOnlyHooksCountAsTheLastHook(t *testing.T) {
 func TestTheLastHookIsTheOneOfTheDoctorsOwnSystem(t *testing.T) {
 	s, c, _ := testStore(t)
 	for i, in := range []struct{ client, folder string }{
-		{"claude", "/home/me/one"}, {"codex", "/home/me/two"}, {"claude", `D:\work\one`}, {"kimi", "//nas/work"}, {"grok", `\\nas\work`}, {"cursor", "c:/work"},
+		{"claude", "/home/me/one"}, {"codex", "/home/me/two"}, {"claude", `D:\work\one`}, {"kimi", "//nas/work"}, {"grok", `\\nas\work`}, {"cursor", "c:/work"}, {"antigravity", `\/nas/work`},
 	} {
 		c.advance(10 * time.Second)
 		call(t, s, "sessions", Request{Client: in.client, Host: "pc", Cwd: in.folder, Worktree: in.folder, RemoteURL: "https://example.com/team/project.git", RootCommit: "root", SessionID: fmt.Sprint("s", i), Source: "hook"})
@@ -68,10 +68,10 @@ func TestTheLastHookIsTheOneOfTheDoctorsOwnSystem(t *testing.T) {
 		t.Helper()
 		return call(t, s, "hooks_seen", Request{Host: "pc", Platform: platform})["clients"].(map[string]any)
 	}
-	all := map[string]any{"claude": "2027-01-15T08:00:30Z", "codex": "2027-01-15T08:00:20Z", "kimi": "2027-01-15T08:00:40Z", "grok": "2027-01-15T08:00:50Z", "cursor": "2027-01-15T08:01:00Z", "copilot": "2027-01-15T08:01:10Z"}
+	all := map[string]any{"claude": "2027-01-15T08:00:30Z", "codex": "2027-01-15T08:00:20Z", "kimi": "2027-01-15T08:00:40Z", "grok": "2027-01-15T08:00:50Z", "cursor": "2027-01-15T08:01:00Z", "antigravity": "2027-01-15T08:01:10Z", "copilot": "2027-01-15T08:01:20Z"}
 	for platform, want := range map[string]map[string]any{
 		"":        all, // an older doctor
-		"windows": {"claude": all["claude"], "kimi": all["kimi"], "grok": all["grok"], "cursor": all["cursor"]},
+		"windows": {"claude": all["claude"], "kimi": all["kimi"], "grok": all["grok"], "cursor": all["cursor"], "antigravity": all["antigravity"]},
 		"linux":   {"claude": "2027-01-15T08:00:10Z", "codex": all["codex"], "copilot": all["copilot"]},
 	} {
 		if got := seen(platform); !reflect.DeepEqual(got, want) {

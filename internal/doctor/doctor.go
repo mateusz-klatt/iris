@@ -791,9 +791,9 @@ func localObservationDisplay(kind, path string) string {
 }
 
 // unusableHint says what doctor's own evidence makes of calls that named a session without a
-// usable Execution (ADR 017). The hub knows when a hook of this client from this host last
+// usable Execution (ADR 017). The hub knows when a hook of this client from this system last
 // reached it, and seen is that answer, or nil when doctor could not ask. Hooks that never ran
-// call for the review in /hooks. A hook that did run on this host makes the review an unlikely
+// call for the review in /hooks. A hook that did run on this system makes the review an unlikely
 // fix, so doctor names the other causes instead: the hub restarted and the session had not
 // reattached, or the client named a session its hooks did not register, which the shim cannot
 // bind. The hub's evidence is per host and client, not per session, so doctor also says that a
@@ -807,11 +807,11 @@ func unusableHint(row *ClientReport, seen map[string]string, now time.Time) {
 	var hint string
 	switch {
 	case seen == nil || last != "" && err != nil:
-		hint = "doctor could not learn when a Codex hook from this host last reached the hub. It cannot tell whether the hooks need review in /hooks, or whether they run and the cause is a hub restart or calls that name a session the hooks did not register"
+		hint = "doctor could not learn when a Codex hook from this system last reached the hub. It cannot tell whether the hooks need review in /hooks, or whether they run and the cause is a hub restart or calls that name a session the hooks did not register"
 	case last == "" || now.Sub(at) > failureWindow:
-		hint = "no Codex hook from this host reached the hub in those 24 h, so the hooks may not run: review them once in /hooks"
+		hint = "no Codex hook from this system reached the hub in those 24 h, so the hooks may not run: review them once in /hooks"
 	default:
-		hint = "a Codex hook from this host reached the hub at " + last + ", so hooks run here. Either the hub restarted and that session had not reattached, or this Codex gives its tool calls a different session id from the one it gives its hooks; in that case this version of Iris cannot bind the session the calls name. A session whose own hooks did not run while other sessions' hooks did looks the same to doctor"
+		hint = "a Codex hook from this system reached the hub at " + last + ", so hooks run here. Either the hub restarted and that session had not reattached, or this Codex gives its tool calls a different session id from the one it gives its hooks; in that case this version of Iris cannot bind the session the calls name. A session whose own hooks did not run while other sessions' hooks did looks the same to doctor"
 	}
 	row.Detail = joinDetail(row.Detail, hint)
 }

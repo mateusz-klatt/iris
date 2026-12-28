@@ -153,13 +153,14 @@ describe("a computer with two systems", () => {
       { name: "on-windows", worktree: "D:\\projects\\iris" },
       { name: "on-a-share", worktree: "\\\\nas\\iris" },
       { name: "on-a-share-in-git", worktree: "//nas/iris" },
+      { name: "on-a-share-of-both", worktree: "\\/nas/iris" },
       { name: "on-wsl", worktree: "/home/me/iris" },
       { name: "without-a-folder", worktree: "" },
     ];
     show([linux, windows], sessions);
     const health = await inFleet();
     // Nothing tells which system a session without a folder is on, so it shows neither report.
-    expect(sessions.map(({ name }) => health(name))).toEqual(["needs_human", "needs_human", "needs_human", "ok", "none"]);
+    expect(sessions.map(({ name }) => health(name))).toEqual(["needs_human", "needs_human", "needs_human", "needs_human", "ok", "none"]);
   });
 
   it("names a report without a system as such beside another one, and shows it to a session that has no better one", async () => {

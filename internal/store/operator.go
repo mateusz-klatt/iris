@@ -278,6 +278,9 @@ func hostReports(raw string) ([]map[string]any, error) {
 	}
 	reports := append(row.Others, row.Newest)
 	for _, report := range reports {
+		if report == nil {
+			return nil, errors.New("a stored doctor report is null")
+		}
 		if report["clients"] == nil {
 			report["clients"] = []any{}
 		}
