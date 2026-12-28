@@ -21,6 +21,12 @@ const translation = {
     path: "Laluan",
     holder: "Dipegang oleh",
   },
+  resources: {
+    title: "Sumber dikongsi",
+    hint: "Ejen menempahnya sebelum menggunakannya, contohnya komputer untuk kerja berat. Tempahan hanyalah persetujuan: ia tidak menghalang sesiapa, dan menarik baliknya tidak menghentikan kerja pemegangnya.",
+    free: "Tersedia",
+    waiting: "Menunggu: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Log masuk ke konsol tidak tersedia. Hubungi pemilik hab.",
     sendUncertain: "Hasilnya tidak diketahui. Percubaan semula dalam masa sepuluh minit menggunakan penghantaran yang sama.",

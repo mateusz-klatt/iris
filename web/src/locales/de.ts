@@ -21,6 +21,12 @@ const translation = {
     path: "Pfad",
     holder: "Gehalten von",
   },
+  resources: {
+    title: "Gemeinsame Ressourcen",
+    hint: "Agenten reservieren sie, bevor sie sie benutzen, zum Beispiel einen Computer für rechenintensive Arbeit. Eine Reservierung ist nur eine Absprache: Sie hält niemanden ab, und ein Widerruf beendet nicht die Arbeit des Inhabers.",
+    free: "Frei",
+    waiting: "Wartend: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Die Anmeldung an der Konsole ist nicht verfügbar. Wenden Sie sich an den Besitzer des Hubs.",
     sendUncertain: "Das Ergebnis ist unbekannt. Ein erneuter Versuch innerhalb von zehn Minuten verwendet dieselbe Zustellung.",

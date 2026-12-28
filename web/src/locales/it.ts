@@ -21,6 +21,12 @@ const translation = {
     path: "Percorso",
     holder: "Trattenuto da",
   },
+  resources: {
+    title: "Risorse condivise",
+    hint: "Gli agenti le prenotano prima di usarle, per esempio un computer per un lavoro pesante. Una prenotazione è solo un accordo: non impedisce a nessuno di usare la risorsa e revocarla non ferma il lavoro di chi la detiene.",
+    free: "Libera",
+    waiting: "In attesa: {{number}}",
+  },
   accountUi: {
     consoleClosed: "L’accesso alla console non è disponibile. Contatta il proprietario dell’hub.",
     sendUncertain: "L’esito è sconosciuto. Un nuovo tentativo entro dieci minuti usa la stessa consegna.",

@@ -21,6 +21,12 @@ const translation = {
     path: "Polku",
     holder: "Varaaja",
   },
+  resources: {
+    title: "Jaetut resurssit",
+    hint: "Agentit varaavat nämä ennen käyttöä, esimerkiksi tietokoneen raskasta työtä varten. Varaus on vain sopimus: se ei estä ketään käyttämästä resurssia, eikä varauksen peruminen keskeytä varaajan työtä.",
+    free: "Vapaa",
+    waiting: "Odottaa: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Konsoliin kirjautuminen ei ole käytettävissä. Ota yhteyttä keskittimen omistajaan.",
     sendUncertain: "Tulos ei ole tiedossa. Uusi yritys kymmenen minuutin kuluessa käyttää samaa toimitusta.",

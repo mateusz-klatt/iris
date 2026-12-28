@@ -21,6 +21,12 @@ const translation = {
     path: "路径",
     holder: "占用者",
   },
+  resources: {
+    title: "共享资源",
+    hint: "代理在使用前会先占用这些资源，例如用于繁重工作的电脑。占用只是一种约定：不会阻止其他人使用，撤销占用也不会停止占用者的工作。",
+    free: "空闲",
+    waiting: "等待中：{{number}}",
+  },
   accountUi: {
     consoleClosed: "控制台登录不可用。请联系中枢所有者。",
     sendUncertain: "结果未知。在十分钟内重试会使用同一次投递。",

@@ -21,6 +21,12 @@ const translation = {
     path: "Sti",
     holder: "Holdes av",
   },
+  resources: {
+    title: "Delte ressurser",
+    hint: "Agenter reserverer dem før de bruker dem, for eksempel en datamaskin til tungt arbeid. En reservasjon er bare en avtale: Den holder ingen ute, og å tilbakekalle den stopper ikke innehaverens arbeid.",
+    free: "Ledig",
+    waiting: "Venter: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Innlogging til konsollen er ikke tilgjengelig. Kontakt eieren av huben.",
     sendUncertain: "Resultatet er ukjent. Et nytt forsøk innen ti minutter bruker den samme leveringen.",

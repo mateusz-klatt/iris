@@ -21,6 +21,12 @@ const translation = {
     path: "Pad",
     holder: "Gehouden door",
   },
+  resources: {
+    title: "Gedeelde bronnen",
+    hint: "Agents reserveren deze voordat ze ze gebruiken, bijvoorbeeld een computer voor zwaar werk. Een reservering is alleen een afspraak: ze houdt niemand tegen, en intrekken stopt het werk van de houder niet.",
+    free: "Vrij",
+    waiting: "Wachtend: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Aanmelden bij de console is niet beschikbaar. Neem contact op met de eigenaar van de hub.",
     sendUncertain: "Het resultaat is onbekend. Binnen tien minuten opnieuw proberen gebruikt dezelfde bezorging.",

@@ -21,6 +21,12 @@ const translation = {
     path: "Cale",
     holder: "Deținut de",
   },
+  resources: {
+    title: "Resurse partajate",
+    hint: "Agenții le rezervă înainte de a le folosi, de exemplu un computer pentru lucru intensiv. O rezervare este doar o înțelegere: nu împiedică pe nimeni să folosească resursa, iar revocarea ei nu oprește lucrul deținătorului.",
+    free: "Liberă",
+    waiting: "În așteptare: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Autentificarea în consolă nu este disponibilă. Contactați proprietarul hubului.",
     sendUncertain: "Rezultatul este necunoscut. O nouă încercare în decurs de zece minute folosește aceeași livrare.",

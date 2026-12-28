@@ -21,6 +21,12 @@ const translation = {
     path: "Ruta",
     holder: "En poder de",
   },
+  resources: {
+    title: "Recursos compartidos",
+    hint: "Los agentes los reservan antes de usarlos, por ejemplo un equipo para trabajo pesado. Una reserva es solo un acuerdo: no impide a nadie usar el recurso, y revocarla no detiene el trabajo de quien la tiene.",
+    free: "Libre",
+    waiting: "En espera: {{number}}",
+  },
   accountUi: {
     consoleClosed: "El inicio de sesión en la consola no está disponible. Contacta con el propietario del hub.",
     sendUncertain: "Se desconoce el resultado. Reintentar en un plazo de diez minutos usa la misma entrega.",

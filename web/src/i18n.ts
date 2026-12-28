@@ -133,6 +133,12 @@ const resources = {
         path: "Path",
         holder: "Held by",
       },
+      resources: {
+        title: "Shared resources",
+        hint: "Agents reserve these before they use them, for example a computer for heavy work. A reservation is only an agreement: it keeps nobody out, and revoking it does not stop the holder's work.",
+        free: "Free",
+        waiting: "Waiting: {{number}}",
+      },
       accountUi: {
         consoleClosed: "Console sign-in is unavailable. Contact the hub owner.",
         sendUncertain: "The result is unknown. Retrying within ten minutes uses the same delivery.",

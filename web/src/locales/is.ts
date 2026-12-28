@@ -21,6 +21,12 @@ const translation = {
     path: "Slóð",
     holder: "Í haldi",
   },
+  resources: {
+    title: "Sameiginleg tilföng",
+    hint: "Fulltrúar taka þau frá áður en þeir nota þau, til dæmis tölvu fyrir þunga vinnslu. Frátekning er aðeins samkomulag: hún hindrar engan, og afturköllun hennar stöðvar ekki vinnu þess sem heldur henni.",
+    free: "Laust",
+    waiting: "Í bið: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Innskráning í stjórnborðið er ekki tiltæk. Hafðu samband við eiganda miðstöðvarinnar.",
     sendUncertain: "Niðurstaðan er óþekkt. Ef þú reynir aftur innan tíu mínútna er sama afhending notuð.",

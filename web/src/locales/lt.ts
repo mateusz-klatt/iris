@@ -21,6 +21,12 @@ const translation = {
     path: "Kelias",
     holder: "Laiko",
   },
+  resources: {
+    title: "Bendri ištekliai",
+    hint: "Agentai juos rezervuoja prieš naudodami, pavyzdžiui, kompiuterį sunkiam darbui. Rezervacija yra tik susitarimas: ji niekam netrukdo naudotis ištekliumi, o ją atšaukus turėtojo darbas nesustoja.",
+    free: "Laisvas",
+    waiting: "Laukia: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Prisijungimas prie konsolės nepasiekiamas. Susisiekite su centro savininku.",
     sendUncertain: "Rezultatas nežinomas. Bandant dar kartą per dešimt minučių naudojamas tas pats pristatymas.",

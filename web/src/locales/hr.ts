@@ -21,6 +21,12 @@ const translation = {
     path: "Putanja",
     holder: "Drži",
   },
+  resources: {
+    title: "Zajednički resursi",
+    hint: "Agenti ih rezerviraju prije korištenja, na primjer računalo za zahtjevan posao. Rezervacija je samo dogovor: nikoga ne sprječava da koristi resurs, a njezin opoziv ne zaustavlja posao onoga tko ga drži.",
+    free: "Slobodno",
+    waiting: "Čeka: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Prijava na konzolu nije dostupna. Obratite se vlasniku čvorišta.",
     sendUncertain: "Rezultat nije poznat. Ponovni pokušaj unutar deset minuta koristi istu dostavu.",

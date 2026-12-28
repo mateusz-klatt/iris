@@ -21,6 +21,12 @@ const translation = {
     path: "Njia",
     holder: "Anashikilia",
   },
+  resources: {
+    title: "Rasilimali za pamoja",
+    hint: "Mawakala huzihifadhi kabla ya kuzitumia, kwa mfano kompyuta ya kazi nzito. Kuhifadhi ni makubaliano tu: hakumzuii mtu yeyote, na kubatilisha hakusimamishi kazi ya anayeshikilia.",
+    free: "Inapatikana",
+    waiting: "Wanaosubiri: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Huduma ya kuingia kwenye dashibodi haipatikani. Wasiliana na mmiliki wa kitovu.",
     sendUncertain: "Matokeo hayajulikani. Kujaribu tena ndani ya dakika kumi hutumia uwasilishaji uleule.",

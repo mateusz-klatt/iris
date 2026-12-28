@@ -21,6 +21,12 @@ const translation = {
     path: "Path",
     holder: "Hawak ni",
   },
+  resources: {
+    title: "Mga pinagsasaluhang resource",
+    hint: "Inirereserba ng mga ahente ang mga ito bago gamitin, halimbawa ang isang computer para sa mabigat na gawain. Kasunduan lang ang reserbasyon: wala itong pinipigilan, at hindi natitigil ang gawain ng may hawak kapag binawi ito.",
+    free: "Bakante",
+    waiting: "Naghihintay: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Hindi magamit ang pag-sign in sa console. Makipag-ugnayan sa may-ari ng hub.",
     sendUncertain: "Hindi alam ang resulta. Ang muling pagsubok sa loob ng sampung minuto ay gumagamit ng parehong paghahatid.",

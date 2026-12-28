@@ -21,6 +21,12 @@ const translation = {
     path: "Ceļš",
     holder: "Tur",
   },
+  resources: {
+    title: "Koplietojamie resursi",
+    hint: "Aģenti tos rezervē pirms lietošanas, piemēram, datoru smagam darbam. Rezervācija ir tikai vienošanās: tā nevienam neliedz izmantot resursu, un tās atsaukšana neaptur turētāja darbu.",
+    free: "Brīvs",
+    waiting: "Gaida: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Pieteikšanās konsolē nav pieejama. Sazinieties ar centrmezgla īpašnieku.",
     sendUncertain: "Rezultāts nav zināms. Mēģinot vēlreiz desmit minūšu laikā, tiek izmantota tā pati piegāde.",

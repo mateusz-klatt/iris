@@ -21,6 +21,12 @@ const translation = {
     path: "Ścieżka",
     holder: "Trzyma",
   },
+  resources: {
+    title: "Wspólne zasoby",
+    hint: "Agenci rezerwują je przed użyciem, na przykład komputer do ciężkich zadań. Rezerwacja to tylko umowa: nikomu nie blokuje dostępu, a jej cofnięcie nie przerywa pracy tego, kto ją trzyma.",
+    free: "Wolny",
+    waiting: "Czeka: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Logowanie do konsoli jest niedostępne. Skontaktuj się z właścicielem huba.",
     sendUncertain: "Wynik jest nieznany. Ponowienie próby w ciągu dziesięciu minut korzysta z tego samego doręczenia.",

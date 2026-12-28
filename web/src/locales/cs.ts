@@ -21,6 +21,12 @@ const translation = {
     path: "Cesta",
     holder: "Drží",
   },
+  resources: {
+    title: "Sdílené prostředky",
+    hint: "Agenti si je před použitím rezervují, například počítač pro náročnou práci. Rezervace je jen dohoda: nikomu nebrání prostředek použít a její odvolání nezastaví práci toho, kdo ho drží.",
+    free: "Volné",
+    waiting: "Čeká: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Přihlášení do konzole není dostupné. Kontaktujte vlastníka hubu.",
     sendUncertain: "Výsledek není znám. Opakování do deseti minut použije stejné doručení.",

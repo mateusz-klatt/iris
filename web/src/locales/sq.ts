@@ -21,6 +21,12 @@ const translation = {
     path: "Shtegu",
     holder: "Mbajtur nga",
   },
+  resources: {
+    title: "Burime të përbashkëta",
+    hint: "Agjentët i rezervojnë përpara se t’i përdorin, për shembull një kompjuter për punë të rëndë. Rezervimi është vetëm një marrëveshje: nuk pengon askënd dhe revokimi i tij nuk e ndal punën e mbajtësit.",
+    free: "I lirë",
+    waiting: "Në pritje: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Hyrja në konsolë nuk është e disponueshme. Kontaktoni pronarin e qendrës.",
     sendUncertain: "Rezultati nuk dihet. Riprovimi brenda dhjetë minutash përdor të njëjtin dorëzim.",

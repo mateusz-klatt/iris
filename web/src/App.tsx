@@ -10,6 +10,7 @@ import {
   readThread,
   readToYou,
   listThreads,
+  removeResource,
   revokeClaim,
   sendMail,
   sendMessage,
@@ -28,6 +29,7 @@ import {
 } from "./api";
 import { DeliveryProblems } from "./DeliveryProblems";
 import { ClaimScopeLine, ClaimsPanel } from "./ClaimsPanel";
+import { ResourcesPanel } from "./ResourcesPanel";
 import { hostDoctorOf } from "./doctorStatus";
 import { DraftBody, DraftReview } from "./DraftReview";
 import { ComputerSummaryTable, HostDoctorCell, HostReport } from "./HostReports";
@@ -589,7 +591,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
   const [formError, setFormError] = useState("");
-  const [revoking, setRevoking] = useState<number | null>(null);
+  // The claim, by its fence, or the shared resource, by its name, whose button waits for the hub.
+  const [changing, setChanging] = useState<number | string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [localeSaving, setLocaleSaving] = useState(false);
   const writableRepositories = useMemo(
@@ -1655,23 +1658,30 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
 
-  const onRevoke = async (fence: number) => {
-    setRevoking(fence);
+  const changeReservation = async (row: number | string, change: () => Promise<void>) => {
+    setChanging(row);
     setFormError("");
     try {
-      await revokeClaim(fence);
+      await change();
       void reload();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         onUnauthorized();
         return;
       }
+      if (error instanceof ApiError && error.status === 409) {
+        // Somebody reserved the resource in the meantime. Read anew, its row says who.
+        void reload();
+        return;
+      }
       setFormError(t("operator.loadError"));
     } finally {
-      setRevoking(null);
+      setChanging(null);
     }
   };
+  const onRevoke = (fence: number) => void changeReservation(fence, () => revokeClaim(fence));
 
+  const heldResources = overview?.resources?.filter(({ fence }) => fence !== undefined).length ?? 0;
   const activeAgents = sessions.filter((item) => item.state === "active");
   const activeRepositoryIds = new Set(activeAgents.map((item) => item.repository_id));
   // A host's context of sessions outside git is no project; its agents and mail stay (ADR 034).
@@ -1857,7 +1867,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const readerStatus = threadLoadError ? t("operator.loadError") : t("message.loading");
   const title = activeView === "messages" ? t(toYou ? "people.mail" : mailScope === "mine" ? "console.myMessages" : "console.allActivity")
     : activeView === "fleet" ? t("console.fleet")
-    : activeView === "claims" ? t("console.reservations")
+    : activeView === "claims" ? t("operator.claims")
     : activeView === "votes" ? t("vote.list")
     : activeView === "diagnostics" ? t("console.diagnostics") : activeView === "account" ? t("accountUi.account") : activeView === "access" ? t("access.title") : t("operator.compose");
 
@@ -1906,7 +1916,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               {hubNamesPeople ? <button type="button" className="console-nav-item" aria-current={activeView === "messages" && toYou ? "page" : undefined} onClick={() => openMailbox("mine", true)}>{t("people.mail")}<span className="nav-count">{overview.unread_to_you}</span></button> : null}
               {!member ? <button type="button" className="console-nav-item" aria-current={activeView === "messages" && mailScope === "all" ? "page" : undefined} onClick={() => openMailbox("all")}>{t("console.allActivity")}</button> : null}
               <button type="button" className="console-nav-item" aria-current={activeView === "fleet" ? "page" : undefined} onClick={() => chooseView("fleet")}>{t("console.fleet")}<span className="nav-count">{activeAgents.length}</span></button>
-              <button type="button" className="console-nav-item" aria-current={activeView === "claims" ? "page" : undefined} onClick={() => chooseView("claims")}>{t("operator.claims")}<span className="nav-count">{overview.claims.length}</span></button>
+              <button type="button" className="console-nav-item" aria-current={activeView === "claims" ? "page" : undefined} onClick={() => chooseView("claims")}>{t("operator.claims")}<span className="nav-count">{overview.claims.length + heldResources}</span></button>
               {hubListsVotes ? <button type="button" className="console-nav-item" aria-current={activeView === "votes" ? "page" : undefined} onClick={() => chooseView("votes")}>{t("vote.list")}<span className="nav-count">{overview.open_votes}</span></button> : null}
               {!member ? <button type="button" className="console-nav-item" aria-current={activeView === "diagnostics" ? "page" : undefined} onClick={() => chooseView("diagnostics")}>{t("console.diagnostics")}</button> : null}
               <button type="button" className="console-nav-item" aria-current={activeView === "account" ? "page" : undefined} onClick={() => chooseView("account")}>{t("accountUi.account")}</button>
@@ -2301,14 +2311,22 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             </div>
             </div>
             <div hidden={activeView !== "claims"} className="console-view">
+              {overview.resources === undefined ? null : (
+                <ResourcesPanel
+                  resources={overview.resources}
+                  projectName={(id) => repositoryName(overview, id, t)}
+                  changing={changing}
+                  onRevoke={onRevoke}
+                  onRemove={(name) => void changeReservation(name, () => removeResource(name))}
+                />
+              )}
               <ClaimsPanel
                 claims={overview.claims}
                 repositories={overview.repositories}
-                revoking={revoking}
-                onRevoke={(fence) => void onRevoke(fence)}
+                revoking={changing}
+                onRevoke={onRevoke}
                 canRevoke={!member}
               />
-
             </div>
             {hubListsVotes ? <div hidden={activeView !== "votes"} className="console-view">
               <VotesPanel active={activeView === "votes"} repositories={overview.repositories} revision={threadRevision} onOpenThread={openVoteThread} />

@@ -21,6 +21,12 @@ const translation = {
     path: "Útvonal",
     holder: "Tartja",
   },
+  resources: {
+    title: "Közös erőforrások",
+    hint: "Az ügynökök használat előtt lefoglalják ezeket, például egy számítógépet nagy terhelésű munkához. A foglalás csak megállapodás: senkit sem akadályoz meg a használatban, és a visszavonása nem állítja le a foglaló munkáját.",
+    free: "Szabad",
+    waiting: "Várakozik: {{number}}",
+  },
   accountUi: {
     consoleClosed: "A konzolba való bejelentkezés nem érhető el. Lépjen kapcsolatba a hub tulajdonosával.",
     sendUncertain: "Az eredmény nem ismert. A tíz percen belüli újrapróbálkozás ugyanazt a kézbesítést használja.",

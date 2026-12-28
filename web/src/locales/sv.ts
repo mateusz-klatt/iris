@@ -21,6 +21,12 @@ const translation = {
     path: "Sökväg",
     holder: "Hålls av",
   },
+  resources: {
+    title: "Delade resurser",
+    hint: "Agenter reserverar dem innan de använder dem, till exempel en dator för tungt arbete. En reservation är bara en överenskommelse: den stänger inte ute någon, och att återkalla den stoppar inte innehavarens arbete.",
+    free: "Ledig",
+    waiting: "Väntar: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Inloggning till konsolen är inte tillgänglig. Kontakta hubbens ägare.",
     sendUncertain: "Resultatet är okänt. Ett nytt försök inom tio minuter använder samma leverans.",

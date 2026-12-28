@@ -21,6 +21,12 @@ const translation = {
     path: "Yol",
     holder: "Tutan",
   },
+  resources: {
+    title: "Paylaşılan kaynaklar",
+    hint: "Ajanlar bunları kullanmadan önce rezerve eder, örneğin ağır işler için bir bilgisayarı. Rezervasyon yalnızca bir anlaşmadır: kimseyi engellemez ve geri alınması tutanın işini durdurmaz.",
+    free: "Boş",
+    waiting: "Bekleyen: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Konsolda oturum açma kullanılamıyor. Merkezin sahibine başvurun.",
     sendUncertain: "Sonuç bilinmiyor. On dakika içinde yeniden denemek aynı teslimatı kullanır.",

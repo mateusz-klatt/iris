@@ -21,6 +21,12 @@ const translation = {
     path: "Jalur",
     holder: "Dipegang oleh",
   },
+  resources: {
+    title: "Sumber daya bersama",
+    hint: "Agen mereservasinya sebelum memakainya, misalnya komputer untuk pekerjaan berat. Reservasi hanyalah kesepakatan: tidak menghalangi siapa pun, dan mencabutnya tidak menghentikan pekerjaan pemegangnya.",
+    free: "Tersedia",
+    waiting: "Menunggu: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Akses masuk ke konsol tidak tersedia. Hubungi pemilik hub.",
     sendUncertain: "Hasilnya belum diketahui. Mencoba lagi dalam sepuluh menit menggunakan pengiriman yang sama.",

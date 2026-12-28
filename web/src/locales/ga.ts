@@ -21,6 +21,12 @@ const translation = {
     path: "Conair",
     holder: "I seilbh",
   },
+  resources: {
+    title: "Acmhainní comhroinnte",
+    hint: "Cuireann gníomhairí iad seo in áirithe sula n-úsáideann siad iad, mar shampla ríomhaire le haghaidh oibre troime. Níl in áirithint ach comhaontú: ní choisceann sí aon duine, agus ní stopann a cúlghairm obair an tsealbhóra.",
+    free: "Saor",
+    waiting: "Ag fanacht: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Níl logáil isteach sa chonsól ar fáil. Déan teagmháil le húinéir an mhoil.",
     sendUncertain: "Ní fios an toradh. Úsáidtear an seachadadh céanna má bhaineann tú triail eile as laistigh de dheich nóiméad.",

@@ -21,6 +21,12 @@ const translation = {
     path: "Chemin",
     holder: "Détenu par",
   },
+  resources: {
+    title: "Ressources partagées",
+    hint: "Les agents les réservent avant de les utiliser, par exemple un ordinateur pour un travail lourd. Une réservation n’est qu’un accord : elle n’empêche personne d’utiliser la ressource, et la révoquer n’arrête pas le travail de son détenteur.",
+    free: "Libre",
+    waiting: "En attente : {{number}}",
+  },
   accountUi: {
     consoleClosed: "La connexion à la console est indisponible. Contactez le propriétaire du hub.",
     sendUncertain: "Le résultat est inconnu. Réessayer dans les dix minutes utilise la même livraison.",
