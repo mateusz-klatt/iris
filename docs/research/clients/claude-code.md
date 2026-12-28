@@ -80,10 +80,10 @@ add` and `claude plugin install`, both non-interactive [MEASURED `claude plugin 
 
 A plugin from a marketplace in a local folder is read from that folder, not from a copy. An open
 session keeps the hooks it started with when the folder changes. After `/reload-plugins` it runs the
-new ones, and the plugin's stdio MCP server is not started again [MEASURED 2026-12-28, 2.1.358,
-Linux, `-p` with stream-json input]. That server runs its old `iris` until the session starts again
-or the user chooses Reconnect for it in `/mcp`, which `-p` refuses [MEASURED same; the choice itself
-DOCS https://code.claude.com/docs/en/mcp].
+new ones. The plugin's stdio MCP server and its monitor run on, and no second one starts.
+`/mcp reconnect plugin:<plugin>:<server>` starts the server again with the same
+`CLAUDE_CODE_SESSION_ID`. Only the end of the session ends the monitor. With `-p` the reload works
+and the reconnect is refused [MEASURED 2026-12-28, 2.1.358, Linux].
 
 ### A5 Wake-up: the plugin monitor
 
