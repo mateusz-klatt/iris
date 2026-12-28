@@ -51,13 +51,37 @@ const executionRemovable = `SELECT EXISTS(SELECT 1 FROM Execution x WHERE x.id=?
  AND NOT EXISTS (SELECT 1 FROM Execution c WHERE c.parent_id=x.id)
  AND NOT ` + heirNeedsIt + `)`
 
+// usedSince says that the Execution x lives, was seen after the cutoff or sent mail.
+const usedSince = `(x.state='active' OR x.last_seen_ms>?1 OR EXISTS (SELECT 1 FROM Message WHERE sender_execution_id=x.id))`
+
+// silentRepositories lists the repositories that only their old mailboxes keep: nobody has set them up,
+// they hold no mail, and nobody has worked there since the cutoff. How the last session went makes no
+// difference, and neither does whether it is still stored.
+//
+// The conditions about mail are those of the view RetentionEmptyRepository. With fewer, mailboxes would
+// retire in a repository that then stays.
+const silentRepositories = `SELECT r.id FROM Repository r
+ WHERE r.case_policy='folded' AND r.conflict_action='deny' AND r.auto_claim_scope='repository' AND r.contact_agent_id IS NULL
+ AND NOT EXISTS (SELECT 1 FROM ConsoleRepositoryAccess WHERE repository_id=r.id)
+ AND EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id AND retired_ms IS NULL)
+ AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id AND (client='human' OR latest_terminal_ms>?1))
+ AND NOT EXISTS (SELECT 1 FROM Claim WHERE repository_id=r.id AND (revoked_ms IS NULL OR revoked_ms>?1))
+ AND NOT EXISTS (SELECT 1 FROM Waiter WHERE repository_id=r.id AND expires_ms>?1)
+ AND NOT EXISTS (SELECT 1 FROM Message WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM Agent a JOIN Delivery d ON d.recipient_agent_id=a.id WHERE a.repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM Agent a JOIN Execution x ON x.agent_id=a.id WHERE a.repository_id=r.id AND ` + usedSince + `)
+ AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.repository_id=r.id AND ` + usedSince + `)`
+
+// retireAgents retires every mailbox of the silent repositories, and in the others each one whose last
+// session ended long enough ago.
 const retireAgents = `UPDATE Agent SET retired_ms=?1
- WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
+ WHERE retired_ms IS NULL AND (repository_id IN (SELECT value FROM json_each(?3))
+ OR (client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
  AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.agent_id=Agent.id AND x.state='active')
  AND NOT EXISTS (SELECT 1 FROM Delivery d WHERE d.recipient_agent_id=Agent.id
   AND NOT EXISTS (SELECT 1 FROM Ack WHERE delivery_id=d.id))
  AND NOT EXISTS (SELECT 1 FROM Execution x JOIN Claim c ON c.execution_id=x.id WHERE x.agent_id=Agent.id
-  AND c.revoked_ms IS NULL AND (c.expires_ms IS NULL OR c.expires_ms>?1))`
+  AND c.revoked_ms IS NULL AND (c.expires_ms IS NULL OR c.expires_ms>?1))))`
 
 const purgeRetiredAgents = `DELETE FROM Agent WHERE retired_ms IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM Execution WHERE agent_id=Agent.id)
@@ -81,8 +105,8 @@ const removableRepositories = `SELECT r.id FROM Repository r
   json_tree(CASE WHEN json_valid(o.result_json) THEN o.result_json END) j
   WHERE j.key='repository_id' AND j.type='text')`
 
-// Sweep prunes aged coordination history, retires qualifying ended mailboxes and removes
-// repositories that have been empty long enough (ADR 006). It preserves mail and the records
+// Sweep prunes aged coordination history, retires qualifying mailboxes and removes
+// repositories that have been empty or silent long enough (ADR 006). It preserves mail and the records
 // it still names. Each step commits on its own, so the writer is free between them. A failed
 // step leaves the committed ones in place, and the next sweep continues.
 //
@@ -153,22 +177,32 @@ func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) erro
 	})
 }
 
-// retireMailboxes retires ended mailboxes and dates the repositories this leaves empty. The checks,
-// the changes and the console's notification commit together, so a registration or incoming mail
-// that commits first keeps its mailbox. It returns the time by which a session had to end.
+// retireMailboxes retires ended mailboxes and those of silent repositories, and dates the repositories
+// this leaves empty. The checks, the changes and the console's notification commit together, so a
+// registration or incoming mail that commits first keeps its mailbox. It returns the time by which a
+// session had to end.
 func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (cutoff int64, err error) {
 	err = s.transact(ctx, func(t *transaction) error {
 		// Read with the writer in hand: after a long wait, an earlier time could precede the
 		// moment a repository became empty.
 		now := t.s.clock.Now().UnixMilli()
 		cutoff = now - finishedHorizon.Milliseconds()
-		res, err := t.exec(retireAgents, now, cutoff)
+		var silent string
+		if err := t.row("SELECT json_group_array(id) FROM ("+silentRepositories+")", cutoff).Scan(&silent); err != nil {
+			return err
+		}
+		res, err := t.exec(retireAgents, now, cutoff, silent)
 		if err != nil {
 			return err
 		}
 		removed["agents"], _ = res.RowsAffected() // modernc's sqlite always reports it
 		if _, err = t.exec(`UPDATE Repository SET contact_agent_id=NULL WHERE contact_agent_id IN
  (SELECT id FROM Agent WHERE retired_ms IS NOT NULL)`); err != nil {
+			return err
+		}
+		// A silent repository has been empty for long enough already, so it goes with this sweep. For any
+		// other that is empty now, the time starts here.
+		if _, err = t.execQuiet("UPDATE Repository SET empty_since_ms=? WHERE id IN (SELECT value FROM json_each(?))", cutoff, silent); err != nil {
 			return err
 		}
 		if err = t.recordEmptyRepositories(now); err != nil {

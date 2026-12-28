@@ -1,6 +1,6 @@
 # 006: Retention and restore
 
-Status: implemented (decisions 1–10 and amendments below). The initial decisions were made by
+Status: implemented (decisions 1–11 and amendments below). The initial decisions were made by
 `claude-holzera-iris` under the owner's delegation, from a proposal by `claude-home-iris` (gap
 review D3). Decision 7 is amended below, on 2026-11-13 (a restored copy runs on a new stream), on
 2026-11-22 (in-window reattachment by `iris mcp` and `iris watch`, and the restore generation floor),
@@ -9,7 +9,8 @@ doctor's current end-marker scan; evening: ADR 038 stage 1a hub-side create-or-r
 route, migration 029 provenance, and reverted ADR 037 schema startup refusal). Decision 1 is
 amended on 2026-12-26 by ADR 048 slice 2 (migration `051`, per-agent event retention). Since
 2026-12-27 the sweep commits in steps, and since 2026-12-28 it looks for old events without the
-writer and keeps the predecessor of a live session (#974).
+writer and keeps the predecessor of a live session (#974). Decision 11, also of 2026-12-28, amends
+decisions 8 and 10 for repositories that nobody uses any more (#986).
 
 ## Problem
 
@@ -485,7 +486,8 @@ Before the first upgraded sweep, the migration starts the full 30-day clock at t
 wall-clock time for each Agent whose newest retained Execution is already `ended`. This is the
 first observation for retention and cannot reconstruct an earlier end time or any Execution an
 older sweep removed. A newest retained `lost` Execution or no retained Execution (`offline`)
-starts no clock. Lease loss can also mean the client is asleep or disconnected (D8).
+starts no clock. Lease loss can also mean the client is asleep or disconnected (D8). Decision 11 is the
+exception.
 
 **9. Retired mailboxes.** Remove an eligible Agent from Fleet, peers and new recipient and contact
 resolution. If it was a repository contact, clear that setting in the same transaction so future
@@ -533,7 +535,8 @@ days with no Agent mailboxes and no retained mail. Keep the repository while any
 mail or a receipt depends on it, including mail across repositories. Measure the interval from
 the emptiness timestamp persisted on the repository. Clear it when a mailbox or mail returns.
 A tombstone is historical attribution and does not reset the emptiness clock. Start the clock
-for an already empty legacy repository when emptiness is first recorded.
+for an already empty legacy repository when emptiness is first recorded. For a silent repository the
+clock started with its last sign of life (decision 11).
 
 Keep the repository while any `Agent` row still references it through the required foreign key
 `Agent.repository_id`. A surviving `Event.agent_id` reference can keep a tombstone after all of
@@ -690,3 +693,63 @@ session was live.
   about the old Execution. Otherwise each generation would keep the one before it.
 - The index of migration `029` serves the check, so nothing changes in the schema. An older hub sweeps
   as before.
+
+## Amendment of 2026-12-28: a silent repository goes with its mailboxes (#986)
+
+Accepted by the owner on 2026-12-28
+([decision](https://github.com/mateusz-klatt/iris/issues/986#issuecomment-8153901071)). It adds decision 11
+and amends decisions 8 and 10. It needs no migration.
+
+### Problem
+
+A mailbox whose last session was lost starts no clock (decision 8), so it never retired and its
+repository was never empty. On 27 December the production hub listed 55 repositories, and 31 of them had
+come from tests, clones, temporary checkouts and a client's own folder. Most of their sessions were lost.
+
+### Decision
+
+**11. Silent repositories.** The sweep removes a repository together with all its mailboxes when all of
+this is true:
+
+1. **It holds no mail,** by the same conditions as in decision 10.
+2. **It has shown no sign of life for 30 days.** No session is active or recovering, neither one in the
+   repository nor one of its mailboxes elsewhere. In that time none was seen, ended or got lost, nobody
+   held a claim there, and nobody waited for one. A claim or a wait counts whoever it belongs to, so work
+   from another repository (ADR 033) counts, too.
+3. **Nobody has set it up.** No console account has access to it. Its contact, conflict action, case policy
+   and automatic claim scope are the defaults.
+4. **It has no person's mailbox.** Decision 8 keeps that one, and with it the repository.
+
+It makes no difference whether the last session ended or was lost. A mailbox can also have neither a
+session nor a stored end, from before migration `033`. It counts as silent, because a session's row only
+goes when it hasn't been seen for 30 days.
+
+**How it goes.** Step 2 of the sweep retires the mailboxes and dates the repository as empty for 30 days,
+in one transaction. Then steps 3 and 4 remove the sessions, the mailboxes and the repository by the rules
+that they had before. So all of it usually goes in one sweep. If something still names a part, that part and
+the repository wait, as in decision 10. A session with subagents, for example, goes one sweep after them.
+
+**What stays as it was.** In a repository that has mail, that lives or that somebody has set up, a lost
+mailbox starts no clock, because its client can be asleep. An ended mailbox there retires after 30 days, and
+if that leaves the repository empty, its own 30 days start then. The record of the shared resources
+(ADR 056) has no mailbox, so this rule never takes it.
+
+### What follows
+
+- **Somebody comes back after that.** The next session makes the repository again, with a new id and a new
+  mailbox. A client that had been asleep for so long had to register again before this rule, too, because
+  its session's row was gone. No mail, access or setting is lost, because there was none. What is lost is a
+  mailbox's label and tone, and a merge by `iris admin merge`: two checkouts that only the merge had joined
+  become two repositories again.
+- **Somebody comes back during the sweep.** A session that registers before step 2 has its old mailbox back,
+  and nothing is silent. One that registers later gets a new mailbox. This clears the repository's date, so
+  step 4 leaves it alone.
+- **After a restore, or when the hub was off for long.** The 30 days are wall time. A session that was active
+  in the copy recovers or is lost at the start, and its repository has 30 more days. A repository whose
+  sessions were all over in the copy can go with the first sweep, although somebody worked in it after the
+  backup. Their client then finds a new one, as above. A wall clock that jumps ahead does the same.
+- **The way back.** An older hub runs on the same database and sweeps by decisions 8 and 10 alone. What has
+  gone is only in a backup.
+- **What this cannot do.** The hub can't tell a forgotten test from a project whose people were away for a
+  month. It doesn't touch checkouts or clients. A repository with old mail that nobody needs still stays, and
+  `iris admin forget` removes it.
