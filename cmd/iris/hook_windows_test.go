@@ -80,14 +80,89 @@ func peerAnswers(t *testing.T, conn net.Conn) bool {
 	return err == nil
 }
 
-// overBudget is a context that says, when it ends, that its time ran out.
-type overBudget struct{ context.Context }
+// overBudget is a shell budget that the test ends, by hand: it says when it would end by the clock,
+// and once it has ended, that its time ran out.
+type overBudget struct {
+	context.Context
+	at time.Time
+}
+
+func (c overBudget) Deadline() (time.Time, bool) { return c.at, true }
 
 func (c overBudget) Err() error {
 	if c.Context.Err() == nil {
 		return nil
 	}
 	return context.DeadlineExceeded
+}
+
+// endsWith gives the hook a shell budget that ends when ended is closed.
+func endsWith(ended <-chan struct{}) func(context.Context, time.Duration) (context.Context, context.CancelFunc) {
+	return func(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+		ctx, end := context.WithCancel(ctx)
+		go func() { <-ended; end() }()
+		return overBudget{ctx, time.Now().Add(budget)}, end
+	}
+}
+
+// hookChild is a real hook command that runs as another process of this test binary.
+type hookChild struct {
+	*exec.Cmd
+	stdout, stderr bytes.Buffer
+	cancel         context.CancelFunc
+}
+
+// startHookChild runs the named test again, whose first lines are then the hook, before or after a
+// shell command in root.
+func startHookChild(t *testing.T, test, root string, env ...string) *hookChild {
+	t.Helper()
+	payload, _ := json.Marshal(map[string]any{"session_id": "late", "cwd": root, "tool_name": "Bash", "tool_use_id": "t", "tool_input": map[string]string{"command": "make"}})
+	ctx, cancel := context.WithTimeout(t.Context(), hangLimit)
+	t.Cleanup(cancel)
+	child := &hookChild{Cmd: exec.CommandContext(ctx, os.Args[0], "-test.run=^"+test+"$"), cancel: cancel}
+	child.WaitDelay = hangLimit
+	child.Env = append(append(os.Environ(), "IRIS_TEST_HOOK_CHILD=1"), env...)
+	child.Stdin, child.Stdout, child.Stderr = bytes.NewReader(payload), &child.stdout, &child.stderr
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return child
+}
+
+// end ends the hook when the test cannot go on, and returns what it wrote to stderr.
+func (c *hookChild) end() string {
+	c.cancel()
+	_ = c.Wait()
+	return c.stderr.String()
+}
+
+// acceptPeers waits until the processes with these roles have connected to the test.
+func acceptPeers(t *testing.T, listener net.Listener, child *hookChild, roles ...string) map[string]net.Conn {
+	t.Helper()
+	peers := map[string]net.Conn{}
+	for range roles {
+		_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(hangLimit))
+		conn, err := listener.Accept()
+		if err != nil {
+			t.Fatalf("no further process beside %v: %v\n%s", peers, err, child.end())
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_ = conn.SetReadDeadline(time.Now().Add(hangLimit))
+		role := ""
+		for b := []byte{0}; !strings.HasSuffix(role, "\n"); role += string(b) {
+			if _, err := io.ReadFull(conn, b); err != nil {
+				t.Fatalf("a process did not say its role, only %q: %v\n%s", role, err, child.end())
+			}
+		}
+		_ = conn.SetReadDeadline(time.Time{})
+		peers[strings.TrimSpace(role)] = conn
+	}
+	for _, role := range roles {
+		if peers[role] == nil {
+			t.Fatalf("processes %v, want %v\n%s", peers, roles, child.end())
+		}
+	}
+	return peers
 }
 
 // gitPrograms are the two programs of Git for Windows that a hook can find as git: cmd\git.exe, a
@@ -109,13 +184,13 @@ func gitPrograms(t *testing.T) (launcher, real string) {
 }
 
 // waitForStatus waits until this process has seen the end of the git status it started. If that
-// takes too long, it ends the process and says so.
+// takes too long, it ends the process and says so, before the test gives up on it.
 func waitForStatus() {
 	stacks := make([]byte, 1<<20)
-	for deadline := time.Now().Add(hangLimit); ; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(hangLimit / 2); ; time.Sleep(time.Millisecond) {
 		n := runtime.Stack(stacks, true)
 		// A dump that fills the buffer can be cut off, so it doesn't show that the status is over.
-		if n < len(stacks) && !bytes.Contains(stacks[:n], []byte("gitinfo.StatusScope(")) {
+		if n < len(stacks) && !bytes.Contains(stacks[:n], []byte("os/exec.(*Cmd).Wait(")) {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -146,11 +221,7 @@ func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 			return context.WithCancel(ctx)
 		}
 		if how == "over budget" {
-			hookShellTimeout = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
-				ctx, end := context.WithCancel(ctx)
-				go func() { <-ended; end() }()
-				return overBudget{ctx}, end
-			}
+			hookShellTimeout = endsWith(ended)
 		} else {
 			go func() { <-ended; close(late) }()
 		}
@@ -211,50 +282,13 @@ func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 			}
 			// Closing the listener also ends a process that was not accepted yet.
 			defer func() { _ = listener.Close(); _ = beside.Process.Kill(); _ = beside.Wait() }()
-			payload, _ := json.Marshal(map[string]any{"session_id": "late", "cwd": root, "tool_name": "Bash", "tool_use_id": "t", "tool_input": map[string]string{"command": "make"}})
-			var stdout, stderr bytes.Buffer
-			ctx, cancel := context.WithTimeout(t.Context(), hangLimit)
-			defer cancel()
-			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNothingOfGitOutlivesALateHook$")
-			child.WaitDelay = hangLimit
-			child.Env = append(os.Environ(), "IRIS_TEST_HOOK_CHILD=1", "IRIS_CHILD_HOW="+tc.how, "IRIS_CHILD_HUB_URL="+hub.URL)
-			child.Stdin, child.Stdout, child.Stderr = bytes.NewReader(payload), &stdout, &stderr
-			if err := child.Start(); err != nil {
-				t.Fatal(err)
-			}
-			// endHook ends the hook when the test cannot go on, and returns what it wrote to stderr.
-			endHook := func() string {
-				cancel()
-				_ = child.Wait()
-				return stderr.String()
-			}
+			child := startHookChild(t, "TestNothingOfGitOutlivesALateHook", root, "IRIS_CHILD_HOW="+tc.how, "IRIS_CHILD_HUB_URL="+hub.URL)
+			peers := acceptPeers(t, listener, child, "hook", "beside", tc.fromGit)
 
-			peers := map[string]net.Conn{}
-			for range 3 {
-				_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(hangLimit))
-				conn, err := listener.Accept()
-				if err != nil {
-					t.Fatalf("no further process beside %v: %v\n%s", peers, err, endHook())
-				}
-				defer func() { _ = conn.Close() }()
-				_ = conn.SetReadDeadline(time.Now().Add(hangLimit))
-				role := ""
-				for b := []byte{0}; !strings.HasSuffix(role, "\n"); role += string(b) {
-					if _, err := io.ReadFull(conn, b); err != nil {
-						t.Fatalf("a process did not say its role, only %q: %v\n%s", role, err, endHook())
-					}
-				}
-				_ = conn.SetReadDeadline(time.Time{})
-				peers[strings.TrimSpace(role)] = conn
-			}
-			if peers["hook"] == nil || peers["beside"] == nil || peers[tc.fromGit] == nil {
-				t.Fatalf("processes: %v\n%s", peers, endHook())
-			}
-
-			tc.end(child, peers["hook"])
+			tc.end(child.Cmd, peers["hook"])
 			_ = child.Wait()
-			if got := child.ProcessState.ExitCode(); got != tc.exit || stdout.String() != tc.stdout {
-				t.Errorf("the hook ended with %d and %q, want %d and %q\n%s", got, stdout.String(), tc.exit, tc.stdout, stderr.String())
+			if got := child.ProcessState.ExitCode(); got != tc.exit || child.stdout.String() != tc.stdout {
+				t.Errorf("the hook ended with %d and %q, want %d and %q\n%s", got, child.stdout.String(), tc.exit, tc.stdout, child.stderr.String())
 			}
 			if got := peerAnswers(t, peers[tc.fromGit]); got != tc.lives {
 				t.Errorf("what git left outlives the hook: %v, want %v", got, tc.lives)

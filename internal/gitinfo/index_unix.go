@@ -3,6 +3,7 @@
 package gitinfo
 
 import (
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -27,8 +28,7 @@ func ReadIndexID(path string) (IndexID, error) {
 	if err = fstat(int(f.Fd()), &st); err != nil {
 		return IndexID{}, err
 	}
-	// Dev is a uint64 on Linux and an int32 on macOS.
-	id := IndexID{Device: uint64(st.Dev), Inode: st.Ino, Size: st.Size, Modified: st.Mtim.Nano(), Changed: st.Ctim.Nano()}
+	id := IndexID{File: fmt.Sprintf("%d:%d", st.Dev, st.Ino), Size: st.Size, Modified: st.Mtim.Nano(), Changed: st.Ctim.Nano()}
 	n := min(int64(len(id.Tail)), st.Size)
 	if _, err = readAt(f, id.Tail[:n], st.Size-n); err != nil {
 		return IndexID{}, err

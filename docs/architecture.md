@@ -1667,9 +1667,10 @@ environment points git at another repository or index, and the index exists. If 
 no submodule, both statuses look at the same files, and the same hook runs the full one. The breaker
 keeps the identity of that index, and until the index changes, hooks there run full scope without
 listing it. A hook sends a reduced snapshot only when the index, read before the gitlink listing and
-again after the status, is one generation: the same device, inode, size, modification and change
-times, and checksum at its end. It never resends a failed scoped call on the plain route. `iris
-doctor` shows what each breaker suggests. Windows takes no reduced snapshot and keeps no breaker.
+again after the status, is one generation: the same file, size, modification and change times, and
+checksum at its end. Where it has none to begin with, as on FAT, the same hook runs the full status.
+It never resends a failed scoped call on the plain route. `iris doctor` shows what each breaker
+suggests.
 
 `iris guard` is a cooperative pre-commit check, installed per repository on request. It first
 skips the checkout where each claim was made, including a claim made in the same submodule

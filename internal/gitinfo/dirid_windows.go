@@ -1,6 +1,8 @@
 package gitinfo
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"unsafe"
 
@@ -22,6 +24,12 @@ func directoryID(path string) string {
 		return ""
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
+	return fileID(h)
+}
+
+// fileID names an open file or directory by its volume and its id there, or is "" when neither
+// reader finds one.
+func fileID(h windows.Handle) string {
 	for _, read := range idReaders {
 		if id := read(h); id != "" {
 			return id
@@ -29,6 +37,13 @@ func directoryID(path string) string {
 	}
 	return ""
 }
+
+// fileInformation and handleInformation are what the ids are read with. Tests replace them to see a file
+// system that gives none.
+var (
+	fileInformation   = windows.GetFileInformationByHandleEx
+	handleInformation = windows.GetFileInformationByHandle
+)
 
 // idReaders are tried in order. The 128-bit file id is unique on every file system that has
 // one, ReFS and Dev Drives included, where the 64-bit index is not guaranteed to be. A file
@@ -42,11 +57,17 @@ type fileIDInfo struct {
 	FileID             [16]byte
 }
 
+// noID says that a file system answered without an id. Then all bits are 0, or all are 1 where it cannot
+// give this file one of its own (MS-FSCC, "64-bit file ID"). As an id, that would name every file there.
+func noID(id []byte) bool {
+	return bytes.Count(id, []byte{0}) == len(id) || bytes.Count(id, []byte{0xff}) == len(id)
+}
+
 // fileID128 is the volume serial and the 128-bit file id, written "v128:<serial>:<id>" so it
 // can never equal an id of the 64-bit form.
 func fileID128(h windows.Handle) string {
 	var info fileIDInfo
-	if windows.GetFileInformationByHandleEx(h, windows.FileIdInfo, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))) != nil {
+	if fileInformation(h, windows.FileIdInfo, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))) != nil || noID(info.FileID[:]) {
 		return ""
 	}
 	return fmt.Sprintf("v128:%x:%x", info.VolumeSerialNumber, info.FileID)
@@ -55,7 +76,7 @@ func fileID128(h windows.Handle) string {
 // fileID64 is the volume serial and the 64-bit file index.
 func fileID64(h windows.Handle) string {
 	var info windows.ByHandleFileInformation
-	if windows.GetFileInformationByHandle(h, &info) != nil {
+	if handleInformation(h, &info) != nil || noID(binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, info.FileIndexLow), info.FileIndexHigh)) {
 		return ""
 	}
 	return fmt.Sprintf("%x:%08x%08x", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow)

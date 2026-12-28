@@ -361,7 +361,7 @@ scope its breaker suggests, and the last recorded full status that succeeded. Fo
 line also says why, and when the next full attempt is due. A last `shell scope: limits:` line says
 what reduced scope does not see and when a hook runs full scope anyway. A reduced snapshot the hook
 could not take, because the index changed while it was read, is graded like a reconcile past its
-budget. On Windows every reconcile runs full scope.
+budget.
 
 `iris doctor --live` can run ready clients graded `ok`, `silent` or `slow` when their binaries
 are available. It keeps current readiness separate from the historical grade: recent failures

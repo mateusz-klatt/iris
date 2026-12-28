@@ -75,10 +75,10 @@ func StatusScope(ctx context.Context, root string, scope Scope, a *Attempt) (map
 		return nil, err
 	}
 	a.Begin(ctx, time.Now())
-	err = cmd.Wait()
+	err = wait(ctx, cmd)
 	finish()
 	if err != nil {
-		if out.capped {
+		if a.Capped() {
 			return nil, ErrStatusTooLarge
 		}
 		return nil, err
@@ -100,12 +100,10 @@ const statusLimit = 48 << 10
 type limitedStatus struct {
 	kept    bytes.Buffer
 	attempt *Attempt
-	capped  bool
 }
 
 func (b *limitedStatus) Write(p []byte) (int, error) {
 	if b.kept.Len()+len(p) > statusLimit {
-		b.capped = true
 		b.attempt.Cap()
 		return 0, ErrStatusTooLarge
 	}

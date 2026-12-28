@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -114,6 +118,106 @@ func TestAGitThatWasStoppedStaysUnfinished(t *testing.T) {
 			}
 			expectJobLimits(t, "after another git", jobEnds)
 		})
+	}
+}
+
+// firstWrite closes its channel at the first write.
+type firstWrite struct {
+	sync.Once
+	seen chan struct{}
+}
+
+func (w *firstWrite) Write(p []byte) (int, error) {
+	w.Do(func() { close(w.seen) })
+	return len(p), nil
+}
+
+// Most programs find cmd\git.exe, a launcher. At its deadline wait stops it, here without os/exec,
+// whose own goroutine can come too late. The real git behind it waits for more input and still has the
+// pipe for its output, but wait returns, and that git stays unfinished. A hook waits like this for a
+// full status that it tries, and has to keep to its budget.
+func TestNobodyWaitsForTheGitBehindAStoppedLauncher(t *testing.T) {
+	out, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(filepath.FromSlash(strings.TrimSpace(string(out))), "..", "..", "..", "cmd")
+	if _, err := os.Stat(filepath.Join(launcher, "git.exe")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", launcher+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root := t.TempDir()
+	if err := run(t.Context(), gitCommand(t.Context(), root, "init", "-q", "--template=")); err != nil {
+		t.Fatal(err)
+	}
+	tieForTest(t)
+	stdin, ask, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ask.Close() }() // ends the real git
+	ctx, _ := WithStopper(t.Context())
+	answer := &firstWrite{seen: make(chan struct{})}
+	git := gitCommand(ctx, root, "cat-file", "--batch-check")
+	git.Stdin, git.Stdout = stdin, answer
+	finish, err := start(ctx, git)
+	_ = stdin.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline, pass := context.WithCancel(ctx)
+	defer pass()
+	ended := make(chan error, 1)
+	go func() { ended <- wait(deadline, git) }()
+	// The real git runs once it has answered.
+	if _, err := ask.WriteString("nothing\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-answer.seen:
+	case err := <-ended:
+		t.Fatalf("git ended without an answer: %v", err)
+	}
+	pass()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("a stopped git ended with %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still waits for the git behind the launcher")
+	}
+	finish()
+	expectJobLimits(t, "while that git goes on", jobEnds)
+	if _, err := ask.WriteString("something\n"); err != nil {
+		t.Fatalf("the git behind the launcher is gone, so this test shows nothing: %v", err)
+	}
+}
+
+// A git that ended before the deadline is not late, even if its caller sees both at once.
+func TestAGitThatEndedInTimeIsNotLate(t *testing.T) {
+	ctx, _ := WithStopper(t.Context())
+	git := gitCommand(ctx, t.TempDir(), "version")
+	var out strings.Builder
+	git.Stdout = &out
+	finish, err := start(ctx, git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(git.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = windows.CloseHandle(process) }()
+	if event, err := windows.WaitForSingleObject(process, windows.INFINITE); event != windows.WAIT_OBJECT_0 {
+		t.Fatalf("waiting for git: %#x, %v", event, err)
+	}
+	deadline, pass := context.WithCancel(ctx)
+	pass()
+	err = wait(deadline, git)
+	finish()
+	if err != nil || !strings.HasPrefix(out.String(), "git version ") {
+		t.Fatalf("%q, %v", out.String(), err)
 	}
 }
 

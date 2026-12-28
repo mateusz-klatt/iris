@@ -1,5 +1,3 @@
-//go:build !windows
-
 package hook
 
 import (
@@ -109,26 +107,6 @@ func TestAnIndexWithoutSubmodulesIsListedOnce(t *testing.T) {
 		if b, _ := f.breaker(); b.Scope != now.scope || b.NoSubmodules != want || b.WaitingMS != 0 {
 			t.Fatalf("%s: breaker %+v, want scope %q, the index %d and nobody waiting", now.name, b, now.scope, now.named)
 		}
-	}
-}
-
-// An index that can't be read is not the one that was named. The hook then records why it sent no
-// snapshot, as it does without a name (ADR 018).
-func TestAnIndexThatCannotBeReadMatchesNoName(t *testing.T) {
-	f := newScopeFixture(t)
-	f.warm()
-	f.reduced(time.Minute)
-	index, _ := f.r.IndexID("")
-	b, _ := f.breaker()
-	b.NoSubmodules = indexName(index)
-	f.m.SetBreaker(f.key(), b)
-	f.r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{}, errors.New("unreadable") }
-	_, state := f.run(f.quickGit(nil), time.Hour)
-	if _, err := state.snapshot(); err == nil || err.Error() != shellScopeUnknown {
-		t.Fatalf("recorded %v, want %q", err, shellScopeUnknown)
-	}
-	if calls := f.hub.calls(); calls != nil {
-		t.Fatalf("calls %v, want none", calls)
 	}
 }
 

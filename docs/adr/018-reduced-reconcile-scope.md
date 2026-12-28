@@ -245,15 +245,6 @@ another reason. In reduced scope a command cost 19 ms of CPU, against 614 ms on 
 the hook's side. An edit of a held file was warned about, and no git process was alive 100 ms
 after any hook exited.
 
-**No reduced scope on Windows** (the hook's side; amends decisions 1 and 4).
-- On Windows a hook takes no reduced snapshot and keeps no breaker. Every reconcile there runs
-  full scope as before, and doctor shows no shell scope.
-- When the deadline stopped git there, what git had started could outlive it, which had not been
-  measured. "On Windows, git ends with the hook" below has the measurement and changed that. A
-  rename, which replaces the breaker file, is not documented as atomic there.
-- So on Windows a checkout whose full status does not fit its budget still detects nothing for
-  each shell command.
-
 **The kill is sent before the hook returns** (the hook's side; adds to "Measured on WSL").
 - A hook that gave up on a status at its budget left the kill to a goroutine of os/exec's, and
   the hook process could exit before that goroutine ran; git then went on after the hook. On WSL,
@@ -279,8 +270,8 @@ after any hook exited.
   ends in between, Stop can send the first and only signal to a group whose leader is already
   reaped. It reaches another process group only if the number was recycled before that signal.
 
-**On Windows, git ends with the hook** (the hook's side; 2026-12-28; amends "No reduced scope on
-Windows" and "The kill is sent before the hook returns").
+**On Windows, git ends with the hook** (the hook's side; 2026-12-28; amends "The kill is sent before
+the hook returns").
 - Most programs find Git for Windows as `cmd\git.exe`, a small launcher that starts the real git
   and waits for it. The kill reached only the launcher. Measured on Windows 11 with Git 2.56.1, in a
   checkout with seven submodules: after each of 12 hooks that gave up on a status, one or two git
@@ -359,7 +350,7 @@ Windows" and "The kill is sent before the hook returns").
 - A hook that is to run reduced lists the submodules before its status. If there are none, it now runs
   the full status in the same hook, and the hub compares that snapshot with the full one before it.
 - The write that ends or records a trip then names the index that was listed (`no_submodules`), by a
-  digest of the six values that tell one generation of it from another. While the index is the same,
+  digest of the values that tell one generation of it from another. While the index is the same,
   hooks there run full without listing it. After any change of it, the next hook that is to run reduced
   lists it again, so a new submodule counts at once. Without the name every hook after a trip would list
   the index first, and a full status that only just fits would be late each time.
@@ -370,3 +361,43 @@ Windows" and "The kill is sent before the hook returns").
 - What it cannot do: a worktree without submodules whose full status never fits still detects nothing,
   as in reduced scope before. And an older Iris on the same computer drops the name when it writes the
   file, and its hooks still change the scope there.
+
+**Reduced scope on Windows, too** (the hook's side, 2026-12-28, #974; replaces "No reduced scope on
+Windows").
+- Until now a hook on Windows ran full scope only and kept no breaker, for two reasons. What a late
+  git had started could outlive the hook; now it ends with the hook (above). And a rename, which
+  replaces the breaker's file, is not documented as atomic there. But a session's proof is replaced
+  in the same way ([ADR 006](006-retention-and-restore.md)), with a rename that has POSIX semantics
+  where the volume knows them, so that a reader gets the old file or the new one. The breaker needs
+  less than that: a hook that finds no file, or one that it can't read, runs full scope.
+- What it brings, measured on Windows 11 in a made-up project of 1,734 files with seven submodules
+  of the same size and a hub on the same computer: each of 24 hooks gave up on the full status at
+  its budget of 300 ms and sent nothing. In reduced scope none of 24 gave up, and the whole hook
+  took 190 ms. Git starts a process for every submodule, one after the other. Reduced scope spares
+  them, so a hook used 230 ms of CPU time instead of 570 ms.
+- The generation of the index has the same parts as elsewhere, read from one open file: the volume
+  and the file's number on it, the size, the write and change times, and the last 32 bytes. The
+  number has 128 bits, because on ReFS a shorter one need not be unique. A file system without that
+  number, such as WSL's network drive, still has the one of 64 bits. Some answer without giving a
+  number, with only 0 or only 1 bits. Iris took that for one, also for the name of a worktree, and
+  now it doesn't.
+- Where a part is missing before the status, the same hook runs the full status instead, which needs
+  no generation. FAT, for example, keeps no change time. This holds on every system. If the second
+  reading fails or differs, the hook sends nothing, as before.
+- The hook opens the index so that git can replace it meanwhile. Go's `os.Open` doesn't allow that,
+  and then a `git add` that ends in that moment can fail with "unable to write new index file". It
+  takes a git that renames with POSIX semantics (since 2.48) and a volume that knows them. Otherwise
+  git finds the file in use and tries again some milliseconds later, and the hook usually has it open
+  for less than one. The breaker's file is read in the same way.
+- A full status that a hook tries after its answer is stopped with the budget here, too. The stop
+  reaches the launcher or the first git (above), and the real git behind a launcher keeps the pipe for
+  its output open. The hook does not wait for the end of that pipe. What is left of git ends with the
+  hook.
+- With `index.skipHash`, a rewrite in place that keeps the size can stay unseen for longer than
+  elsewhere, because Windows may update the times of a file only when its writer closes it. Git
+  itself always replaces the index.
+- A hook writes down that a hub takes reduced snapshots only when it doesn't know that yet. Before, it
+  did so with every registration, and such a write takes about a millisecond on Windows.
+- What this cannot do is what reduced scope can't do elsewhere: an uncommitted edit inside a
+  submodule, made by a command that runs outside of it, is neither warned about nor claimed. `iris
+  doctor` says so on Windows, too.

@@ -3,6 +3,7 @@
 package gitinfo
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -30,6 +31,9 @@ func EndWithThisProcess() {}
 
 // launch starts cmd. The caller calls ended after Wait, which matters on Windows only.
 func launch(cmd *exec.Cmd) (ended func(), err error) { return func() {}, cmd.Start() }
+
+// wait is cmd.Wait. Once ctx has ended, nothing of git is left to write, so it returns soon.
+func wait(_ context.Context, cmd *exec.Cmd) error { return cmd.Wait() }
 
 // stopGroup kills the group that the git with this pid leads. kill(2) reads 0 as the caller's
 // own group and -1 as every process the caller may signal, so a pid that cannot be a started

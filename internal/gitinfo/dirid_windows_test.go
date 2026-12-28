@@ -1,6 +1,7 @@
 package gitinfo
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -102,5 +104,34 @@ func TestWithoutTheWideIDTheIndexStillNamesTheDirectory(t *testing.T) {
 	}
 	if fileID128(windows.InvalidHandle) != "" || fileID64(windows.InvalidHandle) != "" {
 		t.Fatal("an invalid handle has an id")
+	}
+}
+
+// A file system can answer without an id, with only 0 or only 1 bits. That is none, or every directory
+// there would be the same one. The 64-bit index still counts where only the wide id is missing.
+func TestAnAnswerWithoutAnIDIsNoID(t *testing.T) {
+	dir := t.TempDir()
+	narrow := fileID64(openDir(t, dir))
+	realWide, realNarrow := fileInformation, handleInformation
+	t.Cleanup(func() { fileInformation, handleInformation = realWide, realNarrow })
+	for _, bits := range []byte{0, 0xff} {
+		fileInformation = func(_ windows.Handle, _ uint32, out *byte, size uint32) error {
+			info := unsafe.Slice(out, size)
+			copy(info, "volume..")
+			copy(info[8:], bytes.Repeat([]byte{bits}, 16))
+			return nil
+		}
+		handleInformation = realNarrow
+		if id := directoryID(dir); id != narrow || narrow == "" {
+			t.Errorf("no wide id, bits %#x: %q, want %q", bits, id, narrow)
+		}
+		handleInformation = func(_ windows.Handle, out *windows.ByHandleFileInformation) error {
+			index := binary.LittleEndian.Uint32(bytes.Repeat([]byte{bits}, 4))
+			*out = windows.ByHandleFileInformation{VolumeSerialNumber: 7, FileIndexHigh: index, FileIndexLow: index}
+			return nil
+		}
+		if id := directoryID(dir); id != "" {
+			t.Errorf("no id at all, bits %#x: %q", bits, id)
+		}
 	}
 }

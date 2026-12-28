@@ -1,6 +1,7 @@
 package gitinfo
 
 import (
+	"context"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -78,6 +79,26 @@ func launch(cmd *exec.Cmd) (ended func(), err error) {
 			countUnfinished(-1)
 		}
 	}, nil
+}
+
+// wait is cmd.Wait, but it does not outlast ctx. The deadline kills the launcher, and the real git
+// goes on with the pipe for its output, which cmd.Wait reads to its end. This stops cmd itself before
+// it gives up, because the process can end before os/exec does that. cmd's output is not to be read
+// then, because more can still come. A git that can't be stopped any more has ended by itself, and
+// its result counts.
+func wait(ctx context.Context, cmd *exec.Cmd) error {
+	var err error
+	ended := make(chan struct{})
+	go func() { err = cmd.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-ctx.Done():
+		if cmd.Cancel() == nil {
+			return ctx.Err()
+		}
+	}
+	<-ended
+	return err
 }
 
 // countUnfinished adds n to the unfinished gits and sets the job to end with this process exactly

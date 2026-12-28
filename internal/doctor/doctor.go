@@ -116,7 +116,7 @@ type Result struct {
 	// about, or nothing known.
 	LineEndings string
 	// Scope is the shell scope of each worktree whose breaker tripped, followed by what reduced
-	// scope cannot do (ADR 018). Empty where none tripped, and always on Windows.
+	// scope cannot do (ADR 018). Empty where none tripped.
 	Scope []string
 	// Wake is local Codex configuration and client-labelled guard diagnostics, never delivery proof.
 	Wake []string

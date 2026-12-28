@@ -6,7 +6,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// OpenGenerationFile opens a generation or end-marker file without blocking its replacement.
+// OpenGenerationFile opens a generation, an end marker or a breaker without blocking its replacement.
 func OpenGenerationFile(path string) (*os.File, error) {
 	pathp, err := windows.UTF16PtrFromString(extendedWindowsPath(path))
 	if err != nil {
