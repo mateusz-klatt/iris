@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -106,6 +108,91 @@ func TestConsoleThreadSearchReturnsBestVisibleMatchPerThreadAndRelevanceOrder(t 
 
 	if after := databaseState(t, s); after != before {
 		t.Fatal("thread search changed hub state or acknowledgements")
+	}
+}
+
+// The excerpt of a row comes from the message that ranks best for an operator. A member gets the
+// newest one, because a rank depends on how often the word occurs in mail that a member can't read.
+// Equal messages are decided by their time and then by their ID.
+func TestThreadSearchChoosesOneMessageOfAThread(t *testing.T) {
+	s, _, _ := testStore(t)
+	sender, info := session(t, s, 1)
+	repo := info["repository_id"].(string)
+	for _, m := range []struct {
+		id, thread, body string
+		at               int
+	}{
+		{"ms_9_dense", "th_ranked", "needle needle needle", 1},
+		{"ms_8_once", "th_ranked", "a needle once among many other words that say nothing about it at all", 2},
+		{"ms_1_passing", "th_ranked", "one more needle in passing, the same twice", 3},
+		{"ms_2_passing", "th_ranked", "one more needle in passing, the same twice", 3},
+		{"ms_7_other", "th_ranked", "the newest message has no match", 4},
+		{"ms_9_old", "th_equal", "needle here", 1},
+		{"ms_1_new", "th_equal", "needle here", 2},
+		{"ms_3_new", "th_equal", "needle here", 2},
+		{"ms_2_new", "th_equal", "needle here", 2},
+	} {
+		if _, err := s.db.Exec("INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id) VALUES(?,?,'',?,?,?,?)", m.id, sender.ExecutionID, m.body, m.at, repo, m.thread); err != nil {
+			t.Fatal(err)
+		}
+	}
+	member := createTestConsoleAccount(t, s, "Excerpt member", "member")
+	giveReadGrant(t, s, member, repo, "ro")
+	for want, account := range map[string]ConsoleAccount{
+		"ms_9_dense":   createTestConsoleAccount(t, s, "Excerpt operator", "operator"),
+		"ms_2_passing": member,
+	} {
+		for _, sort := range []string{"newest", "relevance"} {
+			page := accountRead(t, s, readConsolePrincipal(t, s, account), "ui_threads", Request{Q: "needle", Sort: sort})
+			got := map[any]any{}
+			for _, thread := range page["threads"].([]map[string]any) {
+				got[thread["id"]] = thread["match"].(map[string]any)["message_id"]
+			}
+			if !reflect.DeepEqual(got, map[any]any{"th_ranked": want, "th_equal": "ms_3_new"}) {
+				t.Errorf("%s, %s: %v, want %s and ms_3_new", account.Role, sort, got, want)
+			}
+		}
+	}
+}
+
+// A page goes over the hits twice, however many rows it has: once to choose a message for each row, and
+// once for the excerpts. One search for each row took seconds for a common word. One that began at a
+// thread's messages would rank the word again for each of them, over a second for a long thread. And an
+// excerpt looked up by its message would search the index from the beginning if the words of the query
+// are rarely in one message (#989).
+func TestThreadSearchGoesOverTheHitsTwiceForAPage(t *testing.T) {
+	s, _, file := testStore(t)
+	sender, info := session(t, s, 1)
+	for i := range 3 {
+		call(t, s, "messages", sendTo(sender, fmt.Sprint("hit-", i), "needle", agentName(info)))
+	}
+	account := createTestConsoleAccount(t, s, "Plan reader", "operator")
+	principal := readConsolePrincipal(t, s, account)
+	visible, args := (&transaction{console: &account}).consoleMatchIn("ms", "")
+	for name, plan := range map[string][]string{
+		"hits":     queryPlan(t, s, threadHitsSQL("bm25(MessageSearch,2.0,1.0)", visible), append([]any{"needle", `["a","b"]`}, args...)...),
+		"excerpts": queryPlan(t, s, threadExcerptsSQL, "needle", "[1,2]"),
+	} {
+		if plan[0] != "SCAN MessageSearch VIRTUAL TABLE INDEX 0:M2" || !slices.Contains(plan, "SEARCH ms USING INTEGER PRIMARY KEY (rowid=?)") {
+			t.Errorf("the plan for the %s does not begin with one scan of the hits: %s", name, strings.Join(plan, "; "))
+		}
+	}
+
+	trace := installFaultDriver(t, s, file)
+	if rows := accountRead(t, s, principal, "ui_threads", Request{Q: "needle"})["threads"].([]map[string]any); len(rows) != 3 || rows[0]["match"] == nil {
+		t.Fatalf("threads: %v", rows)
+	}
+	hits, excerpts := 0, 0
+	for _, statement := range trace.trace {
+		if strings.Contains(statement, threadHitsSQL("bm25(MessageSearch,2.0,1.0)", visible)) {
+			hits++
+		}
+		if strings.Contains(statement, threadExcerptsSQL) {
+			excerpts++
+		}
+	}
+	if hits != 1 || excerpts != 1 {
+		t.Errorf("a page of three rows read the hits %d times and made the excerpts %d times, want once each", hits, excerpts)
 	}
 }
 
