@@ -324,11 +324,15 @@ func remoteAlias(raw string) string {
 // checkout, a git directory, or a checkout that only its linked worktrees have registered. They are
 // nil unless the remote is an absolute path. Git's config doubles the backslashes of a Windows path.
 func folderAliases(r Request) []string {
-	folder := strings.ReplaceAll(strings.TrimSpace(r.RemoteURL), "\\", "/")
+	remote := strings.ReplaceAll(strings.TrimSpace(r.RemoteURL), "\\", "/")
+	folder := path.Clean(remote)
+	if strings.HasPrefix(remote, "//") {
+		folder = "/" + folder // the share of another computer keeps both slashes
+	}
 	if !gitinfo.IsAbs(folder) {
 		return nil
 	}
-	folder = r.Host + ":" + path.Clean(folder)
+	folder = r.Host + ":" + folder
 	return []string{"local:" + folder, "gitdir:" + folder, "gitdir:" + folder + "/.git"}
 }
 

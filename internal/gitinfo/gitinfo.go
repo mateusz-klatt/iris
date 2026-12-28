@@ -11,7 +11,8 @@ import (
 	"strings"
 )
 
-// ErrNotRepo means start is not inside a git worktree: no .git lies above it.
+// ErrNotRepo means start is not inside a git worktree: no .git lies above it, or the nearest one is
+// that of Codex's memories.
 var ErrNotRepo = errors.New("not a git worktree")
 
 // ErrUnreadable means a .git lies above start but cannot be stat'ed, read or parsed. Such a
@@ -80,22 +81,18 @@ func Find(start string) (Repo, error) {
 	}
 }
 
-// codexMemories is whether dir is the folder where Codex keeps its memories. Codex makes a git
-// repository there itself, and makes it anew every few days. Taken for a project, each of those
-// histories would become another one (#986).
+// codexMemories is whether dir is the folder where Codex keeps its memories, under any of its paths.
+// Codex makes a git repository there itself, and makes it anew every few days. Taken for a project,
+// each of those histories would become another one (#986).
 func codexMemories(dir string) bool {
-	const folder = "memories"
-	if filepath.Base(dir) != folder {
-		return false
-	}
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		user, _ := os.UserHomeDir()
 		home = filepath.Join(user, ".codex")
 	}
-	// The same folder can have several paths. A folder that can't be read is nil, and equals none.
+	// Without the folder, codex is nil, and SameFile finds nothing equal to it.
 	here, _ := os.Stat(dir)
-	codex, _ := os.Stat(filepath.Join(home, folder))
+	codex, _ := os.Stat(filepath.Join(home, "memories"))
 	return os.SameFile(here, codex)
 }
 

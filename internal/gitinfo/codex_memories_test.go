@@ -41,11 +41,13 @@ func TestCodexMemoriesAreOutsideGit(t *testing.T) {
 			}
 			inside := []string{memories, notes}
 			if runtime.GOOS != "windows" {
-				link := filepath.Join(t.TempDir(), "codex")
-				if err := os.Symlink(home, link); err != nil {
-					t.Fatal(err)
+				links := t.TempDir()
+				for name, target := range map[string]string{"codex": home, "remembered": memories} {
+					if err := os.Symlink(target, filepath.Join(links, name)); err != nil {
+						t.Fatal(err)
+					}
 				}
-				inside = append(inside, filepath.Join(link, "memories"))
+				inside = append(inside, filepath.Join(links, "codex", "memories"), filepath.Join(links, "remembered"))
 			}
 			for _, dir := range inside {
 				if repo, err := Find(dir); !errors.Is(err, ErrNotRepo) {
