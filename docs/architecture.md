@@ -1659,17 +1659,18 @@ falsely. The breaker then suggests reduced scope. A full status is due again a m
 trip, and each one that fails doubles that time, up to ten minutes. A hook after a command tries it
 when its reduced reconcile has ended in time and half of the budget is left. It has put its answer
 aside by then, so a try that fails costs time and no snapshot. If hooks have found a full status due
-for ten minutes and none had the time to try it, the next hook runs it once in place of the reduced
-one, and that can cost a snapshot. A full status that finishes in time returns the worktree to full
-scope. With hooks running at once, this schedule is only approximate. A hook takes the suggestion only
-when its hub said in an answer that it takes reduced snapshots, nothing in its environment points git
-at another repository or index, and the index exists. If the index then lists no submodule, both
-statuses look at the same files, and the same hook runs the full one. The breaker keeps the identity
-of that index, and until the index changes, hooks there run full scope without listing it. A hook
-sends a reduced snapshot only when the index, read before the gitlink listing and again after the
-status, is one generation: the same file, size, modification and change times, and checksum at its
-end. Where it has none to begin with, as on FAT, the same hook runs the full status. It never
-resends a failed scoped call on the plain route. `iris doctor` shows what each breaker suggests.
+for ten minutes and none had the time to try it, the next command begins with it in place of the
+reduced one, once, and that can cost a snapshot. A full status that finishes in time returns the
+worktree to full scope. With hooks running at once, this schedule is only approximate. A hook takes
+the suggestion only when its hub said in an answer that it takes reduced snapshots, nothing in its
+environment points git at another repository or index, and the index exists. If the index then lists
+no submodule, both statuses look at the same files, and the same hook runs the full one. The breaker
+keeps the identity of that index, and until the index changes, hooks there run full scope without
+listing it. A hook sends a reduced snapshot only when the index, read before the gitlink listing and
+again after the status, is one generation: the same file, size, modification and change times, and
+checksum at its end. Where it has none to begin with, as on FAT, the same hook runs the full status.
+It never resends a failed scoped call on the plain route. `iris doctor` shows what each breaker
+suggests.
 
 `iris guard` is a cooperative pre-commit check, installed per repository on request. It first
 skips the checkout where each claim was made, including a claim made in the same submodule
@@ -2453,14 +2454,14 @@ report was checked (gap review C4). A silent client must show its cause, not an 
 
 ### D17. Removing records
 
-Records outlive the sessions that made them, and measurement runs leave repositories and
-agents nobody wants. `iris admin forget` removes one repository, or one agent whose sessions
-have ended, with everything that refers to it, in one transaction. Alongside the automatic
-retention sweep of [ADR 006](adr/006-retention-and-restore.md) (which prunes aged coordination
-records, retires qualifying ended agents as tombstones, and removes long-empty repositories while
-preserving mail), it is the only operation that deletes mail and arbitrary non-empty records, so it
-is narrow: owner token only, a dry run first, and a refusal while anything it would remove is in
-use.
+Records outlive the sessions that made them, and measurement runs leave repositories and agents
+nobody wants. `iris admin forget` removes one repository, or one agent whose sessions have ended,
+with everything that refers to it, in one transaction. Alongside the automatic retention sweep of
+[ADR 006](adr/006-retention-and-restore.md) (which prunes aged coordination records, retires
+qualifying agents as tombstones, and removes repositories that have been empty or silent for 30 days
+while preserving mail), it is the only operation that deletes mail and arbitrary non-empty records,
+so it is narrow: owner token only, a dry run first, and a refusal while anything it would remove is
+in use.
 
 R4 still holds. A delivery is never lost by accident; this removes it because the owner asked,
 and reports how many. The event log stays consistent: events of the removed agent go, and other

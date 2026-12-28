@@ -20,6 +20,7 @@ func TestSweepUsesSeparateEndAndEmptyRepositoryClocks(t *testing.T) {
 	ex, registered := ended(t, s, "retention-boundary")
 	agent := registered["agent"].(map[string]any)["id"]
 	repo := registered["repository_id"].(string)
+	setUp(t, s, repo)
 	end := clock.Now().UnixMilli()
 	retentionWrite(t, s, "UPDATE Execution SET last_seen_ms=? WHERE id=?", end-int64(48*time.Hour/time.Millisecond), ex.ExecutionID)
 	clock.advance(29 * 24 * time.Hour)
@@ -118,6 +119,7 @@ func TestSweepPrunesEventBeforeRetiredAgentBeforeRepository(t *testing.T) {
 	_, registered := ended(t, s, "retention-fk")
 	agent := registered["agent"].(map[string]any)["id"]
 	repo := registered["repository_id"]
+	setUp(t, s, repo)
 	clock.advance(finishedHorizon + time.Hour)
 	retentionWrite(t, s, "INSERT INTO Event(kind,agent_id,object_id,created_ms) VALUES('changed',?,'retain-agent',?)", agent, clock.Now().UnixMilli())
 	if got := sweep(t, s); got["agents"] != 1 || got["executions"] != 1 || got["repositories"] != 0 {
@@ -148,6 +150,9 @@ func TestSweepKeepsCrossRepositoryReferencesAndOutstandingRetries(t *testing.T) 
 	_, a := ended(t, s, "retention-console-recipient")
 	_, b := ended(t, s, "retention-machine-principal")
 	_, c := ended(t, s, "retention-invalidated")
+	for _, out := range []map[string]any{a, b, c} {
+		setUp(t, s, out["repository_id"])
+	}
 	consoleRecipient := a["agent"].(map[string]any)["id"]
 	machinePrincipal := b["agent"].(map[string]any)["id"]
 	invalidatedRecipient := c["agent"].(map[string]any)["id"]
