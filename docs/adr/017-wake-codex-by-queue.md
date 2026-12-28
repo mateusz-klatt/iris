@@ -460,10 +460,11 @@ advance the reconnect cursor. A buffered hint lets the socket reader continue wh
 waits. A candidate settles for ten seconds; later hints do not postpone an earlier candidate.
 An older identity's second-note deadline never delays settlement for new attention. Operational
 retry floors and the persisted known-failure allowance still apply.
-Failed connections back off from one to thirty seconds. Hub admission failures retry after
-thirty seconds, lock-budget or snapshot changes after ten, and other state I/O failures after
-sixty. Outstanding or unusable state is polled from files every fifteen seconds, with no
-attention reads while it blocks. A consumed reservation first settles before another read.
+Failed connections back off from one to thirty seconds. The delay starts at one second again after a
+stream that brought a frame or stayed up for thirty seconds. Hub admission failures retry after thirty
+seconds, lock-budget or snapshot changes after ten, and other state I/O failures after sixty.
+Outstanding or unusable state is polled from files every fifteen seconds, with no attention reads while
+it blocks. A consumed reservation first settles before another read.
 
 The runner shares `sessions/.lock` with hooks, with its own one-second lock budget. It compares
 the told and wake files' presence and whole bytes before and after the hub read and again before

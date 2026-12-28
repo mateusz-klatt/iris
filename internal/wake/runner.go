@@ -226,7 +226,11 @@ func (r *Runner) followStream(ctx context.Context, target binding.WakeTarget, hi
 		if err == nil {
 			r.note("wake_stream_following")
 			signal(hints)
-			if r.readStream(ctx, conn, hints, &cursor, &stream) {
+			opened := r.now()
+			received := r.readStream(ctx, conn, hints, &cursor, &stream)
+			// A stream that stayed up for at least the cap was no failure to connect, also if nothing
+			// happened in that time. One that closes at once keeps backing off.
+			if received || r.now().Sub(opened) >= r.reconnectMax {
 				backoff = r.reconnectBase
 			}
 		}
