@@ -54,8 +54,8 @@ func TestWithoutSubmodulesAReducedHookRunsFull(t *testing.T) {
 
 // A hook that finds no submodules names the index that it listed when the trip is recorded or ends,
 // also if the listing left the status less time than a trip needs. While the index is the same, hooks
-// run full without listing it. One that was replaced is listed again, also if that happened during the
-// listing, and a submodule in it counts at once (ADR 018).
+// run full without listing it, and none waits for a try. One that was replaced is listed again, also if
+// that happened during the listing, and a submodule in it counts at once (ADR 018).
 func TestAnIndexWithoutSubmodulesIsListedOnce(t *testing.T) {
 	f := newScopeFixture(t)
 	f.warm()
@@ -83,6 +83,7 @@ func TestAnIndexWithoutSubmodulesIsListedOnce(t *testing.T) {
 		{"the first trip", late, 1, 1, nil, []string{"status full"}, scopeReduced, 0},
 		{"the hook after it", short, 1, 1, nil, []string{"gitlinks", "status full"}, scopeReduced, 1},
 		{"a late one", late, 1, 1, nil, []string{"status full"}, scopeReduced, 1},
+		{"one after the cooldown", short, 1, 1, nil, []string{"status full"}, scopeReduced, 1},
 		{"one that finishes", quick, 1, 1, nil, []string{"status full", "one-call"}, scopeFull, 1},
 		{"the next trip", late, 1, 1, nil, []string{"status full"}, scopeReduced, 1},
 		{"the hook after that", late, 1, 1, nil, []string{"status full"}, scopeReduced, 1},
@@ -93,6 +94,9 @@ func TestAnIndexWithoutSubmodulesIsListedOnce(t *testing.T) {
 		{"an index with a submodule", quick, 5, 5, []string{"lib"}, []string{"gitlinks", "status reduced", "scoped one-call"}, scopeReduced, 4},
 	} {
 		f.at(f.now().Add(time.Second))
+		if now.name == "one after the cooldown" {
+			f.at(f.now().Add(breakerCap))
+		}
 		before := len(f.hub.calls())
 		f.run(now.git, tripBudget)
 		if calls := f.hub.calls()[before:]; !slices.Equal(calls, now.calls) {
@@ -102,8 +106,8 @@ func TestAnIndexWithoutSubmodulesIsListedOnce(t *testing.T) {
 		if now.named != 0 {
 			want = name(now.named)
 		}
-		if b, _ := f.breaker(); b.Scope != now.scope || b.NoSubmodules != want {
-			t.Fatalf("%s: breaker %+v, want scope %q and the index %d", now.name, b, now.scope, now.named)
+		if b, _ := f.breaker(); b.Scope != now.scope || b.NoSubmodules != want || b.WaitingMS != 0 {
+			t.Fatalf("%s: breaker %+v, want scope %q, the index %d and nobody waiting", now.name, b, now.scope, now.named)
 		}
 	}
 }
