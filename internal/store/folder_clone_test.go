@@ -20,6 +20,7 @@ func TestACloneOfAFolderBelongsToItsRepository(t *testing.T) {
 		"a folder on Windows":              {"D:/src/shop", "D:/src/shop/.git", `D:\src\shop`},
 		"a folder as git's config has it":  {"D:/src/shop", "D:/src/shop/.git", `D:\\src\\shop`},
 		"the root of a drive":              {"D:/", "D:/.git", `D:\`},
+		"a drive with .git as a file":      {"D:/", "C:/git/shop.git", `D:\`},
 	} {
 		for _, root := range []string{"", "root"} {
 			t.Run(name+", root "+root, func(t *testing.T) {

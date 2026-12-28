@@ -331,8 +331,11 @@ func folderAliases(r Request) []string {
 	if strings.HasPrefix(folder, "//") || strings.Contains(folder+"/", "/../") || !gitinfo.IsAbs(folder) {
 		return nil
 	}
-	folder = r.Host + ":" + path.Clean(folder)
-	return []string{"local:" + folder, "gitdir:" + folder, "gitdir:" + folder + "/.git"}
+	if folder = path.Clean(folder); !strings.Contains(folder, "/") {
+		folder += "/" // the root of a drive: Clean makes D: of it, and a checkout there registers D:/
+	}
+	host := r.Host + ":"
+	return []string{"local:" + host + folder, "gitdir:" + host + folder, "gitdir:" + host + path.Join(folder, ".git")}
 }
 
 // localRepositoryAliases stay host-scoped, including machine-relative remotes.
