@@ -16,6 +16,9 @@ type shellRun struct {
 	repo    gitinfo.Repo
 	full    time.Time // by the Runner's clock; zero while the status is not a full one
 	attempt gitinfo.Attempt
+	// aside takes a write from the worker. The hook makes it while the worker goes on, so a slow
+	// disk does not hold the snapshot.
+	aside chan func()
 }
 
 func (s *shellRun) setRepo(repo gitinfo.Repo) { s.mu.Lock(); s.repo = repo; s.mu.Unlock() }

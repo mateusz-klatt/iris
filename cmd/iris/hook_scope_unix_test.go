@@ -40,8 +40,10 @@ exec "$IRIS_REAL_GIT" "$@"
 // without that exit status, fails the test because the process state is unknown.
 func gitRunning(t *testing.T, pid int, limit time.Duration) string {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), limit+childLimit)
+	defer cancel()
 	for deadline := time.Now().Add(limit); ; time.Sleep(10 * time.Millisecond) {
-		out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		out, err := exec.CommandContext(ctx, "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 		state := strings.TrimSpace(string(out))
 		var exited *exec.ExitError
 		switch {
@@ -70,6 +72,9 @@ const (
 	coldShellBudget = 3 * time.Second
 	coldDeadline    = 10 * time.Second
 )
+
+// childLimit ends a process of these tests that hangs, long after every deadline it has itself.
+const childLimit = 3 * time.Minute
 
 // A real `iris hook` whose full git status cannot finish in its budget exits on time with valid
 // output and leaves no git running, and the trip it wrote outlives it: the next hook process
@@ -177,7 +182,10 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	// IRIS_CHILD_UNTIL_GIT that reconcile ends once a full status has started.
 	runChild := func(event string, settings ...string) (string, time.Duration) {
 		t.Helper()
-		cmd := exec.Command(exe, "-test.run=^TestAHookThatTripsLeavesTheNextOneReduced$")
+		ctx, cancel := context.WithTimeout(t.Context(), childLimit)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestAHookThatTripsLeavesTheNextOneReduced$")
+		cmd.WaitDelay = 10 * time.Second
 		cmd.Env = append(os.Environ(), "IRIS_TEST_HOOK_CHILD=1", "IRIS_CHILD_EVENT="+event,
 			"IRIS_CHILD_HUB_URL="+scratch.URL, "IRIS_CHILD_TOKEN_FILE="+token,
 			"PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"),

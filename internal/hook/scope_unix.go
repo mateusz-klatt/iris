@@ -22,8 +22,8 @@ import (
 // full, or reduced, which leaves tracked edits inside submodules out. It trips when a full
 // status that started with at least half the budget is still running at the reconcile's own
 // deadline. The worktree then runs reduced. After a cooldown a full status is due again. tryFull
-// runs it beside a reduced one. Where no hook has time for that, reducedDue lets one hook run it in
-// place of a reduced one. Either is booked before it starts, with twice the cooldown up to
+// runs it beside a reduced one. Where no hook has time for that, reducedDue lets a hook before a command
+// run it in place of a reduced one. Either is booked before it starts, with twice the cooldown up to
 // breakerCap, as if it had failed. A success ends the trip.
 //
 // It is a scheduling hint, not a ledger. Hooks that run at once read and replace it in no
@@ -111,8 +111,8 @@ func (b breaker) dueAt(now time.Time) bool {
 	return b.Scope == scopeReduced && b.NextFullMS <= now.UnixMilli()
 }
 
-// insteadAt is whether a hook starting at now runs the full status in place of the reduced one:
-// hooks have found it due for breakerCap, and none had the time to try it.
+// insteadAt is whether a command that starts at now begins with the full status in place of the
+// reduced one: hooks have found it due for breakerCap, and none had the time to try it.
 func (b breaker) insteadAt(now time.Time) bool {
 	return b.WaitingMS != 0 && b.WaitingMS <= now.Add(-breakerCap).UnixMilli()
 }
@@ -137,9 +137,9 @@ func (b breaker) booked(now time.Time) breaker {
 type ScopeHint struct {
 	Worktree string
 	// Reduced says the breaker tripped and no full status has finished since. Suggested says a
-	// hook that starts now runs reduced: always then, unless it is to run the full status in place
-	// of the reduced one or a clock that moved put the next try too far away. Due says the cooldown
-	// is over, so the full status may be tried.
+	// command that starts now begins with a reduced status: always then, unless it is to run the full
+	// one in its place or a clock that moved put the next try too far away. Due says the cooldown is
+	// over, so the full status may be tried.
 	Reduced, Suggested, Due bool
 	Reason                  string
 	// NextFull is when the full status of a reduced worktree may be tried again; zero when it is
@@ -228,12 +228,13 @@ func (r Runner) gitOverride() bool {
 // reducedDue is whether this reconcile runs reduced: nothing overrides git's repository, the
 // index exists, and the worktree's breaker says reduced at this moment.
 //
-// Where a full status is due, a hook after a command first notes since when. It then tries the
-// status when it has its answer, if there is time (tryFull). Once hooks have waited for that time
-// for breakerCap, this hook runs the full status in place of the reduced one. That costs a snapshot
-// if the status doesn't fit. Without it, a worktree whose reduced reconcile leaves no time for a try
-// would stay reduced for good.
-func (r Runner) reducedDue(ev Event, repo gitinfo.Repo, state *runState, run *shellRun) bool {
+// Where a full status is due, a hook after a command notes since when. It then tries the status when
+// it has its answer, if there is time (tryFull). Once hooks have waited for that time for breakerCap,
+// the next command begins with the full status in place of the reduced one. That costs a snapshot if
+// the status doesn't fit. Without it, a worktree whose reduced reconcile leaves no time for a try
+// would stay reduced for good. A hook after a command never does this: the hub compares only
+// snapshots of one scope, so it would claim nothing for that command.
+func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, state *runState, run *shellRun) bool {
 	m, ok := r.scopeMemory()
 	if !ok || r.gitOverride() || repo.GitDir == "" {
 		return false
@@ -246,22 +247,27 @@ func (r Runner) reducedDue(ev Event, repo gitinfo.Repo, state *runState, run *sh
 	key := worktreeKey(repo)
 	b, _ := m.Breaker(key)
 	now := r.now()
-	if !b.reducedAt(now) {
+	switch {
+	case !b.reducedAt(now):
 		return false
-	}
-	if !b.dueAt(now) {
+	case !b.dueAt(now):
 		return true
-	}
-	state.at("shell scope")
-	if b.insteadAt(now) {
+	case ev.Kind == KindPreTool:
+		if !b.insteadAt(now) {
+			return true
+		}
+		state.at("shell scope")
 		run.setFull(now)
 		m.SetBreaker(key, b.booked(now))
 		return false
 	}
 	// A note from after now can only come from a clock that moved.
-	if noted := b.WaitingMS != 0 && b.WaitingMS <= now.UnixMilli(); !noted && ev.Kind != KindPreTool {
+	if b.WaitingMS == 0 || b.WaitingMS > now.UnixMilli() {
 		b.WaitingMS = now.UnixMilli()
-		m.SetBreaker(key, b)
+		select {
+		case run.aside <- func() { m.SetBreaker(key, b) }:
+		case <-ctx.Done():
+		}
 	}
 	return true
 }
@@ -297,7 +303,8 @@ const tryReserve = 200 * time.Millisecond
 // whatever changed in the meantime would be taken for the command's. A hook that already ran a full
 // status needs no try, and one that has to end has no time for it.
 //
-// A try needs at least half of the budget when git starts, as a trip does. With less it stays due.
+// A try needs at least half of the budget right before git starts, as a trip does. With less it stays
+// due.
 func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Event, state *runState, run *shellRun) {
 	m, ok := r.scopeMemory()
 	repo, full := run.read()
@@ -382,7 +389,7 @@ type scopedShellHub interface {
 // so and the hub can be sent a reduced snapshot, otherwise in full scope.
 // fromGit says that err came from git rather than the hub.
 func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun) (out hubclient.CheckResponse, fromGit bool, err error) {
-	if scoped, ok := hub.(scopedShellHub); ok && r.reducedDue(ev, repo, state, run) {
+	if scoped, ok := hub.(scopedShellHub); ok && r.reducedDue(ctx, ev, repo, state, run) {
 		return r.shellReduced(ctx, scoped, hub, ev, repo, state, run, shellPhase(ev))
 	}
 	return r.shellFull(ctx, hub, ev, repo, state, run, shellPhase(ev))

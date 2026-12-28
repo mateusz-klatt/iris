@@ -283,8 +283,8 @@ func (s *runState) observations() []string {
 
 func (s *runState) received(b []byte) { s.mu.Lock(); s.receipt = b; s.mu.Unlock() }
 
-// answered keeps the output of a shell reconcile while the hook still works on the worktree's scope.
-// Run gives it at the hook's own deadline, so that work cannot lose it (ADR 018).
+// answered keeps the output of a shell reconcile. Run gives it at the hook's own deadline, so nothing
+// that the hook still does for the worktree's scope can lose it (ADR 018).
 func (s *runState) answered(out Output) { s.mu.Lock(); s.answer = &out; s.mu.Unlock() }
 func (s *runState) ready() (Output, bool) {
 	s.mu.Lock()
