@@ -1669,8 +1669,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         onUnauthorized();
         return;
       }
-      if (error instanceof ApiError && error.status === 409) {
-        // Somebody reserved the resource in the meantime. Read anew, its row says who.
+      if (error instanceof ApiError && (error.status === 409 || error.status === 404)) {
+        // Somebody was faster and reserved or removed the resource. The list, read anew, says so.
         void reload();
         return;
       }

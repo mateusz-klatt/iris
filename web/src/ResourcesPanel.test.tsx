@@ -157,6 +157,17 @@ describe("shared resources in the console", () => {
     expect(screen.queryByText("Iris could not load this view.")).toBeNull();
   });
 
+  it("drops a name that somebody else has removed, instead of an error", async () => {
+    const { state, user } = await open([{ resource: "home/heavy" }, free]);
+    server.use(http.post("*/v1/ui/resources/remove", () => {
+      state.resources = [free];
+      return HttpResponse.json({ error: { code: "unknown_resource" } }, { status: 404 });
+    }));
+    await user.click(button("home/heavy", "Remove"));
+    await waitFor(() => expect(screen.queryByText("home/heavy")).toBeNull());
+    expect(screen.queryByText("Iris could not load this view.")).toBeNull();
+  });
+
   it("speaks the console's language", async () => {
     await open([live(held), free], "pl");
     expect(await screen.findByRole("article", { name: pl.resources.title })).toHaveTextContent(pl.resources.hint);
