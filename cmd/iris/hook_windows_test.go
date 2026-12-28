@@ -190,7 +190,7 @@ func waitForStatus() {
 	for deadline := time.Now().Add(hangLimit / 2); ; time.Sleep(time.Millisecond) {
 		n := runtime.Stack(stacks, true)
 		// A dump that fills the buffer can be cut off, so it doesn't show that the status is over.
-		if n < len(stacks) && !bytes.Contains(stacks[:n], []byte("gitinfo.StatusScope(")) {
+		if n < len(stacks) && !bytes.Contains(stacks[:n], []byte("os/exec.(*Cmd).Wait(")) {
 			return
 		}
 		if time.Now().After(deadline) {

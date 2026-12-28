@@ -391,8 +391,8 @@ Windows").
   for less than one. The breaker's file is read in the same way.
 - A full status that a hook tries after its answer is stopped with the budget here, too. The stop
   reaches the launcher or the first git (above), and the real git behind a launcher keeps the pipe for
-  its output open. The hook reads that pipe for 10 ms more and then returns. What is left of git ends
-  with it.
+  its output open. The hook does not wait for the end of that pipe. What is left of git ends with the
+  hook.
 - With `index.skipHash`, a rewrite in place that keeps the size can stay unseen for longer than
   elsewhere, because Windows may update the times of a file only when its writer closes it. Git
   itself always replaces the index.

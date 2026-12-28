@@ -1,11 +1,11 @@
 package gitinfo
 
 import (
+	"context"
 	"os/exec"
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -59,21 +59,14 @@ func EndWithThisProcess() {
 	tied.job = job
 }
 
-// stoppedWait bounds how long Wait goes on reading what a stopped git writes. Nobody uses that any
-// more, but behind a launcher that was killed the real git goes on and keeps the pipe open.
-const stoppedWait = 10 * time.Millisecond
-
 // launch starts cmd. Until the caller calls ended, after Wait, cmd counts as unfinished, and for good
-// if it was stopped: the kill ends only the launcher or, where PATH has the real git.exe before it,
-// that git alone. So Wait returns while the rest goes on.
+// if it was stopped: where PATH has the real git.exe before the launcher, the kill ends that git
+// alone, so Wait can return while what it started goes on.
 func launch(cmd *exec.Cmd) (ended func(), err error) {
 	var stopped atomic.Bool
 	kill := cmd.Cancel
 	cmd.Cancel = func() error {
-		// Both come before the kill, because Wait can return right after it. The delay is not set from
-		// the start, because it would also cut off a git that has finished while the computer is busy.
-		stopped.Store(true)
-		cmd.WaitDelay = stoppedWait
+		stopped.Store(true) // before the kill, because Wait can return right after it
 		return kill()
 	}
 	countUnfinished(1)
@@ -86,6 +79,22 @@ func launch(cmd *exec.Cmd) (ended func(), err error) {
 			countUnfinished(-1)
 		}
 	}, nil
+}
+
+// wait is cmd.Wait, but it does not outlast ctx. The deadline kills the launcher, and the real git
+// goes on with the pipe for its output, which cmd.Wait reads to its end. This stops cmd itself before
+// it gives up, because the process can end before os/exec does that. cmd's output is not to be read
+// then, because more can still come.
+func wait(ctx context.Context, cmd *exec.Cmd) error {
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		return err
+	case <-ctx.Done():
+		_ = cmd.Cancel()
+		return ctx.Err()
+	}
 }
 
 // countUnfinished adds n to the unfinished gits and sets the job to end with this process exactly
