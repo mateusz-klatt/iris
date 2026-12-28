@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "প্রতিটি ক্লায়েন্টের অবস্থা শেষ doctor প্রতিবেদন থেকে আসে। এটি রিফ্রেশ করতে এই কম্পিউটারে {{command}} চালান।",
     doctorReload: "সর্বশেষ doctor প্রতিবেদন আবার লোড করুন",
     doctorUnknownHost: "এত পুরোনো doctor যে নিজের কম্পিউটারের নাম জানায় না",
+    doctorSystemUnknown: "সিস্টেম অজানা",
     doctorStale: "এক দিনেরও বেশি আগে পরীক্ষা করা হয়েছে, তাই এটি এখন ক্লায়েন্ট সম্পর্কে খুব কম বলে।",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "পুরোনো (>২৪ ঘণ্টা)",

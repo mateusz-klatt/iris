@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "Hali ya kila mteja inatoka kwenye ripoti ya mwisho ya doctor. Endesha {{command}} kwenye kompyuta hii ili kuisasisha.",
     doctorReload: "Pakia upya ripoti ya mwisho ya doctor",
     doctorUnknownHost: "doctor iliyo ya zamani mno kutaja jina la mashine yake",
+    doctorSystemUnknown: "Mfumo haujulikani",
     doctorStale: "Iliangaliwa zaidi ya siku moja iliyopita, kwa hiyo sasa inasema kidogo kuhusu mteja.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Ya zamani (>saa 24)",

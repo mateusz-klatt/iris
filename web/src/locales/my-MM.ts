@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "Client တစ်ခုစီ၏ အခြေအနေသည် နောက်ဆုံး doctor အစီရင်ခံစာမှ လာသည်။ ပြန်လည်ဆန်းသစ်ရန် ဤကွန်ပျူတာတွင် {{command}} ကို လုပ်ဆောင်ပါ။",
     doctorReload: "နောက်ဆုံး doctor အစီရင်ခံစာကို ပြန်ဖွင့်ရန်",
     doctorUnknownHost: "မိမိစက်အမည်ကို မဖော်ပြနိုင်လောက်အောင် ဟောင်းသော doctor",
+    doctorSystemUnknown: "စနစ် မသိပါ",
     doctorStale: "စစ်ဆေးခဲ့သည်မှာ တစ်ရက်ကျော်ပြီဖြစ်သဖြင့် client ၏ လက်ရှိအခြေအနေကို သိပ်မဖော်ပြနိုင်တော့ပါ။",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "ဟောင်းနေပြီ (>၂၄ နာရီ)",

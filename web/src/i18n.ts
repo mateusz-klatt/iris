@@ -287,6 +287,7 @@ const resources = {
         doctorHint: "Each client's status comes from the last doctor report. Run {{command}} on this computer to refresh it.",
         doctorReload: "Reload the last doctor report",
         doctorUnknownHost: "A doctor too old to name its machine",
+        doctorSystemUnknown: "System unknown",
         doctorStale: "Checked more than a day ago, so this says little about the client now.",
         doctorStaleShort: "Stale (>24 h)",
         doctorComputer: "Computer",

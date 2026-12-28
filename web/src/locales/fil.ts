@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "Ang status ng bawat client ay galing sa huling ulat ng doctor. Patakbuhin ang {{command}} sa computer na ito para i-refresh ito.",
     doctorReload: "I-reload ang huling ulat ng doctor",
     doctorUnknownHost: "Isang doctor na masyadong luma para ibigay ang pangalan ng computer nito",
+    doctorSystemUnknown: "Hindi alam ang system",
     doctorStale: "Sinuri mahigit isang araw na ang nakalipas, kaya kaunti lang ang sinasabi nito tungkol sa client ngayon.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Luma (>24 oras)",

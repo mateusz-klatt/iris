@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "각 클라이언트의 상태는 마지막 doctor 보고서에서 가져옵니다. 새로 고치려면 이 컴퓨터에서 {{command}}을(를) 실행하세요.",
     doctorReload: "마지막 doctor 보고서 다시 불러오기",
     doctorUnknownHost: "기기 이름을 알리지 못하는 오래된 doctor",
+    doctorSystemUnknown: "시스템을 알 수 없음",
     doctorStale: "확인한 지 하루가 넘어 현재 클라이언트의 상태를 거의 알 수 없습니다.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "오래됨 (>24시간)",

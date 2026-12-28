@@ -62,20 +62,22 @@ function HostReport({ report, system }: { report: DoctorReport; system?: string 
 
 /** The whole reports. On a computer with more than one, each names the system that it is about. */
 export function HostReports({ reports }: { reports: DoctorReport[] }) {
+  const { t } = useTranslation();
   return reports.map((report) => {
     const shared = reports.some((other) => other !== report && other.host === report.host);
-    return <HostReport key={`${report.host}/${report.platform}`} report={report} system={shared ? systemName(report) : undefined} />;
+    return <HostReport key={`${report.host}/${report.platform}`} report={report} system={shared ? systemName(report, t) : undefined} />;
   });
 }
 
 // What a cell says about each report of a computer, under the name of its system if there are several.
 function PerSystem({ reports, children }: { reports: DoctorReport[]; children: (report: DoctorReport) => ReactNode }) {
+  const { t } = useTranslation();
   if (reports.length === 1) {
     return reports.map(children);
   }
   return reports.map((report) => (
-    <div key={report.platform} className="computer-system">
-      <strong>{systemName(report)}</strong>
+    <div key={systemName(report, t)} className="computer-system">
+      <strong>{systemName(report, t)}</strong>
       {children(report)}
     </div>
   ));

@@ -207,7 +207,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 		case "policy":
 			out, err = t.autoClaimScope(r)
 		case "hooks_seen":
-			out, err = t.hooksSeen(r.Host)
+			out, err = t.hooksSeen(r.Host, r.Platform)
 		case "forget":
 			out, err = t.forget(r)
 		case "merge_outside":

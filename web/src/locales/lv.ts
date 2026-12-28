@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "Katra klienta statuss nāk no pēdējā doctor pārskata. Lai to atsvaidzinātu, šajā datorā palaidiet {{command}}.",
     doctorReload: "Atkārtoti ielādēt pēdējo doctor pārskatu",
     doctorUnknownHost: "Pārāk vecs doctor, lai nosauktu savu datoru",
+    doctorSystemUnknown: "Sistēma nezināma",
     doctorStale: "Pārbaudīts vairāk nekā pirms dienas, tāpēc tagad maz ko pasaka par klientu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Novecojis (>24 h)",

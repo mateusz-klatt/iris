@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,6 +86,29 @@ func TestAHostHasAReportForEachOfItsSystems(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(raw), &row); err != nil || row.Platform != "linux" || row.Clients[0].Status != "silent" {
 		t.Fatalf("an older hub reads %+v, %v", row, err)
+	}
+}
+
+// A report without clients has an empty list, because the console reads it as one. An older hub stored
+// null, and its row can still be there, also as another system's report.
+func TestAReportWithoutClientsHasAnEmptyList(t *testing.T) {
+	s, _, _ := testStore(t)
+	if _, err := s.db.Exec(`INSERT INTO HostReport VALUES('pc','{"platform":"linux","checked_at":"","clients":null}')`); err != nil {
+		t.Fatal(err)
+	}
+	call(t, s, "ui_doctor_put", Request{Host: "pc", Platform: "windows"})
+	hosts := call(t, s, "ui_doctor_get", Request{})["hosts"].([]map[string]any)
+	if len(hosts) != 2 {
+		t.Fatalf("%v", hosts)
+	}
+	for _, h := range hosts {
+		if clients, ok := h["clients"].([]any); !ok || len(clients) != 0 {
+			t.Errorf("%v: clients %#v", h["platform"], h["clients"])
+		}
+	}
+	var raw string
+	if err := s.db.QueryRow("SELECT report FROM HostReport WHERE host='pc'").Scan(&raw); err != nil || strings.Contains(raw, "null") {
+		t.Fatalf("stored %s, %v", raw, err)
 	}
 }
 

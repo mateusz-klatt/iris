@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "وضعیت هر کلاینت از آخرین گزارش doctor می‌آید. برای تازه‌سازی، {{command}} را روی این رایانه اجرا کنید.",
     doctorReload: "بارگذاری دوبارهٔ آخرین گزارش doctor",
     doctorUnknownHost: "نسخهٔ قدیمی doctor که نام دستگاه را گزارش نمی‌کند",
+    doctorSystemUnknown: "سیستم نامشخص",
     doctorStale: "بیش از یک روز پیش بررسی شده، پس اکنون چیز زیادی دربارهٔ کلاینت نمی‌گوید.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "قدیمی (>24 ساعت)",

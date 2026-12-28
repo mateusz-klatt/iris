@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+
 import type { Agent, DoctorClient, DoctorReport, DoctorReports, DoctorStatus } from "./api";
 
 function statusKey(status: DoctorStatus): `operator.${"statusOk" | "statusNotConfigured" | "statusNeedsHuman" | "statusSilent" | "statusSlow"}` {
@@ -26,24 +28,26 @@ export function doctorStatusKey(client: DoctorClient): ReturnType<typeof statusK
 
 const systemNames = { darwin: "macOS", linux: "Linux", windows: "Windows" };
 
-/** The name of the system that a report is about, or undefined if its doctor didn't say. */
-export function systemName({ platform }: DoctorReport): string | undefined {
-  return platform === undefined ? undefined : systemNames[platform];
+/** The name of the system that a report is about. A doctor up to v1.8.2 doesn't say it. */
+export function systemName({ platform }: DoctorReport, t: TFunction): string {
+  return platform === undefined ? t("operator.doctorSystemUnknown") : systemNames[platform];
 }
 
-// Windows and WSL on one computer can share a host name, and a session's folder tells which of them it
-// runs on. Without a folder or a platform nothing speaks against the report.
-function isAboutSystemOf(agent: Agent, { platform }: DoctorReport): boolean {
-  const onWindows = /^([a-z]:|\\\\)/i.test(agent.worktree);
-  return platform === undefined || agent.worktree === "" || (platform === "windows") === onWindows;
+// The report, among those of a session's host, that is about the system it runs on. Windows and WSL on
+// one computer can share a host name, and the session's folder tells them apart. A report that names no
+// system can be from either. Where several could be the right one, none is.
+function ownReport(agent: Agent, reports: DoctorReport[]): DoctorReport | undefined {
+  const onWindows = /^([a-z]:|[\\/]{2})/i.test(agent.worktree);
+  const named = reports.filter(({ platform }) => platform !== undefined && (platform === "windows") === onWindows);
+  const fitting = agent.worktree === "" ? reports : named.length > 0 ? named : reports.filter(({ platform }) => platform === undefined);
+  return fitting.length === 1 ? fitting[0] : undefined;
 }
 
 // hostDoctorOf is what the session's own host last reported for its client (ADR 007), together
 // with the report's checked_at timestamp so the fleet table can show age and staleness rather
 // than presenting a host doctor snapshot as current session liveness.
 export function hostDoctorOf(doctor: DoctorReports | null, agent: Agent): { report: DoctorReport; client: DoctorClient } | undefined {
-  // The hub puts a report that names no system first, so the last one is the better match.
-  const report = doctor?.hosts.filter((item) => item.host === agent.host && isAboutSystemOf(agent, item)).at(-1);
+  const report = ownReport(agent, doctor?.hosts.filter((item) => item.host === agent.host) ?? []);
   const client = report?.clients.find((item) => item.client === agent.client);
   return report !== undefined && client !== undefined ? { report, client } : undefined;
 }

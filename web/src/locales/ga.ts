@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "Tagann stádas gach cliaint ón tuarascáil doctor is déanaí. Rith {{command}} ar an ríomhaire seo chun í a athnuachan.",
     doctorReload: "Athluchtaigh an tuarascáil doctor is déanaí",
     doctorUnknownHost: "doctor ró-shean chun a mheaisín a ainmniú",
+    doctorSystemUnknown: "Córas anaithnid",
     doctorStale: "Seiceáladh níos mó ná lá ó shin, mar sin is beag a insíonn sé faoin gcliant anois.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "As dáta (>24 u)",

@@ -1253,7 +1253,7 @@ func describeVersion(version string, err error) string {
 // registered, an automatic claim or a shell reconcile, never a heartbeat (gap review C4). A
 // hub that cannot say, being older, unreachable or refusing, leaves every client unknown.
 func lastHooks(ctx context.Context, base, token, host string, hc *http.Client) map[string]string {
-	res, err := hubRequest(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v1/hooks/seen?"+url.Values{"host": {host}}.Encode(), token, nil, hc)
+	res, err := hubRequest(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v1/hooks/seen?"+url.Values{"host": {host}, "platform": {runtime.GOOS}}.Encode(), token, nil, hc)
 	if err != nil {
 		return nil
 	}

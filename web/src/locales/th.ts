@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "สถานะของแต่ละไคลเอนต์มาจากรายงาน doctor ล่าสุด เรียกใช้ {{command}} บนคอมพิวเตอร์เครื่องนี้เพื่อรีเฟรช",
     doctorReload: "โหลดรายงาน doctor ล่าสุดอีกครั้ง",
     doctorUnknownHost: "doctor รุ่นเก่าเกินกว่าจะระบุชื่อเครื่องของตน",
+    doctorSystemUnknown: "ไม่ทราบระบบ",
     doctorStale: "ตรวจสอบเมื่อกว่าหนึ่งวันก่อน จึงบอกอะไรเกี่ยวกับไคลเอนต์ในตอนนี้ได้น้อย",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "เก่า (>24 ชม.)",

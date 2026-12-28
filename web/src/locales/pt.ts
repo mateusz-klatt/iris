@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "O estado de cada cliente vem do último relatório do doctor. Execute {{command}} neste computador para o atualizar.",
     doctorReload: "Recarregar o último relatório do doctor",
     doctorUnknownHost: "Um doctor antigo demais para indicar a sua máquina",
+    doctorSystemUnknown: "Sistema desconhecido",
     doctorStale: "Verificado há mais de um dia, por isso diz pouco sobre o cliente agora.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Desatualizado (>24 h)",

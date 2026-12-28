@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import type { Agent, DoctorReports } from "./api";
@@ -152,12 +152,35 @@ describe("a computer with two systems", () => {
     const sessions = [
       { name: "on-windows", worktree: "D:\\projects\\iris" },
       { name: "on-a-share", worktree: "\\\\nas\\iris" },
+      { name: "on-a-share-in-git", worktree: "//nas/iris" },
       { name: "on-wsl", worktree: "/home/me/iris" },
       { name: "without-a-folder", worktree: "" },
     ];
     show([linux, windows], sessions);
     const health = await inFleet();
-    expect(sessions.map(({ name }) => health(name))).toEqual(["needs_human", "needs_human", "ok", "needs_human"]);
+    // Nothing tells which system a session without a folder is on, so it shows neither report.
+    expect(sessions.map(({ name }) => health(name))).toEqual(["needs_human", "needs_human", "needs_human", "ok", "none"]);
+  });
+
+  it("names a report without a system as such beside another one, and shows it to a session that has no better one", async () => {
+    // WSL has a new doctor, and the older one on Windows doesn't say its system.
+    const older = { ...windows, platform: undefined };
+    const noise = vi.spyOn(console, "error");
+    show([older, linux], [{ name: "on-windows", worktree: "D:\\projects\\iris" }, { name: "on-wsl", worktree: "/home/me/iris" }]);
+    const health = await inFleet();
+    expect([health("on-windows"), health("on-wsl")]).toEqual(["needs_human", "ok"]);
+    expect(screen.getAllByRole("region", { name: /^home · /, hidden: true }).map((region) => region.getAttribute("aria-label"))).toEqual(["home · System unknown", "home · Linux"]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Diagnostics" }));
+    expect(within(screen.getByRole("table", { name: "Computer" })).getAllByText("System unknown")).toHaveLength(2);
+    expect(noise).not.toHaveBeenCalled();
+    noise.mockRestore();
+  });
+
+  it("shows neither report to a session whose folder can be on either system", async () => {
+    // A Mac and a Linux computer with the same name: both have folders like this one.
+    show([{ ...windows, platform: "darwin" }, linux], [{ name: "on-one-of-them", worktree: "/home/me/iris" }]);
+    const health = await inFleet();
+    expect(health("on-one-of-them")).toBe("none");
   });
 
   it("doesn't take one system's report for the other's, unless the report names none", async () => {

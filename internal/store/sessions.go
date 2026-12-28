@@ -1141,12 +1141,15 @@ func (t *transaction) slotAgent(repo, host, client, worktree string, fresh bool)
 }
 
 // hooksSeen is, for each client on host, when its hooks last reached the hub, or nothing for a
-// client whose hooks never did. iris doctor shows it as the client's last hook.
-func (t *transaction) hooksSeen(host string) (map[string]any, error) {
+// client whose hooks never did. iris doctor shows it as the client's last hook. Windows and WSL on
+// one computer can share a host name, so with a platform it leaves out the sessions of the other
+// one, which their folder tells. A session without a folder can be on either and counts for both.
+func (t *transaction) hooksSeen(host, platform string) (map[string]any, error) {
 	if host == "" {
 		return nil, fail("bad_request", "host is required")
 	}
-	rows, err := t.rows("SELECT client,MAX(hook_seen_ms) FROM Execution WHERE host_id=? AND hook_seen_ms>0 GROUP BY client", host)
+	rows, err := t.rows(`SELECT client,MAX(hook_seen_ms) FROM Execution WHERE host_id=?1 AND hook_seen_ms>0
+ AND (?2='' OR worktree='' OR (worktree GLOB '[A-Za-z]:*' OR substr(worktree,1,2) IN ('//','\\'))=(?2='windows')) GROUP BY client`, host, platform)
 	if err != nil {
 		return nil, err
 	}

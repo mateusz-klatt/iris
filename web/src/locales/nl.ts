@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "De status van elke client komt uit het laatste doctor-rapport. Voer {{command}} uit op deze computer om het te vernieuwen.",
     doctorReload: "Het laatste doctor-rapport opnieuw laden",
     doctorUnknownHost: "Een doctor te oud om zijn machine te noemen",
+    doctorSystemUnknown: "Systeem onbekend",
     doctorStale: "Meer dan een dag geleden gecontroleerd, dus zegt dit nu weinig over de client.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Verouderd (>24 u)",

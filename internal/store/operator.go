@@ -217,7 +217,8 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 				return nil, fail("bad_request", "invalid doctor status")
 			}
 		}
-		report := map[string]any{"checked_at": r.CheckedAt, "clients": r.Clients}
+		// Without clients the list is empty, not null: the console reads it as a list.
+		report := map[string]any{"checked_at": r.CheckedAt, "clients": append([]map[string]any{}, r.Clients...)}
 		if r.CurrentDamagedEndMarkers != nil {
 			report["current_damaged_end_markers"] = *r.CurrentDamagedEndMarkers
 		}
@@ -265,7 +266,8 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 
 // hostReports are the reports in a row of HostReport, in the order of their platforms. Windows and WSL on
 // one computer can share its host name, so a host has one for each of its systems (#987). The row itself
-// is the newest and has the others in "others": a hub that knows of a single report reads that one.
+// is the newest and has the others in "others": a hub that knows of a single report reads that one. A
+// report without clients has an empty list, because an older hub stored null for it.
 func hostReports(raw string) ([]map[string]any, error) {
 	row := struct {
 		Newest map[string]any   `json:",embed"`
@@ -275,6 +277,11 @@ func hostReports(raw string) ([]map[string]any, error) {
 		return nil, err
 	}
 	reports := append(row.Others, row.Newest)
+	for _, report := range reports {
+		if report["clients"] == nil {
+			report["clients"] = []any{}
+		}
+	}
 	slices.SortFunc(reports, func(one, other map[string]any) int {
 		return strings.Compare(fmt.Sprint(one["platform"]), fmt.Sprint(other["platform"]))
 	})

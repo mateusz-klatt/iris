@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "تأتي حالة كل عميل من آخر تقرير doctor. شغّل {{command}} على هذا الحاسوب لتحديثه.",
     doctorReload: "إعادة تحميل آخر تقرير doctor",
     doctorUnknownHost: "doctor قديم جدًا لا يذكر اسم جهازه",
+    doctorSystemUnknown: "نظام التشغيل غير معروف",
     doctorStale: "فُحص قبل أكثر من يوم، لذا لا يقول الكثير عن العميل الآن.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "قديم (>24 ساعة)",

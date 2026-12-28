@@ -96,8 +96,20 @@ and platform:
   rest, and its next report from that host drops them.
 - **The console** keeps one row for each computer. If it has several reports, the row says what each system
   reported, and the headings of the whole reports name the system. A session gets the report of the system
-  that its folder is on: one with a drive letter or a leading `\\` is on Windows. If only the other system
-  has reported, the session has no report, rather than a wrong one.
+  that its folder is on: one with a drive letter or two leading slashes is on Windows. If only the other
+  system has reported, or if the session has no folder and there are several reports, it has none, rather
+  than a wrong one.
+- **The last hook** is the one of the doctor's own system. Doctor asks the hub about its platform, and the
+  hub leaves out the sessions whose folders are on the other side. Otherwise a hook of WSL would tell the
+  doctor on Windows that hooks run there. An older hub doesn't know the question and answers for the whole
+  computer, as before.
 
-Two systems of one platform with one host name, such as two WSL distributions, still share a report. They
-need a `host_id` each. When a computer was last seen stays one time for the whole computer.
+### Limits
+
+- Two systems of one platform with one host name, such as two WSL distributions or two computers of the same
+  name, still share a report. They need a `host_id` each.
+- A folder can't tell macOS from Linux. If a Mac and a Linux computer have the same name, their reports stay
+  apart, but their sessions show neither. They need a `host_id` each, too.
+- Until the doctors on both sides are new, a session of WSL can get the report of an older doctor on
+  Windows, because that one doesn't say its system. It stands as "System unknown" beside any other.
+- When a computer was last seen stays one time for the whole computer.

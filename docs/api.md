@@ -918,7 +918,10 @@ route and answers `404 not_found`, "unknown API route".
 hub: `{"clients":{"codex":"2026-11-07T21:00:00Z"}}`. A hook counts when it registers a session,
 claims a path automatically or reconciles a shell command. A heartbeat from the MCP shim or the
 monitor does not, so this is the last hook, not the last sign of life. A client whose hooks never
-reached the hub is absent. `iris doctor` puts it in each row's `last_hook_at`.
+reached the hub is absent. `iris doctor` puts it in each row's `last_hook_at`. Windows and WSL on one
+computer can share a host name, so doctor adds `&platform=`, its own system. The hub then leaves out the
+sessions of the other one: a folder with a drive letter or two leading slashes is on Windows, and any
+other isn't. A session without a folder counts for both.
 
 `GET /v1/status` returns only `{"status":"ok"}` without a valid bearer token. With a valid
 bearer token it returns version, stream id and boot epoch. With the owner's token it also

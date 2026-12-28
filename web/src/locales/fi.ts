@@ -176,6 +176,7 @@ const translation = {
     doctorHint: "Kunkin asiakasohjelman tila on peräisin viimeisimmästä doctor-raportista. Päivitä se suorittamalla {{command}} tällä tietokoneella.",
     doctorReload: "Lataa viimeisin doctor-raportti uudelleen",
     doctorUnknownHost: "Liian vanha doctor nimeämään konettaan",
+    doctorSystemUnknown: "Järjestelmä tuntematon",
     doctorStale: "Tarkistettu yli päivä sitten, joten se kertoo nyt vähän asiakasohjelmasta.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Vanhentunut (>24 h)",
