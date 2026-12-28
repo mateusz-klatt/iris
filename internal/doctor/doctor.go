@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -45,7 +46,10 @@ const (
 type Report struct {
 	// Host is this machine's name as its hooks give it, so the hub keeps this report beside
 	// other hosts' instead of over them (ADR 007).
-	Host      string         `json:"host"`
+	Host string `json:"host"`
+	// Platform is the system that this doctor ran on, as Go names it. Windows and WSL on one computer
+	// can share its name, and the hub keeps a report of each (#987).
+	Platform  string         `json:"platform"`
 	CheckedAt time.Time      `json:"checked_at"`
 	Clients   []ClientReport `json:"clients"`
 	// CurrentDamagedEndMarkers counts the local scan's findings without their paths or clients.
@@ -249,7 +253,7 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 		res.hostRepair = "Save the ID the token is bound to with iris setup --host-id ID (docs/deploy.md), or ask the Iris owner to enroll this host."
 	}
 	res.Report.CheckedAt = opt.Now().UTC()
-	res.Report.Host = host
+	res.Report.Host, res.Report.Platform = host, runtime.GOOS
 	for _, c := range integrate.All() {
 		res.Report.Clients = append(res.Report.Clients, checkClient(ctx, opt, c))
 	}

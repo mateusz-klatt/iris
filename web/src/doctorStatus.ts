@@ -24,11 +24,26 @@ export function doctorStatusKey(client: DoctorClient): ReturnType<typeof statusK
   return statusKey(client.status);
 }
 
+const systemNames = { darwin: "macOS", linux: "Linux", windows: "Windows" };
+
+/** The name of the system that a report is about, or undefined if its doctor didn't say. */
+export function systemName({ platform }: DoctorReport): string | undefined {
+  return platform === undefined ? undefined : systemNames[platform];
+}
+
+// Windows and WSL on one computer can share a host name, and a session's folder tells which of them it
+// runs on. Without a folder or a platform nothing speaks against the report.
+function isAboutSystemOf(agent: Agent, { platform }: DoctorReport): boolean {
+  const onWindows = /^([a-z]:|\\\\)/i.test(agent.worktree);
+  return platform === undefined || agent.worktree === "" || (platform === "windows") === onWindows;
+}
+
 // hostDoctorOf is what the session's own host last reported for its client (ADR 007), together
 // with the report's checked_at timestamp so the fleet table can show age and staleness rather
 // than presenting a host doctor snapshot as current session liveness.
 export function hostDoctorOf(doctor: DoctorReports | null, agent: Agent): { report: DoctorReport; client: DoctorClient } | undefined {
-  const report = doctor?.hosts.find((item) => item.host === agent.host);
+  // The hub puts a report that names no system first, so the last one is the better match.
+  const report = doctor?.hosts.filter((item) => item.host === agent.host && isAboutSystemOf(agent, item)).at(-1);
   const client = report?.clients.find((item) => item.client === agent.client);
   return report !== undefined && client !== undefined ? { report, client } : undefined;
 }
@@ -41,13 +56,11 @@ export function isReportStale(report: DoctorReport): boolean {
   return report.checked_at === null || !(Date.now() - Date.parse(report.checked_at) <= staleAfter);
 }
 
-/** What the console knows about one computer: when the hub last heard from it, and its last doctor report. */
+/** What the console knows about one computer: when the hub last heard from it, and the last doctor report of each of its systems. */
 export interface ComputerSummary {
   host: string;
   lastSeen: string | null;
-  /** When its doctor last ran, or null without a report or if the report has no readable date. */
-  checkedAt: string | null;
-  report?: DoctorReport;
+  reports: DoctorReport[];
 }
 
 function newest(times: (string | null | undefined)[]): string | null {
@@ -60,19 +73,15 @@ function newest(times: (string | null | undefined)[]): string | null {
 // Only the hub's own times say when one was last seen. A report's last_hook_at is as old as the report
 // and is what its sender wrote.
 export function computerSummaries(doctor: DoctorReports | null, agents: Agent[]): ComputerSummary[] {
-  const reports = new Map((doctor?.hosts ?? []).map((report) => [report.host, report]));
+  const reports = doctor?.hosts ?? [];
   const sessions = agents.filter((agent) => agent.client !== "human" && agent.host !== "");
   const heard = [
-    ...[...reports.values(), ...(doctor?.unreported ?? [])].map(({ host, last_seen }) => ({ host, times: [last_seen] })),
+    ...[...reports, ...(doctor?.unreported ?? [])].map(({ host, last_seen }) => ({ host, times: [last_seen] })),
     ...sessions.map(({ host, last_seen, hook_seen, watch_seen }) => ({ host, times: [last_seen, hook_seen, watch_seen] })),
   ];
-  return [...new Set(heard.map(({ host }) => host))].sort((one, other) => one.localeCompare(other)).map((host) => {
-    const report = reports.get(host);
-    return {
-      host,
-      lastSeen: newest(heard.filter((entry) => entry.host === host).flatMap(({ times }) => times)),
-      checkedAt: newest([report?.checked_at]),
-      report,
-    };
-  });
+  return [...new Set(heard.map(({ host }) => host))].sort((one, other) => one.localeCompare(other)).map((host) => ({
+    host,
+    lastSeen: newest(heard.filter((entry) => entry.host === host).flatMap(({ times }) => times)),
+    reports: reports.filter((report) => report.host === host),
+  }));
 }

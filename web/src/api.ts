@@ -272,9 +272,14 @@ export interface DoctorClient {
   last_hook_at?: string;
 }
 
-/** One host's last doctor report (ADR 007). A doctor too old to name its host reports as "unknown". */
+/**
+ * One host's last doctor report (ADR 007). A doctor too old to name its host reports as "unknown".
+ * Windows and WSL on one computer can share a host name, and then it has a report for each.
+ */
 export interface DoctorReport {
   host: string;
+  /** The system that the report is about. Absent from a doctor up to v1.8.2. */
+  platform?: "darwin" | "linux" | "windows";
   checked_at: string | null;
   /** When the hub last heard from any session on this host, live or ended. Absent without one, and from a hub up to v1.7.2. */
   last_seen?: string;

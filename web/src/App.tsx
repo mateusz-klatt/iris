@@ -30,7 +30,7 @@ import { DeliveryProblems } from "./DeliveryProblems";
 import { ClaimScopeLine, ClaimsPanel } from "./ClaimsPanel";
 import { hostDoctorOf } from "./doctorStatus";
 import { DraftBody, DraftReview } from "./DraftReview";
-import { ComputerSummaryTable, HostDoctorCell, HostReport } from "./HostReports";
+import { ComputerSummaryTable, HostDoctorCell, HostReports } from "./HostReports";
 import { InactiveAgentsControls } from "./InactiveAgentsControls";
 import { PeoplePicker } from "./PeoplePicker";
 import { personName, unreadToYou, usePeople } from "./people";
@@ -2189,7 +2189,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               {doctor === null || doctor.hosts.length === 0 ? (
                 <p className="state-panel">{t("operator.doctorMissing", { command: "iris doctor" })}</p>
               ) : (
-                doctor.hosts.map((report) => <HostReport key={report.host} report={report} />)
+                <HostReports reports={doctor.hosts} />
               )}
               {waiting ? (
                 <p className="state-panel" role="status">

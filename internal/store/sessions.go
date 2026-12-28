@@ -29,6 +29,7 @@ type Request struct {
 	DryRun                   bool              `json:"dry_run"`
 	Before                   string            `json:"before"`
 	CheckedAt                string            `json:"checked_at"`
+	Platform                 string            `json:"platform,omitempty"`
 	Clients                  []map[string]any  `json:"clients"`
 	CurrentDamagedEndMarkers *int              `json:"current_damaged_end_markers,omitempty"`
 	EndMarkerScanIncomplete  *bool             `json:"end_marker_scan_incomplete,omitempty"`

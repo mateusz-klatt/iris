@@ -76,3 +76,28 @@ this. It marks a report that is stale by decision 3, and one without a date that
 A host that has sessions but never ran doctor has a row as well, which says that it has no report. The
 hub returns those hosts apart from the reports, as `unreported`. Decision 3 still holds: such a host
 never appears healthy.
+
+## Amendment of 2026-12-28: a report for each system on one computer
+
+Windows and WSL on one computer have the same host name unless `client.json` gives one of them another
+`host_id`. Each has its own clients, hooks and configuration, but the hub kept one report for the name.
+So the doctor on one side replaced the other side's report, which is the fault that this ADR set out to
+repair (#987).
+
+The doctor now sends `platform`, its system as Go names it, and the hub keeps one report for each host
+and platform:
+
+- **A report replaces its own system's only,** and one that names no platform, because that one may be from
+  either system. A report without a platform, from an older doctor, replaces no other system's.
+- **Only `darwin`, `linux` and `windows` count,** the systems that Iris is released for. A doctor on any other
+  system is stored like an older one. So a host keeps four reports at most.
+- **No migration.** `HostReport` still has one row per host. It holds the newest report as before, with the
+  other systems' in `others`. A hub that goes back to an older version reads the newest and ignores the
+  rest, and its next report from that host drops them.
+- **The console** keeps one row for each computer. If it has several reports, the row says what each system
+  reported, and the headings of the whole reports name the system. A session gets the report of the system
+  that its folder is on: one with a drive letter or a leading `\\` is on Windows. If only the other system
+  has reported, the session has no report, rather than a wrong one.
+
+Two systems of one platform with one host name, such as two WSL distributions, still share a report. They
+need a `host_id` each. When a computer was last seen stays one time for the whole computer.

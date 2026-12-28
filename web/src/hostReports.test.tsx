@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
-import type { DoctorReports } from "./api";
+import type { Agent, DoctorReports } from "./api";
 import { englishTranslation, formatWhen } from "./i18n";
 import { doctorReport, emptyOverview, server } from "./test/server";
 
@@ -98,6 +98,73 @@ describe("the summary per computer", () => {
     expect(cells("attic")).toEqual([at(old), "No report from this host", "–"]);
     expect(cells("bench")).toEqual([at(fresh), "No report from this host", "–"]);
     expect(cells("A doctor too old to name its machine")).toEqual(["No activity recorded", "Date unknown", "Hook received: claude"]);
+  });
+});
+
+// Windows and WSL on one computer can share its name, and each sends a report of its own (#987).
+describe("a computer with two systems", () => {
+  const client = { client: "claude", version: "", status: "ok" as const, detail: "", last_hook_at: "" };
+  const fresh = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+  const linux = { host: "home", platform: "linux" as const, checked_at: old, clients: [client, { ...client, client: "codex", status: "slow" as const }] };
+  const windows = { host: "home", platform: "windows" as const, checked_at: fresh, clients: [{ ...client, status: "needs_human" as const }] };
+
+  function show(hosts: DoctorReports["hosts"], agents: Partial<Agent>[] = []) {
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({
+        ...emptyOverview,
+        repositories: [{ id: "rp_iris", name: "iris", aliases: [] }],
+        agents: agents.map((agent, index) => ({ id: `a${index}`, client: "claude", host: "home", repository_id: "rp_iris", branch: "main", state: "active", last_seen: fresh, unread: 0, ...agent })),
+      })),
+      http.get("*/v1/ui/doctor", () => HttpResponse.json({ hosts } satisfies DoctorReports)),
+    );
+    render(<App connect={() => () => {}} />);
+  }
+
+  // The state that Fleet shows beside a session.
+  async function inFleet() {
+    await userEvent.setup().click(await screen.findByRole("button", { name: /^Fleet/ }));
+    const table = within(await screen.findByRole("table", { name: "Agents" }));
+    return (name: string) => table.getByRole("rowheader", { name }).closest("tr")!.querySelector("[data-health]")!.getAttribute("data-health");
+  }
+
+  it("keeps one row for the computer and names each system in it, and over the whole reports", async () => {
+    show([{ ...windows, host: "alone" }, linux, windows]);
+    const home = await screen.findByRole("region", { name: "home · Linux" });
+    expect(within(home).getByRole("heading", { name: "home · Linux" })).toBeVisible();
+    expect(home.dataset.stale).toBe("yes");
+    expect(screen.getByRole("region", { name: "home · Windows" }).dataset.stale).toBe("no");
+    // A computer with one report needs no system's name.
+    expect(screen.getByRole("region", { name: "alone" })).toBeVisible();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Diagnostics" }));
+    const table = within(screen.getByRole("table", { name: "Computer" }));
+    const cells = (name: string) => within(table.getByRole("rowheader", { name }).closest("tr")!).getAllByRole("cell").map((cell) => cell.textContent);
+    expect(table.getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["alone", "home"]);
+    expect(cells("home").slice(1)).toEqual([
+      `Linux${formatWhen(old, "en")}Stale (>24 h)Windows${formatWhen(fresh, "en")}`,
+      "LinuxHook received: claudeSlow: codexWindowsNeeds a human step: claude",
+    ]);
+    expect(cells("alone").slice(1)).toEqual([formatWhen(fresh, "en"), "Needs a human step: claude"]);
+  });
+
+  it("shows a session the report of the system that its folder is on", async () => {
+    const sessions = [
+      { name: "on-windows", worktree: "D:\\projects\\iris" },
+      { name: "on-a-share", worktree: "\\\\nas\\iris" },
+      { name: "on-wsl", worktree: "/home/me/iris" },
+      { name: "without-a-folder", worktree: "" },
+    ];
+    show([linux, windows], sessions);
+    const health = await inFleet();
+    expect(sessions.map(({ name }) => health(name))).toEqual(["needs_human", "needs_human", "ok", "needs_human"]);
+  });
+
+  it("doesn't take one system's report for the other's, unless the report names none", async () => {
+    const sessions = [{ name: "on-windows", worktree: "D:\\projects\\iris" }, { name: "on-wsl", worktree: "/home/me/iris" }];
+    show([windows, { ...linux, host: "shed", platform: undefined }, { ...windows, host: "shed" }], [...sessions, { ...sessions[1], name: "in-the-shed", host: "shed" }]);
+    const health = await inFleet();
+    expect([health("on-windows"), health("on-wsl"), health("in-the-shed")]).toEqual(["needs_human", "none", "ok"]);
   });
 });
 

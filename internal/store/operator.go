@@ -8,7 +8,9 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -177,20 +179,22 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 			var raw sql.NullString
 			var seen sql.NullInt64
 			rows.Scan(&host, &raw, &seen)
-			entry := map[string]any{}
+			entries := []map[string]any{{}}
 			if raw.Valid {
-				if err := json.Unmarshal([]byte(raw.String), &entry); err != nil {
+				if entries, err = hostReports(raw.String); err != nil {
 					return nil, err
 				}
 			}
-			entry["host"] = host
-			if seen.Valid {
-				entry["last_seen"] = timestamp(seen)
+			for _, entry := range entries {
+				entry["host"] = host
+				if seen.Valid {
+					entry["last_seen"] = timestamp(seen)
+				}
 			}
 			if raw.Valid {
-				hosts = append(hosts, entry)
+				hosts = append(hosts, entries...)
 			} else {
-				unreported = append(unreported, entry)
+				unreported = append(unreported, entries...)
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -220,15 +224,32 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		if r.EndMarkerScanIncomplete != nil {
 			report["end_marker_scan_incomplete"] = *r.EndMarkerScanIncomplete
 		}
-		raw, err := json.Marshal(report)
-		if err != nil {
-			return nil, err
+		// Only the systems that Iris is released for have a report of their own, so a host keeps
+		// four at most, whatever its doctors send.
+		if slices.Contains([]string{"darwin", "linux", "windows"}, r.Platform) {
+			report["platform"] = r.Platform
 		}
 		// A doctor from before ADR 007 names no host. Its report goes to "unknown", so it
 		// can never replace a real host's.
 		host := r.Host
 		if host == "" {
 			host = "unknown"
+		}
+		var stored string
+		if err := t.row("SELECT COALESCE((SELECT report FROM HostReport WHERE host=?),'{}')", host).Scan(&stored); err != nil {
+			return nil, err
+		}
+		// A report replaces its own system's, and one that names no system, which may be from any. A
+		// row that can't be read is replaced whole.
+		earlier, _ := hostReports(stored)
+		if others := slices.DeleteFunc(earlier, func(other map[string]any) bool {
+			return other["platform"] == nil || other["platform"] == report["platform"]
+		}); len(others) > 0 {
+			report["others"] = others
+		}
+		raw, err := json.Marshal(report)
+		if err != nil {
+			return nil, err
 		}
 		if _, err = t.exec("INSERT INTO HostReport VALUES(?,?) ON CONFLICT(host) DO UPDATE SET report=excluded.report", host, string(raw)); err != nil {
 			return nil, err
@@ -240,6 +261,24 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		return map[string]any{"cursor": high, "kind": "changed"}, err
 	}
 	return nil, fail("not_found", "unknown operator operation")
+}
+
+// hostReports are the reports in a row of HostReport, in the order of their platforms. Windows and WSL on
+// one computer can share its host name, so a host has one for each of its systems (#987). The row itself
+// is the newest and has the others in "others": a hub that knows of a single report reads that one.
+func hostReports(raw string) ([]map[string]any, error) {
+	row := struct {
+		Newest map[string]any   `json:",embed"`
+		Others []map[string]any `json:"others"`
+	}{Newest: map[string]any{}}
+	if err := jsonv2.Unmarshal([]byte(raw), &row); err != nil {
+		return nil, err
+	}
+	reports := append(row.Others, row.Newest)
+	slices.SortFunc(reports, func(one, other map[string]any) int {
+		return strings.Compare(fmt.Sprint(one["platform"]), fmt.Sprint(other["platform"]))
+	})
+	return reports, nil
 }
 
 // doctorHostsSQL lists every host with a report or with a session that the hub remembers, and when the

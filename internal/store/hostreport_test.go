@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -31,6 +34,57 @@ func TestDoctorReportsAreKeptPerHost(t *testing.T) {
 	}
 	if len(call(t, testStoreOnly(t), "ui_doctor_get", Request{})["hosts"].([]map[string]any)) != 0 {
 		t.Fatal("a hub with no report shows one")
+	}
+}
+
+// Windows and WSL on one computer can share its name (#987). Each keeps its own report, and the hub's
+// row starts with the newest, which is all that a hub before this reads.
+func TestAHostHasAReportForEachOfItsSystems(t *testing.T) {
+	s, _, _ := testStore(t)
+	put := func(host, platform, status string) {
+		t.Helper()
+		call(t, s, "ui_doctor_put", Request{Host: host, Platform: platform, CheckedAt: "2026-12-28T00:00:00Z", Clients: []map[string]any{{"client": "claude", "status": status}}})
+	}
+	want := func(reports ...string) {
+		t.Helper()
+		got := []string{}
+		for _, h := range call(t, s, "ui_doctor_get", Request{Host: "pc"})["hosts"].([]map[string]any) {
+			if h["host"] != "pc" || h["others"] != nil {
+				t.Fatal(h)
+			}
+			got = append(got, fmt.Sprint(h["platform"], " ", h["clients"].([]any)[0].(map[string]any)["status"]))
+		}
+		if !slices.Equal(got, reports) {
+			t.Fatalf("%v, want %v", got, reports)
+		}
+	}
+	put("pc", "", "ok") // a doctor that names no system
+	put("mac", "darwin", "ok")
+	put("pc", "windows", "silent") // it may have been this one
+	want("windows silent")
+	put("pc", "linux", "ok")
+	want("linux ok", "windows silent")
+	put("pc", "windows", "slow")
+	want("linux ok", "windows slow")
+	put("pc", "", "needs_human") // the older doctor again: it may be either, so both stay
+	want("<nil> needs_human", "linux ok", "windows slow")
+	put("pc", "plan9", "ok") // Iris isn't released for it, so it has no place of its own
+	want("<nil> ok", "linux ok", "windows slow")
+	put("pc", "linux", "silent")
+	want("linux silent", "windows slow")
+
+	var raw string
+	if err := s.db.QueryRow("SELECT report FROM HostReport WHERE host='pc'").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var row struct {
+		Platform string `json:"platform"`
+		Clients  []struct {
+			Status string `json:"status"`
+		} `json:"clients"`
+	}
+	if err := json.Unmarshal([]byte(raw), &row); err != nil || row.Platform != "linux" || row.Clients[0].Status != "silent" {
+		t.Fatalf("an older hub reads %+v, %v", row, err)
 	}
 }
 
@@ -132,6 +186,12 @@ func TestACorruptHostReportIsAnError(t *testing.T) {
 	}
 	if _, err := s.Call(context.Background(), "ui_doctor_get", Request{}); err == nil {
 		t.Fatal("a corrupt report was read as a host")
+	}
+	// The next doctor replaces it.
+	call(t, s, "ui_doctor_put", Request{Host: "mac", Platform: "darwin", CheckedAt: "2026-12-28T00:00:00Z"})
+	hosts := call(t, s, "ui_doctor_get", Request{})["hosts"].([]map[string]any)
+	if len(hosts) != 1 || hosts[0]["platform"] != "darwin" {
+		t.Fatal(hosts)
 	}
 }
 
