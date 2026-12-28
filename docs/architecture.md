@@ -1654,18 +1654,19 @@ been cancelled. A status that passes the 48 KiB stdout cap stops reading and rec
 recording a bare `*exec.ExitError`; if the reconcile deadline passes first, that deadline takes
 precedence and records `shell reconciliation passed its deadline` while still leaving the
 breaker untripped. A git that has just exited while its output is still being read can trip it
-falsely. The breaker then suggests reduced scope until a full status has finished in time again.
-The next one is due a minute after the trip, and each that fails doubles that time, up to ten
-minutes. A hook after a command tries it once its reduced reconcile has ended, if half of the budget
-is left, so a try that fails costs time and no snapshot. Where the reduced reconcile runs out of the
-budget itself, or there has not been enough time for ten minutes, the next hook runs the full status
-in place of the reduced one, and that can cost a snapshot. With hooks running at once, this schedule
-is only approximate. A hook takes the suggestion only when its hub said in an answer that it takes
-reduced snapshots, nothing in its environment points git at another repository or index, and the
-index exists. It sends the snapshot only when the index, read before the gitlink listing and again
-after the status, is one generation: the same device, inode, size, modification and change times,
-and checksum at its end. It never resends a failed scoped call on the plain route. `iris doctor`
-shows what each breaker suggests. Windows takes no reduced snapshot and keeps no breaker.
+falsely. The breaker then suggests reduced scope. A full status is due again a minute after the
+trip, and each one that fails doubles that time, up to ten minutes. A hook after a command tries it
+when its reduced reconcile has ended in time and half of the budget is left, so a try that fails costs
+time and no snapshot. If one is due and the reduced reconcile ran out of the budget itself, or no hook
+had time for it for ten minutes, the next hook runs the full status once in place of the reduced one,
+and that can cost a snapshot. A full status that finishes in time returns the worktree to full scope.
+With hooks running at once, this schedule is only approximate. A hook takes the suggestion only when
+its hub said in an answer that it takes reduced snapshots, nothing in its environment points git at
+another repository or index, and the index exists. It sends the snapshot only when the index, read
+before the gitlink listing and again after the status, is one generation: the same device, inode,
+size, modification and change times, and checksum at its end. It never resends a failed scoped call
+on the plain route. `iris doctor` shows what each breaker suggests. Windows takes no reduced
+snapshot and keeps no breaker.
 
 `iris guard` is a cooperative pre-commit check, installed per repository on request. It first
 skips the checkout where each claim was made, including a claim made in the same submodule

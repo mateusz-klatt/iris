@@ -33,7 +33,7 @@ func scopeLines(hints []hook.ScopeHint) []string {
 			}
 			line = fmt.Sprintf("%s: the breaker suggests reduced scope, because %s; next full attempt due: %s", h.Worktree, h.Reason, next)
 		case h.Reduced:
-			line = fmt.Sprintf("%s: the breaker tripped because %s, and the next shell command tries full scope again", h.Worktree, h.Reason)
+			line = fmt.Sprintf("%s: the breaker tripped because %s, and now suggests full scope again", h.Worktree, h.Reason)
 		default:
 			line = h.Worktree + ": the breaker suggests full scope"
 		}

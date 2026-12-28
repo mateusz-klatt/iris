@@ -1,10 +1,9 @@
 package integrate
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/hook"
@@ -23,7 +22,6 @@ func TestEveryIntegrationRunsIrisAfterACommand(t *testing.T) {
 		Grok:        {"PostToolUse", "PostToolUse-shell.json"},
 		Kimi:        {"PostToolUse", "posttooluse.json"},
 	}
-	registered := regexp.MustCompile(`--event["',\s]+([A-Za-z]+)`)
 	for _, c := range All() {
 		t.Run(c.Name(), func(t *testing.T) {
 			capture := captures[c.Name()]
@@ -35,13 +33,46 @@ func TestEveryIntegrationRunsIrisAfterACommand(t *testing.T) {
 			if err := c.Install(l, &fakePlugins{}); err != nil {
 				t.Fatal(err)
 			}
-			var events []string
-			for _, m := range registered.FindAllStringSubmatch(string(mustRead(t, hookFile(t, c, l))), -1) {
-				events = append(events, m[1])
+			installed := string(mustRead(t, hookFile(t, c, l)))
+			registered := installed
+			if c.Name() == Kimi {
+				registered = tomlCommand(installed, capture.event)
+			} else {
+				var file any
+				if err := json.Unmarshal([]byte(installed), &file); err != nil {
+					t.Fatal(err)
+				}
+				hooks, err := json.Marshal(hooksFor(file, capture.event, ev.ToolName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				registered = string(hooks)
 			}
-			if !slices.Contains(events, capture.event) {
-				t.Fatalf("no hook for %s, only for %s", capture.event, strings.Join(events, " "))
+			if !regexp.MustCompile(`--event["', ]+` + capture.event + `\b`).MatchString(registered) {
+				t.Fatalf("no hook of Iris for %s after %s: %s", capture.event, ev.ToolName, registered)
 			}
 		})
 	}
+}
+
+// hooksFor is what a hook file holds under the event for the tool: the entries without a matcher and
+// those whose matcher takes the tool's name.
+func hooksFor(file any, event, tool string) []any {
+	var found []any
+	object, _ := file.(map[string]any)
+	for key, value := range object {
+		if key != event {
+			found = append(found, hooksFor(value, event, tool)...)
+			continue
+		}
+		entries, _ := value.([]any)
+		for _, entry := range entries {
+			group, _ := entry.(map[string]any)
+			matcher, _ := group["matcher"].(string)
+			if regexp.MustCompile("^(?:"+matcher+")$").MatchString(tool) || matcher == "" {
+				found = append(found, entry)
+			}
+		}
+	}
+	return found
 }
