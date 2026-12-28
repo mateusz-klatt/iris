@@ -88,7 +88,9 @@ func TestAnIndexWithoutSubmodulesIsListedOnce(t *testing.T) {
 		{"the hook after that", late, 1, 1, nil, []string{"status full"}, scopeReduced, 1},
 		{"an index that is replaced while it is listed", late, 2, 3, nil, []string{"gitlinks", "status full"}, scopeReduced, 2},
 		{"the one that replaced it", late, 3, 3, nil, []string{"gitlinks", "status full"}, scopeReduced, 3},
-		{"an index with a submodule", quick, 4, 4, []string{"lib"}, []string{"gitlinks", "status reduced", "scoped one-call"}, scopeReduced, 3},
+		{"another one, whose status finishes", quick, 4, 4, nil, []string{"gitlinks", "status full", "one-call"}, scopeFull, 4},
+		{"a trip with that index", late, 4, 4, nil, []string{"status full"}, scopeReduced, 4},
+		{"an index with a submodule", quick, 5, 5, []string{"lib"}, []string{"gitlinks", "status reduced", "scoped one-call"}, scopeReduced, 4},
 	} {
 		f.at(f.now().Add(time.Second))
 		before := len(f.hub.calls())
