@@ -58,6 +58,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 					return env(key)
 				}
 				m := sessionsFor(env)
+				m.mono = stands
 				m.SetBreaker(root, breaker{
 					V: 1, Worktree: root, Scope: scopeReduced,
 					NextFullMS: clock.Now().Add(time.Minute).UnixMilli(),
