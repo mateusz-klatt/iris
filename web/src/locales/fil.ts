@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Walang hindi pa nababasang thread sa view na ito.",
     unreadOnly: "Mga hindi pa nababasa lang",
     lastFrom: "huli: {{name}}",
+    alsoRelated: "Kaugnay rin ng {{repository}}",
     olderThreads: "Mas lumang mga thread",
     unread: "{{count}} hindi pa nababasa",
     markAsRead: "Markahan bilang nabasa",

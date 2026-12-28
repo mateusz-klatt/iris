@@ -22,7 +22,7 @@ function startHub(role: "operator" | "member") {
       { id: "rp_iris", name: "iris", alias_count: 0, console_access: "rw" },
       { id: "rp_other", name: "other", alias_count: 0, console_access: role === "member" ? "ro" : "rw" },
     ] satisfies Repository[],
-    sender: "claude-host",
+    sender: { sender: "claude-host", sender_id: "ag_claude" },
     sent: [] as OutgoingMessage[],
     /** What the console asked about agents by their ID. */
     questions: () => asked.filter((query) => query.has("id")).map((query) => decodeURIComponent(String(query))),
@@ -66,7 +66,7 @@ function startHub(role: "operator" | "member") {
     }, asked, 2),
     http.get("*/v1/ui/threads/ms_root", () => HttpResponse.json({
       ...threadDetail,
-      messages: [{ ...threadDetail.messages[0]!, sender: hub.sender, repository_id: "rp_iris" }],
+      messages: [{ ...threadDetail.messages[0]!, ...hub.sender, repository_id: "rp_iris" }],
     })),
     http.post("*/v1/ui/messages", async ({ request }) => {
       hub.sent.push(await request.json() as OutgoingMessage);
@@ -384,31 +384,77 @@ describe("chosen recipients", () => {
     expect(hub.sent[0]).toMatchObject({ to: ["ag_claude"], reply_to: "ms_root", body: "Thank you." });
   });
 
-  it("does not work out a suggested reply anew after an answer, and asks once for each overview", async () => {
-    const { hub, user, refresh } = await openConsole("member");
-    hub.sender = "codex-one";
-    await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
-    const reply = within((await screen.findByRole("heading", { name: "Reply" })).closest("form")!);
-    // Nobody has written yet. The suggestion finds its agent as soon as a page lists it.
-    await user.click(includeInactive(reply));
-    await waitFor(() => expect(option(reply, "codex-one")).toBeChecked());
-    await waitFor(() => expect(hub.questions().at(-1)).toBe("id=ag_one&limit=100"));
-    await settle();
-    const before = hub.questions().length;
+  describe("a member's reply to an agent whose session has ended", () => {
+    const openReply = async (sender: { sender: string; sender_id: string }, prepare: (hub: ReturnType<typeof startHub>) => void = () => {}) => {
+      const console = await openConsole("member");
+      console.hub.sender = sender;
+      prepare(console.hub);
+      await console.user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+      return { ...console, reply: within((await screen.findByRole("heading", { name: "Reply" })).closest("form")!) };
+    };
+    const codexOne = { sender: "codex-one", sender_id: "ag_one" };
 
-    const release = hub.hold();
-    hub.change("ag_one", { label: "Night shift" });
-    refresh();
-    await waitFor(() => expect(hub.questions()).toHaveLength(before + 1));
-    // Every new draft gets a key of its own.
-    const newKey = vi.spyOn(crypto, "randomUUID");
-    release();
-    expect(await reply.findByText("Night shift")).toBeVisible();
-    await settle();
-    expect(newKey).not.toHaveBeenCalled();
-    newKey.mockRestore();
-    expect(option(reply, "codex-one")).toBeChecked();
-    expect(hub.questions()).toHaveLength(before + 1);
+    it("goes to them, though no list has them", async () => {
+      const { hub, user, reply } = await openReply(codexOne);
+      expect(await reply.findByRole("checkbox", { name: /^codex-one/ })).toBeChecked();
+      await user.click(reply.getByRole("textbox", { name: "Message" }));
+      await user.paste("Thank you.");
+      expectChosen(reply, "codex-one");
+      await reviewAndSend(user, reply, "Reply");
+      await waitFor(() => expect(hub.sent).toHaveLength(1));
+      expect(hub.sent[0]).toMatchObject({ to: ["ag_one"], reply_to: "ms_root", body: "Thank you." });
+    });
+
+    it.each([["before the first word", ""], ["after it", "Thank you."]])("isn't written anew by an answer, a page of agents or an overview, %s", async (_, typed) => {
+      const { hub, user, refresh, reply } = await openReply(codexOne);
+      await reply.findByRole("checkbox", { name: /^codex-one/ });
+      const message = reply.getByRole("textbox", { name: "Message" });
+      if (typed !== "") {
+        await user.click(message);
+        await user.paste(typed);
+      }
+      // Every new draft gets a key of its own.
+      const newKey = vi.spyOn(crypto, "randomUUID");
+      hub.change("ag_one", { label: "Night shift" });
+      refresh();
+      expect(await reply.findByText("Night shift")).toBeVisible();
+      await user.click(includeInactive(reply));
+      await reply.findByRole("checkbox", { name: /^codex-two/ });
+      // The agent starts a session. The overview lists them from then on, so the hub isn't asked again.
+      hub.change("ag_one", { state: "active", label: "Day shift" });
+      refresh();
+      expect(await reply.findByText("Day shift")).toBeVisible();
+      await settle();
+      expect(newKey).not.toHaveBeenCalled();
+      newKey.mockRestore();
+      expect(message).toHaveValue(typed);
+      expect(option(reply, "codex-one")).toBeChecked();
+      expect(reply.queryByRole("alert")).toBeNull();
+      expect(hub.questions()).toEqual(["id=ag_one&limit=100", "id=ag_one&limit=100"]);
+    });
+
+    it("keeps what is typed while the hub looks for them", async () => {
+      let release = () => {};
+      const { hub, user, reply } = await openReply(codexOne, (hub) => { release = hub.hold(); });
+      await waitFor(() => expect(hub.questions()).toEqual(["id=ag_one&limit=100"]));
+      const message = reply.getByRole("textbox", { name: "Message" });
+      await user.click(message);
+      await user.paste("Thank");
+      expect(reply.queryByRole("alert")).toBeNull();
+      expect(reply.getByRole("button", { name: "Review" })).toBeDisabled();
+      release();
+      expect(await reply.findByRole("checkbox", { name: /^codex-one/ })).toBeChecked();
+      await user.paste(" you.");
+      await reviewAndSend(user, reply, "Reply");
+      await waitFor(() => expect(hub.sent).toHaveLength(1));
+      expect(hub.sent[0]).toMatchObject({ to: ["ag_one"], body: "Thank you." });
+    });
+
+    it("names an agent to whom this account can't write", async () => {
+      const { reply } = await openReply({ sender: "codex-two", sender_id: "ag_two" }, (hub) => hub.change("ag_two", { repository_id: "rp_other" }));
+      expect(await reply.findByRole("alert")).toHaveTextContent("codex-two (ag_two)");
+      expect(reply.getByRole("button", { name: "Review" })).toBeDisabled();
+    });
   });
 });
 

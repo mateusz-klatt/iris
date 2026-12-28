@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Այս տեսքում չկարդացված թեմաներ չկան։",
     unreadOnly: "Միայն չկարդացվածները",
     lastFrom: "վերջինը՝ {{name}}",
+    alsoRelated: "Առնչվում է նաև {{repository}} նախագծին",
     olderThreads: "Ավելի հին թեմաներ",
     unread: "{{count}} չկարդացված",
     markAsRead: "Նշել որպես կարդացված",

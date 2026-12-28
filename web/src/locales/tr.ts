@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Bu görünümde okunmamış ileti dizisi yok.",
     unreadOnly: "Yalnızca okunmamış",
     lastFrom: "son: {{name}}",
+    alsoRelated: "{{repository}} ile de ilgili",
     olderThreads: "Daha eski ileti dizileri",
     unread: "{{count}} okunmamış",
     markAsRead: "Okundu olarak işaretle",

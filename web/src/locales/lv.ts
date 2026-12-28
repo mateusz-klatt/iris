@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Šajā skatā nav nelasītu pavedienu.",
     unreadOnly: "Tikai nelasītie",
     lastFrom: "pēdējais: {{name}}",
+    alsoRelated: "Saistīts arī ar: {{repository}}",
     olderThreads: "Vecāki pavedieni",
     unread: "Nelasīti: {{count}}",
     markAsRead: "Atzīmēt kā izlasītu",

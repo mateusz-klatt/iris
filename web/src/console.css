@@ -485,6 +485,18 @@
   font-weight: 750;
 }
 
+/* Says why a conversation of another project is in this one's list. */
+.operator-console .thread-related {
+  /* Room for the count of unread mail on the same line, however long the name is. */
+  max-width: 60%;
+  overflow: hidden;
+  border: 1px solid #d5d8e6;
+  border-radius: 5px;
+  padding: 0.05rem 0.4rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Mail to the reader is marked whether or not it is read. */
 .operator-console .thread-to-you {
   border: 1px solid #b9aeea;

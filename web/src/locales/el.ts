@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Δεν υπάρχουν μη αναγνωσμένα νήματα σε αυτή την προβολή.",
     unreadOnly: "Μόνο μη αναγνωσμένα",
     lastFrom: "τελευταίο: {{name}}",
+    alsoRelated: "Σχετίζεται επίσης με: {{repository}}",
     olderThreads: "Παλαιότερα νήματα",
     unread: "Μη αναγνωσμένα: {{count}}",
     markAsRead: "Σήμανση ως αναγνωσμένο",

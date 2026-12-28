@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "ไม่มีเธรดที่ยังไม่ได้อ่านในมุมมองนี้",
     unreadOnly: "เฉพาะที่ยังไม่ได้อ่าน",
     lastFrom: "ล่าสุด: {{name}}",
+    alsoRelated: "เกี่ยวข้องกับ {{repository}} ด้วย",
     olderThreads: "เธรดที่เก่ากว่า",
     unread: "ยังไม่ได้อ่าน {{count}} รายการ",
     markAsRead: "ทำเครื่องหมายว่าอ่านแล้ว",

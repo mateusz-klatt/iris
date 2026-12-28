@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Níl aon snáitheanna gan léamh san amharc seo.",
     unreadOnly: "Gan léamh amháin",
     lastFrom: "an ceann deireanach: {{name}}",
+    alsoRelated: "Baineann sé le {{repository}} freisin",
     olderThreads: "Snáitheanna níos sine",
     unread: "{{count}} gan léamh",
     markAsRead: "Marcáil mar léite",

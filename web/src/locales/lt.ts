@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Šiame rodinyje neskaitytų gijų nėra.",
     unreadOnly: "Tik neskaitytos",
     lastFrom: "paskutinis: {{name}}",
+    alsoRelated: "Susiję ir su: {{repository}}",
     olderThreads: "Senesnės gijos",
     unread: "Neskaityta: {{count}}",
     markAsRead: "Pažymėti kaip skaitytą",

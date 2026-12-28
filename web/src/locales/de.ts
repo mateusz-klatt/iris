@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Keine ungelesenen Threads in dieser Ansicht.",
     unreadOnly: "Nur ungelesene",
     lastFrom: "letzte: {{name}}",
+    alsoRelated: "Betrifft auch {{repository}}",
     olderThreads: "Ältere Threads",
     unread: "{{count}} ungelesen",
     markAsRead: "Als gelesen markieren",

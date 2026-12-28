@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Không có chuỗi thư chưa đọc nào trong chế độ xem này.",
     unreadOnly: "Chỉ chưa đọc",
     lastFrom: "mới nhất: {{name}}",
+    alsoRelated: "Cũng liên quan đến {{repository}}",
     olderThreads: "Chuỗi thư cũ hơn",
     unread: "{{count}} chưa đọc",
     markAsRead: "Đánh dấu đã đọc",

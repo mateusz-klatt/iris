@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Nu există fire necitite în această vizualizare.",
     unreadOnly: "Doar necitite",
     lastFrom: "ultimul: {{name}}",
+    alsoRelated: "Are legătură și cu {{repository}}",
     olderThreads: "Fire mai vechi",
     unread: "Necitite: {{count}}",
     markAsRead: "Marchează ca citit",

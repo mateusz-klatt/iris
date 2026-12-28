@@ -203,23 +203,23 @@ const accountRetryWindow = 10 * 60 * 1000;
 
 // operatorName is the sender name the hub gives the console's own messages.
 const operatorName = "human";
-const noAgents: Agent[] = [];
 
 // replyDraft starts a reply to a thread. It answers the other party: the latest sender who is not
 // the operator, or, in a thread only the operator has written to, whom they wrote to. Answering
 // the latest sender would address a follow-up after the operator's own message back to them.
-function replyDraft(messages: ThreadMessage[], t: TFunction): Draft | null {
+// A member chooses agents by ID, so theirs has the IDs that came with the messages. It must follow no
+// list of agents: each new one would write the draft anew. An agent without an ID can't get the
+// reply, and the form says so with its name.
+function replyDraft(messages: ThreadMessage[], member: boolean, t: TFunction): Draft | null {
   const last = messages.at(-1);
   if (last === undefined) {
     return null;
   }
+  const address = (name: string, id: string | undefined) => member && id !== undefined ? id : name;
   const other = [...messages].reverse().find((message) => message.sender !== operatorName);
-  const to =
-    other?.sender ??
-    last.recipients
-      .map((recipient) => recipient.name)
-      .filter((name) => name !== operatorName)
-      .join(", ");
+  const to = other !== undefined
+    ? address(other.sender, other.sender_id)
+    : last.recipients.filter(({ name }) => name !== operatorName).map(({ name, id }) => address(name, id)).join(", ");
   return newDraft({
     to,
     subject: replySubject(last.subject, t, Boolean(last.reply_to), maximumSubjectBytes),
@@ -235,8 +235,8 @@ function suggestedPeople(parent: ThreadMessage, me: string, people: Person[]): s
   return people.map((person) => person.id).filter((id) => id !== me && named.includes(id));
 }
 
-function resolveReplySuggestion(messages: ThreadMessage[], member: boolean, agents: Agent[], me: string, people: Person[], t: TFunction): Draft | null {
-  const draft = replyDraft(messages, t);
+function replySuggestion(messages: ThreadMessage[], member: boolean, me: string, people: Person[], t: TFunction): Draft | null {
+  const draft = replyDraft(messages, member, t);
   if (draft === null) {
     return null;
   }
@@ -244,19 +244,7 @@ function resolveReplySuggestion(messages: ThreadMessage[], member: boolean, agen
   // A reply to a person's message that reached no agent suggests none: bringing one in would start
   // another thread. Whom it named may no longer be shown, so that cannot decide.
   const onlyPeople = parent.sender_account_id !== undefined && parent.recipients.length === 0;
-  const suggestion = { ...draft, ...(onlyPeople ? { to: "" } : {}), people: suggestedPeople(parent, me, people) };
-  if (!member) {
-    return suggestion;
-  }
-  return {
-    ...suggestion,
-    to: recipientsOf(suggestion.to)
-      .map((name) => {
-        const matches = agents.filter((agent) => agent.name === name);
-        return matches.length === 1 ? matches[0]!.id : name;
-      })
-      .join(", "),
-  };
+  return { ...draft, ...(onlyPeople ? { to: "" } : {}), people: suggestedPeople(parent, me, people) };
 }
 
 // unreadDeliveriesToOperator counts a message's deliveries to the operator not yet acknowledged.
@@ -640,9 +628,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     const seen = new Set(overviewAgents.map((item) => item.id));
     return [...overviewAgents, ...inactive.agents.filter((item) => !seen.has(item.id))];
   }, [inactive.agents, overviewAgents]);
-  const replyAgents = member ? sessions : noAgents;
-  const replyAgentsRef = useRef(replyAgents);
-  replyAgentsRef.current = replyAgents;
   const composeRecipients = recipientsOf(compose.to);
   const replyRecipients = recipientsOf(reply.to);
   const chosen = useChosenAgents(
@@ -1420,8 +1405,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     };
   }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, threadRevision, toYou, unreadOnly]);
 
-  const applyReplySuggestion = useCallback((messages: ThreadMessage[], scope: string, agents: Agent[]) => {
-    const fresh = resolveReplySuggestion(messages, member, agents, me, peopleRef.current ?? [], translationRef.current);
+  const applyReplySuggestion = useCallback((messages: ThreadMessage[], scope: string) => {
+    const fresh = replySuggestion(messages, member, me, peopleRef.current ?? [], translationRef.current);
     if (fresh !== null) {
       setReplies((current) => current[scope]?.offered === false ? current : { ...current, [scope]: fresh });
     }
@@ -1459,7 +1444,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           setReadReloadKey(openingKey(openedThread));
         }
         // Refresh an untouched suggestion together with loaded detail, retaining edited drafts (A14).
-        applyReplySuggestion(detail.messages, JSON.stringify([repositoryId, id]), replyAgentsRef.current);
+        applyReplySuggestion(detail.messages, JSON.stringify([repositoryId, id]));
       })
       .catch((error: unknown) => {
         if (!ignore && activeOpening.current === openedThread && !isAbort(error)) {
@@ -1476,16 +1461,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   }, [activeView, applyReplySuggestion, phase, repositoryId, openedThread, threadRevision, member]);
 
   useEffect(() => {
-    // Re-resolve an untouched suggestion whenever a member's active-agent directory or the people
-    // who can be named change, without re-fetching detail or overwriting an edited draft.
-    if ((member || people !== null) && loadedThreadRef.current !== null) {
+    // Work out an untouched suggestion anew when the people who can be named change, without
+    // re-fetching detail or overwriting an edited draft.
+    if (people !== null && loadedThreadRef.current !== null) {
       applyReplySuggestion(
         loadedThreadRef.current.detail.messages,
         JSON.stringify([repositoryIdRef.current, loadedThreadRef.current.opening.id]),
-        replyAgents,
       );
     }
-  }, [applyReplySuggestion, member, people, replyAgents]);
+  }, [applyReplySuggestion, people]);
 
   useLayoutEffect(() => {
     if (activeView !== "messages") {
@@ -2056,7 +2040,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           {mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(isSearch ? "operator.emptyMessageSearch" : unreadOnly ? "operator.emptyUnread" : mailScope === "mine" && !toYou && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3>{!isSearch && !toYou && !unreadOnly ? <p>{t("console.emptyHint")}</p> : null}</div> : (
                             <ul className="message-list">
                               {mailbox.items.map((item) => <li key={item.id}>
-                                <ThreadRow item={item} repositories={overview.repositories} participant={participant} selected={item.id === selectedId} onOpen={(trigger) => {
+                                <ThreadRow item={item} repositories={overview.repositories} repositoryId={repositoryId} participant={participant} selected={item.id === selectedId} onOpen={(trigger) => {
                                   if (!isSearch) {
                                     openThread(item.id, trigger);
                                   } else {
@@ -2134,7 +2118,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     }}
                   >
                     <h3>{t("operator.reply")}</h3>
-                    {member ? <RecipientPicker agents={recipientAgents} awaited={chosen.awaited} scopes={outsideScopes} projects={repositoryLabels} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
+                    {member ? <RecipientPicker agents={recipientAgents} awaited={chosen.awaited} named={namedRecipients} scopes={outsideScopes} projects={repositoryLabels} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} showInactive={replyInactive} searchQuery={replySearch} onInactiveChange={setReplyInactive} onSearchChange={setReplySearch} {...inactiveControlsProps} /> : <label>
                       {t("operator.recipients")}
                       <input id="iris-reply-to" name="reply_to" aria-describedby="iris-reply-recipient-count" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
                     </label>}
@@ -2332,7 +2316,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordChoice(repository, overview.repositories, t)}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} awaited={chosen.awaited} scopes={outsideScopes} projects={repositoryLabels} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
+                <RecipientPicker agents={recipientAgents} awaited={chosen.awaited} named={namedRecipients} scopes={outsideScopes} projects={repositoryLabels} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} showInactive={composeInactive} searchQuery={composeSearch} onInactiveChange={setComposeInactive} onSearchChange={setComposeSearch} {...inactiveControlsProps} />
                 {hubNamesPeople ? <PeoplePicker repositoryId={composeRepository} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ people: ids })} /> : null}
                 <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length + compose.people.length} />
                 <label>

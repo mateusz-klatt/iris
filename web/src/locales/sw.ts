@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Hakuna mazungumzo ambayo hayajasomwa katika mwonekano huu.",
     unreadOnly: "Yale ambayo hayajasomwa tu",
     lastFrom: "wa mwisho: {{name}}",
+    alsoRelated: "Yanahusu pia {{repository}}",
     olderThreads: "Mazungumzo ya zamani zaidi",
     unread: "Zisizosomwa: {{count}}",
     markAsRead: "Weka alama kuwa imesomwa",

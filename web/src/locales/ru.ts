@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "В этом представлении нет непрочитанных цепочек.",
     unreadOnly: "Только непрочитанные",
     lastFrom: "последнее: {{name}}",
+    alsoRelated: "Относится также к: {{repository}}",
     olderThreads: "Более старые цепочки",
     unread: "Непрочитанных: {{count}}",
     markAsRead: "Отметить как прочитанное",

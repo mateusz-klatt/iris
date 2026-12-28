@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "אין שרשורים שלא נקראו בתצוגה הזו.",
     unreadOnly: "רק שרשורים שלא נקראו",
     lastFrom: "אחרונה: {{name}}",
+    alsoRelated: "קשורה גם לפרויקט {{repository}}",
     olderThreads: "שרשורים ישנים יותר",
     unread: "לא נקראו: {{count}}",
     markAsRead: "סימון כנקרא",

@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "ဤမြင်ကွင်းတွင် မဖတ်ရသေးသော thread မရှိပါ။",
     unreadOnly: "မဖတ်ရသေးသည်များသာ",
     lastFrom: "နောက်ဆုံး: {{name}}",
+    alsoRelated: "{{repository}} နှင့်လည်း သက်ဆိုင်သည်",
     olderThreads: "ယခင် thread များ",
     unread: "မဖတ်ရသေးသော {{count}} ခု",
     markAsRead: "ဖတ်ပြီးကြောင်း မှတ်သားမည်",

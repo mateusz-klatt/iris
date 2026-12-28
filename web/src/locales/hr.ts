@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "U ovom prikazu nema nepročitanih niti.",
     unreadOnly: "Samo nepročitane",
     lastFrom: "posljednja: {{name}}",
+    alsoRelated: "Povezano i s: {{repository}}",
     olderThreads: "Starije niti",
     unread: "Nepročitano: {{count}}",
     markAsRead: "Označi kao pročitano",

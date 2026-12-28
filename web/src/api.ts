@@ -188,6 +188,8 @@ export interface ThreadsPage {
 
 export interface ThreadRecipient {
   name: string;
+  /** Where mail to this agent goes. Absent for a person's mailbox and a retired one. */
+  id?: string;
   state: string;
   /** Current console label. Omitted when empty or not visible to this account. */
   label?: string;
@@ -200,6 +202,8 @@ export interface ThreadMessage extends MessageAuthor {
   /** Parent message ID for a reply; empty or absent for a root message. */
   reply_to?: string;
   sender: string;
+  /** Where a reply to the sender goes. Absent for a person's mailbox, a retired one and one not visible. */
+  sender_id?: string;
   /** The sender agent's current console label. Omitted when empty or not visible. */
   sender_label?: string;
   /** The sender's repository. A thread can cross repositories (ADR 004). */

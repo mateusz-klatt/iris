@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "इस दृश्य में कोई अपठित थ्रेड नहीं है।",
     unreadOnly: "केवल अपठित",
     lastFrom: "अंतिम: {{name}}",
+    alsoRelated: "{{repository}} से भी संबंधित",
     olderThreads: "पुराने थ्रेड",
     unread: "{{count}} अपठित",
     markAsRead: "पठित के रूप में चिह्नित करें",

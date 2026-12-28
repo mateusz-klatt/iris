@@ -273,6 +273,7 @@ const translation = {
     emptyUnread: "Nessuna discussione da leggere in questa vista.",
     unreadOnly: "Solo da leggere",
     lastFrom: "ultimo: {{name}}",
+    alsoRelated: "Riguarda anche {{repository}}",
     olderThreads: "Discussioni precedenti",
     unread: "Da leggere: {{count}}",
     markAsRead: "Segna come letto",
