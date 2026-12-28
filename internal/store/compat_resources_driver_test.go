@@ -50,7 +50,11 @@ func TestCompatResourcesDriver(t *testing.T) {
 		call(t, s, "heartbeat", Request{ExecutionID: r.ExecutionID, Generation: r.Generation, Source: "shim"})
 	}
 
-	// The project's list has no such claim, and the holder gives it back like any other.
+	// Its hourly sweep leaves the reservation and the wait alone. The project's list has no such claim,
+	// and the holder gives it back like any other.
+	if _, err := s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if list := call(t, s, "claims", Request{RepositoryID: h.RepositoryID})["claims"].([]map[string]any); len(list) != 0 {
 		t.Fatalf("the project's claims: %v", list)
 	}
@@ -63,17 +67,20 @@ func TestCompatResourcesDriver(t *testing.T) {
 	member := newSessionAccount(t, s, "member", "member")
 	operator := newSessionAccount(t, s, "operator", "operator")
 	grantNamed(t, s, member, h.RepositoryID, "rw")
-	shown := func(account ConsoleAccount) bool {
+	shown := func(account ConsoleAccount) map[string]any {
 		t.Helper()
 		for _, repository := range consoleCall(t, s, consoleTestPrincipal(t, s, account), "ui_overview", Request{})["repositories"].([]map[string]any) {
 			if repository["id"] == h.Record {
-				return true
+				return repository
 			}
 		}
-		return false
+		return nil
 	}
-	if shown(member) || !shown(operator) {
-		t.Fatal("a member sees the record, or an operator doesn't")
+	if record := shown(operator); record["kind"] != "outside" || record["host"] != "shared resources" {
+		t.Fatalf("an operator sees the record as %v", record)
+	}
+	if record := shown(member); record != nil {
+		t.Fatalf("a member sees the record: %v", record)
 	}
 
 	// Its sweep keeps the names, however long nobody uses them.

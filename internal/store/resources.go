@@ -157,6 +157,9 @@ func (t *transaction) claimResource(r Request) (map[string]any, error) {
 	c := claim{Execution: e.ID, Epoch: t.s.epoch, Expiry: sql.NullInt64{Int64: t.s.clock.Now().Add(time.Duration(seconds) * time.Second).UnixMilli(), Valid: true}}
 	switch {
 	case len(held) == 0:
+		if err = t.claimLimit(e, 1); err != nil {
+			return nil, err
+		}
 		c.Fence, err = t.insertClaim(e, repo, "exact", name, resourceKey(name), "explicit", c.Expiry, claimLocation{})
 	case held[0].Execution == e.ID:
 		c.Fence, out["renewed"] = held[0].Fence, true

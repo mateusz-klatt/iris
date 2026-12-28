@@ -649,6 +649,7 @@ it.
 | `409 conflict` | another session holds it, also a sibling or the caller's own subagent | `resource`, `holder`, `host`, `expires_at` |
 | `403 forbidden` | a member's computer asks | |
 | `413 too_large` | the name would be the 101st | `limit`: `"resource_limit"` |
+| `413 too_large` | the caller already has 500 live claims, reservations among them | `limit`: `"claim_limit"` |
 
 After a `conflict` the caller waits until one hour after the end that the reservation had then. A
 renewal moves the wait on. When the name is free, everyone who waits gets `claim_available`, and the
@@ -666,7 +667,6 @@ there is no name, and for a member's computer. No resource is ever in `claims`:
 
 A free name has only `resource`. `waiting` is there above 0, and `fence` only for the caller's own.
 `POST /v1/claims/release` gives a resource back like any claim, also with `"all":true`.
-
 
 ### Delegate claim release
 

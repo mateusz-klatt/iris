@@ -216,6 +216,30 @@ func TestAtMostAHundredResourcesHaveAName(t *testing.T) {
 	}
 }
 
+// A reservation is one of the 500 claims that a session can have, and a refused one leaves nothing.
+func TestAReservationCountsAsAClaimOfTheSession(t *testing.T) {
+	s, _, _ := testStore(t)
+	alpha, _ := project(t, s, "alpha")
+	beta, _ := project(t, s, "beta")
+	call(t, s, "claim_resource", makeResource(alpha, "k1", "home/heavy"))
+	files := make([]string, maxClaims-1)
+	for i := range files {
+		files[i] = fmt.Sprintf("file-%03d", i)
+	}
+	call(t, s, "touch", touchRequest(alpha, "fill", files...))
+	expectTooLargeLimit(t, s, "touch", touchRequest(alpha, "over", "one-more"), "claim_limit")
+	expectTooLargeLimit(t, s, "claim_resource", makeResource(alpha, "k2", "home/browser-9222"), "claim_limit")
+	if got := refusal(t, s, "claim_resource", reserve(beta, "k1", "home/browser-9222"), "unknown_resource"); !reflect.DeepEqual(got["known"], []string{"home/heavy"}) {
+		t.Fatalf("the refused call left a name: %v", got)
+	}
+	// What the session holds already it can still keep, and a wait is no claim.
+	if again := call(t, s, "claim_resource", reserve(alpha, "k3", "home/heavy")); again["renewed"] != true {
+		t.Fatal(again)
+	}
+	call(t, s, "claim_resource", makeResource(beta, "k2", "home/browser-9222"))
+	refusal(t, s, "claim_resource", reserve(alpha, "k4", "home/browser-9222"), "conflict")
+}
+
 func TestASubagentWorksUnderTheReservationOfItsParent(t *testing.T) {
 	s, clock, _ := testStore(t)
 	parent, registered := project(t, s, "alpha")
@@ -393,9 +417,11 @@ func TestARestartCarriesAReservationOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	// Nobody gets it while the holder may still come back.
+	// Nobody gets it while the holder may still come back. The session that waited doesn't ask again, so
+	// what wakes it later is its wait from before the restart.
 	call(t, s, "heartbeat", Request{ExecutionID: waiter.ExecutionID, Generation: waiter.Generation, Source: "shim"})
-	refusal(t, s, "claim_resource", reserve(waiter, "k2", "home/heavy"), "conflict")
+	third, _ := project(t, s, "gamma")
+	refusal(t, s, "claim_resource", reserve(third, "k1", "home/heavy"), "conflict")
 	call(t, s, "heartbeat", Request{ExecutionID: holder.ExecutionID, Generation: holder.Generation, Source: "shim"})
 	renewed := call(t, s, "claim_resource", reserve(holder, "k2", "home/heavy"))
 	if renewed["renewed"] != true || number(renewed["fence"]) == fence {
@@ -404,8 +430,8 @@ func TestARestartCarriesAReservationOver(t *testing.T) {
 	// The answer from before the restart has a fence that is gone.
 	refusal(t, s, "claim_resource", first, "lost")
 	call(t, s, "release", releaseAll(holder))
-	if woken(t, s, waiter) != 1 {
-		t.Fatal("the wait didn't survive the restart")
+	if woken(t, s, waiter) != 1 || woken(t, s, third) != 1 {
+		t.Fatalf("the wait from before the restart was woken %d times, the one from after it %d times", woken(t, s, waiter), woken(t, s, third))
 	}
 }
 
