@@ -7,21 +7,25 @@ import (
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
-// shellRun is what the reconcile's worker shares with the hook while it runs: the worktree, the
-// scope it chose, and its status's Attempt. The hook reads them when the deadline passes, as the
-// worker may still be waiting for git. Only a system that keeps a breaker reads them (ADR 018).
+// shellRun is what the reconcile's worker shares with the hook while it runs: the worktree,
+// when it chose a full status, and that status's Attempt. The hook reads them when the
+// deadline passes, as the worker may still be waiting for git. Only a system that keeps a
+// breaker reads them (ADR 018).
 type shellRun struct {
 	mu      sync.Mutex
 	repo    gitinfo.Repo
-	reduced bool
-	full    time.Time // when it chose full scope, by the Runner's clock; zero if it did not
+	full    time.Time // by the Runner's clock; zero while the status is not a full one
 	attempt gitinfo.Attempt
 }
 
 func (s *shellRun) setRepo(repo gitinfo.Repo) { s.mu.Lock(); s.repo = repo; s.mu.Unlock() }
+
+// setFull keeps the first time it is given, which is that of the choice.
 func (s *shellRun) setFull(at time.Time) {
 	s.mu.Lock()
-	s.reduced, s.full = false, at
+	if s.full.IsZero() {
+		s.full = at
+	}
 	s.mu.Unlock()
 }
 

@@ -22,9 +22,9 @@ import (
 // full, or reduced, which leaves tracked edits inside submodules out. It trips when a full
 // status that started with at least half the budget is still running at the reconcile's own
 // deadline. The worktree then runs reduced. After a cooldown a full status is due again. tryFull
-// runs it beside a reduced one, or, where there is no time for that, startFull once in place of a
-// reduced one. Either is booked before it starts, with twice the cooldown up to breakerCap, as if
-// it had failed. A success ends the trip.
+// runs it beside a reduced one. Where no hook has time for that, reducedDue lets one hook run it in
+// place of a reduced one. Either is booked before it starts, with twice the cooldown up to
+// breakerCap, as if it had failed. A success ends the trip.
 //
 // It is a scheduling hint, not a ledger. Hooks that run at once read and replace it in no
 // particular order, so two failures can count as one doubling and a late writer can replace a
@@ -38,8 +38,8 @@ type breaker struct {
 	NextFullMS   int64  `json:"next_full_ms"`
 	CooldownMS   int64  `json:"cooldown_ms"`
 	LastFullOKMS int64  `json:"last_full_ok_ms"`
-	// FullNext asks the next hook to run full in place of reduced, once.
-	FullNext bool `json:"full_next,omitempty"`
+	// WaitingMS is since when hooks after a command have found a full status due and not tried it.
+	WaitingMS int64 `json:"waiting_ms,omitempty"`
 }
 
 const (
@@ -100,15 +100,21 @@ func readBreaker(path string) (breaker, bool) {
 	return b, true
 }
 
-// reducedAt is whether a hook starting at now runs reduced by this breaker. A next try more than
-// breakerCap away can only come from a clock that moved, and is not trusted.
+// reducedAt is whether the breaker suggests reduced scope at now. A next try more than breakerCap
+// away can only come from a clock that moved, and is not trusted.
 func (b breaker) reducedAt(now time.Time) bool {
-	return b.Scope == scopeReduced && !b.FullNext && b.NextFullMS <= now.Add(breakerCap).UnixMilli()
+	return b.Scope == scopeReduced && b.NextFullMS <= now.Add(breakerCap).UnixMilli()
 }
 
 // dueAt is whether the cooldown is over at now, so that the full status may be tried again.
 func (b breaker) dueAt(now time.Time) bool {
 	return b.Scope == scopeReduced && b.NextFullMS <= now.UnixMilli()
+}
+
+// insteadAt is whether a hook starting at now runs the full status in place of the reduced one:
+// hooks have found it due for breakerCap, and none had the time to try it.
+func (b breaker) insteadAt(now time.Time) bool {
+	return b.WaitingMS != 0 && b.WaitingMS <= now.Add(-breakerCap).UnixMilli()
 }
 
 // longer is the cooldown that follows one more full status that did not finish.
@@ -123,7 +129,7 @@ func (b breaker) longer() time.Duration {
 // already. Hooks that read it run reduced meanwhile, and no kind of failure needs a write.
 func (b breaker) booked(now time.Time) breaker {
 	cooldown := b.longer()
-	b.CooldownMS, b.NextFullMS, b.FullNext = cooldown.Milliseconds(), now.Add(cooldown).UnixMilli(), false
+	b.CooldownMS, b.NextFullMS, b.WaitingMS = cooldown.Milliseconds(), now.Add(cooldown).UnixMilli(), 0
 	return b
 }
 
@@ -131,9 +137,9 @@ func (b breaker) booked(now time.Time) breaker {
 type ScopeHint struct {
 	Worktree string
 	// Reduced says the breaker tripped and no full status has finished since. Suggested says a
-	// hook that starts now runs reduced: always then, unless the next one has to run full or a
-	// clock that moved put the next try too far away. Due says the cooldown is over, so the full
-	// status may be tried.
+	// hook that starts now runs reduced: always then, unless it is to run the full status in place
+	// of the reduced one or a clock that moved put the next try too far away. Due says the cooldown
+	// is over, so the full status may be tried.
 	Reduced, Suggested, Due bool
 	Reason                  string
 	// NextFull is when the full status of a reduced worktree may be tried again; zero when it is
@@ -160,7 +166,7 @@ func ScopeHints(tokenPath string, now time.Time) []ScopeHint {
 		if !ok {
 			continue
 		}
-		hint := ScopeHint{Worktree: b.Worktree, Reduced: b.Scope == scopeReduced, Suggested: b.reducedAt(now), Due: b.dueAt(now), Reason: b.Reason}
+		hint := ScopeHint{Worktree: b.Worktree, Reduced: b.Scope == scopeReduced, Suggested: b.reducedAt(now) && !b.insteadAt(now), Due: b.dueAt(now), Reason: b.Reason}
 		if hint.Reduced {
 			hint.NextFull = time.UnixMilli(b.NextFullMS).UTC()
 		}
@@ -180,11 +186,10 @@ func (m fileMemory) SetBreaker(worktree string, b breaker) {
 	_ = m.write(m.breakerFile(worktree), string(raw))
 }
 
-func (s *shellRun) setReduced() { s.mu.Lock(); s.reduced = true; s.mu.Unlock() }
-func (s *shellRun) read() (repo gitinfo.Repo, reduced bool, full time.Time) {
+func (s *shellRun) read() (gitinfo.Repo, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.repo, s.reduced, s.full
+	return s.repo, s.full
 }
 
 // worktreeKey names a worktree for its breaker, by device and inode where they could be read.
@@ -222,7 +227,13 @@ func (r Runner) gitOverride() bool {
 
 // reducedDue is whether this reconcile runs reduced: nothing overrides git's repository, the
 // index exists, and the worktree's breaker says reduced at this moment.
-func (r Runner) reducedDue(repo gitinfo.Repo) bool {
+//
+// Where a full status is due, a hook after a command first notes since when. It then tries the
+// status when it has its answer, if there is time (tryFull). Once hooks have waited for that time
+// for breakerCap, this hook runs the full status in place of the reduced one. That costs a snapshot
+// if the status doesn't fit. Without it, a worktree whose reduced reconcile leaves no time for a try
+// would stay reduced for good.
+func (r Runner) reducedDue(ev Event, repo gitinfo.Repo, state *runState, run *shellRun) bool {
 	m, ok := r.scopeMemory()
 	if !ok || r.gitOverride() || repo.GitDir == "" {
 		return false
@@ -232,21 +243,27 @@ func (r Runner) reducedDue(repo gitinfo.Repo) bool {
 	if _, err := os.Stat(filepath.Join(repo.GitDir, "index")); err != nil {
 		return false
 	}
-	b, ok := m.Breaker(worktreeKey(repo))
-	return ok && b.reducedAt(r.now())
-}
-
-// startFull notes that this hook runs a full status. When the breaker asked for one in place of a
-// reduced status, the hook books it first, at the same moment as its choice of scope.
-func (r Runner) startFull(state *runState, repo gitinfo.Repo, run *shellRun) {
+	key := worktreeKey(repo)
+	b, _ := m.Breaker(key)
 	now := r.now()
-	run.setFull(now)
-	if m, ok := r.scopeMemory(); ok {
-		if b, _ := m.Breaker(worktreeKey(repo)); b.FullNext {
-			state.at("shell scope")
-			m.SetBreaker(worktreeKey(repo), b.booked(now))
-		}
+	if !b.reducedAt(now) {
+		return false
 	}
+	if !b.dueAt(now) {
+		return true
+	}
+	state.at("shell scope")
+	if b.insteadAt(now) {
+		run.setFull(now)
+		m.SetBreaker(key, b.booked(now))
+		return false
+	}
+	// A note from after now can only come from a clock that moved.
+	if noted := b.WaitingMS != 0 && b.WaitingMS <= now.UnixMilli(); !noted && ev.Kind != KindPreTool {
+		b.WaitingMS = now.UnixMilli()
+		m.SetBreaker(key, b)
+	}
+	return true
 }
 
 // fullSucceeded returns a reduced worktree to full scope once a full status has finished in time.
@@ -268,111 +285,50 @@ func setFullScope(m scopeMemory, repo gitinfo.Repo, at time.Time) {
 	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeFull, LastFullOKMS: at.UnixMilli()})
 }
 
-// tryReserve is what a try leaves of the hook's own deadline. At that deadline the hook would
-// answer without the reconcile's result.
+// tryReserve is what a try leaves of the hook's own deadline, so that its git is gone by then.
 const tryReserve = 200 * time.Millisecond
 
-// afterReduced is the worktree of a reduced reconcile that has ended after a command, and the
-// memory that holds its breaker. Only there is a full status tried or asked for. Before a command it
-// would be the command that waits, and whatever changed in the meantime would be taken for the
-// command's. A hook that has to end has no time for it either.
-func (r Runner) afterReduced(parent context.Context, ev Event, run *shellRun) (scopeMemory, gitinfo.Repo, bool) {
-	m, ok := r.scopeMemory()
-	repo, reduced, _ := run.read()
-	return m, repo, ok && reduced && ev.Kind != KindPreTool && parent.Err() == nil
-}
-
 // tryFull runs the full status of a reduced worktree once its cooldown is over, so that the
-// worktree returns to full scope when it finishes (ADR 018 decision 4). The caller holds the
-// answer of a reconcile that has ended, and returns it whatever happens here. So a try that fails
+// worktree returns to full scope when it finishes (ADR 018 decision 4). The hook has its answer by
+// now and gives it whatever happens here, at its own deadline at the latest. So a try that fails
 // costs a command some time and never its snapshot.
 //
-// The hook waits until the try is over, git's end included. At the end of its time, git is killed.
-// If that doesn't end the try either, as when a start of git or a write stalls, the answer goes
-// first, tryReserve/2 before the hook's own deadline.
-func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Event, state *runState, run *shellRun, stop func()) {
-	m, repo, ok := r.afterReduced(parent, ev, run)
-	if !ok {
+// Only a hook after a command tries. Before a command it would be the command that waits, and
+// whatever changed in the meantime would be taken for the command's. A hook that already ran a full
+// status needs no try, and one that has to end has no time for it.
+//
+// A try needs at least half of the budget when git starts, as a trip does. With less it stays due.
+func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Event, state *runState, run *shellRun) {
+	m, ok := r.scopeMemory()
+	repo, full := run.read()
+	if !ok || !full.IsZero() || ev.Kind == KindPreTool {
 		return
 	}
-	after := r.after
-	if after == nil {
-		after = time.After
-	}
-	end, _ := ctx.Deadline()
-	var answer <-chan time.Time
-	if own, ok := parent.Deadline(); ok {
-		answer = after(time.Until(own.Add(-tryReserve / 2)))
-		if last := own.Add(-tryReserve); last.Before(end) {
-			end = last
+	defer func() {
+		if recover() != nil {
+			state.observe(string(failPanicShell))
 		}
+	}()
+	end, _ := ctx.Deadline()
+	if own, ok := parent.Deadline(); ok && own.Add(-tryReserve).Before(end) {
+		end = own.Add(-tryReserve)
 	}
 	ctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
-	over := make(chan struct{})
-	go func() {
-		defer close(over)
-		defer func() {
-			if recover() != nil {
-				state.observe(string(failPanicShell))
-			}
-		}()
-		r.tryDue(ctx, m, repo, budget)
-	}()
-	select {
-	case <-over:
-		return
-	case <-ctx.Done():
-		go stop() // it waits for a start of git that is under way
-	}
-	select {
-	case <-over:
-	case <-answer:
-	}
-}
-
-// tryDue is tryFull's work on the breaker. A try needs at least half of the budget when git
-// starts, as a trip does. With less, git could fail because of what came before it.
-func (r Runner) tryDue(ctx context.Context, m scopeMemory, repo gitinfo.Repo, budget time.Duration) {
+	enough := func() bool { return ctx.Err() == nil && time.Until(end) >= budget/2 }
 	key := worktreeKey(repo)
 	b, _ := m.Breaker(key)
 	now := r.now()
-	if !b.dueAt(now) || b.FullNext {
+	if !b.dueAt(now) || !enough() {
 		return
 	}
-	end, _ := ctx.Deadline()
-	enough := func() bool { return ctx.Err() == nil && time.Until(end) >= budget/2 }
-	booked := enough()
-	if booked {
-		m.SetBreaker(key, b.booked(now))
-		if enough() {
-			if _, err := r.status(ctx, repo.Worktree, gitinfo.FullScope, &gitinfo.Attempt{}); err == nil && ctx.Err() == nil {
-				setFullScope(m, repo, r.now())
-			}
-			return
-		}
-	}
-	// Without a try it stays due. After breakerCap without one there may never be enough time here,
-	// so the next hook runs the full status in place of the reduced one. That costs a snapshot if
-	// the status doesn't fit.
-	if overdue := b.dueAt(now.Add(-breakerCap)); overdue || booked {
-		b.FullNext = overdue
-		m.SetBreaker(key, b)
-	}
-}
-
-// fullInstead is for a reduced reconcile that ran out of the budget itself. Its snapshot is lost, and
-// there was no time for a try. So if one is due, the next hook runs the full status in place of the
-// reduced one. A full status needs one git less, so it can fit where the reduced reconcile never
-// does, and without this such a worktree would stay reduced for good.
-func (r Runner) fullInstead(parent context.Context, ev Event, run *shellRun) {
-	m, repo, ok := r.afterReduced(parent, ev, run)
-	if !ok {
+	m.SetBreaker(key, b.booked(now))
+	if !enough() {
+		m.SetBreaker(key, b) // the booking took the time, so the try is still due
 		return
 	}
-	if b, _ := m.Breaker(worktreeKey(repo)); b.dueAt(r.now()) {
-		b.FullNext = true
-		m.SetBreaker(worktreeKey(repo), b)
+	if _, err := r.status(ctx, repo.Worktree, gitinfo.FullScope, &gitinfo.Attempt{}); err == nil && ctx.Err() == nil {
+		setFullScope(m, repo, r.now())
 	}
 }
 
@@ -380,12 +336,12 @@ func (r Runner) fullInstead(parent context.Context, ev Event, run *shellRun) {
 // while its full status was running, uncapped, with at least half the budget its own. Less than
 // half means earlier stages took the budget, and git is then not the evidence. A trip or a booking
 // since this hook chose full scope already counts its failure: full statuses that ran at the same
-// time and all failed are one trip, and startFull's booking is this hook's own. It runs before the
+// time and all failed are one trip, and reducedDue's booking is this hook's own. It runs before the
 // hook returns, because the process exits right after. A write that stalls past the hook's own
 // deadline is lost, and the output stays valid.
 func (r Runner) tripIfSlow(parent, ctx context.Context, budget time.Duration, state *runState, run *shellRun) {
 	stage, _ := state.snapshot()
-	repo, _, full := run.read()
+	repo, full := run.read()
 	a := &run.attempt
 	m, ok := r.scopeMemory()
 	if !ok || !errors.Is(ctx.Err(), context.DeadlineExceeded) || parent.Err() != nil ||
@@ -426,7 +382,7 @@ type scopedShellHub interface {
 // so and the hub can be sent a reduced snapshot, otherwise in full scope.
 // fromGit says that err came from git rather than the hub.
 func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun) (out hubclient.CheckResponse, fromGit bool, err error) {
-	if scoped, ok := hub.(scopedShellHub); ok && r.reducedDue(repo) {
+	if scoped, ok := hub.(scopedShellHub); ok && r.reducedDue(ev, repo, state, run) {
 		return r.shellReduced(ctx, scoped, hub, ev, repo, state, run, shellPhase(ev))
 	}
 	return r.shellFull(ctx, hub, ev, repo, state, run, shellPhase(ev))
@@ -436,7 +392,6 @@ func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.
 // gitlink set and the status must have read one generation of the index, and a failed scoped
 // call is never sent again on the plain route, which would read it as full.
 func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, phase string) (out hubclient.CheckResponse, fromGit bool, err error) {
-	run.setReduced()
 	m, _ := r.scopeMemory() // reducedDue found it
 	attempt := r.newRegistrationAttempt(ctx, state, ev, "shell session")
 	var witness shellWitness
@@ -456,7 +411,7 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 			return out, false, err
 		}
 		if !hubclient.ShellScopeCapable(s.Capabilities) {
-			r.startFull(state, repo, run)
+			run.setFull(r.now())
 			state.at("shell status")
 			taken, err := r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt)
 			if err != nil {

@@ -317,31 +317,31 @@ Windows" and "The kill is sent before the hook returns").
   host all 23 within four hours.
 - Now that hook runs reduced, too. A hook after a command whose reduced reconcile ended in time then
   tries the full status in what is left of the same budget. If git finishes in that time, the worktree
-  returns to full scope, and the next command starts from a full snapshot. The hook has its answer by
-  then and gives it whatever becomes of the try. A try that fails is not recorded as a late hook.
+  returns to full scope, and the next command starts from a full snapshot.
+- The hook puts its answer aside before the try and gives it whatever becomes of the try, at its own
+  deadline at the latest. A try that fails is not recorded as a late hook.
 - There is no try before a command. The command would wait for it, and changes that others made in
   the meantime would be taken for the command's. Each client that Iris supports has an event after a
   command.
 - A try needs half of the budget, as a trip does, and its time ends at least 200 ms before the hook's
-  own deadline: at that deadline the hook would answer without what the hub said. Then git is killed,
-  and the hook waits until it is gone. If that takes until 100 ms before the deadline, as when a start
-  of git stalls, the answer goes first. That git can go on after the hook, as it can after a
+  own deadline. Then git is killed, and the hook waits until it is gone. A git that is still there at
+  the hook's own deadline, as when its start stalls, can go on after the hook, as it can after a
   reconcile that ran out of its budget.
-- One hook still runs the full status in place of the reduced one where a try is due and there was no
-  time for it. The hook after a command asks the next one for that, with `full_next` in the breaker's
-  file. It does so at once if its reduced reconcile ran out of the budget, and otherwise when the try
-  has been due for ten minutes. Without this, a worktree whose reduced reconcile is slow would never
-  return to full scope. If the full status doesn't fit then, it costs a snapshot. In the second case
-  that is at most one in eleven minutes. In the first the reduced snapshots are late anyway, unless
-  the reconcile was slow only once.
+- One hook still runs the full status in place of the reduced one where no hook has the time for a
+  try. A hook after a command that finds a full status due notes since when, in the breaker's file
+  (`waiting_ms`) and before its reduced reconcile. The first hook ten minutes later runs the full
+  status. Without this, a worktree whose reduced reconcile is slow would never return to full scope.
+  If the full status doesn't fit then, it costs a snapshot, at most one in eleven minutes.
 - Both are booked in the breaker's file before git starts, with the longer cooldown that a failure
-  would bring. So hooks that read the file later run reduced, and a failure of any kind needs no
-  write. The file is still a hint without a lock: two hooks that read it at the same moment can both
-  start a full status, and a booking can replace a success that another hook wrote in between.
+  would bring. So hooks that read the file later run reduced, and a git that fails needs no write.
+  Only a try whose booking took the time is still due, and that hook puts the file back. The file
+  is a hint without a lock, as before: two hooks that read it at the same moment can both start a
+  full status, and a write can replace what another hook wrote in between, a success too.
 - A hook records no trip if another trip or a booking came since it chose full scope. Before, full
   statuses that ran at the same time and all failed doubled the cooldown one after the other.
-- What it still costs: a try that fails takes the rest of one command's budget.
-- What it cannot do: a worktree stays in reduced scope while its full status doesn't fit beside the
-  reduced reconcile, even if it would fit alone. A command that is running while the scope changes
-  only gets a new baseline (decision 2). An older Iris on the same computer shares the breaker's
-  file, and its hooks still run the full status in place of the reduced one when a try is due.
+- What it still costs: a try that fails can take the rest of one command's budget.
+- What it cannot do: a worktree stays in reduced scope while its full status, with the start of git,
+  doesn't fit beside the reduced reconcile, even if it would fit alone. A command that is running
+  while the scope changes only gets a new baseline (decision 2). An older Iris on the same computer
+  shares the breaker's file, and its hooks still run the full status in place of the reduced one when
+  a try is due.

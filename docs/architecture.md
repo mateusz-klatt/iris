@@ -1656,13 +1656,13 @@ precedence and records `shell reconciliation passed its deadline` while still le
 breaker untripped. A git that has just exited while its output is still being read can trip it
 falsely. The breaker then suggests reduced scope. A full status is due again a minute after the
 trip, and each one that fails doubles that time, up to ten minutes. A hook after a command tries it
-when its reduced reconcile has ended in time and half of the budget is left, so a try that fails costs
-time and no snapshot. If one is due and the reduced reconcile ran out of the budget itself, or no hook
-had time for it for ten minutes, the next hook runs the full status once in place of the reduced one,
-and that can cost a snapshot. A full status that finishes in time returns the worktree to full scope.
-With hooks running at once, this schedule is only approximate. A hook takes the suggestion only when
-its hub said in an answer that it takes reduced snapshots, nothing in its environment points git at
-another repository or index, and the index exists. It sends the snapshot only when the index, read
+when its reduced reconcile has ended in time and half of the budget is left. It has put its answer
+aside by then, so a try that fails costs time and no snapshot. If hooks have found a full status due
+for ten minutes and none had the time to try it, the next hook runs it once in place of the reduced
+one, and that can cost a snapshot. A full status that finishes in time returns the worktree to full
+scope. With hooks running at once, this schedule is only approximate. A hook takes the suggestion only
+when its hub said in an answer that it takes reduced snapshots, nothing in its environment points git
+at another repository or index, and the index exists. It sends the snapshot only when the index, read
 before the gitlink listing and again after the status, is one generation: the same device, inode,
 size, modification and change times, and checksum at its end. It never resends a failed scoped call
 on the plain route. `iris doctor` shows what each breaker suggests. Windows takes no reduced

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/hook"
@@ -36,7 +37,11 @@ func TestEveryIntegrationRunsIrisAfterACommand(t *testing.T) {
 			installed := string(mustRead(t, hookFile(t, c, l)))
 			var registered string
 			if c.Name() == Kimi {
-				registered = tomlCommand(installed, capture.event)
+				for _, entry := range strings.Split(installed, "[[hooks]]") {
+					if strings.Contains(entry, `event = "`+capture.event+`"`) {
+						registered += entry
+					}
+				}
 			} else {
 				var file any
 				if err := json.Unmarshal([]byte(installed), &file); err != nil {
