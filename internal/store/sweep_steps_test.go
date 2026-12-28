@@ -13,13 +13,15 @@ func TestTheSweepKeepsAnExecutionThatSomethingNames(t *testing.T) {
 	const live = "(SELECT id FROM Execution WHERE session_id='1')"
 	const message = "INSERT INTO Message(id,sender_execution_id,subject,body,created_ms) VALUES('m',"
 	const delivery = "INSERT INTO Delivery(id,message_id,recipient_agent_id,execution_id,attempt) SELECT 'd','m',agent_id,"
+	const loseOld = "UPDATE Execution SET state='lost' WHERE session_id='old'"
+	const succeedOld = "UPDATE Execution SET (prior_execution_id,repository_id)=(SELECT id,repository_id FROM Execution WHERE session_id='old') WHERE session_id='1'"
 	for name, writes := range map[string][]string{
 		"message":  {message + old + ",'','',0)"},
 		"delivery": {message + live + ",'','',0)", delivery + old + ",1 FROM Execution WHERE id=" + live},
 		"ack":      {message + live + ",'','',0)", delivery + live + ",1 FROM Execution WHERE id=" + live, "INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms) VALUES('d'," + old + ",1,0)"},
 		"claim":    {"INSERT INTO Claim(execution_id,repository_id,kind,path,origin,boot_epoch) SELECT id,repository_id,'exact','f','explicit',1 FROM Execution WHERE id=" + old},
 		"child":    {"UPDATE Execution SET parent_id=" + old + " WHERE id=" + live},
-		"heir":     {"UPDATE Execution SET prior_execution_id=" + old + " WHERE id=" + live},
+		"heir":     {loseOld, succeedOld},
 	} {
 		for _, listed := range []bool{false, true} {
 			when := "/before the list"
@@ -69,6 +71,26 @@ func TestTheSweepKeepsAnExecutionThatSomethingNames(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A live session names the one before it whatever became of that one. The hub accepts only a lost one in
+// the same repository as proof, so any other goes. Otherwise it would keep an empty repository too.
+func TestTheSweepTakesAPredecessorThatProvesNothing(t *testing.T) {
+	for name, write := range map[string]string{
+		"it ended":                    "UPDATE Execution SET (prior_execution_id,repository_id)=(SELECT id,repository_id FROM Execution WHERE session_id='old') WHERE session_id='1'",
+		"it is in another repository": "UPDATE Execution SET state=CASE session_id WHEN 'old' THEN 'lost' ELSE state END, prior_execution_id=CASE session_id WHEN '1' THEN (SELECT id FROM Execution WHERE session_id='old') END",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, clock, _ := testStore(t)
+			ended(t, s, "old")
+			clock.advance(finishedHorizon + time.Millisecond)
+			session(t, s, 1)
+			retentionWrite(t, s, write)
+			if removed := sweep(t, s); removed["executions"] != 1 {
+				t.Fatal("the sweep kept an Execution that proves nothing", removed)
+			}
+		})
 	}
 }
 

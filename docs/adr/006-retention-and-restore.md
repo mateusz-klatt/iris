@@ -676,9 +676,11 @@ sweep didn't know about that link. If the lost Execution was last seen more than
 else named it, a sweep between the two requests deleted it, and the retry got `lost` although the new
 session was live.
 
-- The sweep now keeps an Execution that an active one names in `prior_execution_id`, also while the
-  active one is recovering after a hub start. So a live session keeps at most one old Execution.
-- Once the new session has ended or is lost, no retry can succeed any more, and the next sweep takes
-  the old Execution. Otherwise each generation would keep the one before it.
+- The sweep now keeps a lost Execution that an active one in the same repository names in
+  `prior_execution_id`, also while the active one is recovering after a hub start. So a live session
+  keeps at most one old Execution. The hub refuses any other predecessor as proof, so one that ended,
+  or lies in another repository, goes as before.
+- Once the new session has ended or is lost, the retry can't get it back, and the ordinary rules decide
+  about the old Execution. Otherwise each generation would keep the one before it.
 - The index of migration `029` serves the check, so nothing changes in the schema. An older hub sweeps
   as before.

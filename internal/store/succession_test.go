@@ -296,7 +296,7 @@ func TestSucceedReplaysShimAndHookWinnersWithoutSideEffects(t *testing.T) {
 
 // A client that never got the answer to its succession sends the same proof again. A sweep in between
 // must leave the hub what it checks that proof against, however old it is. Once the new session is
-// over, no retry can win any more, and the old one goes.
+// over, the proof can't get it back, and the old one goes as it always did.
 func TestASuccessionIsReplayedAfterASweep(t *testing.T) {
 	s, clock, _ := testStore(t)
 	req, _ := successionFixture(t, s, clock, Request{Client: "claude", Host: "host", SessionID: "S", Cwd: "/repo/w", Worktree: "/repo/w", ClientPID: 42, ClientPIDStartMS: 100})
