@@ -173,8 +173,7 @@ func TestThreadSearchGoesOverTheHitsTwiceForAPage(t *testing.T) {
 		"hits":     queryPlan(t, s, threadHitsSQL("bm25(MessageSearch,2.0,1.0)", visible), append([]any{"needle", `["a","b"]`}, args...)...),
 		"excerpts": queryPlan(t, s, threadExcerptsSQL, "needle", "[1,2]"),
 	} {
-		scan := slices.Index(plan, "SCAN MessageSearch VIRTUAL TABLE INDEX 0:M2")
-		if scan < 0 || slices.Index(plan, "SEARCH ms USING INTEGER PRIMARY KEY (rowid=?)") < scan {
+		if plan[0] != "SCAN MessageSearch VIRTUAL TABLE INDEX 0:M2" || !slices.Contains(plan, "SEARCH ms USING INTEGER PRIMARY KEY (rowid=?)") {
 			t.Errorf("the plan for the %s does not begin with one scan of the hits: %s", name, strings.Join(plan, "; "))
 		}
 	}
@@ -183,14 +182,17 @@ func TestThreadSearchGoesOverTheHitsTwiceForAPage(t *testing.T) {
 	if rows := accountRead(t, s, principal, "ui_threads", Request{Q: "needle"})["threads"].([]map[string]any); len(rows) != 3 || rows[0]["match"] == nil {
 		t.Fatalf("threads: %v", rows)
 	}
-	excerpts := 0
+	hits, excerpts := 0, 0
 	for _, statement := range trace.trace {
-		if strings.Contains(statement, "snippet(") {
+		if strings.Contains(statement, threadHitsSQL("bm25(MessageSearch,2.0,1.0)", visible)) {
+			hits++
+		}
+		if strings.Contains(statement, threadExcerptsSQL) {
 			excerpts++
 		}
 	}
-	if excerpts != 1 {
-		t.Errorf("a page of three rows took %d searches for its excerpts", excerpts)
+	if hits != 1 || excerpts != 1 {
+		t.Errorf("a page of three rows read the hits %d times and made the excerpts %d times, want once each", hits, excerpts)
 	}
 }
 
