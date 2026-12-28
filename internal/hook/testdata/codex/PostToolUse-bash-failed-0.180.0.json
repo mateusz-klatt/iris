@@ -1,0 +1,15 @@
+{
+  "session_id": "01a2bd14-0487-7992-ba5a-ad6ed796a86f",
+  "turn_id": "01a2bd14-0897-7520-b0f4-aa3ea68b7b3e",
+  "transcript_path": null,
+  "cwd": "/workspace/project",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6.1-sol",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo probe > b.txt; exit 3"
+  },
+  "tool_response": "",
+  "tool_use_id": "exec-7dcd9e73-fe87-498f-813d-4ba85f4cfcce"
+}

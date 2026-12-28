@@ -325,6 +325,11 @@ var replayFixtureRequests = map[string]int{
 	"codex/PreToolUse-apply_patch-shell-2-0.177.3.json":  2,
 	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": 2,
 
+	// The same command, which changes a file and then fails (#1011).
+	"antigravity/post_tool_use_command_failed_1.6.4.json": 1,
+	"claude/PostToolUseFailure-bash-2.1.358.json":         1,
+	"codex/PostToolUse-bash-failed-0.180.0.json":          1,
+
 	"antigravity/post_tool_use_wake.json":              1,
 	"antigravity/pre_invocation.json":                  1,
 	"antigravity/pre_tool_use.json":                    2,

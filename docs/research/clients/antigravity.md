@@ -26,6 +26,8 @@
 
 `[MEASURED: agy --print=... --dangerously-skip-permissions --model gemini-3.8-flash-low; fixtures/log.jsonl 57 entries]`
 
+**A command that fails:** the ordinary `PostToolUse`, with `error: ""` and the exit code only in the text of `result` ("Command exited with code 3."). `[MEASURED 2026-12-28: agy 1.6.4, Linux, run_command that wrote a file and exited with 3]`
+
 **Config locations and precedence:** Project `.agents/hooks.json` > plugin `.agents/plugins/<n>/hooks.json` > global `~/.gemini/config/hooks.json`. Multiple named hooks across layers merge sequentially. `[DOCS https://antigravity.google/docs/hooks; MEASURED: .agents/hooks.json loaded without trust prompt in -p mode]`
 
 **Handler types:** Only `type: "command"` (sh). No HTTP, no prompt handler. `[DOCS agy-customizations/docs/hooks.md: "Current Limitations"; MEASURED]`

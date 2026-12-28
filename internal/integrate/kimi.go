@@ -67,7 +67,9 @@ func (c kimiClient) install(l Layout, wake *bool) error {
 	if err != nil {
 		return err
 	}
-	events := []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"}
+	// PostToolUse comes only after a tool that succeeded. A command that fails has the other event
+	// (#1011).
+	events := []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd"}
 	var body strings.Builder
 	for _, event := range events {
 		command := hookShell(iris, Kimi, event)

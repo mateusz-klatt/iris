@@ -250,9 +250,10 @@ invalid name never leaves the machine, and it stores no report:
 MCP entry, with the current `iris` path. Doctor renders that configuration without writing anything
 and compares it with the files, so your own hooks beside Iris's and a client's own reformatting do
 not count. When something differs, such as a hook removed by hand, a hook timeout from an older
-Iris, or an `iris` binary that has moved, the row is `needs_human` and names the files: run
-`iris integrate <client>` again. This checks configuration only. It cannot show that the
-client loads it; `iris doctor --live` does that.
+Iris, an event that an older Iris did not register, or an `iris` binary that has moved, the row is
+`needs_human` and names the files: run `iris integrate <client>` again. An open Claude Code session
+takes changed hooks only after `/reload-plugins` or when it starts again. This checks configuration
+only. It cannot show that the client loads it; `iris doctor --live` does that.
 
 The canary proves one more thing. Doctor runs the configured hook command with a random value in
 `IRIS_DOCTOR_NONCE`, and only `iris hook` answers it, on stderr, for doctor's own `iris-canary`
