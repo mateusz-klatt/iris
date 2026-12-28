@@ -189,7 +189,9 @@ hub requires `hook_seen_ms > 0` on the recovering Execution and, when `client_pi
 `client_pid_start_ms` is present (Rung-3 process-bound sessions), checks that both match the
 Execution's recorded client process.
 Recovery keeps claim ownership and expiry but rotates fence numbers; use the `claims`
-in the reattachment response. Old fence numbers and tokens are invalid.
+in the reattachment response. After an ordinary restart, the numbers and tokens from before it are
+invalid. After a restore from a backup, a number can come up again, and so can a whole token if the
+backup had no restore marker (ADR 006).
 
 Generation-related registration conflicts return HTTP 409 with code `lost` and integer
 `error.details.highest_generation`. It is the maximum generation across all retained states
