@@ -737,13 +737,16 @@ func TestAStallLosesNoAnswer(t *testing.T) {
 				r.Memory = &stallMemory{fileMemory: f.m, entered: entered, release: release, wrote: make(chan struct{})}
 			}
 			// The hook's own deadline fires once the hub has answered and the stall has begun.
-			answered, deadline := make(chan struct{}), make(chan time.Time)
+			answered, deadline := make(chan struct{}), make(chan time.Time, 1)
 			r.shellFinished, r.runFinished = answered, finished
 			r.after = func(time.Duration) <-chan time.Time { return deadline }
 			go func() {
-				now := <-entered
-				<-answered
-				deadline <- now
+				select {
+				case now := <-entered:
+					<-answered
+					deadline <- now
+				case <-t.Context().Done():
+				}
 			}()
 			var out Output
 			returned := make(chan struct{})
@@ -778,7 +781,7 @@ func TestASlowNoteHoldsNoSnapshot(t *testing.T) {
 	want.WaitingMS = f.now().UnixMilli()
 	f.ev.Kind = KindPostTool
 	f.hub.message = "Shell edit detected."
-	entered, release, answered := make(chan time.Time, 1), make(chan struct{}), make(chan struct{})
+	entered, release, answered := make(chan time.Time), make(chan struct{}), make(chan struct{})
 	goOn := sync.OnceFunc(func() { close(release) })
 	defer goOn()
 	f.r.Memory = &stallMemory{fileMemory: f.m, entered: entered, release: release, wrote: make(chan struct{})}
@@ -791,10 +794,12 @@ func TestASlowNoteHoldsNoSnapshot(t *testing.T) {
 		defer close(returned)
 		out, state = f.run(f.quickGit(nil), time.Hour)
 	}()
-	waitFor(t, answered, "the hub's answer")
-	if len(entered) != 1 {
-		t.Fatal("the hook wrote no note")
+	select {
+	case <-entered:
+	case <-time.After(time.Minute):
+		t.Fatal("a minute passed without a note")
 	}
+	waitFor(t, answered, "the hub's answer")
 	passDeadline(*budget)
 	goOn()
 	waitFor(t, returned, "the end of the hook")
@@ -816,18 +821,25 @@ func TestAHookThatIsLateToChooseLeavesNoNote(t *testing.T) {
 	f.reduced(0)
 	before, _ := f.breaker()
 	f.ev.Kind = KindPostTool
-	budget, returned, finished := f.budget(), make(chan struct{}), make(chan struct{})
+	budget, release, returned, finished := f.budget(), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	goOn := sync.OnceFunc(func() { close(release) })
+	defer goOn()
 	f.r.Find = func(string) (gitinfo.Repo, error) {
 		passDeadline(*budget)
-		<-returned
+		<-release
 		return f.repo, nil
 	}
 	f.r.shellFinished = finished
-	_, state := f.run(f.quickGit(nil), time.Hour)
+	var state *runState
+	go func() {
+		defer close(returned)
+		_, state = f.run(f.quickGit(nil), time.Hour)
+	}()
+	waitFor(t, returned, "the hook's answer")
 	if stage, err := state.snapshot(); stage != "shell repository" || failureText(err) != shellOverBudget {
 		t.Fatalf("late in %q: %v", stage, err)
 	}
-	close(returned)
+	goOn()
 	waitFor(t, finished, "the end of the hook's work")
 	if after, _ := f.breaker(); after != before {
 		t.Fatalf("breaker %+v, then %+v", before, after)
