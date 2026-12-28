@@ -493,7 +493,7 @@ Setup cannot fetch or provision this credential. Back up the database with
 ### Retention and restore (ADR 006)
 
 The hub sweeps at start and then hourly. It drops events after 7 days, idempotency records after a
-day of its own running time ([ADR 047](adr/047-retry-clock.md)), claims finished 30 days ago, and
+day of its own running time ([ADR 047](adr/047-retry-clock.md)), claims and waits over 30 days ago, and
 terminal Executions last seen more than 30 days ago when no retained record needs them. It retires a
 client Agent at least 30 days after its newest Execution entered `ended`, once it has no active or
 recovering Execution, no unacknowledged incoming delivery, and no live claim. Lost and offline
@@ -502,10 +502,11 @@ remains in retained history with its original name followed by `(retired)` until
 retry dependencies are gone. The human inbox remains available.
 
 A silent repository goes with all its mailboxes 30 days after its last sign of life. Silent means that
-it holds no mail, that nobody has worked, claimed or waited there in that time, and that nobody has set
-it up: no console account has access to it, and its contact and claim settings are the defaults. It makes
-no difference whether its last session ended or was lost. A session that comes back later makes the
-repository again, with a new id, and a merge by `iris admin merge` has to be repeated then.
+it holds no mail, that nobody has worked, claimed or waited there in that time, that it has no person's
+mailbox, and that nobody has set it up: no console account has been given access to it, and its contact,
+case policy and claim settings are the defaults. It makes no difference whether its last session ended or
+was lost. A session that comes back later makes the repository again, with a new id, and a merge by
+`iris admin merge` has to be repeated then.
 
 Other repositories qualify for removal after 30 continuous days with no client or human mailbox and no
 retained mail, including cross-repository mail. A tombstone alone does not restart the clock. Any

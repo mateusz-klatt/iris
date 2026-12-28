@@ -633,8 +633,8 @@ list of removable Executions was also worked out six times. On the production hu
 removed 25 Executions kept heartbeats waiting for up to 18 seconds. The sweep now commits in steps,
 and the writer is free between them:
 
-1. **History:** events with `pruned_through`, retry records, finished claims and the saved clocks,
-   in one transaction. A clock that cannot be saved still deletes nothing (ADR 047).
+1. **History:** events with `pruned_through`, retry records, finished claims, past waits and the saved
+   clocks, in one transaction. A clock that cannot be saved still deletes nothing (ADR 047).
 2. **Mailboxes:** retirement (decision 8), the contacts it clears, the dates of repositories it
    leaves empty and the console's notification, in one transaction. This comes before step 3. A
    session that registers in between without a hook is still refused by its ended Execution, and one
@@ -716,8 +716,9 @@ this is true:
    repository nor one of its mailboxes elsewhere. In that time none was seen, ended or got lost, nobody
    held a claim there, and nobody waited for one. A claim or a wait counts whoever it belongs to, so work
    from another repository (ADR 033) counts, too.
-3. **Nobody has set it up.** No console account has access to it. Its contact, conflict action, case policy
-   and automatic claim scope are the defaults.
+3. **Nobody has set it up.** No console account has been given access to it. An operator's own access to
+   everything doesn't count. Its contact, conflict action, case policy and automatic claim scope are the
+   defaults.
 4. **It has no person's mailbox.** Decision 8 keeps that one, and with it the repository.
 
 It makes no difference whether the last session ended or was lost. A mailbox can also have neither a
@@ -733,8 +734,13 @@ and no mailbox is, the date of decision 10 decides.
 
 **What stays as it was.** In a repository that has mail, that lives or that somebody has set up, a lost
 mailbox starts no clock, because its client can be asleep. An ended mailbox there retires after 30 days, and
-if that leaves the repository empty, its own 30 days start then. The record of the shared resources
-(ADR 056) has no mailbox, so this rule never takes it.
+if that leaves the repository empty, its own 30 days start then. A contact is the exception: it is a setting
+only as long as its mailbox. If it was the only thing that kept the repository, both go together. The record
+of the shared resources (ADR 056) has no mailbox, so this rule never takes it.
+
+**Past waits.** The sweep now removes a wait 30 days after its end, as it does with claims. Until now a past
+wait went when a claim in that repository was released, or with its session. Without a claim there, and with
+a session that mail keeps for good, the wait kept the repository for good, too.
 
 ### What follows
 
@@ -746,9 +752,11 @@ if that leaves the repository empty, its own 30 days start then. The record of t
 - **Somebody comes back during the sweep.** A session that registers before step 2 has its old mailbox back,
   and nothing is silent. One that registers later gets a new mailbox, and step 4 leaves the repository alone.
 - **Somebody sets it up during the sweep.** Access that an account gets, or a setting that changes, counts if
-  it commits before step 4. The repository then stays, and the account stays signed in. If its mailboxes have
+  it commits before step 4. The repository then stays, and the sweep signs nobody out. If its mailboxes have
   retired by then, it is empty like any other repository, and its 30 days count from when they retired. The
   same holds after a deletion that had to wait and after a sweep that failed.
+- **Somebody uses `iris admin forget`.** The sweep decides by what is still stored. If the mailbox that was
+  used last is forgotten and only older ones are left, the repository can be silent at once.
 - **After a restore, or when the hub was off for long.** The 30 days are wall time. A session that was active
   in the copy recovers or is lost at the start, and its repository has 30 more days. A repository whose
   sessions were all over in the copy can go with the first sweep, although somebody worked in it after the

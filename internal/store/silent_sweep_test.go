@@ -139,8 +139,8 @@ func TestWhatKeepsASilentRepository(t *testing.T) {
 	}
 }
 
-// Every sign of life counts for 30 days and not a moment longer. The session's row goes only when it is
-// older than that, so here the repository waits for one more sweep.
+// Every sign of life counts for 30 days and not a moment longer. The rows go only when they are older than
+// that, so here the repository waits for one more sweep.
 func TestSignsOfLifeCountForThirtyDays(t *testing.T) {
 	s, clock, _ := testStore(t)
 	repo, _ := lostProject(t, s, clock, "gone")
@@ -153,10 +153,26 @@ func TestSignsOfLifeCountForThirtyDays(t *testing.T) {
 	if got := sweep(t, s); got["agents"] != 1 || got["repositories"] != 0 {
 		t.Fatal("want only the mailbox retired", got)
 	}
-	retentionWrite(t, s, "DELETE FROM Waiter")
 	clock.advance(time.Millisecond)
-	if got := sweep(t, s); got["claims"] != 1 || got["executions"] != 1 || got["repositories"] != 1 {
-		t.Fatal("want the claim, the session and the repository gone", got)
+	if got := sweep(t, s); got["claims"] != 1 || got["waits"] != 1 || got["executions"] != 1 || got["repositories"] != 1 {
+		t.Fatal("want the claim, the wait, the session and the repository gone", got)
+	}
+}
+
+// A contact is a setting only as long as its mailbox. When that retires, nobody has set the repository up
+// any more, and it goes with the mailbox. A contact whose session was lost keeps both.
+func TestAContactCountsAsLongAsItsMailbox(t *testing.T) {
+	s, clock, _ := testStore(t)
+	r, ended := thirdReadRepository(t, s, "ended")
+	call(t, s, "end", r)
+	lost, agent := lostProject(t, s, clock, "lost")
+	retentionWrite(t, s, "UPDATE Repository SET contact_agent_id=(SELECT id FROM Agent WHERE repository_id=Repository.id)")
+	clock.advance(finishedHorizon)
+	if got := sweep(t, s); got["agents"] != 1 || got["repositories"] != 1 || rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=?", ended["repository_id"]) != 0 {
+		t.Fatal("want the ended contact and its repository gone", got)
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND contact_agent_id=?", lost, agent) != 1 {
+		t.Fatal("the lost contact or its repository went")
 	}
 }
 
@@ -173,14 +189,14 @@ func TestAnEmptiedRepositoryIsSilentWhileAMailboxIsStored(t *testing.T) {
 	retentionWrite(t, s, "DELETE FROM Execution WHERE agent_id=?", agent)
 	retentionWrite(t, s, "DELETE FROM Agent WHERE id=?", agent)
 	stored := func(repo string) int {
-		return rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND empty_since_ms=?", repo, yesterday)
+		return rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=?", repo)
 	}
 	if got := sweep(t, s); got["agents"] != 0 || stored(silent) != 0 || stored(dated) != 1 {
 		t.Fatal("want only the silent repository gone", got)
 	}
 	clock.advance(finishedHorizon - 24*time.Hour - time.Millisecond)
-	if got := sweep(t, s); stored(dated) != 1 {
-		t.Fatal("the other one went before its date", got)
+	if got := sweep(t, s); rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND empty_since_ms=?", dated, yesterday) != 1 {
+		t.Fatal("the other one went before its date or got a new one", got)
 	}
 	clock.advance(time.Millisecond)
 	if got := sweep(t, s); stored(dated) != 0 {
@@ -202,8 +218,8 @@ func TestASilentRepositoryWaitsForItsLastSession(t *testing.T) {
 }
 
 // Whoever sets a silent repository up before it goes keeps it, also when its mailboxes have retired by
-// then: with access for an account, which stays signed in, or with a setting. It is empty like any other
-// repository then, and its 30 days started when the mailboxes retired.
+// then: with access for an account, or with a setting. The sweep takes no access away then and signs nobody
+// out. The repository is empty like any other, and its 30 days started when the mailboxes retired.
 func TestASilentRepositoryThatIsSetUpInTimeStays(t *testing.T) {
 	for _, when := range []struct {
 		name     string
@@ -236,13 +252,22 @@ func TestASilentRepositoryThatIsSetUpInTimeStays(t *testing.T) {
 				clock.advance(finishedHorizon + time.Millisecond)
 				// What the repository and the account look like, or nothing once the repository is gone.
 				state := func() (now string) {
-					_ = s.db.QueryRow(`SELECT json_array(r.auto_claim_scope,r.conflict_action,a.auth_version,(SELECT COUNT(*) FROM ConsoleRepositoryAccess WHERE repository_id=r.id))
+					_ = s.db.QueryRow(`SELECT json_array(r.auto_claim_scope,r.conflict_action,a.auth_version,(SELECT COUNT(*) FROM ConsoleSession WHERE account_id=a.id),
+ (SELECT COUNT(*) FROM ConsoleRepositoryAccess WHERE repository_id=r.id))
  FROM Repository r, ConsoleAccount a WHERE r.id=?`, repo).Scan(&now)
 					return now
 				}
 				var made string
 				set := func() {
 					if err := change(s, repo, reader); err != nil {
+						t.Fatal(err)
+					}
+					// A change of its access signs an account out, so it signs in after that.
+					account, err := s.GetConsoleAccount(t.Context(), reader.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err = s.IssueConsoleSession(t.Context(), account, make([]byte, 32)); err != nil {
 						t.Fatal(err)
 					}
 					made = state()

@@ -137,8 +137,11 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	return removed, nil
 }
 
-// sweepHistory prunes events, retry records and finished claims, and saves the clocks. It lists the
-// events without holding the writer, because that means reading all of them.
+// sweepHistory prunes events, retry records, finished claims and past waits, and saves the clocks. It
+// lists the events without holding the writer, because that means reading all of them.
+//
+// A wait goes with its session, too. But mail can keep a session for good, and its wait would keep the
+// repository of the claim that refused it.
 func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) error {
 	var events string
 	err := s.readTransact(ctx, func(t *transaction) error {
@@ -165,6 +168,7 @@ func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) erro
 			{"operations", expireOperations, []any{retryCutoff}},
 			{"operations", expireConsoleOperations, []any{retryCutoff}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
+			{"waits", `DELETE FROM Waiter WHERE expires_ms<?`, []any{ms(finishedHorizon)}},
 		}
 		for _, step := range steps {
 			res, err := t.exec(step.query, step.args...)
