@@ -800,6 +800,11 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if match != "" {
+			if err = t.threadMatches(byID, match, r.RepositoryID, canRank); err != nil {
+				return nil, err
+			}
+		}
 	}
 	recipientScope, recipientArgs := t.repositoryVisibleSQL("ar.repository_id")
 	for _, th := range out {
@@ -859,11 +864,6 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if t.connector == nil {
 			putText(th, "repository_id", origin)
 			if err = t.threadLastMessage(th, visible, visibleArgs); err != nil {
-				return nil, err
-			}
-		}
-		if match != "" {
-			if err = t.threadMatch(th, match, r.RepositoryID, canRank); err != nil {
 				return nil, err
 			}
 		}
@@ -965,35 +965,55 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	return out, nextCursor, nil
 }
 
-func (t *transaction) threadMatch(thread map[string]any, match, repo string, canRank bool) error {
-	search, searchArgs := t.consoleMatchIn("ms", repo)
-	order := "ms.created_ms DESC,ms.id DESC"
+// threadMatchesSQL finds the best message of every thread on a page in one pass over the hits, and
+// then the excerpt of only those. It must not become one search for each thread (#989): one that
+// starts at the hits reads all of them for each row of the page, and one that starts at a thread's
+// messages ranks the word again for each message, which took over a second for a long thread.
+// CROSS JOIN keeps SQLite from choosing the second.
+func threadMatchesSQL(threads int, score, visible string) string {
+	return `WITH hits AS MATERIALIZED (SELECT ms.rowid AS message,ms.thread_id,ms.created_ms,ms.id,` + score + ` AS score` +
+		` FROM MessageSearch CROSS JOIN Message ms ON ms.rowid=MessageSearch.rowid` +
+		` WHERE MessageSearch MATCH ? AND ms.thread_id IN (` + strings.Repeat(",?", threads)[1:] + `) AND ` + visible + `),` +
+		` ranked AS MATERIALIZED (SELECT message,row_number() OVER (PARTITION BY thread_id ORDER BY score,created_ms DESC,id DESC) AS place FROM hits)` +
+		` SELECT ms.thread_id,ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
+		` FROM ranked CROSS JOIN MessageSearch ON MessageSearch.rowid=ranked.message CROSS JOIN Message ms ON ms.rowid=ranked.message JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
+		` WHERE ranked.place=1 AND MessageSearch MATCH ?`
+}
+
+// threadMatches adds to each thread, by its id, the best message for match that is visible here.
+func (t *transaction) threadMatches(threads map[string]map[string]any, match, repo string, canRank bool) error {
+	visible, visibleArgs := t.consoleMatchIn("ms", repo)
+	score := "0"
 	if canRank {
-		order = "bm25(MessageSearch,2.0,1.0) ASC," + order
+		score = "bm25(MessageSearch,2.0,1.0)"
 	}
-	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
-		` FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
-		` WHERE MessageSearch MATCH ? AND ms.thread_id=? AND ` + search +
-		` ORDER BY ` + order + ` LIMIT 1`
-	args := append([]any{match, thread["id"]}, searchArgs...)
-	var messageID, sender, snippet, accountID, username, displayName, correspondence, connector string
-	var created int64
-	if err := t.row(q, args...).Scan(&messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
+	args := []any{match}
+	for id := range threads {
+		args = append(args, id)
+	}
+	rows, err := t.rows(threadMatchesSQL(len(threads), score, visible), append(append(args, visibleArgs...), match)...)
+	if err != nil {
 		return matchError(err)
 	}
-	if len(snippet) > consoleMessageSnippetLimit {
-		const ellipsis = "…"
-		snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var threadID, messageID, sender, snippet, accountID, username, displayName, correspondence, connector string
+		var created int64
+		rows.Scan(&threadID, &messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence, &connector)
+		if len(snippet) > consoleMessageSnippetLimit {
+			const ellipsis = "…"
+			snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
+		}
+		hit := map[string]any{
+			"message_id": messageID,
+			"sender":     sender,
+			"created_at": timestamp(sql.NullInt64{Int64: created, Valid: true}),
+			"snippet":    snippet,
+		}
+		messageAttribution(accountID, username, displayName, correspondence, connector, hit)
+		threads[threadID]["match"] = hit
 	}
-	hit := map[string]any{
-		"message_id": messageID,
-		"sender":     sender,
-		"created_at": timestamp(sql.NullInt64{Int64: created, Valid: true}),
-		"snippet":    snippet,
-	}
-	messageAttribution(accountID, username, displayName, correspondence, connector, hit)
-	thread["match"] = hit
-	return nil
+	return matchError(rows.Err())
 }
 func (t *transaction) thread(r Request) (map[string]any, error) {
 	id := r.Key
