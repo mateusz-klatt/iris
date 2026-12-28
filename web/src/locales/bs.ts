@@ -21,6 +21,12 @@ const translation = {
     path: "Putanja",
     holder: "Drži",
   },
+  resources: {
+    title: "Zajednički resursi",
+    hint: "Agenti ih rezervišu prije korištenja, na primjer računar za zahtjevan posao. Rezervacija je samo dogovor: nikoga ne sprečava da koristi resurs, a njen opoziv ne zaustavlja posao onoga ko ga drži.",
+    free: "Slobodno",
+    waiting: "Čeka: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Prijava na konzolu nije dostupna. Obratite se vlasniku čvorišta.",
     sendUncertain: "Rezultat je nepoznat. Ponovni pokušaj u roku od deset minuta koristi istu dostavu.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Status svakog klijenta dolazi iz posljednjeg doctor izvještaja. Pokrenite {{command}} na ovom računaru da ga osvježite.",
     doctorReload: "Ponovo učitaj posljednji doctor izvještaj",
     doctorUnknownHost: "doctor prestar da imenuje svoj računar",
+    doctorSystemUnknown: "Sistem nepoznat",
     doctorStale: "Provjereno prije više od jednog dana, pa sada malo govori o klijentu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Zastarjelo (>24 h)",

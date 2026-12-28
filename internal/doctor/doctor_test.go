@@ -87,7 +87,7 @@ func TestCodexNeedsHumanAndIsStored(t *testing.T) {
 		}
 	}
 	// The report names its host, so the hub keeps it beside other hosts' (ADR 007).
-	if !strings.Contains(string(put), `"status":"needs_human"`) || !strings.Contains(string(put), `"host":"this-host"`) {
+	if !strings.Contains(string(put), `"status":"needs_human"`) || !strings.Contains(string(put), `"host":"this-host","platform":"`+runtime.GOOS+`"`) {
 		t.Fatalf("put body: %s", put)
 	}
 	if res.ExitCode() != 0 {

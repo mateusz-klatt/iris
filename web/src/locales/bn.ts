@@ -21,6 +21,12 @@ const translation = {
     path: "পাথ",
     holder: "ধারক",
   },
+  resources: {
+    title: "ভাগ করা রিসোর্স",
+    hint: "এজেন্টরা ব্যবহারের আগে এগুলো সংরক্ষণ করে, যেমন ভারী কাজের জন্য একটি কম্পিউটার। সংরক্ষণ কেবল একটি সমঝোতা: এটি কাউকে আটকায় না, আর এটি প্রত্যাহার করলে ধারকের কাজ থামে না।",
+    free: "খালি",
+    waiting: "অপেক্ষায়: {{number}}",
+  },
   accountUi: {
     consoleClosed: "কনসোলে সাইন ইন করা যাচ্ছে না। হাবের মালিকের সঙ্গে যোগাযোগ করুন।",
     sendUncertain: "ফলাফল জানা যায়নি। দশ মিনিটের মধ্যে আবার চেষ্টা করলে একই ডেলিভারি ব্যবহার করা হবে।",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "প্রতিটি ক্লায়েন্টের অবস্থা শেষ doctor প্রতিবেদন থেকে আসে। এটি রিফ্রেশ করতে এই কম্পিউটারে {{command}} চালান।",
     doctorReload: "সর্বশেষ doctor প্রতিবেদন আবার লোড করুন",
     doctorUnknownHost: "এত পুরোনো doctor যে নিজের কম্পিউটারের নাম জানায় না",
+    doctorSystemUnknown: "সিস্টেম অজানা",
     doctorStale: "এক দিনেরও বেশি আগে পরীক্ষা করা হয়েছে, তাই এটি এখন ক্লায়েন্ট সম্পর্কে খুব কম বলে।",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "পুরোনো (>২৪ ঘণ্টা)",

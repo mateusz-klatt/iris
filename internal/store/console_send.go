@@ -120,7 +120,7 @@ func (t *transaction) consoleWriteRepository(repo string) error {
 func (t *transaction) consoleWritable(repo, refusal string) error {
 	var allowed bool
 	err := t.row(`SELECT EXISTS(SELECT 1 FROM Repository r WHERE r.id=? AND (?='operator' OR EXISTS
- (SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=? AND g.repository_id=r.id AND g.mode='rw')))`, repo, t.console.Role, t.console.ID).Scan(&allowed)
+ (SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=? AND g.repository_id=r.id AND g.mode='rw')) AND `+notResources("r.id")+")", repo, t.console.Role, t.console.ID).Scan(&allowed)
 	if err != nil {
 		return err
 	}

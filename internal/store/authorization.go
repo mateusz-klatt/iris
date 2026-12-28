@@ -69,7 +69,7 @@ func (t *transaction) authorizeConsoleAccount(a ConsoleAccount, operation string
 	t.console = &a
 	switch operation {
 	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_receipts", "ui_events", "ui_mail", "ui_messages", "ui_people", "ui_agents", "ui_agent", "ui_claims", "ui_votes", "ui_profile", "ui_read_to_you", "ui_repo_aliases":
-	case "ui_read", "ui_revoke", "ui_doctor_get", "ui_accounts", "ui_access", "ui_presence":
+	case "ui_read", "ui_revoke", "ui_doctor_get", "ui_accounts", "ui_access", "ui_presence", "ui_resource_remove":
 		if a.Role != "operator" {
 			return fail("forbidden", "only console operators may do this")
 		}
@@ -98,7 +98,7 @@ func (t *transaction) authorizeConsoleAccount(a ConsoleAccount, operation string
 func (t *transaction) consoleReadRepository(repo string) error {
 	var known int
 	err := t.row(`SELECT COUNT(*) FROM Repository r WHERE r.id=? AND (?='operator' OR EXISTS
- (SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=? AND g.repository_id=r.id AND g.mode IN ('ro','rw')))`, repo, t.console.Role, t.console.ID).Scan(&known)
+ (SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=? AND g.repository_id=r.id AND g.mode IN ('ro','rw'))) AND `+notResources("r.id"), repo, t.console.Role, t.console.ID).Scan(&known)
 	if err != nil {
 		return err
 	}

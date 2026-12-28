@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -48,6 +50,34 @@ func TestOnlyHooksCountAsTheLastHook(t *testing.T) {
 		t.Fatal("another host's hooks were reported")
 	}
 	expectError(t, s, "hooks_seen", Request{}, "bad_request")
+}
+
+// Windows and WSL on one computer can share a host name. Each doctor asks about the hooks of its own
+// system, and the folders of the sessions tell which those are (#987).
+func TestTheLastHookIsTheOneOfTheDoctorsOwnSystem(t *testing.T) {
+	s, c, _ := testStore(t)
+	for i, in := range []struct{ client, folder string }{
+		{"claude", "/home/me/one"}, {"codex", "/home/me/two"}, {"claude", `D:\work\one`}, {"kimi", "//nas/work"}, {"grok", `\\nas\work`}, {"cursor", "c:/work"}, {"antigravity", `\/nas/work`},
+	} {
+		c.advance(10 * time.Second)
+		call(t, s, "sessions", Request{Client: in.client, Host: "pc", Cwd: in.folder, Worktree: in.folder, RemoteURL: "https://example.com/team/project.git", RootCommit: "root", SessionID: fmt.Sprint("s", i), Source: "hook"})
+	}
+	c.advance(10 * time.Second)
+	call(t, s, "sessions_outside", Request{Client: "copilot", Host: "pc", Cwd: "/tmp/elsewhere", SessionID: "s-outside", Source: "hook"})
+	seen := func(platform string) map[string]any {
+		t.Helper()
+		return call(t, s, "hooks_seen", Request{Host: "pc", Platform: platform})["clients"].(map[string]any)
+	}
+	all := map[string]any{"claude": "2027-01-15T08:00:30Z", "codex": "2027-01-15T08:00:20Z", "kimi": "2027-01-15T08:00:40Z", "grok": "2027-01-15T08:00:50Z", "cursor": "2027-01-15T08:01:00Z", "antigravity": "2027-01-15T08:01:10Z", "copilot": "2027-01-15T08:01:20Z"}
+	for platform, want := range map[string]map[string]any{
+		"":        all, // an older doctor
+		"windows": {"claude": all["claude"], "kimi": all["kimi"], "grok": all["grok"], "cursor": all["cursor"], "antigravity": all["antigravity"]},
+		"linux":   {"claude": "2027-01-15T08:00:10Z", "codex": all["codex"], "copilot": all["copilot"]},
+	} {
+		if got := seen(platform); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %v, want %v", platform, got, want)
+		}
+	}
 }
 
 // The guard's check also says the repository's case policy, which doctor needs to warn of a

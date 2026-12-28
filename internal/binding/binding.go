@@ -35,7 +35,7 @@ type Bound struct {
 	Worktree     string       `json:"worktree,omitempty"`
 	Capabilities Capabilities `json:"capabilities,omitempty"`
 	// Outside says the Execution belongs to its host's context of sessions outside git, which
-	// takes no claim (ADR 034). An older hub never says so.
+	// takes no claim on a path (ADR 034). An older hub never says so.
 	Outside bool `json:"outside_git,omitempty"`
 	// HookSeen says whether a hook has reached the hub for this Execution.
 	HookSeen   bool                     `json:"hook_seen,omitempty"`

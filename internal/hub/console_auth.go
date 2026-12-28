@@ -501,6 +501,8 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 		"GET doctor":         "ui_doctor_get",
 		"GET people":         "ui_people",
 		"GET votes":          "ui_votes",
+		// The body names the resource.
+		"POST resources/remove": "ui_resource_remove",
 	}[r.Method+" "+strings.Join(parts, "/")]
 	key := ""
 	repoID := ""

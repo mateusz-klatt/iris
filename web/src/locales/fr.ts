@@ -21,6 +21,12 @@ const translation = {
     path: "Chemin",
     holder: "Détenu par",
   },
+  resources: {
+    title: "Ressources partagées",
+    hint: "Les agents les réservent avant de les utiliser, par exemple un ordinateur pour un travail lourd. Une réservation n’est qu’un accord : elle n’empêche personne d’utiliser la ressource, et la révoquer n’arrête pas le travail de son détenteur.",
+    free: "Libre",
+    waiting: "En attente : {{number}}",
+  },
   accountUi: {
     consoleClosed: "La connexion à la console est indisponible. Contactez le propriétaire du hub.",
     sendUncertain: "Le résultat est inconnu. Réessayer dans les dix minutes utilise la même livraison.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "L'état de chaque client provient du dernier rapport doctor. Exécutez {{command}} sur cet ordinateur pour l'actualiser.",
     doctorReload: "Recharger le dernier rapport doctor",
     doctorUnknownHost: "Un doctor trop ancien pour nommer sa machine",
+    doctorSystemUnknown: "Système inconnu",
     doctorStale: "Vérifié il y a plus d'un jour : cela dit peu de chose du client aujourd'hui.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Ancien (>24 h)",

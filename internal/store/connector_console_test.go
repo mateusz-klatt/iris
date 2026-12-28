@@ -593,12 +593,13 @@ func TestConnectorAccountsAndSetAccountAccess(t *testing.T) {
 }
 
 func TestConnectorConsoleOperationsRollBackOnStorageFaults(t *testing.T) {
-	for _, tc := range []string{"ui_accounts", "ui_access", "ui_read_to_you", "ui_revoke", "ui_doctor_get"} {
+	for _, tc := range []string{"ui_accounts", "ui_access", "ui_read_to_you", "ui_claims", "ui_revoke", "ui_doctor_get"} {
 		t.Run(tc, func(t *testing.T) {
 			opFixture, member, opP := operatorConnectorFixture(t)
 			s := opFixture.s
 			holder := fixtureExecutionRef(t, opFixture)
 			claimed := call(t, s, "claim", claimRequest(holder, "fault-claim", "src/fault.go", "exact"))
+			call(t, s, "claim_resource", makeResource(holder, "fault-resource", "home/heavy"))
 			call(t, s, "ui_doctor_put", Request{Host: "fault-host", CheckedAt: "2026-12-25T00:00:00Z", Clients: []map[string]any{{"status": "ok"}}})
 			personal, err := s.CallConsole(t.Context(), opFixture.person, "ui_mail", Request{
 				RepositoryID: opFixture.repo, Key: "fault-mail",
