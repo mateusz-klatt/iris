@@ -56,6 +56,18 @@ func TestACloneOfACloneBelongsToTheSameRepository(t *testing.T) {
 	}
 }
 
+// On Windows /src/iris is a folder of the current drive. WSL on that computer can have the same host
+// name and a checkout in its own /src/iris.
+func TestAWindowsCloneDoesNotJoinAFolderOfWSL(t *testing.T) {
+	s, _, _ := testStore(t)
+	original := call(t, s, "sessions", rewriteRegistration("home", "original", "root"))
+	clone := folderClone("home", "clone", "/src/iris", "")
+	clone.Cwd, clone.Worktree, clone.CommonDir = "D:/clone", "D:/clone", "D:/clone/.git"
+	if got := call(t, s, "sessions", clone); got["repository_id"] == original["repository_id"] {
+		t.Fatal("a clone on Windows joined the repository in WSL")
+	}
+}
+
 // Only a folder that this host has registered, with a history that doesn't contradict, says which
 // project a clone is.
 func TestAFolderRemoteNeverGuessesARepository(t *testing.T) {
