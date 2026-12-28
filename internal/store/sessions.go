@@ -385,7 +385,7 @@ func (t *transaction) repositoryCandidate(aliases []string, root string) (repo s
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(aliases)), ",")
 	// A host's context of sessions outside git carries no git alias, and is never a candidate even
 	// if one was learned for it before this release (ADR 034).
-	rows, err := t.rows("SELECT DISTINCT r.id,r.root_commit FROM RepositoryAlias a JOIN Repository r ON r.id=a.repository_id WHERE a.alias IN ("+marks+") AND NOT EXISTS (SELECT 1 FROM RepositoryAlias o WHERE o.repository_id=r.id AND substr(o.alias,1,8)='outside:')", args...)
+	rows, err := t.rows("SELECT DISTINCT r.id,r.root_commit FROM RepositoryAlias a JOIN Repository r ON r.id=a.repository_id WHERE a.alias IN ("+marks+") AND NOT EXISTS (SELECT 1 FROM RepositoryAlias o WHERE o.repository_id=r.id AND o.alias GLOB 'outside:*')", args...)
 	if err != nil {
 		return "", false, err
 	}
