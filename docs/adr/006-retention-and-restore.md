@@ -8,7 +8,8 @@ and on 2026-11-24 (morning: a strict `ended_through` floor on every hook registr
 doctor's current end-marker scan; evening: ADR 038 stage 1a hub-side create-or-replay succession
 route, migration 029 provenance, and reverted ADR 037 schema startup refusal). Decision 1 is
 amended on 2026-12-26 by ADR 048 slice 2 (migration `051`, per-agent event retention). Since
-2026-12-27 the sweep commits in steps (#974).
+2026-12-27 the sweep commits in steps, and since 2026-12-28 it looks for old events without the
+writer (#974).
 
 ## Problem
 
@@ -651,3 +652,18 @@ and the next sweep continues.
 No index was added: it would cost every ack and claim a write, and would need a migration. One
 deletion still reads the unindexed tables, so the time the writer is held for one Execution grows with
 the history. This doesn't change the wait when many sessions start at once.
+
+## Amendment of 2026-12-28: events are listed without the writer (#974)
+
+Step 1 still kept heartbeats waiting, for up to 4.9 seconds on the production hub. On a copy of its
+database with 319,000 events, one statement took 1.1 of the step's 1.4 seconds: the one that advances
+`pruned_through`. It went through all events in the order of an index and looked up each of them. So the
+wait grew with the number of events that stay, not with the few hundred that go.
+
+- **Step 1** now lists the events that may go on a read-only connection, as step 3 does with
+  Executions. With the writer it looks up only these, and checks again that no monitor waits for them,
+  because a cursor can have gone back since. An event that a monitor has passed in between goes with the
+  next sweep. The mark still advances in the transaction that deletes the events, by the same reading of
+  the clock.
+- **Step 4** worked out the set of removable repositories five times, and each time it read every retry
+  record. It now does so once.
