@@ -350,3 +350,23 @@ Windows" and "The kill is sent before the hook returns").
   shares the breaker's file, and its hooks still run the full status in place of the reduced one when
   a try is due. And as before, where a hook before a command comes late, the snapshot after that
   command is compared with an older one, so what others changed in between is claimed for the command.
+
+**No reduced scope without submodules** (the hook's side, 2026-12-28, #1014; amends decisions 1 and 4).
+- Reduced scope leaves out what is inside submodules. In a worktree without any, both statuses look at
+  the same files, and a reduced reconcile runs one git more. And each change of scope costs the command
+  that is running its comparison (decision 2). On one computer 16 of 22 breakers belonged to such
+  worktrees.
+- A hook that is to run reduced lists the submodules before its status. If there are none, it now runs
+  the full status in the same hook, and the hub compares that snapshot with the full one before it.
+- The write that ends or records a trip then names the index that was listed (`no_submodules`), by a
+  digest of the six values that tell one generation of it from another. While the index is the same,
+  hooks there run full without listing it. After any change of it, the next hook that is to run reduced
+  lists it again, so a new submodule counts at once. Without the name every hook after a trip would list
+  the index first, and a full status that only just fits would be late each time.
+- A full status that is late right after such a listing is a trip even if it had less than half of the
+  budget. Otherwise a worktree where the listing takes more than half could never record the name.
+- An empty set is a complete listing that names no submodule. A listing that fails still gives no
+  snapshot (decision 2).
+- What it cannot do: a worktree without submodules whose full status never fits still detects nothing,
+  as in reduced scope before. And an older Iris on the same computer drops the name when it writes the
+  file, and its hooks still change the scope there.

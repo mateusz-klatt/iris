@@ -3,11 +3,13 @@
 package hook
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -40,6 +42,8 @@ type breaker struct {
 	LastFullOKMS int64  `json:"last_full_ok_ms"`
 	// WaitingMS is since when hooks after a command have found a full status due and not tried it.
 	WaitingMS int64 `json:"waiting_ms,omitempty"`
+	// NoSubmodules names the index that a hook listed last without finding a submodule in it.
+	NoSubmodules string `json:"no_submodules,omitempty"`
 }
 
 const (
@@ -106,6 +110,9 @@ func (b breaker) reducedAt(now time.Time) bool {
 	return b.Scope == scopeReduced && b.NextFullMS <= now.Add(breakerCap).UnixMilli()
 }
 
+// indexName names one generation of an index in the breaker's file.
+func indexName(id gitinfo.IndexID) string { return digest(fmt.Sprint(id)) }
+
 // dueAt is whether the cooldown is over at now, so that the full status may be tried again.
 func (b breaker) dueAt(now time.Time) bool {
 	return b.Scope == scopeReduced && b.NextFullMS <= now.UnixMilli()
@@ -141,7 +148,10 @@ type ScopeHint struct {
 	// one in its place or a clock that moved put the next try too far away. Due says the cooldown is
 	// over, so the full status may be tried.
 	Reduced, Suggested, Due bool
-	Reason                  string
+	// NoSubmodules says the index named no submodule when a hook listed it last. While it is the
+	// same index, hooks run full there, even if reduced scope is suggested.
+	NoSubmodules bool
+	Reason       string
 	// NextFull is when the full status of a reduced worktree may be tried again; zero when it is
 	// full.
 	NextFull time.Time
@@ -166,7 +176,7 @@ func ScopeHints(tokenPath string, now time.Time) []ScopeHint {
 		if !ok {
 			continue
 		}
-		hint := ScopeHint{Worktree: b.Worktree, Reduced: b.Scope == scopeReduced, Suggested: b.reducedAt(now) && !b.insteadAt(now), Due: b.dueAt(now), Reason: b.Reason}
+		hint := ScopeHint{Worktree: b.Worktree, Reduced: b.Scope == scopeReduced, Suggested: b.reducedAt(now) && !b.insteadAt(now), Due: b.dueAt(now), NoSubmodules: b.NoSubmodules != "", Reason: b.Reason}
 		if hint.Reduced {
 			hint.NextFull = time.UnixMilli(b.NextFullMS).UTC()
 		}
@@ -190,6 +200,17 @@ func (s *shellRun) read() (gitinfo.Repo, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.repo, s.full
+}
+
+func (s *shellRun) setNoSubmodules(index string) {
+	s.mu.Lock()
+	s.noSubmodules = index
+	s.mu.Unlock()
+}
+func (s *shellRun) foundNoSubmodules() (index string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.noSubmodules
 }
 
 // worktreeKey names a worktree for its breaker, by device and inode where they could be read.
@@ -226,7 +247,9 @@ func (r Runner) gitOverride() bool {
 }
 
 // reducedDue is whether this reconcile runs reduced: nothing overrides git's repository, the
-// index exists, and the worktree's breaker says reduced at this moment.
+// index exists, and the worktree's breaker says reduced at this moment. Reduced scope leaves nothing
+// out where there are no submodules, so an index that a hook has listed without finding one keeps
+// the reconcile full.
 //
 // Where a full status is due, a hook after a command notes since when. It then tries the status when
 // it has its answer, if there is time (tryFull). Once hooks have waited for that time for breakerCap,
@@ -241,14 +264,15 @@ func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, sta
 	}
 	// Without an index file there is no generation to read; git would take it as empty, and
 	// the reduced snapshot does not rest on that.
-	if _, err := os.Stat(filepath.Join(repo.GitDir, "index")); err != nil {
+	index := filepath.Join(repo.GitDir, "index")
+	if _, err := os.Stat(index); err != nil {
 		return false
 	}
 	key := worktreeKey(repo)
 	b, _ := m.Breaker(key)
 	now := r.now()
 	switch {
-	case !b.reducedAt(now):
+	case !b.reducedAt(now) || r.withoutSubmodules(b, index):
 		return false
 	case !b.dueAt(now):
 		return true
@@ -272,23 +296,34 @@ func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, sta
 	return true
 }
 
+// withoutSubmodules is whether the index is the one that a hook has listed without finding a
+// submodule. One that can't be read is not, and the reduced reconcile then says why.
+func (r Runner) withoutSubmodules(b breaker, index string) bool {
+	if b.NoSubmodules == "" {
+		return false
+	}
+	id, err := r.indexID(index)
+	return err == nil && indexName(id) == b.NoSubmodules
+}
+
 // fullSucceeded returns a reduced worktree to full scope once a full status has finished in time.
 // It leaves the status stage first: git is done, so a deadline that passes during this write is
 // not git's and must not trip the breaker again. A stalled reset can still finish, but the
 // rest of the reconcile must stop if the budget expired while it was writing.
-func (r Runner) fullSucceeded(ctx context.Context, state *runState, repo gitinfo.Repo) error {
+func (r Runner) fullSucceeded(ctx context.Context, state *runState, repo gitinfo.Repo, run *shellRun) error {
 	state.at("shell scope")
 	if m, ok := r.scopeMemory(); ok && ctx.Err() == nil {
 		if b, found := m.Breaker(worktreeKey(repo)); found && b.Scope == scopeReduced {
-			setFullScope(m, repo, r.now())
+			setFullScope(m, repo, r.now(), cmp.Or(run.foundNoSubmodules(), b.NoSubmodules))
 		}
 	}
 	return ctx.Err()
 }
 
-// setFullScope returns a worktree to full scope, where a full status finished at the given time.
-func setFullScope(m scopeMemory, repo gitinfo.Repo, at time.Time) {
-	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeFull, LastFullOKMS: at.UnixMilli()})
+// setFullScope returns a worktree to full scope, where a full status finished at the given time. An
+// index known to have no submodule stays named for the next trip.
+func setFullScope(m scopeMemory, repo gitinfo.Repo, at time.Time, noSubmodules string) {
+	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeFull, LastFullOKMS: at.UnixMilli(), NoSubmodules: noSubmodules})
 }
 
 // tryReserve is what a try leaves of the hook's own deadline, so that its git is gone by then.
@@ -335,24 +370,27 @@ func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Ev
 		return
 	}
 	if _, err := r.status(ctx, repo.Worktree, gitinfo.FullScope, &gitinfo.Attempt{}); err == nil && ctx.Err() == nil {
-		setFullScope(m, repo, r.now())
+		setFullScope(m, repo, r.now(), "") // no index is named: this hook found submodules or couldn't list them
 	}
 }
 
 // tripIfSlow records a trip when the reconcile's own deadline passed, its parent not cancelled,
 // while its full status was running, uncapped, with at least half the budget its own. Less than
-// half means earlier stages took the budget, and git is then not the evidence. A trip or a booking
-// since this hook chose full scope already counts its failure: full statuses that ran at the same
-// time and all failed are one trip, and reducedDue's booking is this hook's own. It runs before the
-// hook returns, because the process exits right after. A write that stalls past the hook's own
-// deadline is lost, and the output stays valid.
+// half means earlier stages took the budget, and git is then not the evidence. A hook that had listed
+// the index itself and found no submodule needs no such half: its trip names that index, so the next
+// hook has the whole budget for the status. A trip or a booking since this hook chose full scope
+// already counts its failure: full statuses that ran at the same time and all failed are one trip,
+// and reducedDue's booking is this hook's own. It runs before the hook returns, because the process
+// exits right after. A write that stalls past the hook's own deadline is lost, and the output stays
+// valid.
 func (r Runner) tripIfSlow(parent, ctx context.Context, budget time.Duration, state *runState, run *shellRun) {
 	stage, _ := state.snapshot()
 	repo, full := run.read()
+	listed := run.foundNoSubmodules()
 	a := &run.attempt
 	m, ok := r.scopeMemory()
 	if !ok || !errors.Is(ctx.Err(), context.DeadlineExceeded) || parent.Err() != nil ||
-		stage != "shell status" || full.IsZero() || !a.Started() || a.Capped() || a.Allowance() < budget/2 {
+		stage != "shell status" || full.IsZero() || !a.Started() || a.Capped() || (listed == "" && a.Allowance() < budget/2) {
 		return
 	}
 	key := worktreeKey(repo)
@@ -367,7 +405,7 @@ func (r Runner) tripIfSlow(parent, ctx context.Context, budget time.Duration, st
 		V: 1, Worktree: repo.Worktree, Scope: scopeReduced,
 		Reason:    "a full git status passed its " + budget.String() + " budget",
 		TrippedMS: now.UnixMilli(), NextFullMS: now.Add(cooldown).UnixMilli(), CooldownMS: cooldown.Milliseconds(),
-		LastFullOKMS: previous.LastFullOKMS,
+		LastFullOKMS: previous.LastFullOKMS, NoSubmodules: cmp.Or(listed, previous.NoSubmodules),
 	})
 }
 
@@ -389,66 +427,32 @@ type scopedShellHub interface {
 // so and the hub can be sent a reduced snapshot, otherwise in full scope.
 // fromGit says that err came from git rather than the hub.
 func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun) (out hubclient.CheckResponse, fromGit bool, err error) {
+	call := r.newShellCall(ctx, state, ev)
 	if scoped, ok := hub.(scopedShellHub); ok && r.reducedDue(ctx, ev, repo, state, run) {
-		return r.shellReduced(ctx, scoped, hub, ev, repo, state, run, shellPhase(ev))
+		return r.shellReduced(ctx, scoped, hub, ev, repo, state, run, call)
 	}
-	return r.shellFull(ctx, hub, ev, repo, state, run, shellPhase(ev))
+	return r.shellFull(ctx, hub, ev, repo, state, run, call)
 }
 
 // shellReduced reconciles in reduced scope (ADR 018). It sends nothing it cannot vouch for: the
 // gitlink set and the status must have read one generation of the index, and a failed scoped
-// call is never sent again on the plain route, which would read it as full.
-func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, phase string) (out hubclient.CheckResponse, fromGit bool, err error) {
+// call is never sent again on the plain route, which would read it as full. Where reduced scope
+// cannot be used or would leave nothing out, it goes on in full scope.
+func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, call shellCall) (out hubclient.CheckResponse, fromGit bool, err error) {
 	m, _ := r.scopeMemory() // reducedDue found it
-	attempt := r.newRegistrationAttempt(ctx, state, ev, "shell session")
-	var witness shellWitness
-	var hasWitness bool
-	if phase == "before" {
-		r.clearShellWitness(ctx, ev)
-	} else {
-		witness, hasWitness = r.takeShellWitness(ctx, ev)
-	}
-	var sess *hubclient.SessionResponse
+	phase, attempt, witness, hasWitness := call.phase, call.attempt, call.witness, call.hasWitness
 	if !m.Capable(r.hubURL()) {
 		// Whether this hub takes a reduced snapshot is not known yet. One registration says,
 		// before anything is read; a worktree whose full status always times out learns it so.
 		state.at("shell session")
-		s, _, err := r.registerWithAttempt(ctx, state, ev, repo, "shell session", attempt)
+		registered, _, err := r.registerWithAttempt(ctx, state, ev, repo, "shell session", attempt)
 		if err != nil {
 			return out, false, err
 		}
-		if !hubclient.ShellScopeCapable(s.Capabilities) {
-			run.setFull(r.now())
-			state.at("shell status")
-			taken, err := r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt)
-			if err != nil {
-				return out, true, err
-			}
-			if err = r.fullSucceeded(ctx, state, repo); err != nil {
-				return out, false, err
-			}
-			if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
-				return out, false, admitErr
-			}
-			r.learnScope(s.Capabilities)
-			req := reconcileRequest(s.ExecutionID, s.Generation, phase, taken, repo)
-			if phase == "after" {
-				staged := r.verifyStagedAfter(ctx, ev, repo, "", s.ExecutionID, s.Generation, taken, witness, hasWitness)
-				req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
-			}
-			state.at("shell reconcile")
-			out, err = plain.Reconcile(ctx, req)
-			if err == nil {
-				if err = checkEndedRegistration(state, ev, r.memory(), attempt.endedFloor, s.Generation); err != nil {
-					return out, false, err
-				}
-				if phase == "before" {
-					r.recordShellWitness(ctx, ev, repo, "", s.ExecutionID, s.Generation, taken)
-				}
-			}
-			return out, false, err
+		call.session = &registered
+		if !hubclient.ShellScopeCapable(registered.Capabilities) {
+			return r.shellFull(ctx, plain, ev, repo, state, run, call)
 		}
-		sess = &s
 	}
 	state.at("shell scope")
 	index := filepath.Join(repo.GitDir, "index")
@@ -459,6 +463,13 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 	set, err := r.gitlinks(ctx, repo.Worktree)
 	if err != nil {
 		return out, true, hookFailure(shellScopeUnknown)
+	}
+	if len(set) == 0 {
+		// Without submodules both statuses look at the same files. The full one keeps this
+		// snapshot comparable with the one before it, which a change of scope would not. The next
+		// write of the breaker names this index, and while it stays the same, no hook lists it again.
+		run.setNoSubmodules(indexName(before))
+		return r.shellFull(ctx, plain, ev, repo, state, run, call)
 	}
 	state.at("shell status")
 	taken, err := r.snapshot(ctx, state, &repo, gitinfo.ReducedScope, &run.attempt)
@@ -473,7 +484,7 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 	// answers too_large, the snapshot is lost, and the reconcile fails open like any hub error.
 	scope := hubclient.Scope{Mode: "dirty", Submodules: set}
 	scopeKey := "dirty:" + strings.Join(set, "\x00")
-	if sess != nil {
+	if sess := call.session; sess != nil {
 		if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 			return out, false, admitErr
 		}

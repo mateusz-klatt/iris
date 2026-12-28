@@ -172,7 +172,7 @@ func TestFullSplitShellRechecksEndMarkerAfterSnapshot(t *testing.T) {
 		return map[string]string{}, nil
 	}
 	state := &runState{}
-	_, fromGit, err := r.shellFull(context.Background(), hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{}, "before")
+	_, fromGit, err := r.shellFull(context.Background(), hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{}, r.newShellCall(context.Background(), state, ev))
 	marker := m.name("claude", "s") + ".ended"
 	observations := state.observations()
 	if err != errEndedGeneration || fromGit || hub.reconciles != 0 || len(observations) != 1 || observations[0] != endedProof(marker).Error() { // gitleaks:allow (a test observation token and path, not a credential)
@@ -208,7 +208,8 @@ func TestFullShellStopsWhenTheBudgetEndsDuringTheStatus(t *testing.T) {
 				cancel()
 				return map[string]string{"a.txt": "??"}, nil
 			}
-			_, fromGit, err := r.shellFull(ctx, hub, ev, gitinfo.Repo{Worktree: "/repo"}, &runState{}, &shellRun{}, "before")
+			state := &runState{}
+			_, fromGit, err := r.shellFull(ctx, hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{}, r.newShellCall(ctx, state, ev))
 			if !errors.Is(err, context.Canceled) || fromGit {
 				t.Fatalf("err %v, fromGit %t", err, fromGit)
 			}

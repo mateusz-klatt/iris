@@ -1264,15 +1264,7 @@ func TestALostScopedRequestRepairsTheProof(t *testing.T) {
 }
 
 func TestReducedShellKeepsItsProofAcrossARestore(t *testing.T) {
-	checkRestoredHookStates(t, "/v1/shell/scoped", func(h *restoredHook) {
-		repo, err := gitinfo.Find(h.root)
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		m := sessionsFor(h.getenv)
-		m.SetCapable(h.server.URL, true)
-		m.SetBreaker(worktreeKey(repo), breaker{V: 1, Scope: scopeReduced, NextFullMS: time.Now().Add(time.Minute).UnixMilli()})
-	})
+	checkRestoredHookStates(t, "/v1/shell/scoped", reduceNextHook)
 }
 
 // The scope is chosen once, before the status runs. A breaker another hook replaces meanwhile
@@ -1597,8 +1589,8 @@ func TestABreakerBelongsToTheWorktreeNotThePath(t *testing.T) {
 
 // Doctor's hints are the breakers hooks keep, sorted by worktree and read as a hook reads them:
 // a file a hook would ignore is left out, a reduced worktree is never shown as full, reduced scope
-// is suggested only while a hook there would run reduced, and a try is due only once its cooldown is
-// over (ADR 018 decision 6).
+// is suggested only while a hook there would run reduced, a try is due only once its cooldown is
+// over, and an index without submodules is mentioned (ADR 018 decision 6).
 func TestScopeHintsAreWhatTheNextHookActsOn(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "hub.token")
 	if hints := ScopeHints(token, time.Now()); hints != nil {
@@ -1614,6 +1606,7 @@ func TestScopeHintsAreWhatTheNextHookActsOn(t *testing.T) {
 	m.SetBreaker("d", breaker{V: 1, Worktree: "/d", Scope: scopeReduced, Reason: reason, NextFullMS: at(breakerCap + time.Second).UnixMilli()})
 	m.SetBreaker("e", breaker{V: 1, Worktree: "/e", Scope: scopeReduced, Reason: reason, NextFullMS: at(-time.Hour).UnixMilli(), WaitingMS: at(-breakerCap).UnixMilli()})
 	m.SetBreaker("f", breaker{V: 1, Worktree: "/f", Scope: scopeReduced, Reason: reason, NextFullMS: at(-time.Hour).UnixMilli(), WaitingMS: at(-breakerCap + time.Millisecond).UnixMilli()})
+	m.SetBreaker("g", breaker{V: 1, Worktree: "/g", Scope: scopeReduced, Reason: reason, NextFullMS: at(time.Minute).UnixMilli(), NoSubmodules: "an index"})
 	if err := os.WriteFile(filepath.Join(m.dir, "breaker-cut"), []byte(`{"v":1,"scope":"redu`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1625,6 +1618,7 @@ func TestScopeHintsAreWhatTheNextHookActsOn(t *testing.T) {
 		{Worktree: "/d", Reduced: true, Reason: reason, NextFull: at(breakerCap + time.Second)},
 		{Worktree: "/e", Reduced: true, Due: true, Reason: reason, NextFull: at(-time.Hour)},
 		{Worktree: "/f", Reduced: true, Suggested: true, Due: true, Reason: reason, NextFull: at(-time.Hour)},
+		{Worktree: "/g", Reduced: true, Suggested: true, NoSubmodules: true, Reason: reason, NextFull: at(time.Minute)},
 	}
 	if got := ScopeHints(token, now); !reflect.DeepEqual(got, want) {
 		t.Fatalf("hints\n%+v\nwant\n%+v", got, want)

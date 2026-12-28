@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,21 +36,27 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 		srv.Start()
 		defer srv.Close()
 
-		root := t.TempDir()
-		gitDir := filepath.Join(root, ".git")
-		if err := os.MkdirAll(gitDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(gitDir, "index"), []byte("idx"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		for _, cachedCapable := range []bool{false, true} {
-			name := "two-call-discover"
-			if cachedCapable {
-				name = "one-call-cached"
-			}
-			t.Run(name, func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			cachedCapable bool
+			submodules    []string
+		}{
+			{"two-call-discover", false, []string{"lib"}},
+			{"one-call-cached", true, []string{"lib"}},
+			{"two-call-no-submodules", false, nil},
+			{"one-call-no-submodules", true, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				// Each session has a worktree of its own, because the hub claims nothing in one that several
+				// share. And each has a repository of its own, so that no claim of another case counts here.
+				root, remote, rootCommit := t.TempDir(), "https://example.invalid/team/"+tc.name+".git", digest(tc.name)+"00000000"
+				gitDir := filepath.Join(root, ".git")
+				if err := os.MkdirAll(gitDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(gitDir, "index"), []byte("idx"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 				env := failureEnv(t)
 				getenv := func(key string) string {
 					if key == "IRIS_HUB_URL" {
@@ -59,12 +66,13 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				}
 				m := sessionsFor(env)
 				m.mono = stands
-				m.SetBreaker(root, breaker{
+				reduced := breaker{
 					V: 1, Worktree: root, Scope: scopeReduced,
 					NextFullMS: clock.Now().Add(time.Minute).UnixMilli(),
 					CooldownMS: time.Minute.Milliseconds(),
-				})
-				m.SetCapable(srv.URL, cachedCapable)
+				}
+				m.SetBreaker(root, reduced)
+				m.SetCapable(srv.URL, tc.cachedCapable)
 
 				head := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 				statusMap := map[string]string{}
@@ -73,7 +81,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				client := &hubclient.Client{Config: hubURL(srv.URL)}
 				run := func(event, callID string) Output {
 					t.Helper()
-					payload := fmt.Sprintf(`{"session_id":%s,"cwd":%s,"tool_name":"Bash","tool_use_id":%s,"tool_input":{"command":"git"}}`, quote("s-"+name), quote(root), quote(callID))
+					payload := fmt.Sprintf(`{"session_id":%s,"cwd":%s,"tool_name":"Bash","tool_use_id":%s,"tool_input":{"command":"git"}}`, quote("s-"+tc.name), quote(root), quote(callID))
 					return Runner{
 						ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload),
 						Getenv: getenv, Memory: m, Hub: client, Now: clock.Now,
@@ -82,12 +90,12 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 						Find: func(string) (gitinfo.Repo, error) {
 							return gitinfo.Repo{
 								Worktree: root, GitDir: gitDir, CommonDir: gitDir,
-								RemoteURL: "https://example.invalid/team/proj.git", RootCommit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+								RemoteURL: remote, RootCommit: rootCommit,
 								Branch: "main", HeadOID: head,
 							}, nil
 						},
 						IndexID:  func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{Size: 3}, nil },
-						Gitlinks: func(context.Context, string) ([]string, error) { return []string{"lib"}, nil },
+						Gitlinks: func(context.Context, string) ([]string, error) { return tc.submodules, nil },
 						Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 							return statusMap, nil
 						},
@@ -104,16 +112,25 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				if !m.Capable(srv.URL) {
 					t.Fatalf("expected shell_scope capability recorded for %s", srv.URL)
 				}
-				if !cachedCapable {
+				if !tc.cachedCapable {
 					// Exercise two-call discovery (sess != nil -> ReconcileScoped) on after too.
 					m.SetCapable(srv.URL, false)
 				}
+				// Without submodules the first hook ran full and ended the trip. The one after the
+				// command starts out reduced again, and still has the witness when it runs full.
+				m.SetBreaker(root, reduced)
 				head = "cccccccccccccccccccccccccccccccccccccccc"
 				statusMap = map[string]string{"lib": "M ", "a.txt": "A "}
 				diffOut = nil
 				out := run("PostToolUse", "tc-1")
 				if out.Exit != 0 || diffCalls != 1 || strings.Contains(string(out.Stdout), "Shell edit detected") {
 					t.Fatalf("reduced staged-only exit=%d diffCalls=%d stdout=%s", out.Exit, diffCalls, out.Stdout)
+				}
+				// The hub took that snapshot without a claim: a file that is new after it is the only one claimed.
+				statusMap = map[string]string{"lib": "M ", "a.txt": "A ", "new.txt": "??"}
+				run("PostToolUse", "tc-2")
+				if claimed := claimedIn(t, client, remote, rootCommit); !slices.Equal(claimed, []string{"new.txt"}) {
+					t.Fatalf("the hub claimed %v, want only new.txt", claimed)
 				}
 			})
 		}

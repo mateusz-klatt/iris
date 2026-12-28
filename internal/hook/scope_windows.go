@@ -14,14 +14,14 @@ import (
 //
 // fromGit says that err came from git status rather than the hub.
 func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun) (out hubclient.CheckResponse, fromGit bool, err error) {
-	return r.shellFull(ctx, hub, ev, repo, state, run, shellPhase(ev))
+	return r.shellFull(ctx, hub, ev, repo, state, run, r.newShellCall(ctx, state, ev))
 }
 
 func (Runner) learnScope([]string) {}
 
 // fullSucceeded keeps no breaker here, but the reconcile still stops when its budget ran out
 // during the status, as it does on Unix, so nothing is published after the hook returned.
-func (Runner) fullSucceeded(ctx context.Context, _ *runState, _ gitinfo.Repo) error {
+func (Runner) fullSucceeded(ctx context.Context, _ *runState, _ gitinfo.Repo, _ *shellRun) error {
 	return ctx.Err()
 }
 
