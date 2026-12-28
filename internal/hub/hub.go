@@ -37,6 +37,7 @@ type Hub struct {
 	// These seams are the database and WebSocket I/O boundaries; production uses
 	// the real store and transport, and tests can report their actual failure modes.
 	call              func(context.Context, string, store.Request) (map[string]any, error)
+	streamMarks       func(context.Context, []store.StreamRead) ([]string, error)
 	admitConsoleFrame func(context.Context, store.Principal, func(map[string]any) error) error
 	acceptSocket      func(http.ResponseWriter, *http.Request, *websocket.AcceptOptions) (*websocket.Conn, error)
 	writeSocket       func(context.Context, *websocket.Conn, []byte) error
@@ -131,7 +132,7 @@ var machineRoutes = map[string]string{
 }
 
 func New(s *store.Store, token string, allowedHosts []string) *Hub {
-	h := &Hub{console: newConsoleAuth(nil), call: s.Call, admitConsoleFrame: s.AdmitConsoleFrame, acceptSocket: websocket.Accept,
+	h := &Hub{console: newConsoleAuth(nil), call: s.Call, streamMarks: s.StreamMarks, admitConsoleFrame: s.AdmitConsoleFrame, acceptSocket: websocket.Accept,
 		writeSocket: func(ctx context.Context, c *websocket.Conn, raw []byte) error {
 			return c.Write(ctx, websocket.MessageText, raw)
 		},
@@ -777,10 +778,12 @@ func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 	ctx = conn.CloseRead(ctx)
 	wakes, release := h.subscribeStreams()
 	defer release()
+	stream, leave := wakes.follow(store.StreamRead{Principal: p.machinePrincipal(), Execution: req.ExecutionID, Generation: req.Generation})
+	defer leave()
 	pings := time.NewTicker(h.pingInterval())
 	defer pings.Stop()
 	for {
-		changes, tickets := wakes.Changes(), h.ticketChanges()
+		changes, tickets := stream.Changes(), h.ticketChanges()
 		if !h.ticketPresent(ticketKey) {
 			_ = conn.Close(websocket.StatusPolicyViolation, "wake ticket rotated or revoked")
 			return

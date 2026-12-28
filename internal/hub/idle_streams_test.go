@@ -229,7 +229,8 @@ func TestStreamWakeCoalescesACommittedBurst(t *testing.T) {
 		if after[0] != beforeCalls[0] || after[1]-beforeCalls[1] > watches || after[2]-beforeCalls[2] > 2 {
 			t.Fatalf("burst was not coalesced into one observation per socket: before %v after %v", beforeCalls, after)
 		}
-		if delta := h.store.TransactionCount() - beforeTransactions; delta > messages+watches+2 {
+		// One more is the worker's look at which of the agents' streams the burst concerns.
+		if delta := h.store.TransactionCount() - beforeTransactions; delta > messages+1+watches+2 {
 			t.Fatalf("%d commits and %d sockets made %d transactions", messages, watches+2, delta)
 		}
 		for _, socket := range consoles {
