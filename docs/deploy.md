@@ -151,10 +151,10 @@ does not reproduce it. For a release it names the image by digest, as
 hosts that build their own image ([below](#building-on-the-host)). The public hub does not run from
 it. Below, `<host-compose>` stands for the host's file.
 
-Leave `cpu_shares` out of `<host-compose>`, so that the container keeps Docker's default. The hub needs
-little of the CPU, but every session waits for its answers, and a smaller share gives it less CPU time
-whenever the machine is busy. A file that still has `cpu_shares: 512` from an earlier version of
-`deploy/compose.yaml` applies it again each time the container is created.
+Leave `cpu_shares` out of `<host-compose>`, so that the container keeps the default weight. The hub needs
+little of the CPU, but every session waits for its answers, and with a lower weight it gets less CPU time
+whenever other work wants the same cores. A file that still has `cpu_shares: 512` from an earlier version
+of `deploy/compose.yaml` applies it again each time the container is created.
 
 To deploy release `<tag>`, in one shell on the hub's machine:
 

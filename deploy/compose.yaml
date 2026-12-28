@@ -8,8 +8,8 @@ services:
     container_name: iris
     network_mode: host
     restart: unless-stopped
-    # No cpu_shares, so the hub competes for the CPU like any other container. It needs little of the
-    # CPU, but every session waits for its answers (#974).
+    # No cpu_shares, so the hub has the default weight when other work wants the same cores. It needs
+    # little of the CPU, but every session waits for its answers (#974).
     # Docker keeps json-file logs without limit by default.
     logging:
       driver: json-file
