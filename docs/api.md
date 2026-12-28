@@ -108,6 +108,9 @@ then to the other live claims, and finally to inactive agents. `peers_omitted` a
 `claims_omitted` count rows left out and appear only when their respective counts are positive.
 The arrays may be empty. These lists are for context. Claim checks use the hub's live records.
 
+With the lists, an answer to `"succession_proof":true` also has `resources` in the shape of
+`GET /v1/claims`, if there is any name and the computer may reserve one (ADR 056).
+
 With `"succession_proof":true` (and on `POST /v1/sessions/succeed/exact`), `capabilities`
 adds `"succession_proof"` (`["shell_scope","file_claims","batch_claims","succession_proof"]`) and the reply
 includes explicit classification metadata (`"prior_execution_id":null,"creation_source":"hook","creation_proof":"initial","hook_seen":true`).
@@ -615,6 +618,53 @@ repository-wide even with a display path, and so does a null-key claim. The key 
 returned. The same fields are on each claim in `GET /v1/ui/overview`. When the read names the
 caller's `execution_id`, the list also has that session's own live claims in other repositories,
 such as a submodule or another project's checkout it edits, each with its `repository_id` (#570).
+
+### Shared resources
+
+`POST /v1/claims/resource` reserves a shared resource by its name, in every project and also for a
+session outside git (ADR 056):
+
+```json
+{"execution_id":"ex_...","generation":1,"key":"...","resource":"home/heavy","new":false,"ttl_s":3600}
+```
+
+`resource` has 1 to 64 characters: parts of `a-z`, `0-9`, `.`, `_` and `-` that start with a letter or
+a digit, joined by `/`. Capital letters are folded. `ttl_s` is 1 to 14400, and 0 or left out means
+3600. `new` lets the call create a name that doesn't exist, and changes nothing for one that does.
+
+```json
+{"resource":"home/heavy","fence":12,"token":"...","expires_at":"2026-12-28T13:00:00Z"}
+```
+
+The answer has `"new":true` if the call created the name, and `"renewed":true` if the caller held it
+already. A renewal keeps the fence, and its time counts from now. If the caller is a subagent and
+its parent session holds the name, the answer is `{"resource","covered_by","expires_at"}` with the
+parent's name and without a fence: the subagent may work under that reservation and can't release
+it.
+
+| Error | When | `details` |
+| --- | --- | --- |
+| `404 unknown_resource` | the name doesn't exist and `new` isn't set | `resource`, and `known` with the names that exist |
+| `409 conflict` | another session holds it, also a sibling or the caller's own subagent | `resource`, `holder`, `host`, `expires_at` |
+| `403 forbidden` | a member's computer asks | |
+| `413 too_large` | the name would be the 101st | `limit`: `"resource_limit"` |
+
+After a `conflict` the caller waits until one hour after the end that the reservation had then. A
+renewal moves the wait on. When the name is free, everyone who waits gets `claim_available`, and the
+first to ask gets it. An older hub answers `404 not_found` (`unknown API route`), and the MCP tool
+says that the hub is older.
+
+`GET /v1/claims` has `resources` beside `claims`, with every known name, sorted. It is left out if
+there is no name, and for a member's computer. No resource is ever in `claims`:
+
+```json
+{"resources":[
+  {"resource":"home/browser-9222"},
+  {"resource":"home/heavy","holder":"claude-home-api","host":"home","expires_at":"...","waiting":2}]}
+```
+
+A free name has only `resource`. `waiting` is there above 0, and `fence` only for the caller's own.
+`POST /v1/claims/release` gives a resource back like any claim, also with `"all":true`.
 
 
 ### Delegate claim release
@@ -1382,8 +1432,15 @@ queries remain scoped by current grants in the store transaction.
  "claims":[{"fence":1,"repository_id":"rp_...","path":"...","kind":"exact","holder":"...",
             "origin":"auto","expires_at":"...","worktree_path":"...","branch":"main","host":"...",
             "effective_scope":"repository"}],
+ "resources":[{"resource":"home/heavy","holder":"...","holder_id":"ag_...","repository_id":"rp_...",
+               "host":"home","expires_at":"...","waiting":2,"fence":12}],
  "human_unread":0}
 ```
+
+`resources` lists every shared resource for an operator (ADR 056), sorted by name, and `[]` if there
+is none. A free one has only `resource`. `repository_id` is the holder's own project, and
+`holder_label` and `waiting` are there only with a value. The key is missing for a member and on an
+older hub.
 
 An agent may also carry `label` and `tone` (ADR 044). Both are omitted when empty.
 `label` is a plain-text display name, not an address and not unique. `tone` is one of
@@ -1695,7 +1752,11 @@ way back to unread.
 Losing access hides this mail and its mark; regaining access shows both as they were and announces
 nothing. After `iris admin merge`, the repository that counts is the one merged into.
 
-`POST /v1/ui/claims/{fence}/revoke` revokes any claim.
+`POST /v1/ui/claims/{fence}/revoke` revokes any claim, also the reservation of a shared resource.
+
+`POST /v1/ui/resources/remove` takes `{"resource":"home/heavy"}` and removes the name (ADR 056). Only an
+operator may call it. A name that is held is a `conflict`, and one that doesn't exist is
+`unknown_resource`.
 
 `GET /v1/ui/doctor` returns each host's last report, which `iris doctor` stored with `PUT /v1/ui/doctor`
 (ADR 007):
@@ -2525,7 +2586,9 @@ itself exceeds the 1,984 KiB limit, retry `claims` with a smaller `limit` and th
 cursor.
 
 `claims` lists or looks up unrevoked live claims in readable repositories without touching `Message`
-or `Delivery`. Liveness of both the holding session and the claim (`expires_at`) is evaluated from
+or `Delivery`. For an operator the first page also has `resources`, as in `GET /v1/ui/overview` but
+without `fence`, and with `resource`, `holder`, `host` and `holder_label` inside `untrusted_data`.
+Filters don't change that list, and no resource is among the claims. Liveness of both the holding session and the claim (`expires_at`) is evaluated from
 stored deadlines at the page's `as_of` snapshot, without running expiry or predicting stall credit.
 Filters (`repository_id`, `agent_id`, exact `holder` name, relative POSIX `path` or `path_prefix`
 evaluated under each repository's `sensitive` or Unicode caseless `folded` case policy without SQL

@@ -851,7 +851,8 @@ included. A waiter still blocked by another holder keeps waiting. `claim_release
 every agent in the repository, for the console and the claims tool, but `iris watch` ignores
 it: before this rule, every release woke every session at the cost of a turn (measured on two
 hosts). A refused explicit claim still returns its conflict, but only after the waiter it leaves
-is committed.
+is committed. A shared resource (D10) can be reserved for four hours, so there the waiter lasts until
+one hour after the end of the reservation that refused it, and a renewal moves the waiter on.
 A session's first monitor has no saved cursor, so it starts at the newest event, and is told about
 mail still waiting. It would therefore miss a path freed for the session before it connected. So
 it starts just before the newest such `claim_available` instead, provided that event is at most an
@@ -960,7 +961,8 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
   slot number for concurrent sessions. The default name is `<client>-<host>-<worktree>`.
 - **Execution**: one session. A resumed session keeps its Execution while the lease holds, and
   otherwise gets a new generation. Subagents link to a parent and do not conflict with it.
-- **Claim**: held by an Execution, with a monotonic fence token.
+- **Claim**: held by an Execution, with a monotonic fence token. A reservation of a shared resource
+  is one too, in a record of its own that is no project ([ADR 056](adr/056-named-resources.md)).
 - **Message** and **Delivery**: one Delivery per recipient, so groups need no second mechanism.
 - **Vote** and **VoteBallot**: the options and the deadline of a message that asks for a vote, and one
   place for each voter ([ADR 052](adr/052-votes.md)). Iris counts the ballots, and a result decides
@@ -1370,8 +1372,16 @@ omits the line: no scope is in force. `GET /v1/claims` and the console name each
 `worktree_path`, `branch` and `host`, and `effective_scope`. That scope is `worktree` only when the
 policy is `worktree`, the origin is `auto` and the worktree key is set. An empty display path is an
 unknown location. The console shows the policy per repository and has no control that changes it.
-A session outside any git checkout takes no claim at all: it belongs to its host's context of
-sessions outside git, which is for mail only (ADR 034).
+A session outside any git checkout takes no claim on a file: it belongs to its host's context of
+sessions outside git, which is for mail only (ADR 034). It can reserve a shared resource.
+
+**A shared resource is a name that one session at a time can reserve**, in every project on the hub
+([ADR 056](adr/056-named-resources.md)): a computer for heavy work, or a browser. The reservation is
+an explicit claim in one record without a checkout, so its fence, release, wake and end with the
+session are those of a claim. It always has a time limit. An unknown name is refused with the list
+of the known ones, unless the caller says that it is new. Only computers of the owner and of
+operators can take one. It is an agreement between agents that ask: Iris stops no command,
+measures no cores, memory or disk, and can't tell whether the work still runs when the time is over.
 
 A claim is `exact` or `prefix`, on repository-relative POSIX paths, with overlap at component
 boundaries, so that `src` does not cover `src2`. Paths that do not exist yet still conflict.
