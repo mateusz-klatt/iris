@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "每个客户端的状态来自最近一次 doctor 报告。在这台电脑上运行 {{command}} 即可刷新。",
     doctorReload: "重新加载最新的 doctor 报告",
     doctorUnknownHost: "过旧、无法报出机器名称的 doctor",
+    doctorSystemUnknown: "系统未知",
     doctorStale: "距上次检查已超过一天，因此难以反映客户端的当前状态。",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "已过期（超过 24 小时）",

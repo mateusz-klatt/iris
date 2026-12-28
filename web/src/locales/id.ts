@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Status setiap klien berasal dari laporan doctor terakhir. Jalankan {{command}} di komputer ini untuk memperbaruinya.",
     doctorReload: "Muat ulang laporan doctor terakhir",
     doctorUnknownHost: "doctor versi lama yang tidak mencantumkan nama komputernya",
+    doctorSystemUnknown: "Sistem tidak diketahui",
     doctorStale: "Diperiksa lebih dari sehari lalu, jadi kini hanya sedikit menggambarkan klien.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Kedaluwarsa (>24 jam)",

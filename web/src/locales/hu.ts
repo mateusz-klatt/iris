@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Minden kliens állapota a legutóbbi doctor-jelentésből származik. A frissítéshez futtassa a(z) {{command}} parancsot ezen a számítógépen.",
     doctorReload: "A legutóbbi doctor-jelentés újratöltése",
     doctorUnknownHost: "Túl régi doctor ahhoz, hogy megnevezze a gépét",
+    doctorSystemUnknown: "A rendszer ismeretlen",
     doctorStale: "Több mint egy napja ellenőrizve, így most keveset mond a kliensről.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Elavult (>24 óra)",

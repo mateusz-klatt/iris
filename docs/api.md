@@ -969,7 +969,10 @@ route and answers `404 not_found`, "unknown API route".
 hub: `{"clients":{"codex":"2026-11-07T21:00:00Z"}}`. A hook counts when it registers a session,
 claims a path automatically or reconciles a shell command. A heartbeat from the MCP shim or the
 monitor does not, so this is the last hook, not the last sign of life. A client whose hooks never
-reached the hub is absent. `iris doctor` puts it in each row's `last_hook_at`.
+reached the hub is absent. `iris doctor` puts it in each row's `last_hook_at`. Windows and WSL on one
+computer can share a host name, so doctor adds `&platform=`, its own system. The hub then leaves out the
+sessions of the other one: a folder with a drive letter or two leading slashes is on Windows, and any
+other isn't. A session without a folder counts for both.
 
 `GET /v1/status` returns only `{"status":"ok"}` without a valid bearer token. With a valid
 bearer token it returns version, stream id and boot epoch. With the owner's token it also
@@ -1500,7 +1503,7 @@ it has not. Fleet's quiet filter reads `hook_seen` and `last_sent` only. A heart
 session with neither `hook_seen` nor `last_sent` yet is not counted as quiet.
 There is no wall-clock start on an execution to measure from before that. The console's Fleet →
 Agents table shows the three session times under **Session activity**, separately from **Host doctor**,
-which shows the host's last `iris doctor` row for `(host, client)` with its `checked_at` timestamp, >24 h staleness
+which shows the host's last `iris doctor` row for `(host, platform, client)` with its `checked_at` timestamp, >24 h staleness
 fading, detail tooltip, and a distinct label when `status` is `silent` only because a hook failed
 open in the last 24 h. Host doctor findings (including `needs_human` or 24 h fail-open warnings)
 describe the host's last doctor run, never the live state of an individual running session or
@@ -1763,13 +1766,17 @@ operator may call it. A name that is held is a `conflict`, and one that doesn't 
 (ADR 007):
 
 ```json
-{"hosts":[{"host":"mac","checked_at":"...","last_seen":"...","clients":[{"client":"codex","version":"...",
+{"hosts":[{"host":"mac","platform":"darwin","checked_at":"...","last_seen":"...","clients":[{"client":"codex","version":"...",
   "status":"needs_human","detail":"Review hooks once in /hooks","last_hook_at":"..."}]}],
  "unreported":[{"host":"tower","last_seen":"..."}]}
 ```
 
-A `PUT` carries `host`, the machine's name as its hooks give it, and replaces that host's report
-only. One from a doctor too old to send `host` is kept under `unknown`, so it never replaces a real
+A `PUT` carries `host`, the machine's name as its hooks give it, and `platform`, the system: `darwin`,
+`linux` or `windows`. Windows and WSL on one computer can share a host name, so `hosts` has an entry for
+each platform that reported, sorted by host and then by platform. A `PUT` replaces the report of its host
+and platform, and one of that host without a platform, which a doctor up to v1.8.2 or on another system
+sent. Such a report has no `platform`, comes first among its host's and replaces no other platform's.
+One from a doctor too old to send `host` is kept under `unknown`, so it never replaces a real
 host's. A host that never reported is absent from `hosts`. The console greys a report checked more than
 24 hours ago. `last_seen` comes from the hub, not from the report. It is the newest time that the hub
 recorded for any session on that host, live or ended: a heartbeat, a hook that counts for

@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Staða hvers biðlara kemur úr nýjustu doctor-skýrslunni. Keyrðu {{command}} á þessari tölvu til að uppfæra hana.",
     doctorReload: "Hlaða aftur nýjustu doctor-skýrslunni",
     doctorUnknownHost: "doctor of gamall til að nefna vélina sína",
+    doctorSystemUnknown: "Kerfi óþekkt",
     doctorStale: "Athugað fyrir meira en degi, svo það segir lítið um biðlarann núna.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Úrelt (>24 klst.)",

@@ -879,7 +879,7 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 		})
 	}
 	if h.connectorOperate {
-		doctor := tool("doctor", "Operator only: show the latest iris doctor report uploaded by each enrolled host (or one exact host) and the hub's host-token posture (host_tokens). Every per-host report object comes from that machine and is wrapped in untrusted_data. truncated indicates that hosts were shortened to fit the tool text limit.", connectorSchema(map[string]any{
+		doctor := tool("doctor", "Operator only: show the latest iris doctor report uploaded by each enrolled host (or one exact host) and the hub's host-token posture (host_tokens). Windows and WSL can share a host name, and then it has a report for each, told apart by platform. Every per-host report object comes from that machine and is wrapped in untrusted_data. truncated indicates that hosts were shortened to fit the tool text limit.", connectorSchema(map[string]any{
 			"host": map[string]any{"type": "string", "minLength": 1, "maxLength": 256, "description": "Exact enrolled host name to inspect. Omit to list every host that has uploaded a doctor report."},
 		}))
 		doctor.Meta = connectorToolMeta(store.ConnectorScopeRead, store.ConnectorScopeOperate)

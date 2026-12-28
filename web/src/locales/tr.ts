@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Her istemcinin durumu son doctor raporundan gelir. Yenilemek için bu bilgisayarda {{command}} komutunu çalıştırın.",
     doctorReload: "Son doctor raporunu yeniden yükle",
     doctorUnknownHost: "Makinesinin adını bildiremeyecek kadar eski bir doctor",
+    doctorSystemUnknown: "Sistem bilinmiyor",
     doctorStale: "Bir günden uzun süre önce denetlendi, bu yüzden şu an istemci hakkında pek bir şey söylemiyor.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Eski (>24 sa)",

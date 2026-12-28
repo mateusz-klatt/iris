@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Յուրաքանչյուր կլիենտի կարգավիճակը վերցվում է վերջին doctor հաշվետվությունից։ Այն թարմացնելու համար այս համակարգչում գործարկեք {{command}}-ը։",
     doctorReload: "Վերաբեռնել վերջին doctor հաշվետվությունը",
     doctorUnknownHost: "Չափազանց հին doctor, որը չի նշում իր մեքենայի անունը",
+    doctorSystemUnknown: "Համակարգը անհայտ է",
     doctorStale: "Ստուգվել է ավելի քան մեկ օր առաջ, ուստի հիմա քիչ բան է ասում կլիենտի մասին։",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Հնացած (>24 ժ)",

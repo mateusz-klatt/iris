@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Stav každého klienta pochází z poslední zprávy doctor. Obnovte ji spuštěním {{command}} na tomto počítači.",
     doctorReload: "Znovu načíst poslední zprávu doctor",
     doctorUnknownHost: "doctor příliš starý na to, aby uvedl svůj počítač",
+    doctorSystemUnknown: "Systém neznámý",
     doctorStale: "Kontrolováno před více než dnem, takže o klientovi teď mnoho neříká.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Zastaralé (>24 h)",

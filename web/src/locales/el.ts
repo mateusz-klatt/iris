@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Η κατάσταση κάθε πελάτη προέρχεται από την τελευταία αναφορά doctor. Εκτελέστε {{command}} σε αυτόν τον υπολογιστή για ανανέωση.",
     doctorReload: "Επαναφόρτωση της τελευταίας αναφοράς doctor",
     doctorUnknownHost: "doctor πολύ παλιό για να αναφέρει τον υπολογιστή του",
+    doctorSystemUnknown: "Το σύστημα είναι άγνωστο",
     doctorStale: "Ελέγχθηκε πριν από περισσότερο από μία ημέρα, οπότε λέει λίγα για τον πελάτη τώρα.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Παλιό (>24 ώρες)",

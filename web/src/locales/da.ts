@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Hver klients status kommer fra den seneste doctor-rapport. Kør {{command}} på denne computer for at opdatere den.",
     doctorReload: "Genindlæs den seneste doctor-rapport",
     doctorUnknownHost: "En doctor for gammel til at navngive sin maskine",
+    doctorSystemUnknown: "System ukendt",
     doctorStale: "Tjekket for mere end en dag siden, så den siger ikke meget om klienten nu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Forældet (>24 t)",

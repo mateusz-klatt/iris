@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Trạng thái của mỗi ứng dụng khách lấy từ báo cáo doctor gần nhất. Chạy {{command}} trên máy tính này để làm mới.",
     doctorReload: "Tải lại báo cáo doctor gần nhất",
     doctorUnknownHost: "Một doctor quá cũ để nêu tên máy của nó",
+    doctorSystemUnknown: "Không rõ hệ thống",
     doctorStale: "Đã kiểm tra hơn một ngày trước nên cho biết rất ít về trạng thái hiện tại của ứng dụng khách.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Cũ (>24 giờ)",

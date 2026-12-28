@@ -182,6 +182,7 @@ const translation = {
     doctorHint: "Status svakog klijenta dolazi iz posljednjeg doctor izvještaja. Pokrenite {{command}} na ovom računaru da ga osvježite.",
     doctorReload: "Ponovo učitaj posljednji doctor izvještaj",
     doctorUnknownHost: "doctor prestar da imenuje svoj računar",
+    doctorSystemUnknown: "Sistem nepoznat",
     doctorStale: "Provjereno prije više od jednog dana, pa sada malo govori o klijentu.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Zastarjelo (>24 h)",
