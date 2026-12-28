@@ -2737,10 +2737,11 @@ like `//server@SSL/share` looks the same as one: the server is shown only if the
 that host. `checkout:(malformed, alias 3)` stands for the third alias of the request: a `checkout:`
 alias that does not have the form that Iris writes, that has an escaped character in its host ID, or
 that has a credential in place of a path. A `clone:` alias, which names a clone of a local folder by its
-host, its path and the address of its origin, is treated the same way. The next session in the clone brings
-that alias back. What keeps the clone apart is to remove its `origin`
-([D11](architecture.md#d11-repository-identity-and-paths)). The `outside:<host>` marker of a host's context
-is refused with `conflict` (ADR 034). Only the owner token may call this route.
+host, its path and the address of its origin, is treated the same way. With a client that sends
+`origin_folder`, the next session in the clone brings that alias back.
+[D11](architecture.md#d11-repository-identity-and-paths) says how to keep the clone apart. The
+`outside:<host>` marker of a host's context is refused with `conflict` (ADR 034). Only the owner token
+may call this route.
 
 `iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the response. A lone `-`
 reads the aliases from standard input, one a line, and empty lines don't count (ADR 032).

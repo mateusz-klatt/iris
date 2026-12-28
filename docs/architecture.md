@@ -1505,9 +1505,10 @@ alone, nor the root commit. The path is often a scratch folder, where another pr
 and a new history can begin in a clone. For the same reason, a live session in a clone teaches its repository
 nothing (ADR 032).
 
-To keep a clone apart from the folder's repository, remove its origin with `git remote remove origin`. The next
-session there then starts a repository of its own. It isn't enough to remove the clone's alias on the hub,
-because the next session brings it back for as long as `origin` names the folder.
+To keep a clone apart from the folder's repository, remove the remote that names the folder, as with
+`git remote remove origin`. The next session there then starts a repository of its own, unless a merge has given
+the clone's path to the project. In that case remove the path's aliases as well. It isn't enough to remove
+aliases on the hub: as long as `origin` names the folder, the next session joins again.
 
 There are limits:
 - As with a checkout at a reused path, the clone can join the project that was in the folder before, while a
@@ -1517,12 +1518,13 @@ There are limits:
 - The hub knows a folder only by the paths that it learned. A clone that was made through another link or from
   another such clone stays on its own, and so does one that was opened before the folder.
 - If an older client is the first to open the clone, or a new worktree of it, that checkout gets a repository of
-  its own, also for the sessions after it, until `iris admin merge` joins the two. The merge brings the path
-  alone along, so what is there later can join the project, as at any other path of it.
+  its own. The sessions after it stay there, and so do those in worktrees of the clone that nobody has opened
+  yet, until `iris admin merge` joins the two. The merge brings the path alone along, so what is there later can
+  join the project, as at any other path of it.
 - If the address of `origin` changes while a session is open in the clone, or if `origin` is removed, the next
   session there may not meet that one.
-- The client reads the address as the checkout's own config file has it. It doesn't follow `include` and
-  `insteadOf`.
+- The client reads only the checkout's own config file, and expects it as git writes it. In a file that a person
+  has changed it can miss a remote or a comment that git sees. It doesn't follow `include` and `insteadOf`.
 
 `iris admin unalias --repository <id> [--dry-run]` removes exact aliases a repository learned from
 another checkout (ADR 032). `iris admin merge --from <id> --into <id> [--dry-run]` explicitly repairs an existing

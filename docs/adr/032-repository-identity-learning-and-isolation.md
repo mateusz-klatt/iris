@@ -99,9 +99,10 @@ and commits didn't meet the claims in `/src/shop`.
    project, or another history has begun in the clone. So the repository learns nothing from a registration or an
    edit there if it has a `clone:` alias for that worktree, or the folder that the request names. Only a new
    session, the commit guard and an edit by a session from another checkout store the alias.
-4. **A person keeps a clone apart in the clone.** `git remote remove origin` does it from the next session on.
-   Removing the alias (decision 5 above) doesn't, because `origin` still names the folder, and the next session
-   brings the alias back.
+4. **A person keeps a clone apart in the clone.** Without a remote that names the folder, the next session there
+   starts a repository of its own. Removing the alias (decision 5 above) isn't enough, because `origin` still
+   names the folder, and the next session brings the alias back. A session that is open there at that moment also
+   loses the protection of point 3, so end it first.
 
 Three other ways failed in tests or in review. When the repository learned the clone's path as it does for any
 checkout, a test repository that was made in the same scratch folder afterwards joined the project and gave it
