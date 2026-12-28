@@ -292,8 +292,8 @@ Windows" and "The kill is sent before the hook returns").
   with its last handle, and only the hook holds one. Windows therefore ends every unfinished git,
   with all that it started, together with the hook, whether the hook returned, crashed or was
   killed by its client. In the same measurements nothing was left after any hook.
-- A git that was stopped stays unfinished. The real `git.exe` is gone at once, and the hook sees
-  that before what it started has ended.
+- A git that was sent a stop stays unfinished, even if it had just ended by itself. The stop reaches
+  only that git, and the hook can learn of its end while what it started still runs.
 - Only the hook command does this. A process cannot leave a job, and `iris watch`, `iris mcp`,
   `iris doctor` and the hub live longer and start other programs.
 - A job for git alone was the other way. Go's `os/exec` can only start git suspended, put it into

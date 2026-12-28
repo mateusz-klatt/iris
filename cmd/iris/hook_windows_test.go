@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -107,11 +108,20 @@ func gitPrograms(t *testing.T) (launcher, real string) {
 	return launcher, real
 }
 
-// waitForStatus waits until this process has seen the end of the git status it started.
+// waitForStatus waits until this process has seen the end of the git status it started. If that
+// takes too long, it ends the process and says so.
 func waitForStatus() {
 	stacks := make([]byte, 1<<20)
-	for bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("gitinfo.StatusScope(")) {
-		time.Sleep(time.Millisecond)
+	for deadline := time.Now().Add(hangLimit); ; time.Sleep(time.Millisecond) {
+		n := runtime.Stack(stacks, true)
+		// A dump that fills the buffer can be cut off, so it doesn't show that the status is over.
+		if n < len(stacks) && !bytes.Contains(stacks[:n], []byte("gitinfo.StatusScope(")) {
+			return
+		}
+		if time.Now().After(deadline) {
+			_, _ = fmt.Fprintf(os.Stderr, "this hook has not seen the end of its git status:\n%s\n", stacks[:n])
+			os.Exit(3)
+		}
 	}
 }
 
@@ -202,10 +212,10 @@ func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 			// Closing the listener also ends a process that was not accepted yet.
 			defer func() { _ = listener.Close(); _ = beside.Wait() }()
 			payload, _ := json.Marshal(map[string]any{"session_id": "late", "cwd": root, "tool_name": "Bash", "tool_use_id": "t", "tool_input": map[string]string{"command": "make"}})
-			var stdout bytes.Buffer
+			var stdout, stderr bytes.Buffer
 			child := exec.Command(os.Args[0], "-test.run=^TestNothingOfGitOutlivesALateHook$")
 			child.Env = append(os.Environ(), "IRIS_TEST_HOOK_CHILD=1", "IRIS_CHILD_HOW="+tc.how, "IRIS_CHILD_HUB_URL="+hub.URL)
-			child.Stdin, child.Stdout = bytes.NewReader(payload), &stdout
+			child.Stdin, child.Stdout, child.Stderr = bytes.NewReader(payload), &stdout, &stderr
 			if err := child.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -233,7 +243,7 @@ func TestNothingOfGitOutlivesALateHook(t *testing.T) {
 			tc.end(child, peers["hook"])
 			_ = child.Wait()
 			if got := child.ProcessState.ExitCode(); got != tc.exit || stdout.String() != tc.stdout {
-				t.Errorf("the hook ended with %d and %q, want %d and %q", got, stdout.String(), tc.exit, tc.stdout)
+				t.Errorf("the hook ended with %d and %q, want %d and %q\n%s", got, stdout.String(), tc.exit, tc.stdout, stderr.String())
 			}
 			if got := peerAnswers(t, peers[tc.fromGit]); got != tc.lives {
 				t.Errorf("what git left outlives the hook: %v, want %v", got, tc.lives)

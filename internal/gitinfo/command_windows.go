@@ -60,7 +60,7 @@ func EndWithThisProcess() {
 
 // launch starts cmd. Until the caller calls ended, after Wait, cmd counts as unfinished, and for good
 // if it was stopped: where PATH has the real git.exe before the launcher, the kill ends that git
-// alone, so Wait returns while what it started goes on.
+// alone, so Wait can return while what it started goes on.
 func launch(cmd *exec.Cmd) (ended func(), err error) {
 	var stopped atomic.Bool
 	kill := cmd.Cancel
