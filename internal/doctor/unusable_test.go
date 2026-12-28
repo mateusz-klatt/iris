@@ -23,7 +23,7 @@ func unusableLine(at time.Time) string {
 }
 
 // The hint for such calls follows doctor's own evidence, the hub's word on when a Codex hook from
-// this host last reached it (ADR 017). Hooks that never ran call for the review in /hooks. Hooks
+// this system last reached it (ADR 017). Hooks that never ran call for the review in /hooks. Hooks
 // that did run do not, so doctor says what else it can be. Without the hub's word doctor says it
 // cannot tell.
 func TestTheUnusableSessionHintFollowsTheHubsEvidence(t *testing.T) {
@@ -32,9 +32,9 @@ func TestTheUnusableSessionHintFollowsTheHubsEvidence(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(token), "hook-observed.log"), []byte(unusableLine(now.Add(-time.Hour))), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	review := "no Codex hook from this host reached the hub in those 24 h, so the hooks may not run: review them once in /hooks"
-	ran := "a Codex hook from this host reached the hub at 2026-11-10T10:00:00Z, so hooks run here. Either the hub restarted and that session had not reattached, or this Codex gives its tool calls a different session id from the one it gives its hooks; in that case this version of Iris cannot bind the session the calls name. A session whose own hooks did not run while other sessions' hooks did looks the same to doctor"
-	cannot := "doctor could not learn when a Codex hook from this host last reached the hub. It cannot tell"
+	review := "no Codex hook from this system reached the hub in those 24 h, so the hooks may not run: review them once in /hooks"
+	ran := "a Codex hook from this system reached the hub at 2026-11-10T10:00:00Z, so hooks run here. Either the hub restarted and that session had not reattached, or this Codex gives its tool calls a different session id from the one it gives its hooks; in that case this version of Iris cannot bind the session the calls name. A session whose own hooks did not run while other sessions' hooks did looks the same to doctor"
+	cannot := "doctor could not learn when a Codex hook from this system last reached the hub. It cannot tell"
 	for _, tc := range []struct {
 		name string
 		seen map[string]string
@@ -110,7 +110,7 @@ func TestDoctorExplainsAnUnusableSessionFromTheHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail := codexDetail(res); !strings.Contains(detail, "a Codex hook from this host reached the hub at "+hookAt+", so hooks run here") || !strings.Contains(res.Format(), "so hooks run here") {
+	if detail := codexDetail(res); !strings.Contains(detail, "a Codex hook from this system reached the hub at "+hookAt+", so hooks run here") || !strings.Contains(res.Format(), "so hooks run here") {
 		t.Fatalf("%s\n%s", detail, res.Format())
 	}
 	if !strings.Contains(stored, "so hooks run here") {

@@ -1,8 +1,8 @@
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Agent, DoctorClient, DoctorReport, DoctorReports } from "./api";
-import { computerSummaries, doctorStatusKey, isReportStale } from "./doctorStatus";
+import { computerSummaries, doctorStatusKey, isReportStale, systemName } from "./doctorStatus";
 import { formatWhen } from "./i18n";
 
 export function HostDoctorCell({ entry }: { entry: { report: DoctorReport; client: DoctorClient } | undefined }) {
@@ -27,12 +27,14 @@ export function HostDoctorCell({ entry }: { entry: { report: DoctorReport; clien
   );
 }
 
-export function HostReport({ report }: { report: DoctorReport }) {
+function HostReport({ report, system }: { report: DoctorReport; system?: string }) {
   const { t, i18n } = useTranslation();
   const stale = isReportStale(report);
+  const host = report.host === "unknown" ? t("operator.doctorUnknownHost") : report.host;
+  const title = system === undefined ? host : `${host} · ${system}`;
   return (
-    <section className="host-report" data-host={report.host} data-stale={stale ? "yes" : "no"} aria-label={report.host === "unknown" ? t("operator.doctorUnknownHost") : report.host}>
-      <h2>{report.host === "unknown" ? t("operator.doctorUnknownHost") : report.host}</h2>
+    <section className="host-report" data-host={report.host} data-stale={stale ? "yes" : "no"} aria-label={title}>
+      <h2>{title}</h2>
       {report.checked_at !== null ? <p>{t("operator.checkedAt", { date: formatWhen(report.checked_at, i18n.language) })}</p> : null}
       {stale ? <p className="stale-note">{t("operator.doctorStale")}</p> : null}
       <ul className="message-list">
@@ -56,6 +58,29 @@ export function HostReport({ report }: { report: DoctorReport }) {
       </ul>
     </section>
   );
+}
+
+/** The whole reports. On a computer with more than one, each names the system that it is about. */
+export function HostReports({ reports }: { reports: DoctorReport[] }) {
+  const { t } = useTranslation();
+  return reports.map((report) => {
+    const shared = reports.some((other) => other !== report && other.host === report.host);
+    return <HostReport key={`${report.host}/${report.platform}`} report={report} system={shared ? systemName(report, t) : undefined} />;
+  });
+}
+
+// What a cell says about each report of a computer, under the name of its system if there are several.
+function PerSystem({ reports, children }: { reports: DoctorReport[]; children: (report: DoctorReport) => ReactNode }) {
+  const { t } = useTranslation();
+  if (reports.length === 1) {
+    return reports.map(children);
+  }
+  return reports.map((report) => (
+    <div key={systemName(report, t)} className="computer-system">
+      <strong>{systemName(report, t)}</strong>
+      {children(report)}
+    </div>
+  ));
 }
 
 // Clients of one status share a line, in the report's order, so a computer stays one short row.
@@ -86,16 +111,17 @@ export function ComputerSummaryTable({ doctor, agents }: { doctor: DoctorReports
         </tr>
       </thead>
       <tbody>
-        {computers.map(({ host, lastSeen, checkedAt, report }) => (
+        {computers.map(({ host, lastSeen, reports }) => (
           <tr key={host}>
             <th scope="row">{host === "unknown" ? t("operator.doctorUnknownHost") : host}</th>
             <td data-label={t("operator.doctorLastSeen")}>{lastSeen === null ? t("operator.noActivity") : formatWhen(lastSeen, i18n.language)}</td>
             <td data-label={t("operator.doctorLastReport")}>
-              {report === undefined ? t("operator.noHostReport")
-                : checkedAt === null ? <strong className="computer-stale">{t("operator.doctorDateUnknown")}</strong>
-                  : <><span>{formatWhen(checkedAt, i18n.language)}</span>{isReportStale(report) ? <strong className="computer-stale">{t("operator.doctorStaleShort")}</strong> : null}</>}
+              {reports.length === 0 ? t("operator.noHostReport") : <PerSystem reports={reports}>{(report) => (
+                report.checked_at === null || Number.isNaN(Date.parse(report.checked_at)) ? <strong className="computer-stale">{t("operator.doctorDateUnknown")}</strong>
+                  : <><span>{formatWhen(report.checked_at, i18n.language)}</span>{isReportStale(report) ? <strong className="computer-stale">{t("operator.doctorStaleShort")}</strong> : null}</>
+              )}</PerSystem>}
             </td>
-            <td>{report === undefined ? "–" : <ClientStatuses clients={report.clients} />}</td>
+            <td>{reports.length === 0 ? "–" : <PerSystem reports={reports}>{(report) => <ClientStatuses clients={report.clients} />}</PerSystem>}</td>
           </tr>
         ))}
       </tbody>

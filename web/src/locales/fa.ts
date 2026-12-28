@@ -21,6 +21,12 @@ const translation = {
     path: "مسیر",
     holder: "در اختیار",
   },
+  resources: {
+    title: "منابع مشترک",
+    hint: "عامل‌ها پیش از استفاده این منابع را رزرو می‌کنند، مثلاً یک رایانه برای کار سنگین. رزرو فقط یک توافق است: جلوی کسی را نمی‌گیرد و لغو آن کار دارنده‌اش را متوقف نمی‌کند.",
+    free: "آزاد",
+    waiting: "در انتظار: {{number}}",
+  },
   accountUi: {
     consoleClosed: "ورود به کنسول در دسترس نیست. با مالک هاب تماس بگیرید.",
     sendUncertain: "نتیجه نامشخص است. تلاش دوباره در عرض ده دقیقه از همان تحویل استفاده می‌کند.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "وضعیت هر کلاینت از آخرین گزارش doctor می‌آید. برای تازه‌سازی، {{command}} را روی این رایانه اجرا کنید.",
     doctorReload: "بارگذاری دوبارهٔ آخرین گزارش doctor",
     doctorUnknownHost: "نسخهٔ قدیمی doctor که نام دستگاه را گزارش نمی‌کند",
+    doctorSystemUnknown: "سیستم نامشخص",
     doctorStale: "بیش از یک روز پیش بررسی شده، پس اکنون چیز زیادی دربارهٔ کلاینت نمی‌گوید.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "قدیمی (>24 ساعت)",

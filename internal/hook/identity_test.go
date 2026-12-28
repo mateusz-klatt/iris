@@ -71,7 +71,7 @@ func TestANoteIsSaidOnlyForANewerIdentity(t *testing.T) {
 		{pending(90, 1, 0), ""},
 		{pending(120, 1, 0), "Iris: 1 unread message."},
 		{pending(120, 2, 1), ""},
-		{hubclient.Attention{Unread: 1, Available: 2, HighWater: 9, Identity: hubclient.Identity{Known: true, Pending: true, Stream: "another stream", Cursor: 4}}, "Iris: 1 unread message; 2 paths you were refused are free."},
+		{hubclient.Attention{Unread: 1, Available: 2, HighWater: 9, Identity: hubclient.Identity{Known: true, Pending: true, Stream: "another stream", Cursor: 4}}, "Iris: 1 unread message; 2 claims you were refused are free."},
 		{hubclient.Attention{HighWater: 130, Identity: hubclient.Identity{Known: true}}, ""},
 	} {
 		got := prompt(step.at)

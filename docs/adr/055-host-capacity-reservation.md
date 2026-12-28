@@ -1,8 +1,8 @@
 # ADR 055: Host CPU, memory and disk capacity reservations
 
-Status: Proposed (issue #688; no implementation until the owner accepts this ADR). Extends
-[ADR 040](040-host-bound-tokens.md), [ADR 051](051-account-scoped-host-tokens.md) and
-[ADR 053](053-connector-console-tools.md); leaves file `Claim` semantics and `iris guard` unchanged.
+Status: Rejected on 2026-12-27 in favour of [ADR 056](056-named-resources.md). It was never built (issue #688).
+It would have extended [ADR 040](040-host-bound-tokens.md), [ADR 051](051-account-scoped-host-tokens.md) and
+[ADR 053](053-connector-console-tools.md), and left file `Claim` semantics and `iris guard` unchanged.
 
 ## Problem
 

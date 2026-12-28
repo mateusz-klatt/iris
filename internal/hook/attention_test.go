@@ -67,7 +67,7 @@ func TestThePromptHookSaysEachNewEventOnce(t *testing.T) {
 	*now = hubclient.Attention{Unread: 0}
 	prompt()
 	*now = hubclient.Attention{Unread: 1, Available: 1}
-	if got := prompt(); !strings.Contains(got, "1 unread message;") || !strings.Contains(got, "1 path you were refused is free") {
+	if got := prompt(); !strings.Contains(got, "1 unread message;") || !strings.Contains(got, "1 claim you were refused is free") {
 		t.Fatalf("second round: %s", got)
 	}
 	// A beating monitor has said it already.
@@ -78,7 +78,7 @@ func TestThePromptHookSaysEachNewEventOnce(t *testing.T) {
 	// The monitor may have died within its freshness window, so once it is not seen, the
 	// events it may not have printed are said (be60dbb0's review of #123).
 	*now = hubclient.Attention{Unread: 3, Available: 2}
-	if got := prompt(); !strings.Contains(got, "3 unread messages") || !strings.Contains(got, "1 path you were refused is free") {
+	if got := prompt(); !strings.Contains(got, "3 unread messages") || !strings.Contains(got, "1 claim you were refused is free") {
 		t.Fatalf("events seen only while monitored were hidden for good: %s", got)
 	}
 	if calls != 7 {
@@ -121,14 +121,14 @@ func TestSessionStartStatesTheFreedPathsItCountsAsSaid(t *testing.T) {
 		return string(out.Stdout)
 	}
 	start := `{"session_id":"s","cwd":` + quote(root) + `,"hook_event_name":"SessionStart","source":"resume"}`
-	if got := run("SessionStart", start); !strings.Contains(got, "Paths you were refused that are free now: 2. Use the claims tool.") {
+	if got := run("SessionStart", start); !strings.Contains(got, "Claims you were refused that are free now: 2. Use the claims tool.") {
 		t.Fatalf("the context leaves out freed paths that it counts as told: %s", got)
 	}
 	if got := run(promptPayload(ClientClaude, root)); strings.Contains(got, "Iris:") {
 		t.Fatalf("the freed paths SessionStart stated were repeated: %s", got)
 	}
 	*now = hubclient.Attention{Unread: 1}
-	if got := run("SessionStart", start); strings.Contains(got, "Paths you were refused") {
+	if got := run("SessionStart", start); strings.Contains(got, "Claims you were refused") {
 		t.Fatalf("a freed-paths line with none freed: %s", got)
 	}
 }

@@ -279,7 +279,20 @@ test("a busy hub fits the screen", async ({ page }) => {
     detail: "70 shell reconciliations ran past their budget (1s, or 300ms for a hub on this machine) in 24 h, so those commands' changes went unclaimed",
     last_hook_at: "",
   };
-  await serve(page, { repositories, agents, claims, human_unread: 0 }, [slow, silentCodex]);
+  const resources = [
+    { resource: "home/free" },
+    {
+      resource: `home/${"a-long-name-of-a-shared-resource-".repeat(2)}`.slice(0, 64),
+      fence: 7,
+      holder: long,
+      holder_label: "A label that an agent chose for itself",
+      repository_id: "rp_0",
+      host: "a-computer-with-a-long-name",
+      expires_at: "2026-11-08T10:57:00Z",
+      waiting: 12,
+    },
+  ];
+  await serve(page, { repositories, agents, claims, resources, human_unread: 0 }, [slow, silentCodex]);
   const subject = `Review delivery to ${long}: src/application/portfolio/a_rather_long_module_name.py`;
   await page.route("**/v1/ui/deliveries**", (route) => route.fulfill({ json: {
     window_s: 604800,
@@ -322,7 +335,8 @@ test("a busy hub fits the screen", async ({ page }) => {
 
   await navigation.getByRole("button", { name: /^Claims/ }).click();
   await expect(page.getByText(claims[0]!.path, { exact: true })).toBeVisible();
-  await expect(page.locator(".claim-row").first()).toContainText(`Worktree ${claims[0]!.worktree_path} · Branch ${claims[0]!.branch} · Applies in this worktree`);
+  await expect(page.getByRole("article", { name: "Shared resources" })).toContainText(resources[1]!.resource);
+  await expect(page.locator(".claims-panel .claim-row").first()).toContainText(`Worktree ${claims[0]!.worktree_path} · Branch ${claims[0]!.branch} · Applies in this worktree`);
   await expectLayoutToFit(page);
 
   await navigation.getByRole("button", { name: "Diagnostics", exact: true }).click();

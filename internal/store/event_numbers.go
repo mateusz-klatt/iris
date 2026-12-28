@@ -27,20 +27,29 @@ const (
  event_seq=MAX(event_seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='Event'),0)),
  pruned_through=MAX(pruned_through,COALESCE((SELECT MIN(seq) FROM Event)-1,(SELECT seq FROM sqlite_sequence WHERE name='Event'),0))`
 
-	sweepPruneMarksSQL = `WITH floor(agent_id,seq) AS MATERIALIZED (
+	// eventFloorSQL is how far all monitors of an agent have read.
+	eventFloorSQL = `WITH floor(agent_id,seq) AS MATERIALIZED (
  SELECT e.agent_id,MIN(c.seq) FROM Cursor c JOIN Execution e ON e.id=c.execution_id
  WHERE e.state='active' GROUP BY e.agent_id)
-UPDATE Agent SET pruned_through=gone.through FROM (
- SELECT agent_id,MAX(agent_seq) AS through FROM Event WHERE agent_id IS NOT NULL
- AND (created_ms<?1 OR (created_ms<?2 AND agent_seq<=(SELECT seq FROM floor WHERE floor.agent_id=Event.agent_id)))
+`
+
+	// agedEventSQL is whether an Event may go: it is older than ?1, or older than ?2 and no monitor
+	// waits for it.
+	agedEventSQL = `(created_ms<?1 OR (created_ms<?2 AND (agent_id IS NULL
+ OR agent_seq<=(SELECT seq FROM floor WHERE floor.agent_id=Event.agent_id))))`
+
+	// sweepListEventsSQL reads every Event, so it runs without the writer (#974). The two statements
+	// that change something look up the Events of its list, ?3, and check each one again, because a
+	// monitor can have gone back since.
+	sweepListEventsSQL = eventFloorSQL + `SELECT json_group_array(seq) FROM Event WHERE ` + agedEventSQL
+	listedEventSQL     = `seq IN (SELECT value FROM json_each(?3)) AND ` + agedEventSQL
+
+	sweepPruneMarksSQL = eventFloorSQL + `UPDATE Agent SET pruned_through=gone.through FROM (
+ SELECT agent_id,MAX(agent_seq) AS through FROM Event NOT INDEXED WHERE agent_id IS NOT NULL AND ` + listedEventSQL + `
  GROUP BY agent_id) AS gone
 WHERE gone.agent_id=Agent.id AND gone.through>Agent.pruned_through`
 
-	sweepDeleteEventsSQL = `WITH floor(agent_id,seq) AS MATERIALIZED (
- SELECT e.agent_id,MIN(c.seq) FROM Cursor c JOIN Execution e ON e.id=c.execution_id
- WHERE e.state='active' GROUP BY e.agent_id)
-DELETE FROM Event WHERE created_ms<?1 OR (created_ms<?2 AND (agent_id IS NULL
- OR agent_seq<=(SELECT seq FROM floor WHERE floor.agent_id=Event.agent_id)))`
+	sweepDeleteEventsSQL = eventFloorSQL + `DELETE FROM Event WHERE ` + listedEventSQL
 
 	prunePrefixMarksSQL = `UPDATE Agent SET pruned_through=gone.through FROM (
  SELECT agent_id,MAX(agent_seq) AS through FROM Event WHERE agent_id IS NOT NULL AND seq<=? GROUP BY agent_id

@@ -115,6 +115,10 @@ then to the other live claims, and finally to inactive agents. `peers_omitted` a
 `claims_omitted` count rows left out and appear only when their respective counts are positive.
 The arrays may be empty. These lists are for context. Claim checks use the hub's live records.
 
+With the lists, an answer to `"succession_proof":true` also has `resources` in the shape of
+`GET /v1/claims`, if there is any name and the computer may reserve one (ADR 056). Iris asks for that
+answer only with `session_succession`, which is off by default. Other sessions see the names in `claims`.
+
 With `"succession_proof":true` (and on `POST /v1/sessions/succeed/exact`), `capabilities`
 adds `"succession_proof"` (`["shell_scope","file_claims","batch_claims","succession_proof"]`) and the reply
 includes explicit classification metadata (`"prior_execution_id":null,"creation_source":"hook","creation_proof":"initial","hook_seen":true`).
@@ -623,6 +627,53 @@ returned. The same fields are on each claim in `GET /v1/ui/overview`. When the r
 caller's `execution_id`, the list also has that session's own live claims in other repositories,
 such as a submodule or another project's checkout it edits, each with its `repository_id` (#570).
 
+### Shared resources
+
+`POST /v1/claims/resource` reserves a shared resource by its name, in every project and also for a
+session outside git (ADR 056):
+
+```json
+{"execution_id":"ex_...","generation":1,"key":"...","resource":"home/heavy","new":false,"ttl_s":3600}
+```
+
+`resource` has 1 to 64 characters: parts of `a-z`, `0-9`, `.`, `_` and `-` that start with a letter or
+a digit, joined by `/`. Capital letters are folded. `ttl_s` is 1 to 14400, and 0 or left out means
+3600. `new` lets the call create a name that doesn't exist, and changes nothing for one that does.
+
+```json
+{"resource":"home/heavy","fence":12,"token":"...","expires_at":"2026-12-28T13:00:00Z"}
+```
+
+The answer has `"new":true` if the call created the name, and `"renewed":true` if the caller held it
+already. A renewal keeps the fence, and its time counts from now. If the caller is a subagent and
+its parent session holds the name, the answer is `{"resource","covered_by","expires_at"}` with the
+parent's name and without a fence: the subagent may work under that reservation and can't release
+it.
+
+| Error | When | `details` |
+| --- | --- | --- |
+| `404 unknown_resource` | the name doesn't exist and `new` isn't set | `resource`, and `known` with the names that exist |
+| `409 conflict` | another session holds it, also a sibling or the caller's own subagent | `resource`, `holder`, `host`, `expires_at` |
+| `403 forbidden` | a member's computer asks | |
+| `413 too_large` | the name would be the 101st | `limit`: `"resource_limit"` |
+| `413 too_large` | the caller already has 500 live claims, reservations among them | `limit`: `"claim_limit"` |
+
+After a `conflict` the caller waits until one hour after the end that the reservation had then. A
+renewal moves the wait on. When the name is free, everyone who waits gets `claim_available`, and the
+first to ask gets it. An older hub answers `404 not_found` (`unknown API route`), and the MCP tool
+says that the hub is older.
+
+`GET /v1/claims` has `resources` beside `claims`, with every known name, sorted. It is left out if
+there is no name, and for a member's computer. No resource is ever in `claims`:
+
+```json
+{"resources":[
+  {"resource":"home/browser-9222"},
+  {"resource":"home/heavy","holder":"claude-home-api","host":"home","expires_at":"...","waiting":2}]}
+```
+
+A free name has only `resource`. `waiting` is there above 0, and `fence` only for the caller's own.
+`POST /v1/claims/release` gives a resource back like any claim, also with `"all":true`.
 
 ### Delegate claim release
 
@@ -925,7 +976,10 @@ route and answers `404 not_found`, "unknown API route".
 hub: `{"clients":{"codex":"2026-11-07T21:00:00Z"}}`. A hook counts when it registers a session,
 claims a path automatically or reconciles a shell command. A heartbeat from the MCP shim or the
 monitor does not, so this is the last hook, not the last sign of life. A client whose hooks never
-reached the hub is absent. `iris doctor` puts it in each row's `last_hook_at`.
+reached the hub is absent. `iris doctor` puts it in each row's `last_hook_at`. Windows and WSL on one
+computer can share a host name, so doctor adds `&platform=`, its own system. The hub then leaves out the
+sessions of the other one: a folder with a drive letter or two leading slashes is on Windows, and any
+other isn't. A session without a folder counts for both.
 
 `GET /v1/status` returns only `{"status":"ok"}` without a valid bearer token. With a valid
 bearer token it returns version, stream id and boot epoch. With the owner's token it also
@@ -1389,8 +1443,15 @@ queries remain scoped by current grants in the store transaction.
  "claims":[{"fence":1,"repository_id":"rp_...","path":"...","kind":"exact","holder":"...",
             "origin":"auto","expires_at":"...","worktree_path":"...","branch":"main","host":"...",
             "effective_scope":"repository"}],
+ "resources":[{"resource":"home/heavy","holder":"...","holder_id":"ag_...","repository_id":"rp_...",
+               "host":"home","expires_at":"...","waiting":2,"fence":12}],
  "human_unread":0}
 ```
+
+`resources` lists every shared resource for an operator (ADR 056), sorted by name, and `[]` if there
+is none. A free one has only `resource`. `repository_id` is the holder's own project, and
+`holder_label` and `waiting` are there only with a value. The key is missing for a member and on an
+older hub.
 
 An agent may also carry `label` and `tone` (ADR 044). Both are omitted when empty.
 `label` is a plain-text display name, not an address and not unique. `tone` is one of
@@ -1449,7 +1510,7 @@ it has not. Fleet's quiet filter reads `hook_seen` and `last_sent` only. A heart
 session with neither `hook_seen` nor `last_sent` yet is not counted as quiet.
 There is no wall-clock start on an execution to measure from before that. The console's Fleet →
 Agents table shows the three session times under **Session activity**, separately from **Host doctor**,
-which shows the host's last `iris doctor` row for `(host, client)` with its `checked_at` timestamp, >24 h staleness
+which shows the host's last `iris doctor` row for `(host, platform, client)` with its `checked_at` timestamp, >24 h staleness
 fading, detail tooltip, and a distinct label when `status` is `silent` only because a hook failed
 open in the last 24 h. Host doctor findings (including `needs_human` or 24 h fail-open warnings)
 describe the host's last doctor run, never the live state of an individual running session or
@@ -1702,19 +1763,27 @@ way back to unread.
 Losing access hides this mail and its mark; regaining access shows both as they were and announces
 nothing. After `iris admin merge`, the repository that counts is the one merged into.
 
-`POST /v1/ui/claims/{fence}/revoke` revokes any claim.
+`POST /v1/ui/claims/{fence}/revoke` revokes any claim, also the reservation of a shared resource.
+
+`POST /v1/ui/resources/remove` takes `{"resource":"home/heavy"}` and removes the name (ADR 056). Only an
+operator may call it. A name that is held is a `conflict`, and one that doesn't exist is
+`unknown_resource`.
 
 `GET /v1/ui/doctor` returns each host's last report, which `iris doctor` stored with `PUT /v1/ui/doctor`
 (ADR 007):
 
 ```json
-{"hosts":[{"host":"mac","checked_at":"...","last_seen":"...","clients":[{"client":"codex","version":"...",
+{"hosts":[{"host":"mac","platform":"darwin","checked_at":"...","last_seen":"...","clients":[{"client":"codex","version":"...",
   "status":"needs_human","detail":"Review hooks once in /hooks","last_hook_at":"..."}]}],
  "unreported":[{"host":"tower","last_seen":"..."}]}
 ```
 
-A `PUT` carries `host`, the machine's name as its hooks give it, and replaces that host's report
-only. One from a doctor too old to send `host` is kept under `unknown`, so it never replaces a real
+A `PUT` carries `host`, the machine's name as its hooks give it, and `platform`, the system: `darwin`,
+`linux` or `windows`. Windows and WSL on one computer can share a host name, so `hosts` has an entry for
+each platform that reported, sorted by host and then by platform. A `PUT` replaces the report of its host
+and platform, and one of that host without a platform, which a doctor up to v1.8.2 or on another system
+sent. Such a report has no `platform`, comes first among its host's and replaces no other platform's.
+One from a doctor too old to send `host` is kept under `unknown`, so it never replaces a real
 host's. A host that never reported is absent from `hosts`. The console greys a report checked more than
 24 hours ago. `last_seen` comes from the hub, not from the report. It is the newest time that the hub
 recorded for any session on that host, live or ended: a heartbeat, a hook that counts for
@@ -2532,7 +2601,9 @@ itself exceeds the 1,984 KiB limit, retry `claims` with a smaller `limit` and th
 cursor.
 
 `claims` lists or looks up unrevoked live claims in readable repositories without touching `Message`
-or `Delivery`. Liveness of both the holding session and the claim (`expires_at`) is evaluated from
+or `Delivery`. For an operator the first page also has `resources`, as in `GET /v1/ui/overview` but
+without `fence`, and with `resource`, `holder`, `host` and `holder_label` inside `untrusted_data`.
+Filters don't change that list, and no resource is among the claims. Liveness of both the holding session and the claim (`expires_at`) is evaluated from
 stored deadlines at the page's `as_of` snapshot, without running expiry or predicting stall credit.
 Filters (`repository_id`, `agent_id`, exact `holder` name, relative POSIX `path` or `path_prefix`
 evaluated under each repository's `sensitive` or Unicode caseless `folded` case policy without SQL

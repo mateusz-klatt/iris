@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -45,7 +46,10 @@ const (
 type Report struct {
 	// Host is this machine's name as its hooks give it, so the hub keeps this report beside
 	// other hosts' instead of over them (ADR 007).
-	Host      string         `json:"host"`
+	Host string `json:"host"`
+	// Platform is the system that this doctor ran on, as Go names it. Windows and WSL on one computer
+	// can share its name, and the hub keeps a report of each (#987).
+	Platform  string         `json:"platform"`
 	CheckedAt time.Time      `json:"checked_at"`
 	Clients   []ClientReport `json:"clients"`
 	// CurrentDamagedEndMarkers counts the local scan's findings without their paths or clients.
@@ -249,7 +253,7 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 		res.hostRepair = "Save the ID the token is bound to with iris setup --host-id ID (docs/deploy.md), or ask the Iris owner to enroll this host."
 	}
 	res.Report.CheckedAt = opt.Now().UTC()
-	res.Report.Host = host
+	res.Report.Host, res.Report.Platform = host, runtime.GOOS
 	for _, c := range integrate.All() {
 		res.Report.Clients = append(res.Report.Clients, checkClient(ctx, opt, c))
 	}
@@ -787,9 +791,9 @@ func localObservationDisplay(kind, path string) string {
 }
 
 // unusableHint says what doctor's own evidence makes of calls that named a session without a
-// usable Execution (ADR 017). The hub knows when a hook of this client from this host last
+// usable Execution (ADR 017). The hub knows when a hook of this client from this system last
 // reached it, and seen is that answer, or nil when doctor could not ask. Hooks that never ran
-// call for the review in /hooks. A hook that did run on this host makes the review an unlikely
+// call for the review in /hooks. A hook that did run on this system makes the review an unlikely
 // fix, so doctor names the other causes instead: the hub restarted and the session had not
 // reattached, or the client named a session its hooks did not register, which the shim cannot
 // bind. The hub's evidence is per host and client, not per session, so doctor also says that a
@@ -803,11 +807,11 @@ func unusableHint(row *ClientReport, seen map[string]string, now time.Time) {
 	var hint string
 	switch {
 	case seen == nil || last != "" && err != nil:
-		hint = "doctor could not learn when a Codex hook from this host last reached the hub. It cannot tell whether the hooks need review in /hooks, or whether they run and the cause is a hub restart or calls that name a session the hooks did not register"
+		hint = "doctor could not learn when a Codex hook from this system last reached the hub. It cannot tell whether the hooks need review in /hooks, or whether they run and the cause is a hub restart or calls that name a session the hooks did not register"
 	case last == "" || now.Sub(at) > failureWindow:
-		hint = "no Codex hook from this host reached the hub in those 24 h, so the hooks may not run: review them once in /hooks"
+		hint = "no Codex hook from this system reached the hub in those 24 h, so the hooks may not run: review them once in /hooks"
 	default:
-		hint = "a Codex hook from this host reached the hub at " + last + ", so hooks run here. Either the hub restarted and that session had not reattached, or this Codex gives its tool calls a different session id from the one it gives its hooks; in that case this version of Iris cannot bind the session the calls name. A session whose own hooks did not run while other sessions' hooks did looks the same to doctor"
+		hint = "a Codex hook from this system reached the hub at " + last + ", so hooks run here. Either the hub restarted and that session had not reattached, or this Codex gives its tool calls a different session id from the one it gives its hooks; in that case this version of Iris cannot bind the session the calls name. A session whose own hooks did not run while other sessions' hooks did looks the same to doctor"
 	}
 	row.Detail = joinDetail(row.Detail, hint)
 }
@@ -1249,7 +1253,7 @@ func describeVersion(version string, err error) string {
 // registered, an automatic claim or a shell reconcile, never a heartbeat (gap review C4). A
 // hub that cannot say, being older, unreachable or refusing, leaves every client unknown.
 func lastHooks(ctx context.Context, base, token, host string, hc *http.Client) map[string]string {
-	res, err := hubRequest(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v1/hooks/seen?"+url.Values{"host": {host}}.Encode(), token, nil, hc)
+	res, err := hubRequest(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v1/hooks/seen?"+url.Values{"host": {host}, "platform": {runtime.GOOS}}.Encode(), token, nil, hc)
 	if err != nil {
 		return nil
 	}

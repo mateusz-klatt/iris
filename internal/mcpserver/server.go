@@ -47,6 +47,8 @@ type Input struct {
 	Kind      string      `json:"kind,omitempty"`
 	Path      string      `json:"path,omitempty"`
 	RepoWide  bool        `json:"repo_wide,omitempty"`
+	Resource  string      `json:"resource,omitempty"`
+	New       bool        `json:"new,omitempty"`
 	TTLS      int         `json:"ttl_s,omitempty"`
 	Fence     int64       `json:"fence,omitempty"`
 	Token     string      `json:"token,omitempty"`
@@ -175,13 +177,15 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			"before": "next from the previous page.",
 			"limit":  "Votes in a page, 20 by default and 50 at most.",
 		}, nil, nil, nil, reads},
-		{"claim", "Claim one exact path or prefix (kind and path), or several in one all-or-nothing batch (claims). Claims are advisory outside mediated actions.", map[string]string{"kind": "string", "path": "string", "claims": "array", "repo_wide": "boolean", "ttl_s": "integer", "key": "string"}, map[string]string{
+		{"claim", "Claim one exact path or prefix (kind and path), several in one all-or-nothing batch (claims), or one shared resource (resource). Claims are advisory outside mediated actions.", map[string]string{"kind": "string", "path": "string", "claims": "array", "repo_wide": "boolean", "resource": "string", "new": "boolean", "ttl_s": "integer", "key": "string"}, map[string]string{
 			"kind":      "Claim kind for a single-path claim (\"exact\" or \"prefix\").",
 			"path":      "Repository-relative POSIX path for a single-path claim.",
 			"claims":    "List of {kind, path} entries (up to 100) to claim all-or-nothing in one call. Cannot be combined with kind or path.",
 			"repo_wide": "Allow empty prefix \".\" to claim an entire repository.",
-			"ttl_s":     "Optional claim expiry in seconds.",
-			"key":       "Optional idempotency key for retrying the same request.",
+			"resource":  "Name of a shared resource, such as a computer for heavy work or a browser, instead of kind, path and claims. One session holds it at a time, and the claims tool lists the known names. Claim it before the work starts, make the same call again before it expires if you need it longer, and release it when the work ends. Stop the work if you lose it: Iris stops nothing by itself. If the answer has covered_by, your parent session holds it: you may work under its claim, and there is nothing for you to release.",
+			"new":       "Set to true to add a resource name that the hub doesn't know yet. Without it an unknown name is refused with the known ones, so a typing error claims nothing.",
+			"ttl_s":     "Optional claim expiry in seconds. A resource always expires: after 3600 by default, 14400 at most.",
+			"key":       "Optional idempotency key for retrying the same request. Keeping a resource longer is a new request, so leave it out or pass another one.",
 		}, nil, map[string]map[string]any{
 			"claims": {
 				"type":                 "object",
@@ -196,12 +200,12 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 		{"release", "Release one claim by fence or all of this Execution's claims with all=true. Pass a positive fence or all=true; token optionally validates the supplied fence and cannot be passed without fence.", map[string]string{"fence": "integer", "token": "string", "all": "boolean"}, map[string]string{
 			"fence": "Positive claim fence ID to release. Required unless all is true.",
 			"token": "Optional fence token that validates the supplied fence; cannot be used without fence.",
-			"all":   "Set to true to release all live claims held by this Execution instead of a single fence.",
+			"all":   "Set to true to release all live claims held by this Execution, shared resources too, instead of a single fence.",
 		}, nil, nil, nil, writes(true, true)},
 		{"invite_claim_delegate", "Invite a delegate Execution in this opted-in repository. The hub stores nothing and answers alike for any target; it checks the delegate when it accepts. Keep the release credential private and pass only the invitation to the intended delegate through trusted runner input.", map[string]string{"delegate_execution_id": "string"}, nil, nil, nil, []string{"delegate_execution_id"}, writes(false, false)},
 		{"accept_claim_parent", "Accept a hub-issued invitation for this Execution. The direct parent may then release your automatic claims in repositories with worktree scope.", map[string]string{"token": "string"}, nil, nil, nil, []string{"token"}, writes(false, true)},
 		{"release_delegate_claims", "Release an accepted delegate's automatic claims in opted-in repositories. Use the release credential returned by invite_claim_delegate.", map[string]string{"delegate_execution_id": "string", "token": "string"}, nil, nil, nil, []string{"delegate_execution_id", "token"}, writes(true, true)},
-		{"claims", "List live claims in this repository, and your own in other repositories with their repository_id.", nil, nil, nil, nil, nil, reads},
+		{"claims", "List live claims in this repository, and your own in other repositories with their repository_id. resources lists the shared resources of the whole hub: one without a holder is free.", nil, nil, nil, nil, nil, reads},
 		{"watch_ticket", "Get a short-lived single-use attention socket ticket.", nil, nil, nil, nil, nil, writes(false, false)},
 		{"set_agent_presence", "Set or clear this agent's console label and tone; an empty string clears that value.", map[string]string{"label": "string", "tone": "string"}, map[string]string{
 			"label": "Single-line plain-text display name for the console (at most 40 Unicode characters), or \"\" to clear.",
@@ -254,7 +258,7 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			}
 			if err != nil {
 				notice := ""
-				if spec.name == "claim" && hubclient.IsCode(err, "conflict") {
+				if spec.name == "claim" && (hubclient.IsCode(err, "conflict") || hubclient.IsCode(err, "unknown_resource")) {
 					notice = untrusted.FleetNotice
 				}
 				return toolErrorWithNotice(err, successionOnAtReply(ctx, resolver), notice), nil
@@ -519,9 +523,19 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		q.Set("before", in.Before)
 		q.Set("limit", fmtInt(in.Limit))
 	case "claim":
+		body["key"] = in.Key
+		if in.Resource != "" {
+			if err := resourceClaim(body, in); err != nil {
+				return nil, err
+			}
+			path = resourcePath
+			break
+		}
+		if in.New {
+			return nil, &hubclient.Error{Code: "bad_request", Message: "new adds the name of a resource: pass it together with resource"}
+		}
 		body["ttl_s"] = in.TTLS
 		body["repo_wide"] = in.RepoWide
-		body["key"] = in.Key
 		if in.Claims != nil {
 			if in.Kind != "" || in.Path != "" {
 				return nil, &hubclient.Error{Code: "bad_request", Message: "pass either claims or kind and path, not both"}
@@ -740,6 +754,9 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 	if err != nil && (keyed || name == "claim") {
 		if path == "/v1/claims/batch" && hubclient.OlderHub(err) {
 			err = olderHubBatchError()
+		}
+		if path == resourcePath && hubclient.OlderHub(err) {
+			err = olderHubResourceError()
 		}
 		var typed *hubclient.Error
 		if errors.As(err, &typed) {

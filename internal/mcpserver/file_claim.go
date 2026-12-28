@@ -26,7 +26,7 @@ func validateExplicitClaimPath(raw, kind string, wide bool) error {
 func outsideGitError() error {
 	return &hubclient.Error{
 		Code:    "outside_git",
-		Message: "this session runs outside any git checkout, so it takes no claims; start a session in the checkout to claim its files",
+		Message: "this session runs outside any git checkout, so it can claim a shared resource and no files; start a session in the checkout to claim its files",
 	}
 }
 
@@ -89,7 +89,7 @@ func placeCheckout(b binding.Bound, raw string, places map[string]gitinfo.Repo) 
 // the submodule's directory itself included, stays with the session's repository, as does one that
 // does not stay inside the worktree, and any path an older hub or an older binding cannot place.
 //
-// A session outside git takes no claim at all, so its claim is refused before the filesystem is
+// A session outside git takes no claim on a path, so its claim is refused before the filesystem is
 // read, as the hub would refuse it (ADR 034).
 func fileClaim(b binding.Bound, raw string) (map[string]any, bool, error) {
 	place, prefix, ok, err := placeCheckout(b, raw, nil)

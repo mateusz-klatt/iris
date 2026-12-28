@@ -133,6 +133,12 @@ const resources = {
         path: "Path",
         holder: "Held by",
       },
+      resources: {
+        title: "Shared resources",
+        hint: "Agents reserve these before they use them, for example a computer for heavy work. A reservation is only an agreement: it keeps nobody out, and revoking it does not stop the holder's work.",
+        free: "Free",
+        waiting: "Waiting: {{number}}",
+      },
       accountUi: {
         consoleClosed: "Console sign-in is unavailable. Contact the hub owner.",
         sendUncertain: "The result is unknown. Retrying within ten minutes uses the same delivery.",
@@ -287,6 +293,7 @@ const resources = {
         doctorHint: "Each client's status comes from the last doctor report. Run {{command}} on this computer to refresh it.",
         doctorReload: "Reload the last doctor report",
         doctorUnknownHost: "A doctor too old to name its machine",
+        doctorSystemUnknown: "System unknown",
         doctorStale: "Checked more than a day ago, so this says little about the client now.",
         doctorStaleShort: "Stale (>24 h)",
         doctorComputer: "Computer",

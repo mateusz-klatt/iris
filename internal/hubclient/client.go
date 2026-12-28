@@ -49,25 +49,27 @@ func (r SessionRequest) omitSessionLists() bool { return r.OmitSessionLists }
 
 // SessionResponse is the registration result.
 type SessionResponse struct {
-	ExecutionID   string    `json:"execution_id"`
-	Generation    int       `json:"generation"`
-	Handle        string    `json:"handle"`
-	RepositoryID  string    `json:"repository_id"`
-	Agent         Agent     `json:"agent"`
-	SessionID     string    `json:"session_id,omitempty"`
-	LeaseMS       int64     `json:"lease_ms"`
-	Peers         []Peer    `json:"peers"`
-	Claims        []Claim   `json:"claims"`
-	PeersOmitted  int       `json:"peers_omitted,omitempty"`
-	ClaimsOmitted int       `json:"claims_omitted,omitempty"`
-	Unread        int       `json:"unread"`
-	Attention     Attention `json:"attention"`
+	ExecutionID  string  `json:"execution_id"`
+	Generation   int     `json:"generation"`
+	Handle       string  `json:"handle"`
+	RepositoryID string  `json:"repository_id"`
+	Agent        Agent   `json:"agent"`
+	SessionID    string  `json:"session_id,omitempty"`
+	LeaseMS      int64   `json:"lease_ms"`
+	Peers        []Peer  `json:"peers"`
+	Claims       []Claim `json:"claims"`
+	// Resources is empty when the hub knows no name, and from an older hub.
+	Resources     []Resource `json:"resources,omitempty"`
+	PeersOmitted  int        `json:"peers_omitted,omitempty"`
+	ClaimsOmitted int        `json:"claims_omitted,omitempty"`
+	Unread        int        `json:"unread"`
+	Attention     Attention  `json:"attention"`
 	// Capabilities names what the hub accepts beyond version one; see ShellScopeCapable.
 	Capabilities []string `json:"capabilities"`
 	// Worktree is the Execution's own worktree, as the hub recorded it; an older hub names none.
 	Worktree string `json:"worktree,omitempty"`
 	// OutsideGit says the Execution belongs to its host's context of sessions outside git, which
-	// takes no claim (ADR 034). An older hub never says so.
+	// takes no claim on a path (ADR 034). An older hub never says so.
 	OutsideGit bool `json:"outside_git,omitempty"`
 	Provenance
 }
@@ -134,6 +136,14 @@ type Claim struct {
 	Holder    string `json:"holder"`
 	Origin    string `json:"origin"`
 	ExpiresAt string `json:"expires_at"`
+}
+
+// Resource is a shared resource of the hub, such as a computer for heavy work (ADR 056). One
+// without a holder is free.
+type Resource struct {
+	Name      string `json:"resource"`
+	Holder    string `json:"holder,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 // TouchRequest is the body of POST /v1/claims/touch.

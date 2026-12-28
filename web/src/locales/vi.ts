@@ -21,6 +21,12 @@ const translation = {
     path: "Đường dẫn",
     holder: "Được giữ bởi",
   },
+  resources: {
+    title: "Tài nguyên dùng chung",
+    hint: "Tác nhân đặt giữ các tài nguyên này trước khi dùng, ví dụ một máy tính cho công việc nặng. Đặt giữ chỉ là thỏa thuận: không ngăn ai sử dụng, và việc thu hồi không làm dừng công việc của bên đang giữ.",
+    free: "Còn trống",
+    waiting: "Đang chờ: {{number}}",
+  },
   accountUi: {
     consoleClosed: "Đăng nhập vào bảng điều khiển không khả dụng. Hãy liên hệ với chủ sở hữu hub.",
     sendUncertain: "Chưa biết kết quả. Thử lại trong vòng mười phút sẽ sử dụng cùng một lượt chuyển tin.",
@@ -176,6 +182,7 @@ const translation = {
     doctorHint: "Trạng thái của mỗi ứng dụng khách lấy từ báo cáo doctor gần nhất. Chạy {{command}} trên máy tính này để làm mới.",
     doctorReload: "Tải lại báo cáo doctor gần nhất",
     doctorUnknownHost: "Một doctor quá cũ để nêu tên máy của nó",
+    doctorSystemUnknown: "Không rõ hệ thống",
     doctorStale: "Đã kiểm tra hơn một ngày trước nên cho biết rất ít về trạng thái hiện tại của ứng dụng khách.",
     // Fleet telemetry and host doctor labels machine-translated on 2026-11-22; not yet reviewed by a native speaker.
     doctorStaleShort: "Cũ (>24 giờ)",

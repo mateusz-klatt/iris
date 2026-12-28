@@ -263,7 +263,7 @@ func (t *transaction) replaceConsoleAccess(accountID string, expectedRevision in
 	for _, grant := range grants {
 		// An open editor can still offer a repository that was forgotten or merged since it loaded.
 		var known bool
-		if err = t.row("SELECT EXISTS(SELECT 1 FROM Repository WHERE id=?)", grant.RepositoryID).Scan(&known); err != nil {
+		if err = t.row("SELECT EXISTS(SELECT 1 FROM Repository WHERE id=? AND "+notResources("id")+")", grant.RepositoryID).Scan(&known); err != nil {
 			return ConsoleAccount{}, err
 		}
 		if !known {

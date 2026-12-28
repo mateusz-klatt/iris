@@ -49,7 +49,7 @@ func (t *transaction) connectorRepositories(out map[string]any, identityOnly boo
 	rows, err := t.rows(`SELECT r.id,r.name,CASE WHEN ?='operator' THEN 'rw' ELSE
  COALESCE((SELECT mode FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=r.id),'') END,
  r.auto_claim_scope,COALESCE((SELECT MAX(substr(alias,?)) FROM RepositoryAlias WHERE repository_id=r.id AND substr(alias,1,?)=?),'')
- FROM Repository r WHERE `+scope+` ORDER BY r.id LIMIT ?`,
+ FROM Repository r WHERE `+scope+` AND `+notResources("r.id")+` ORDER BY r.id LIMIT ?`,
 		append(append([]any{t.console.Role, t.console.ID, len(outsidePrefix) + 1, len(outsidePrefix), outsidePrefix}, args...), connectorFleetLimit+1)...)
 	if err != nil {
 		return nil, err
