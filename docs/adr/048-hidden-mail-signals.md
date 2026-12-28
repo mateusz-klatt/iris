@@ -53,8 +53,9 @@ the same, so the sound can be that of another visible sender.
 `Agent` gets `event_seq` and `pruned_through` counters, and `Event` gets a nullable `agent_seq`
 with unique index `event_agent_seq(agent_id, agent_seq)`. An event for an agent raises that agent's
 counter in the same transaction (`UPDATE Agent ... RETURNING event_seq`) and takes its value;
-`repoEvent` advances every non-retired agent in the repository inside the same statement. The
-global `Event.seq` stays inside the hub.
+`repoEvent` advances every non-retired agent in the repository inside the same statement. (Since
+v1.9.1 nothing writes an event to a whole repository, and `repoEvent` is gone, #974.) The global
+`Event.seq` stays inside the hub.
 
 - **What uses the new numbers:** event cursors, `high_water`, the attention identity,
   `Delivery.attention_seq`, the saved cursors of monitors, and the queries for replay and freed paths.

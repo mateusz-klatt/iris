@@ -305,6 +305,11 @@ func TestIdleWatchReceivesClaimExpiryWithoutTraffic(t *testing.T) {
 		claim := authority(a)
 		claim["key"], claim["kind"], claim["path"], claim["ttl_s"] = "short-claim", "exact", "expires.go", 2
 		request(t, server, http.MethodPost, "/v1/claims", claim, http.StatusOK)
+		edit := authority(b)
+		edit["tool_call_id"], edit["paths"] = "edit", []string{"expires.go"}
+		if out := request(t, server, http.MethodPost, "/v1/claims/touch", edit, http.StatusOK); out["action"] != "deny" {
+			t.Fatal("b got the path and does not wait for it", out)
+		}
 		before, err := h.store.Call(t.Context(), "events", store.Request{ExecutionID: b["execution_id"].(string)})
 		if err != nil {
 			t.Fatal(err)
@@ -314,13 +319,46 @@ func TestIdleWatchReceivesClaimExpiryWithoutTraffic(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
 		frames, closed, err := socket.snapshot()
-		if closed || len(frames) != 1 || len(frames[0]) != 3 || frames[0]["kind"] != "claim_released" {
+		if closed || len(frames) != 1 || len(frames[0]) != 3 || frames[0]["kind"] != "claim_available" {
 			t.Fatalf("claim expiry was not committed and announced without API traffic: %v %v %v", frames, closed, err)
 		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		if frames, closed, err := socket.snapshot(); closed || len(frames) != 1 {
 			t.Fatalf("claim expiry was announced more than once: %v %v %v", frames, closed, err)
+		}
+	})
+}
+
+// A release that nobody waited for is written to no agent, so a monitor has nothing to send. An open
+// console shows it all the same, and without waiting for the next sweep.
+func TestIdleConsoleSeesAReleaseThatNoMonitorIsSent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, server := idleMemoryHub(t)
+		a, b := register(t, server, 1), register(t, server, 2)
+		h.console = newConsoleAuth(make([]byte, 32))
+		_, cookie, _ := routeConsoleAccount(t, h, "Release operator", "operator")
+		claim := authority(a)
+		claim["key"], claim["kind"], claim["path"] = "held", "exact", "a.go"
+		request(t, server, http.MethodPost, "/v1/claims", claim, http.StatusOK)
+		console, monitors := idleNamedConsole(t, server, cookie), []*idleMemorySocket{
+			idleWatch(t, server, a["execution_id"], 0), idleWatch(t, server, b["execution_id"], 0),
+		}
+		synctest.Wait()
+		shown, _, _ := console.snapshot()
+
+		release := authority(a)
+		release["all"] = true
+		request(t, server, http.MethodPost, "/v1/claims/release", release, http.StatusOK)
+		time.Sleep(500 * time.Millisecond) // the streams' shared delay after a commit, on the virtual clock
+		synctest.Wait()
+		if frames, closed, err := console.snapshot(); closed || len(frames) != len(shown)+1 || frames[len(shown)]["kind"] != "changed" {
+			t.Fatalf("the console was not told of the release: %v, before %v, closed %v %v", frames, shown, closed, err)
+		}
+		for _, monitor := range monitors {
+			if frames, closed, err := monitor.snapshot(); closed || len(frames) != 0 {
+				t.Fatalf("a monitor was sent a release nobody waited for: %v %v %v", frames, closed, err)
+			}
 		}
 	})
 }

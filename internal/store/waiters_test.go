@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -37,19 +38,83 @@ func releaseAll(r Request) Request {
 	return r
 }
 
-func TestAReleaseWithoutAWaiterWakesNobody(t *testing.T) {
-	s, _, _ := testStore(t)
-	holder, _ := session(t, s, 1)
-	other, _ := session(t, s, 2)
-	call(t, s, "touch", touchAt(holder, "t1", "a.go"))
-	call(t, s, "release", releaseAll(holder))
-	if woken(t, s, holder) != 0 || woken(t, s, other) != 0 {
-		t.Fatal("a release woke a session that waited for nothing")
+// However a claim ends, no agent gets an event unless it waited for the path. One for each of them was
+// most of the hub's work in a repository with hundreds of mailboxes (#974). The console sees the claims
+// themselves, so it hears of every end at once.
+func TestAClaimEndsWithoutAnEventForAnyAgent(t *testing.T) {
+	for name, end := range map[string]func(*Store, *fakeClock, Request, int64) error{
+		"its session releases it": func(s *Store, _ *fakeClock, holder Request, _ int64) error {
+			_, err := s.Call(t.Context(), "release", releaseAll(holder))
+			return err
+		},
+		"a person revokes it": func(s *Store, _ *fakeClock, _ Request, fence int64) error {
+			_, err := s.Call(t.Context(), "ui_revoke", Request{Fence: fence})
+			return err
+		},
+		"it expires": func(s *Store, clock *fakeClock, _ Request, _ int64) error {
+			clock.advance(2 * time.Second)
+			_, err := s.Call(t.Context(), "expire", Request{})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, clock, _ := testStore(t)
+			holder, joined := session(t, s, 1)
+			session(t, s, 2)
+			reader := createTestConsoleAccount(t, s, "Reader", "member")
+			giveReadGrant(t, s, reader, joined["repository_id"].(string), "ro")
+			held := holder
+			held.Key, held.Path, held.Kind, held.TTLS = "held", "a.go", "exact", 1
+			fence := call(t, s, "claim", held)["fence"].(int64)
+
+			numbers := func() [2]int {
+				return [2]int{rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE agent_id IS NOT NULL"), rowCount(t, s, "SELECT SUM(event_seq) FROM Agent")}
+			}
+			before, revision, changes := numbers(), consoleRevision(t, s, reader), s.Changes()
+			if err := end(s, clock, holder, fence); err != nil {
+				t.Fatal(err)
+			}
+			if live := rowCount(t, s, "SELECT COUNT(*) FROM Claim WHERE revoked_ms IS NULL"); live != 0 {
+				t.Fatal("the claim still holds the path")
+			}
+			if after := numbers(); after != before {
+				t.Fatalf("agents got an event for a claim that nobody waited for: %v, before %v", after, before)
+			}
+			if consoleRevision(t, s, reader) <= revision {
+				t.Fatal("the console still shows the claim")
+			}
+			select {
+			case <-changes:
+			default:
+				t.Fatal("no open stream was told that something changed")
+			}
+		})
 	}
-	// The release is still an event for everyone, for the console and the claims tool.
-	var all int
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM Event WHERE kind='claim_released'").Scan(&all); err != nil || all != 2 {
-		t.Fatal(all, err)
+}
+
+// An older hub wrote each release to every agent, and those rows stay for a week after the upgrade. A
+// client that was away reads them in their place, before its mail, and needs no reset.
+func TestAReleaseThatAnOlderHubWroteIsReadInItsPlace(t *testing.T) {
+	s, _, _ := testStore(t)
+	sender, _ := session(t, s, 1)
+	behind, joined := session(t, s, 2)
+	behind.After = call(t, s, "events", behind)["high_water"].(int64)
+	for range 3 {
+		execAll(t, s, "UPDATE Agent SET event_seq=event_seq+1",
+			"INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT 'claim_released',id,'1',0,event_seq FROM Agent")
+	}
+	call(t, s, "messages", sendTo(sender, "after", "x", agentName(joined)))
+
+	out := call(t, s, "events", behind)
+	var got []string
+	for i, event := range out["events"].([]map[string]any) {
+		if event["cursor"] != behind.After+int64(i)+1 {
+			t.Fatalf("event %d has the number %v, the client stood at %d", i, event["cursor"], behind.After)
+		}
+		got = append(got, event["kind"].(string))
+	}
+	if want := []string{"claim_released", "claim_released", "claim_released", "inbox_changed"}; !slices.Equal(got, want) || out["reset"] != nil || out["high_water"] != behind.After+4 {
+		t.Fatalf("the client read %v, reset %v, high water %v after %d", got, out["reset"], out["high_water"], behind.After)
 	}
 }
 

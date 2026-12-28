@@ -30,6 +30,7 @@ type restoringHub struct {
 	server  *httptest.Server
 	current atomic.Pointer[hub.Hub]
 	paused  atomic.Bool
+	path    string // of the restored copy
 	mu      sync.Mutex
 	streams []net.Conn
 }
@@ -83,6 +84,7 @@ func (r *restoringHub) restore(t *testing.T, live *store.Store, backup string, m
 	r.stop()
 	_ = live.Close()
 	path := filepath.Join(t.TempDir(), "restored.db")
+	r.path = path
 	raw, err := os.ReadFile(backup)
 	if err != nil {
 		t.Fatal(err)
@@ -152,17 +154,15 @@ func TestARestoredHubAnnouncesMailBelowAMonitorsCursor(t *testing.T) {
 			}
 			sender, senderGen := registerRepo(h, "sender", 0)
 			reader, readerGen := registerRepo(h, "reader", 0)
-			other, otherGen := registerRepo(h, "other", 0)
 			name := h.agentName(t, reader)
 			saved := filepath.Join(dir, "backup.db")
 			if err := backup.Run(ctx, livePath, saved, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			// After the backup: claim/release cycles advance reader's per-agent cursor far beyond
-			// the backup's high-water mark without adding unread mail (ADR 048).
-			for i := range 10 {
-				h.call(t, "claim", store.Request{ExecutionID: sender, Generation: senderGen, Key: fmt.Sprint("uc", i), Path: fmt.Sprint("bump-u", i), Kind: "exact"})
-				h.call(t, "release", store.Request{ExecutionID: sender, Generation: senderGen, All: true})
+			// After the backup: other events move the reader's number far beyond the backup's
+			// high-water mark without adding unread mail (ADR 048).
+			for range 10 {
+				olderRelease(t, livePath)
 			}
 			out := &lines{}
 			var remembered atomic.Int64
@@ -209,16 +209,15 @@ func TestARestoredHubAnnouncesMailBelowAMonitorsCursor(t *testing.T) {
 			for _, s := range []struct {
 				id  string
 				gen int64
-			}{{"sender", senderGen}, {"reader", readerGen}, {"other", otherGen}} {
+			}{{"sender", senderGen}, {"reader", readerGen}} {
 				registerRepo(hb, s.id, s.gen)
 			}
-			// m2's attention lands at or below the monitor's cursor. Unrelated mail then moves the
+			// m2's attention lands at or below the monitor's cursor. Other events then move the
 			// high-water mark past that cursor, so m3's attention lands above it.
 			hb.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: "m2", To: []string{name}, Body: "after"})
 			A := attention(hb)
-			for i := 0; cursorOf(hb.call(t, "events", store.Request{ExecutionID: reader})["high_water"]) <= R; i++ {
-				hb.call(t, "claim", store.Request{ExecutionID: other, Generation: otherGen, Key: fmt.Sprint("vc", i), Path: fmt.Sprint("bump-v", i), Kind: "exact"})
-				hb.call(t, "release", store.Request{ExecutionID: other, Generation: otherGen, All: true})
+			for cursorOf(hb.call(t, "events", store.Request{ExecutionID: reader})["high_water"]) <= R {
+				olderRelease(t, rh.path)
 			}
 			hb.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: "m3", To: []string{name}, Body: "later"})
 			B := attention(hb)
@@ -308,11 +307,10 @@ func TestAMonitorResetBelowItsCursorStillSavesWhatItAnnounces(t *testing.T) {
 			if err := backup.Run(ctx, livePath, saved, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			// After the backup: claim/release cycles advance reader's per-agent cursor ahead of
-			// everything this test commits after the restore without adding unread mail (ADR 048).
-			for i := range 10 {
-				h.call(t, "claim", store.Request{ExecutionID: sender, Generation: senderGen, Key: fmt.Sprint("uc", i), Path: fmt.Sprint("bump-u", i), Kind: "exact"})
-				h.call(t, "release", store.Request{ExecutionID: sender, Generation: senderGen, All: true})
+			// After the backup: other events move the reader's number ahead of everything this test
+			// commits after the restore, without adding unread mail (ADR 048).
+			for range 10 {
+				olderRelease(t, livePath)
 			}
 			mail(h, "m1")
 			m1 := cursorOf(h.call(t, "events", store.Request{ExecutionID: reader})["high_water"])
@@ -336,10 +334,9 @@ func TestAMonitorResetBelowItsCursorStillSavesWhatItAnnounces(t *testing.T) {
 			}
 			first.stop()
 
-			// Nothing new for the reader. The release is an event the next monitor is sent, but no wake, so
-			// once that monitor has dealt with it, it has said everything it is going to say.
-			hb.call(t, "touch", store.Request{ExecutionID: sender, Generation: senderGen, ToolCallID: "edit", Paths: []string{"a.go"}})
-			hb.call(t, "release", store.Request{ExecutionID: sender, Generation: senderGen, All: true})
+			// Nothing new for the reader. An older hub's release is an event the next monitor is sent, but no
+			// wake, so once that monitor has dealt with it, it has said everything it is going to say.
+			olderRelease(t, rh.path)
 			second := start()
 			within(t, "the release's frame", func() bool {
 				f := second.seen.Load()
@@ -359,6 +356,20 @@ func unmark(t *testing.T, path string) {
 	db, _ := sql.Open("sqlite", path)
 	defer func() { _ = db.Close() }()
 	if _, err := db.Exec("DELETE FROM RestoreMarker"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// olderRelease writes what a released claim wrote on an older hub: an event for every agent, which wakes
+// nobody. It moves their event numbers on, and clients meet such rows for a week after an upgrade.
+func olderRelease(t *testing.T, path string) {
+	t.Helper()
+	db, _ := sql.Open("sqlite", path)
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000; BEGIN IMMEDIATE;
+ UPDATE Agent SET event_seq=event_seq+1;
+ INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT 'claim_released',id,'1',unixepoch()*1000,event_seq FROM Agent;
+ COMMIT`); err != nil {
 		t.Fatal(err)
 	}
 }
