@@ -329,14 +329,15 @@ var (
 
 // folderAliases are the aliases under which the hub knows the folder that a clone was made from: a
 // checkout, a git directory, or a checkout that only its linked worktrees have registered. They are
-// nil unless the remote names one folder of the host. On Windows a path from the root doesn't, because
-// it is on the current drive, and WSL can have the same host name. A path with ".." can lead elsewhere
-// through a link. Clean drops slashes at the end, and doubled ones: git's config doubles the
-// backslashes of a Windows path.
+// nil unless the remote is a folder of the kind that the clone's own is: Windows and WSL on one computer
+// can have the same host name, but on Windows /src/shop is on the current drive, and for WSL D:/src/shop
+// is on the SSH host D. A path with ".." has none, because it can lead elsewhere through a link. Clean
+// drops slashes at the end, and doubled ones: git's config doubles the backslashes of a Windows path.
 func folderAliases(r Request) []string {
 	folder := strings.ReplaceAll(r.RemoteURL, "\\", "/")
-	known := driveFolder.MatchString(r.RemoteURL) || (rootFolder.MatchString(r.RemoteURL) && rootFolder.MatchString(r.Worktree))
-	if !known || strings.Contains(folder+"/", "/../") {
+	onDrive := driveFolder.MatchString(r.RemoteURL) && driveFolder.MatchString(r.Worktree)
+	fromRoot := rootFolder.MatchString(r.RemoteURL) && rootFolder.MatchString(r.Worktree)
+	if (!onDrive && !fromRoot) || strings.Contains(folder+"/", "/../") {
 		return nil
 	}
 	if folder = path.Clean(folder); !strings.Contains(folder, "/") {
