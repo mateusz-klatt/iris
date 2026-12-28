@@ -34,7 +34,7 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 	var known, active, claims int
 	q, args := "SELECT COUNT(*) FROM ("+agents.q+")", agents.args
 	if repo != "" {
-		q, args = "SELECT COUNT(*) FROM Repository WHERE id=?", []any{repo}
+		q, args = "SELECT COUNT(*) FROM Repository WHERE id=? AND "+notResources("id"), []any{repo}
 	}
 	if err := t.row(q, args...).Scan(&known); err != nil {
 		return nil, err

@@ -73,7 +73,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 		registersShell := shellSession(operation, r)
 		var err error
 		switch operation {
-		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "vote_open", "vote_cast", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt", "agent_presence":
+		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "claim_resource", "release", "messages", "vote_open", "vote_cast", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt", "agent_presence":
 			// A shell reconcile that names its session registers it first, and a first
 			// registration has no generation to give.
 			if r.Generation <= 0 && !registersShell {
@@ -139,6 +139,8 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			out, err = t.explicitFile(r)
 		case "claim_batch":
 			out, err = t.explicitBatch(r)
+		case "claim_resource":
+			out, err = t.claimResource(r)
 		case "release":
 			out, err = t.release(r)
 		case "delegate_invite":
@@ -154,6 +156,9 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 				v, err = t.ownClaimsElsewhere(v, r.ExecutionID, r.RepositoryID)
 			}
 			out = map[string]any{"claims": v}
+			if err == nil {
+				err = t.addResources(out, r.ExecutionID)
+			}
 		case "messages":
 			r.Source = ""
 			out, err = t.send(r)
@@ -187,11 +192,15 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			out, err = t.peersPage(r)
 		case "agent_presence":
 			out, err = t.setOwnPresence(r)
-		case "ui_presence":
+		case "ui_presence", "ui_resource_remove":
 			if t.console == nil {
 				return fail("forbidden", "a console account session is required")
 			}
-			out, err = t.setConsolePresence(r)
+			if operation == "ui_presence" {
+				out, err = t.setConsolePresence(r)
+			} else {
+				out, err = t.removeResource(r)
+			}
 			if err == nil {
 				err = t.consoleAction(t.console.ID, "", operation)
 			}
@@ -277,7 +286,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 				if !t.replayed {
 					err = t.event("", "", "changed", "")
 				}
-			case "sessions", "sessions_outside", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack":
+			case "sessions", "sessions_outside", "touch", "touch_files", "claim", "claim_files", "claim_batch", "claim_resource", "release", "messages", "ack":
 				err = t.event("", "", "changed", "")
 			}
 		}
@@ -488,8 +497,13 @@ func rewindBlocked(scope, key, worktreeKey string, cs []claim) bool {
 	if worktreeKey != "" {
 		incoming = "auto"
 	}
+	kind := "prefix"
+	if isResourceKey(key) {
+		// The name of a resource covers no other name.
+		kind = "exact"
+	}
 	for _, c := range cs {
-		if !overlaps(key, "prefix", c.Key, c.Kind) {
+		if !overlaps(key, kind, c.Key, c.Kind) {
 			continue
 		}
 		if exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, incoming, worktreeKey) {

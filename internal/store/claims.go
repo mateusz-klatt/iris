@@ -98,7 +98,7 @@ func (t *transaction) queryClaims(q string, args ...any) ([]claim, error) {
 	return out, rows.Err()
 }
 func (t *transaction) claims(repo string) ([]map[string]any, error) {
-	return t.listClaims(repo, claimsSQL+" ORDER BY c.fence", repo)
+	return t.listClaims(repo, claimsSQL+" AND "+notResources("c.repository_id")+" ORDER BY c.fence", repo)
 }
 
 // listClaims shows the claims in repo that q selects.
@@ -126,7 +126,7 @@ func (t *transaction) listClaims(repo, q string, args ...any) ([]map[string]any,
 // only its own repository, and missed the claims a commit there is refused for (#570). Each one
 // names its repository_id.
 func (t *transaction) ownClaimsElsewhere(out []map[string]any, execution, repo string) ([]map[string]any, error) {
-	rows, err := t.rows("SELECT DISTINCT repository_id FROM Claim WHERE execution_id=? AND repository_id<>? AND revoked_ms IS NULL ORDER BY repository_id", execution, repo)
+	rows, err := t.rows("SELECT DISTINCT repository_id FROM Claim WHERE execution_id=? AND repository_id<>? AND revoked_ms IS NULL AND "+notResources("repository_id")+" ORDER BY repository_id", execution, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -210,13 +210,20 @@ func defaultIgnored(p string) bool {
 	}
 	return false
 }
+
+// related is whether one of two Executions is the other or a subagent of it, at any depth.
 func (t *transaction) related(a, b string) (bool, error) {
+	below, err := t.descends(a, b)
+	if err != nil || below {
+		return below, err
+	}
+	return t.descends(b, a)
+}
+
+// descends is whether a is b or a subagent of it, at any depth.
+func (t *transaction) descends(a, b string) (bool, error) {
 	var count int
 	err := t.row(`WITH RECURSIVE lineage(id,parent_id) AS (SELECT id,parent_id FROM Execution WHERE id=? UNION ALL SELECT e.id,e.parent_id FROM Execution e JOIN lineage l ON e.id=l.parent_id) SELECT COUNT(*) FROM lineage WHERE id=?`, a, b).Scan(&count)
-	if err != nil || count > 0 {
-		return count > 0, err
-	}
-	err = t.row(`WITH RECURSIVE lineage(id,parent_id) AS (SELECT id,parent_id FROM Execution WHERE id=? UNION ALL SELECT e.id,e.parent_id FROM Execution e JOIN lineage l ON e.id=l.parent_id) SELECT COUNT(*) FROM lineage WHERE id=?`, b, a).Scan(&count)
 	return count > 0, err
 }
 func (t *transaction) policy(repo string) (casePolicy, action string, err error) {
@@ -253,7 +260,7 @@ func (t *transaction) autoClaimScope(r Request) (map[string]any, error) {
 		return nil, fail("bad_request", "claim auto scope must be repository or worktree")
 	}
 	var repo string
-	if err := t.row("SELECT id FROM Repository WHERE id=?", r.RepositoryID).Scan(&repo); err != nil {
+	if err := t.row("SELECT id FROM Repository WHERE id=? AND "+notResources("id"), r.RepositoryID).Scan(&repo); err != nil {
 		return nil, missing(err, "unknown repository")
 	}
 	if _, err := t.exec("UPDATE Repository SET auto_claim_scope=? WHERE id=?", r.ClaimAutoScope, repo); err != nil {
@@ -502,19 +509,7 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 		return nil, err
 	}
 	if found {
-		// Recovery rotates the numeric fence; merge preserves it and its epoch.
-		// The stream changes only at a start, which also raises the epoch, so a
-		// live current-epoch fence also proves that its saved token belongs to
-		// this boot. Recheck write scope on the claim's repository before
-		// answering lost, because a checkout's worktree ID can move after access ends.
-		live, err := t.explicitFenceLive(e, out["fence"], "")
-		if err != nil {
-			return nil, err
-		}
-		if !live {
-			return nil, fail("lost", "cached claim is no longer live")
-		}
-		return out, nil
+		return t.replayExplicit(e, out)
 	}
 	if r.Kind != "exact" && r.Kind != "prefix" {
 		return nil, fail("bad_request", "kind must be exact or prefix")
@@ -658,6 +653,23 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 	out = map[string]any{"fence": c.Fence, "token": t.fenceToken(c), "expires_at": timestamp(c.Expiry)}
 	if err = t.remember(e, r.Key, route, r, out); err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// replayExplicit repeats a saved explicit claim or reservation while its fence is live.
+//
+// Recovery rotates the numeric fence; merge preserves it and its epoch. The stream changes only at a
+// start, which also raises the epoch, so a live current-epoch fence also proves that its saved token
+// belongs to this boot. The write scope on the claim's repository is checked again before the answer
+// is lost, because a checkout's worktree ID can move after access ends.
+func (t *transaction) replayExplicit(e execution, out map[string]any) (map[string]any, error) {
+	live, err := t.explicitFenceLive(e, out["fence"], "")
+	if err != nil {
+		return nil, err
+	}
+	if !live {
+		return nil, fail("lost", "cached claim is no longer live")
 	}
 	return out, nil
 }

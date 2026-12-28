@@ -109,14 +109,18 @@ type Request struct {
 	// leaves out (ADR 033).
 	Checkout *ClaimGroup `json:"checkout,omitempty"`
 	Claims   []ClaimSpec `json:"claims,omitempty"`
-	Kind     string      `json:"kind"`
-	Path     string      `json:"path"`
-	RepoWide bool        `json:"repo_wide"`
-	TTLS     int64       `json:"ttl_s"`
-	Fence    int64       `json:"fence"`
-	All      bool        `json:"all"`
-	Token    string      `json:"token"`
-	To       []string    `json:"to"`
+	// Resource names a shared resource, and New lets the call make the name (ADR 056). Only the retry
+	// hash of claim_resource includes them.
+	Resource string   `json:"resource,omitempty"`
+	New      bool     `json:"new,omitempty"`
+	Kind     string   `json:"kind"`
+	Path     string   `json:"path"`
+	RepoWide bool     `json:"repo_wide"`
+	TTLS     int64    `json:"ttl_s"`
+	Fence    int64    `json:"fence"`
+	All      bool     `json:"all"`
+	Token    string   `json:"token"`
+	To       []string `json:"to"`
 	// MessageIDs are the messages a console showed and marks read. Only its two read actions use
 	// them, and no retry hash includes them.
 	MessageIDs []string `json:"message_ids,omitempty"`
@@ -803,6 +807,11 @@ func (t *transaction) sessionResponse(e execution, lease int64, classified, omit
 			return nil, err
 		}
 		addSessionLists(out, e.Name, peers, claims)
+		if classified {
+			if err = t.addResources(out, e.ID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	unread, err := t.unreadMail(e.AgentID)
 	if err != nil {

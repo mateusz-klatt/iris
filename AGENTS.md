@@ -48,6 +48,10 @@ a console change and `make copilot-extension` for a Copilot extension change. Re
 the result. GitHub CI is the safety net across platforms, not the place to find out that something
 fails.
 
+If the `claim` tool has `resource`, reserve the computer before heavy work, for example
+`resource: "home/heavy"`. Renew it before its time is over, and release it when the work ends
+(ADR 056).
+
 ## Commits
 
 Conventional Commits, with a body that explains why. Work on a branch and open a pull request.

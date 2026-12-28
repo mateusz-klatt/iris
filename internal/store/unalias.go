@@ -18,7 +18,7 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 		return nil, fail("bad_request", "repository_id and aliases are required")
 	}
 	var known int
-	if err := t.row("SELECT COUNT(*) FROM Repository WHERE id=?", r.RepositoryID).Scan(&known); err != nil {
+	if err := t.row("SELECT COUNT(*) FROM Repository WHERE id=? AND "+notResources("id"), r.RepositoryID).Scan(&known); err != nil {
 		return nil, err
 	}
 	if known == 0 {

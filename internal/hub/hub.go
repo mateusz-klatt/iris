@@ -117,7 +117,7 @@ var machineRoutes = map[string]string{
 	"POST /v1/guard/check":     "check",
 	"POST /v1/sessions":        "sessions", "POST /v1/sessions/succeed/exact": "succeed", "POST /v1/sessions/outside": "sessions_outside", "POST /v1/sessions/end": "sessions_end", "POST /v1/bind": "bind", "POST /v1/shell/scoped": "reconcile_scoped",
 	"POST /v1/executions/{id}/heartbeat": "heartbeat", "POST /v1/executions/{id}/end": "end",
-	"POST /v1/claims/touch": "touch", "POST /v1/claims/touch/files": "touch_files", "POST /v1/claims": "claim", "POST /v1/claims/files": "claim_files", "POST /v1/claims/batch": "claim_batch", "POST /v1/claims/release": "release", "GET /v1/claims": "claims",
+	"POST /v1/claims/touch": "touch", "POST /v1/claims/touch/files": "touch_files", "POST /v1/claims": "claim", "POST /v1/claims/files": "claim_files", "POST /v1/claims/batch": "claim_batch", "POST /v1/claims/resource": "claim_resource", "POST /v1/claims/release": "release", "GET /v1/claims": "claims",
 	"POST /v1/claims/delegates/invite": "delegate_invite", "POST /v1/claims/delegates/accept": "delegate_accept", "POST /v1/claims/delegates/release": "delegate_release",
 	"POST /v1/messages": "messages", "GET /v1/inbox": "inbox", "POST /v1/inbox/receipt": "inbox_receipt", "POST /v1/deliveries/{id}/ack": "ack",
 	"GET /v1/messages/{id}/status": "receipts",
@@ -574,7 +574,7 @@ func errorStatus(code string) int {
 		status = http.StatusUnauthorized
 	case "forbidden":
 		status = http.StatusForbidden
-	case "not_found":
+	case "not_found", "unknown_resource":
 		status = http.StatusNotFound
 	case "conflict", "key_reused", "lost", "ambiguous", "unbound":
 		status = http.StatusConflict
