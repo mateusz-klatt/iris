@@ -68,7 +68,8 @@ queue would have to hold the name for a session that may have moved on.
 |---|---|
 | A computer of the owner or an operator | take, in every project and outside git |
 | A computer of a member ([ADR 051](051-account-scoped-host-tokens.md)) | nothing yet: `forbidden`, and no list |
-| An operator in the console, or through a connected assistant | see all names and holders; in the console also revoke, and remove a name that nobody holds |
+| An operator in the console | see all names and holders, revoke, and remove a name that nobody holds |
+| An operator's connected assistant | see all names and holders. One with `iris.operate` can revoke too, but its list has no fences, so somebody has to give it the one from the console |
 | A member in the console | nothing yet |
 
 A member would learn the names of agents in projects that they can't read. Hiding the holder would leave a refusal
@@ -103,7 +104,8 @@ No migration.
   holds what.
 - **The way back** is the image alone, because the schema stays. The older hub keeps the names. A reservation ends
   there as any other claim does. An operator sees the record as a context outside git, with the host
-  `shared resources` and no name.
+  `shared resources` and no name. That version also accepts the record where only a project belongs, so nobody
+  should run `iris admin forget` on it, which deletes the names, or give a member access to it.
 
 ## Limits
 
@@ -111,7 +113,8 @@ No migration.
 - **It measures nothing:** no cores, no memory, no disk.
 - **It ends at its time, even if the work is still running.** The holder has to renew before, and to stop the work if
   the reservation is lost. Iris says so in the tool's description and can't enforce it.
-- A parent answers for what its subagents do under its reservation. The hub doesn't know which of them works.
+- A parent answers for what its subagents do under its reservation. The hub doesn't know which of them works. A
+  subagent whose calls reach the hub as its parent's session is that session: it can renew and release.
 - Two names for one thing protect nothing. Only the convention keeps them apart.
 - Somebody who waits can lose the race to a session that asks at the right moment.
 
