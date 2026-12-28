@@ -55,6 +55,10 @@ func TestWriteFailuresAreAtomic(t *testing.T) {
 			case "touch":
 				r = touchRequest(a, "renew", "held")
 			case "release":
+				// The other session waits for the path, so the release writes its wake too.
+				if out := call(t, s, "touch", touchRequest(b, "refused", "held")); out["action"] != "deny" {
+					t.Fatal(out)
+				}
 				r.All = true
 			case "messages":
 				r = message

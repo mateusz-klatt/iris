@@ -203,7 +203,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 		return nil, err
 	}
 	if released {
-		if err = t.released(e.Repo, e.ID); err != nil {
+		if err = t.wakeWaiters(e.Repo); err != nil {
 			return nil, err
 		}
 	}
@@ -325,7 +325,7 @@ const (
 )
 
 // revokeLeft revokes e's own auto claims on paths that left its status without waking waiters
-// yet; callers call t.released after autoClaim inserts any replacement claims. Both ends of a
+// yet; callers call t.wakeWaiters after autoClaim inserts any replacement claims. Both ends of a
 // staged rename stay in the status, so neither is revoked before the rename is committed. Under the
 // folded policy a claim covers every spelling of a name, so it stays while another spelling is among
 // unchanged, which autoClaim does not claim again. Two spellings that one command changed have a

@@ -164,7 +164,7 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		if !revoked {
 			return out, nil
 		}
-		return out, t.released(repo, r.Key)
+		return out, t.wakeWaiters(repo)
 	case "ui_doctor_get":
 		// Every host's last report (ADR 007), or one host's when r.Host names it (ADR 053). A host
 		// that never reported is not among them, rather than shown as healthy: the console gets those

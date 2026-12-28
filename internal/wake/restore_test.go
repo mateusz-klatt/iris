@@ -3,7 +3,6 @@ package wake
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -28,12 +27,13 @@ import (
 // restoredWake is one hub address whose store a test replaces with a restored copy, as an
 // operator restores a backup while a session's wake state outlives it.
 type restoredWake struct {
-	t        *testing.T
-	livePath string
-	cwd      string
-	server   *httptest.Server
-	current  atomic.Pointer[hub.Hub]
-	client   *hubclient.Client
+	t            *testing.T
+	livePath     string
+	restoredPath string
+	cwd          string
+	server       *httptest.Server
+	current      atomic.Pointer[hub.Hub]
+	client       *hubclient.Client
 }
 
 func newRestoredWake(t *testing.T) (*restoredWake, *store.Store) {
@@ -92,15 +92,17 @@ func (w *restoredWake) send(s *store.Store, from, to binding.WakeTarget, key str
 	}
 }
 
-// bump advances every non-retired agent's per-agent event sequence in the repository via a
-// claim_released event without adding unread mail (ADR 048).
-func (w *restoredWake) bump(s *store.Store, via binding.WakeTarget, key string) {
-	w.t.Helper()
-	if _, err := s.Call(w.t.Context(), "claim", store.Request{ExecutionID: via.Bound.ExecutionID, Generation: int64(via.Bound.Generation), Key: "c-" + key, Path: "bump-" + key, Kind: "exact"}); err != nil {
-		w.t.Fatal(err)
-	}
-	if _, err := s.Call(w.t.Context(), "release", store.Request{ExecutionID: via.Bound.ExecutionID, Generation: int64(via.Bound.Generation), All: true}); err != nil {
-		w.t.Fatal(err)
+// olderRelease writes what a released claim wrote on an older hub: an event for every agent, which wakes
+// nobody. It moves their event numbers on, and clients meet such rows for a week after an upgrade.
+func olderRelease(t *testing.T, path string) {
+	t.Helper()
+	db, _ := sql.Open("sqlite", path)
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000; BEGIN IMMEDIATE;
+ UPDATE Agent SET event_seq=event_seq+1;
+ INSERT INTO Event(kind,agent_id,object_id,created_ms,agent_seq) SELECT 'claim_released',id,'1',unixepoch()*1000,event_seq FROM Agent;
+ COMMIT`); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -120,6 +122,7 @@ func (w *restoredWake) restore(live *store.Store, saved string, marked bool) *st
 	w.t.Helper()
 	_ = live.Close()
 	path := filepath.Join(w.t.TempDir(), "restored.db")
+	w.restoredPath = path
 	raw, err := os.ReadFile(saved)
 	if err != nil {
 		w.t.Fatal(err)
@@ -204,18 +207,18 @@ func consume(t *testing.T, e *engine) {
 // mail whose attention is at or below that cursor, and moves the restored hub's high-water mark
 // to it, so that neither the wake mark nor a told cursor is above the hub's history. It returns
 // the restored store and the sender.
-func (w *restoredWake) restoreBelow(live *store.Store, saved string, marked bool, woken attempt, target, sender, other binding.WakeTarget) *store.Store {
+func (w *restoredWake) restoreBelow(live *store.Store, saved string, marked bool, woken attempt, target, sender binding.WakeTarget) *store.Store {
 	w.t.Helper()
 	restored := w.restore(live, saved, marked)
-	for _, s := range []binding.WakeTarget{target, sender, other} {
+	for _, s := range []binding.WakeTarget{target, sender} {
 		w.reattach(s)
 	}
 	w.send(restored, sender, target, "m2")
 	if at := w.high(restored, target); at > woken.Cursor {
 		w.t.Fatalf("m2's attention, at most %d, must be at or below the woken cursor %d", at, woken.Cursor)
 	}
-	for i := 0; w.high(restored, target) < woken.Cursor; i++ {
-		w.bump(restored, sender, fmt.Sprint("v", i))
+	for w.high(restored, target) < woken.Cursor {
+		olderRelease(w.t, w.restoredPath)
 	}
 	return restored
 }
@@ -233,20 +236,20 @@ func (w *restoredWake) newerMailWakes(e *engine, r *engineResolver, restored *st
 
 // liveWake starts the sessions, takes the backup, and has the engine wake the target for mail
 // at a cursor far above the backup's high-water mark.
-func (w *restoredWake) liveWake(live *store.Store, binary string) (saved string, e *engine, r *engineResolver, reads *int, woken attempt, target, sender, other binding.WakeTarget) {
+func (w *restoredWake) liveWake(live *store.Store, binary string) (saved string, e *engine, r *engineResolver, reads *int, woken attempt, target, sender binding.WakeTarget) {
 	w.t.Helper()
-	target, sender, other = w.register(commandSession, 0), w.register("sender", 0), w.register("other", 0)
+	target, sender = w.register(commandSession, 0), w.register("sender", 0)
 	saved = filepath.Join(w.t.TempDir(), "backup.db")
 	if err := backup.Run(w.t.Context(), w.livePath, saved, io.Discard); err != nil {
 		w.t.Fatal(err)
 	}
-	for i := range 20 {
-		w.bump(live, sender, fmt.Sprint("u", i))
+	for range 20 {
+		olderRelease(w.t, w.livePath)
 	}
 	w.send(live, sender, target, "m1")
 	e, r, reads = w.engineOn(binary, target)
 	woken = wakes(w.t, e, r, 1)
-	return saved, e, r, reads, woken, target, sender, other
+	return saved, e, r, reads, woken, target, sender
 }
 
 // A session was woken for mail at cursor R on the live hub, and the woken turn ran and was told
@@ -262,12 +265,12 @@ func TestARestoredHubWakesForAttentionBelowAWokenCursor(t *testing.T) {
 	for _, marked := range []bool{true, false} {
 		t.Run(map[bool]string{true: "marked", false: "unmarked"}[marked], func(t *testing.T) {
 			w, live := newRestoredWake(t)
-			saved, e, r, _, woken, target, sender, other := w.liveWake(live, binary)
+			saved, e, r, _, woken, target, sender := w.liveWake(live, binary)
 			// The woken turn runs: its prompt hook consumes the wake and tells what is pending.
 			consume(t, e)
 			engineTold(t, e.store, woken.Stream, woken.Cursor, e.now(), false)
 
-			restored := w.restoreBelow(live, saved, marked, woken, target, sender, other)
+			restored := w.restoreBelow(live, saved, marked, woken, target, sender)
 			if marked {
 				again := wakes(t, e, r, 2)
 				if again.Stream == woken.Stream || again.Cursor > woken.Cursor {
@@ -295,9 +298,9 @@ func TestARestoredHubKeepsAnOutstandingWakeUntilItIsConsumed(t *testing.T) {
 	for _, marked := range []bool{true, false} {
 		t.Run(map[bool]string{true: "marked", false: "unmarked"}[marked], func(t *testing.T) {
 			w, live := newRestoredWake(t)
-			saved, e, r, reads, woken, target, sender, other := w.liveWake(live, binary)
+			saved, e, r, reads, woken, target, sender := w.liveWake(live, binary)
 
-			restored := w.restoreBelow(live, saved, marked, woken, target, sender, other)
+			restored := w.restoreBelow(live, saved, marked, woken, target, sender)
 			before, read := mustSnapshot(t, e.store), *reads
 			for range 2 {
 				if got := e.step(t.Context()); got != e.waitFile() || r.starts != 1 || *reads != read || !sameState(before, mustSnapshot(t, e.store)) {

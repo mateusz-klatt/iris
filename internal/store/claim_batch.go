@@ -258,7 +258,7 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 				return nil, err
 			}
 			if n > 0 {
-				if err = t.released(item.repo, e.ID); err != nil {
+				if err = t.wakeWaiters(item.repo); err != nil {
 					return nil, err
 				}
 			}

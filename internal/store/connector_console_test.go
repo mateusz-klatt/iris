@@ -243,20 +243,20 @@ func TestConnectorDeliveriesDoctorRevokePresenceAndFenceVisibility(t *testing.T)
 	}
 
 	// ui_revoke: unknown fence does not charge quota; first revoke transitions live -> revoked;
-	// second revoke returns revoked=false without emitting a duplicate claim_released event.
+	// second revoke returns revoked=false and shows the console nothing new.
 	_, err = s.CallAuthorized(t.Context(), opP, "ui_revoke", Request{Fence: 9999999})
 	consoleError(t, err, "not_found")
 	firstRevoke, err := s.CallAuthorized(t.Context(), opP, "ui_revoke", Request{Fence: wantFence})
 	if err != nil || firstRevoke["revoked"] != true || firstRevoke["fence"] != wantFence || firstRevoke["repository_id"] != opFixture.repo {
 		t.Fatalf("first ui_revoke: %v %v", firstRevoke, err)
 	}
-	eventsBefore := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE kind='claim_released'")
+	revision := consoleRevision(t, s, opFixture.account)
 	secondRevoke, err := s.CallAuthorized(t.Context(), opP, "ui_revoke", Request{Fence: wantFence})
 	if err != nil || secondRevoke["revoked"] != false || secondRevoke["fence"] != wantFence {
 		t.Fatalf("second ui_revoke: %v %v", secondRevoke, err)
 	}
-	if got := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE kind='claim_released'"); got != eventsBefore {
-		t.Fatalf("repeated ui_revoke emitted duplicate claim_released event: %d vs %d", got, eventsBefore)
+	if got := consoleRevision(t, s, opFixture.account); got != revision {
+		t.Fatalf("a repeated ui_revoke looks like a change to the console: revision %d, before %d", got, revision)
 	}
 	if got := rowCount(t, s, "SELECT COUNT(*) FROM ConsoleAction WHERE actor_account_id=? AND action='ui_revoke' AND actor_connector=?", opFixture.account.ID, opFixture.client.Name); got != 2 {
 		t.Fatalf("expected 2 connector-attributed ui_revoke actions, got %d", got)

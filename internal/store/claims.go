@@ -645,7 +645,7 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 		// The revoked siblings run a normal release. The new repository-wide explicit
 		// row still blocks overlapping waiters, so a sibling's waiter does not wake.
 		if n > 0 {
-			if err = t.released(repo, e.ID); err != nil {
+			if err = t.wakeWaiters(repo); err != nil {
 				return nil, err
 			}
 		}
@@ -700,12 +700,12 @@ func (t *transaction) release(r Request) (map[string]any, error) {
 		where += " AND fence=?"
 		args = append(args, r.Fence)
 	}
-	return map[string]any{}, t.revokeClaims(e.ID, where, args)
+	return map[string]any{}, t.revokeClaims(where, args)
 }
 
-func (t *transaction) revokeClaims(executionID, where string, args []any) error {
-	// A claim lies in the repository of its file, which need not be the Execution's own (ADR 033), so each
-	// repository it freed is told, and its waiters woken.
+func (t *transaction) revokeClaims(where string, args []any) error {
+	// A claim lies in the repository of its file, which need not be the Execution's own (ADR 033), so the
+	// waiters of each repository that it freed something in are woken.
 	rows, err := t.rows("SELECT DISTINCT repository_id FROM Claim"+where+" ORDER BY repository_id", args...)
 	if err != nil {
 		return err
@@ -725,18 +725,9 @@ func (t *transaction) revokeClaims(executionID, where string, args []any) error 
 		return err
 	}
 	for _, repo := range repos {
-		if err = t.released(repo, executionID); err != nil {
+		if err = t.wakeWaiters(repo); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// released records a release for every agent in repo, which the console and
-// the claims tool show, and wakes only the sessions that were waiting for it.
-func (t *transaction) released(repo, object string) error {
-	if err := t.repoEvent(repo, "claim_released", object); err != nil {
-		return err
-	}
-	return t.wakeWaiters(repo)
 }

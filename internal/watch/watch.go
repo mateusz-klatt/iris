@@ -68,7 +68,7 @@ type Coalescer struct {
 }
 
 func (c *Coalescer) Add(now time.Time, kind string, count int) error {
-	// claim_released goes to every agent in the repository, for the console. Only
+	// A hub before v1.9.1 also sends claim_released, to every agent in the repository. Only
 	// claim_available, addressed to a session that was refused the path, is a wake.
 	if kind != "inbox_changed" && kind != "claim_available" {
 		return nil
