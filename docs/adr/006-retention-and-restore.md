@@ -122,10 +122,13 @@ is pending is said once more.
 
 Sessions, fences and recovery follow decision 7 and the restart rules, unchanged. An Execution that
 was active at backup time is recovering, not live, until it reattaches with its generation or its
-recovery ends; ended and lost Executions stay as they were. A fence or claim token from before the
-restore is refused, as after any restart, and a session that reattaches gets fresh fences.
+recovery ends; ended and lost Executions stay as they were. A claim token from before the restore is
+refused, as after any restart, and a session that reattaches gets fresh fences.
 
 **What this cannot do.**
+- Fence numbers go on from the backup, so a number given out after it can come up again. A release that
+  names only such a number, without its token, frees the claim that the same session holds under it now.
+  It never frees a claim of another session.
 - A database without the marker keeps its stream, and the gap, unless `iris admin mark-restored`
   marks it before its first start. Only `iris admin backup` from migration 025 on writes the marker
   by itself. A copy of the live file, a volume or host snapshot, `sqlite3 .backup` and a backup by
