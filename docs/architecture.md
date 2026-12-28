@@ -1487,7 +1487,9 @@ local to the path. A session outside any git checkout has no repository identity
 host's context, a record marked `outside:<host>` that learns no alias and that git resolution never
 finds. An active Execution keeps its record across the two kinds (ADR 034), and after a loss the
 same client process registering on the outside route still returns to its repository instead of
-moving to the outside context ([ADR 049](adr/049-session-place-after-a-loss.md)). Repeated
+moving to the outside context ([ADR 049](adr/049-session-place-after-a-loss.md)). Codex's own memory
+folder (`memories` in `CODEX_HOME`, or else in `~/.codex`) counts as outside git. Codex makes a git
+repository there itself, anew every few days, and each history would otherwise become a project. Repeated
 registration learns aliases but preserves its active
 Execution, mailbox and claims. A changed known root requires operator repair.
 
