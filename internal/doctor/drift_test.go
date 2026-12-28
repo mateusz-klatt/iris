@@ -77,6 +77,44 @@ func TestAPartialIntegrationNeedsAHuman(t *testing.T) {
 	}
 }
 
+// A new iris can register an event that an older one did not, as #1011 did for a failed tool. The
+// client calls nothing for it until iris integrate has run again, so until then doctor asks for that.
+func TestAnIntegrationFromAnOlderIrisNeedsAHuman(t *testing.T) {
+	t.Setenv("IRIS_FAKE_STDOUT", "{}")
+	t.Setenv("IRIS_FAKE_EXIT", "0")
+	layout := doctorLayout(t)
+	claude, _ := integrate.ByName(integrate.Claude)
+	if err := claude.Install(layout, noPlugins{}); err != nil {
+		t.Fatal(err)
+	}
+	plugin := filepath.Join("state", "plugins", "claude-marketplace", "plugins", "iris", "hooks", "hooks.json")
+	hooks := filepath.Join(layout.Home, plugin)
+	raw, err := os.ReadFile(hooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc["hooks"].(map[string]any), "PostToolUseFailure")
+	older, _ := json.Marshal(doc)
+	if err = os.WriteFile(hooks, older, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	row := doctorRow(t, layout, integrate.Claude)
+	want := "configuration differs from what iris integrate installs (" + filepath.Join("~", plugin) + "): run iris integrate claude"
+	if row.Status != StatusNeedsHuman || row.Detail != want {
+		t.Fatalf("%+v", row)
+	}
+	if err = claude.Install(layout, noPlugins{}); err != nil {
+		t.Fatal(err)
+	}
+	if row = doctorRow(t, layout, integrate.Claude); strings.Contains(row.Detail, "differs") {
+		t.Fatalf("after iris integrate: %+v", row)
+	}
+}
+
 // A file the canary does not read can still be broken. Doctor cannot tell what it holds, so
 // the client is not protected as far as it knows.
 func TestABrokenFileBesideTheCanaryIsSilent(t *testing.T) {

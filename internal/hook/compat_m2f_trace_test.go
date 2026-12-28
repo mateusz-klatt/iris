@@ -88,7 +88,7 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 159, 99, 105)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 162, 102, 108)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
@@ -324,6 +324,11 @@ var replayFixtureRequests = map[string]int{
 	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  2,
 	"codex/PreToolUse-apply_patch-shell-2-0.177.3.json":  2,
 	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": 2,
+
+	// The same command, which changes a file and then fails (#1011).
+	"antigravity/post_tool_use_command_failed_1.6.4.json": 1,
+	"claude/PostToolUseFailure-bash-2.1.358.json":         1,
+	"codex/PostToolUse-bash-failed-0.180.0.json":          1,
 
 	"antigravity/post_tool_use_wake.json":              1,
 	"antigravity/pre_invocation.json":                  1,
