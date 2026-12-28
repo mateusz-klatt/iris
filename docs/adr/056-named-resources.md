@@ -101,7 +101,9 @@ No migration.
 - **A newer client on an older hub:** the hub doesn't know the route, and the tool says that the hub is older.
 - **An older client on a newer hub** can't take a resource. `claims` passes the list on, so its session sees who
   holds what.
-- **The way back** is the image alone, because the schema stays. The older hub keeps the rows and doesn't use them.
+- **The way back** is the image alone, because the schema stays. The older hub keeps the names. A reservation ends
+  there as any other claim does. An operator sees the record as a context outside git, with the host
+  `shared resources` and no name.
 
 ## Limits
 
