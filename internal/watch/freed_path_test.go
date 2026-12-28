@@ -83,7 +83,7 @@ func TestAFirstMonitorPrintsAPathFreedBeforeItOnce(t *testing.T) {
 		}
 		return output.String()
 	}
-	const mail, freed = "Iris: 1 new message. Use the inbox tool.\n", "Iris: a path you were refused is free now. Use the claims tool.\n"
+	const mail, freed = "Iris: 1 new message. Use the inbox tool.\n", "Iris: a claim you were refused is free now. Use the claims tool.\n"
 	first := watchOnce(func(s string) bool {
 		return strings.Contains(s, mail) && freedAt.Load() > 0 && saved.Load() >= freedAt.Load()
 	})

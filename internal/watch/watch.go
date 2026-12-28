@@ -57,6 +57,10 @@ type pending struct {
 type Coalescer struct {
 	Window time.Duration
 	Output io.Writer
+	// Paths calls a freed claim a path, as every line did before shared resources (ADR 056). The
+	// Copilot extension wakes its session only for the lines it knows, and updating Iris leaves an
+	// installed extension as it is.
+	Paths bool
 	// Recount asks how much mail is still waiting when a held line comes due, so a
 	// line never announces mail fetched during the window. ok is false if unknown.
 	Recount func() (n int, ok bool)
@@ -130,10 +134,16 @@ func (c *Coalescer) emit(now time.Time, kind string, p *pending) error {
 			noun = "message"
 		}
 		_, err = fmt.Fprintf(c.Output, "Iris: %d new %s. Use the inbox tool.\n", p.count, noun)
-	} else if p.count == 1 {
-		_, err = fmt.Fprint(c.Output, "Iris: a path you were refused is free now. Use the claims tool.\n")
 	} else {
-		_, err = fmt.Fprintf(c.Output, "Iris: %d paths you were refused are free now. Use the claims tool.\n", p.count)
+		noun := "claim"
+		if c.Paths {
+			noun = "path"
+		}
+		if p.count == 1 {
+			_, err = fmt.Fprintf(c.Output, "Iris: a %s you were refused is free now. Use the claims tool.\n", noun)
+		} else {
+			_, err = fmt.Fprintf(c.Output, "Iris: %d %ss you were refused are free now. Use the claims tool.\n", p.count, noun)
+		}
 	}
 	if err != nil {
 		return outputError{err}
@@ -189,7 +199,7 @@ func (r *Runner) now() time.Time {
 }
 
 func (r *Runner) Run(ctx context.Context) error {
-	coalesce := &Coalescer{Output: r.Output, Window: r.Window}
+	coalesce := &Coalescer{Output: r.Output, Window: r.Window, Paths: r.Resolver.Client == "copilot"}
 	var cursor int64
 	stream := ""
 	warned := false
