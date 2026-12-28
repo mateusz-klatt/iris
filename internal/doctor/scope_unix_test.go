@@ -15,8 +15,9 @@ import (
 )
 
 // Each worktree's line says which scope its breaker suggests and why, when a full status is tried
-// again, and the last one recorded as succeeding there. Where a clock that moved makes hooks run
-// full, the line says that instead. The limits follow the lines (ADR 018 decision 6).
+// again, and the last one recorded as succeeding there. Where hooks run full although the breaker
+// tripped, because there are no submodules or a clock moved, the line says that instead. The limits
+// follow the lines (ADR 018 decision 6).
 func TestDoctorNamesEachWorktreesShellScope(t *testing.T) {
 	next := time.Date(2026, 11, 10, 12, 1, 0, 0, time.UTC)
 	finished := time.Date(2026, 11, 10, 11, 0, 0, 0, time.UTC)
@@ -37,7 +38,7 @@ func TestDoctorNamesEachWorktreesShellScope(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	for _, limit := range []string{"does not see tracked edits inside submodules", "neither warned about nor claimed", "still runs full scope where its hub does not take", "a later change to the hint does not alter that choice"} {
+	for _, limit := range []string{"does not see tracked edits inside submodules", "neither warned about nor claimed", "still runs full scope where its hub does not take", "or the worktree has no submodules", "a later change to the hint does not alter that choice"} {
 		if !strings.Contains(scopeLimits, limit) {
 			t.Fatalf("the limits do not say %q", limit)
 		}

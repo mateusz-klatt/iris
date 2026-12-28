@@ -15,7 +15,7 @@ import (
 //
 // fromGit says that err came from git status rather than the hub.
 func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun) (out hubclient.CheckResponse, fromGit bool, err error) {
-	return r.shellFull(ctx, hub, ev, repo, state, run, shellPhase(ev))
+	return r.shellFull(ctx, hub, ev, repo, state, run, r.newShellCall(ctx, state, ev))
 }
 
 func (Runner) learnScope([]string) {}

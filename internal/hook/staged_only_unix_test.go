@@ -44,12 +44,17 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		for _, cachedCapable := range []bool{false, true} {
-			name := "two-call-discover"
-			if cachedCapable {
-				name = "one-call-cached"
-			}
-			t.Run(name, func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			cachedCapable bool
+			submodules    []string
+		}{
+			{"two-call-discover", false, []string{"lib"}},
+			{"one-call-cached", true, []string{"lib"}},
+			{"two-call-no-submodules", false, nil},
+			{"one-call-no-submodules", true, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
 				env := failureEnv(t)
 				getenv := func(key string) string {
 					if key == "IRIS_HUB_URL" {
@@ -58,12 +63,13 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 					return env(key)
 				}
 				m := sessionsFor(env)
-				m.SetBreaker(root, breaker{
+				reduced := breaker{
 					V: 1, Worktree: root, Scope: scopeReduced,
 					NextFullMS: clock.Now().Add(time.Minute).UnixMilli(),
 					CooldownMS: time.Minute.Milliseconds(),
-				})
-				m.SetCapable(srv.URL, cachedCapable)
+				}
+				m.SetBreaker(root, reduced)
+				m.SetCapable(srv.URL, tc.cachedCapable)
 
 				head := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 				statusMap := map[string]string{}
@@ -72,7 +78,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				client := &hubclient.Client{Config: hubURL(srv.URL)}
 				run := func(event, callID string) Output {
 					t.Helper()
-					payload := fmt.Sprintf(`{"session_id":%s,"cwd":%s,"tool_name":"Bash","tool_use_id":%s,"tool_input":{"command":"git"}}`, quote("s-"+name), quote(root), quote(callID))
+					payload := fmt.Sprintf(`{"session_id":%s,"cwd":%s,"tool_name":"Bash","tool_use_id":%s,"tool_input":{"command":"git"}}`, quote("s-"+tc.name), quote(root), quote(callID))
 					return Runner{
 						ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload),
 						Getenv: getenv, Memory: m, Hub: client, Now: clock.Now,
@@ -86,7 +92,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 							}, nil
 						},
 						IndexID:  func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{Size: 3}, nil },
-						Gitlinks: func(context.Context, string) ([]string, error) { return []string{"lib"}, nil },
+						Gitlinks: func(context.Context, string) ([]string, error) { return tc.submodules, nil },
 						Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 							return statusMap, nil
 						},
@@ -103,10 +109,13 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				if !m.Capable(srv.URL) {
 					t.Fatalf("expected shell_scope capability recorded for %s", srv.URL)
 				}
-				if !cachedCapable {
+				if !tc.cachedCapable {
 					// Exercise two-call discovery (sess != nil -> ReconcileScoped) on after too.
 					m.SetCapable(srv.URL, false)
 				}
+				// Without submodules the first hook ran full and ended the trip. The one after the
+				// command starts out reduced again, and still has the witness when it runs full.
+				m.SetBreaker(root, reduced)
 				head = "cccccccccccccccccccccccccccccccccccccccc"
 				statusMap = map[string]string{"lib": "M ", "a.txt": "A "}
 				diffOut = nil

@@ -48,5 +48,5 @@ func scopeLines(hints []hook.ScopeHint) []string {
 
 // scopeLimits is what reduced scope and its hint cannot do.
 const scopeLimits = "limits: reduced scope does not see tracked edits inside submodules, so a shell command's changes there are neither warned about nor claimed. " +
-	"A hook still runs full scope where its hub does not take reduced snapshots, its environment points git at another repository or index, or the index is missing. " +
+	"A hook still runs full scope where its hub does not take reduced snapshots, its environment points git at another repository or index, the index is missing, or the worktree has no submodules. " +
 	"Once a hook has chosen its scope, a later change to the hint does not alter that choice"

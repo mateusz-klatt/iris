@@ -894,15 +894,7 @@ func TestALostScopedRequestRepairsTheProof(t *testing.T) {
 }
 
 func TestReducedShellKeepsItsProofAcrossARestore(t *testing.T) {
-	checkRestoredHookStates(t, "/v1/shell/scoped", func(h *restoredHook) {
-		repo, err := gitinfo.Find(h.root)
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		m := sessionsFor(h.getenv)
-		m.SetCapable(h.server.URL, true)
-		m.SetBreaker(worktreeKey(repo), breaker{V: 1, Scope: scopeReduced, NextFullMS: time.Now().Add(time.Minute).UnixMilli()})
-	})
+	checkRestoredHookStates(t, "/v1/shell/scoped", reduceNextHook)
 }
 
 // The scope is chosen once, before the status runs. A breaker another hook replaces meanwhile
@@ -1250,6 +1242,7 @@ func TestScopeHintsAreWhatTheNextHookActsOn(t *testing.T) {
 	m.SetBreaker("a", breaker{V: 1, Worktree: "/a", Scope: scopeFull, LastFullOKMS: at(-time.Minute).UnixMilli()})
 	m.SetBreaker("c", breaker{V: 1, Worktree: "/c", Scope: scopeReduced, Reason: reason, NextFullMS: at(-time.Second).UnixMilli()})
 	m.SetBreaker("d", breaker{V: 1, Worktree: "/d", Scope: scopeReduced, Reason: reason, NextFullMS: at(breakerCap + time.Second).UnixMilli()})
+	m.SetBreaker("e", breaker{V: 1, Worktree: "/e", Scope: scopeReduced, Reason: reason, NextFullMS: at(time.Minute).UnixMilli(), NoSubmodulesMS: now.UnixMilli()})
 	if err := os.WriteFile(filepath.Join(m.dir, "breaker-cut"), []byte(`{"v":1,"scope":"redu`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1259,6 +1252,7 @@ func TestScopeHintsAreWhatTheNextHookActsOn(t *testing.T) {
 		{Worktree: "/b", Reduced: true, Suggested: true, Reason: reason, NextFull: at(time.Minute), LastFullOK: at(-time.Hour)},
 		{Worktree: "/c", Reduced: true, Suggested: true, Due: true, Reason: reason, NextFull: at(-time.Second)},
 		{Worktree: "/d", Reduced: true, Reason: reason, NextFull: at(breakerCap + time.Second)},
+		{Worktree: "/e", Reduced: true, Reason: reason, NextFull: at(time.Minute)},
 	}
 	if got := ScopeHints(token, now); !reflect.DeepEqual(got, want) {
 		t.Fatalf("hints\n%+v\nwant\n%+v", got, want)

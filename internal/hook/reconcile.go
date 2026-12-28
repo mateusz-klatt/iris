@@ -272,23 +272,38 @@ func shellPhase(ev Event) string {
 	return "after"
 }
 
+// shellCall is what one hook has for its shell reconcile, whichever scope that runs in.
+type shellCall struct {
+	phase   string
+	attempt *registrationAttempt
+	// witness is what the hook before the command left. It can be taken only once.
+	witness    shellWitness
+	hasWitness bool
+	// session is set once this hook has registered in a call of its own.
+	session *hubclient.SessionResponse
+}
+
+func (r Runner) newShellCall(ctx context.Context, state *runState, ev Event) shellCall {
+	call := shellCall{phase: shellPhase(ev), attempt: r.newRegistrationAttempt(ctx, state, ev, "shell session")}
+	if call.phase == "before" {
+		r.clearShellWitness(ctx, ev)
+	} else {
+		call.witness, call.hasWitness = r.takeShellWitness(ctx, ev)
+	}
+	return call
+}
+
 // shellFull reconciles a shell call in full scope. A hub that can takes the snapshot in one
 // call, which registers the session with its remembered generation and reconciles. Otherwise,
 // and when that call is refused as an older hub would refuse it, the session registers as an
-// edit's does, proof and its retry included, and reconciles in a second call.
+// edit's does, proof and its retry included, and reconciles in a second call. A hook that has
+// registered already goes on with that session.
 // fromGit says that err came from git status rather than the hub.
-func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, phase string) (out hubclient.CheckResponse, fromGit bool, err error) {
+func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, call shellCall) (out hubclient.CheckResponse, fromGit bool, err error) {
 	run.setFull()
+	phase, attempt, witness, hasWitness := call.phase, call.attempt, call.witness, call.hasWitness
 	var taken map[string]string
-	attempt := r.newRegistrationAttempt(ctx, state, ev, "shell session")
-	var witness shellWitness
-	var hasWitness bool
-	if phase == "before" {
-		r.clearShellWitness(ctx, ev)
-	} else {
-		witness, hasWitness = r.takeShellWitness(ctx, ev)
-	}
-	if combined, ok := hub.(sessionShellHub); ok {
+	if combined, ok := hub.(sessionShellHub); ok && call.session == nil {
 		state.at("shell status")
 		if taken, err = r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
@@ -304,11 +319,15 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 			return out, false, err
 		}
 	}
-	state.at("shell session")
-	sess, _, err := r.registerWithAttempt(ctx, state, ev, repo, "shell session", attempt)
-	if err != nil {
-		return out, false, err
+	if call.session == nil {
+		state.at("shell session")
+		registered, _, err := r.registerWithAttempt(ctx, state, ev, repo, "shell session", attempt)
+		if err != nil {
+			return out, false, err
+		}
+		call.session = &registered
 	}
+	sess := call.session
 	if taken == nil {
 		state.at("shell status")
 		if taken, err = r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt); err != nil {
