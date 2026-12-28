@@ -315,33 +315,31 @@ Windows" and "The kill is sent before the hook returns").
   Where the full status never fits, that hook lost its snapshot, about every ten minutes. On one
   laptop 103 of 375 late hooks within a day and a half were late in `git status`, and on another
   host all 23 within four hours.
-- Now a hook takes its reduced snapshot first, also when the cooldown is over. If it is a hook after
-  a command and its reconcile ended in time, it then tries the full status in what is left of the
-  same budget. If git finishes, the worktree returns to full scope, and the next command starts from
-  a full snapshot. The hook already has the hub's answer by then, and gives it whatever becomes of
-  the try. A try that fails is not a late hook.
+- Now that hook runs reduced, too. A hook after a command whose reduced reconcile ended in time then
+  tries the full status in what is left of the same budget. If git finishes in that time, the worktree
+  returns to full scope, and the next command starts from a full snapshot. The hook has its answer by
+  then and gives it whatever becomes of the try. A try that fails is not recorded as a late hook.
 - There is no try before a command. The command would wait for it, and changes that others made in
   the meantime would be taken for the command's. Each client that Iris supports has an event after a
   command.
-- A try is booked in the breaker's file before git starts, with the longer cooldown that a failure
-  would bring. So a hook that reads the file later doesn't try too, and nothing has to be written at
-  the deadline. The file is still a hint without a lock: two hooks that read it at the same moment
-  can both try, and a booking can replace a success that another hook wrote in between.
-- A try needs half of the budget, as a trip does. With less it is not made and stays due.
-- In two cases the full status still runs in place of the reduced one, as before. The first is a
-  reduced reconcile that ran out of the budget itself while a try was due, so its snapshot was lost
-  anyway. The second is a try that has been due for ten minutes without enough time for it. The hook
-  after a command notes this in the breaker's file (`full_next`), and hooks then run full until a
-  full status succeeds or trips again. Otherwise a worktree with a slow reduced reconcile would never
-  return to full scope. In the second case a full status that doesn't fit costs one snapshot, every
-  eleven to twenty minutes.
-- Git has to end 200 ms before the hook's own deadline, because at that deadline the hook would
-  answer without what the hub said. A git whose start stalls cannot be stopped yet. The hook then
-  gives its answer 100 ms before its deadline, and that git can go on after it, as it can after a
+- A try needs half of the budget, as a trip does, and its time ends at least 200 ms before the hook's
+  own deadline: at that deadline the hook would answer without what the hub said. Then git is killed,
+  and the hook waits until it is gone. If that takes until 100 ms before the deadline, as when a start
+  of git stalls, the answer goes first. That git can go on after the hook, as it can after a
   reconcile that ran out of its budget.
-- Full statuses that run at the same time and all fail are one trip: a hook leaves a trip alone that
-  came after it had chosen its own full status. Before, each of them doubled the cooldown that the
-  one before it had just written.
+- One hook still runs the full status in place of the reduced one where a try is due and there was no
+  time for it. The hook after a command asks the next one for that, with `full_next` in the breaker's
+  file. It does so at once if its reduced reconcile ran out of the budget, and otherwise when the try
+  has been due for ten minutes. Without this, a worktree whose reduced reconcile is slow would never
+  return to full scope. If the full status doesn't fit then, it costs a snapshot. In the second case
+  that is at most one in eleven minutes. In the first the reduced snapshots are late anyway, unless
+  the reconcile was slow only once.
+- Both are booked in the breaker's file before git starts, with the longer cooldown that a failure
+  would bring. So hooks that read the file later run reduced, and a failure of any kind needs no
+  write. The file is still a hint without a lock: two hooks that read it at the same moment can both
+  start a full status, and a booking can replace a success that another hook wrote in between.
+- A hook records no trip if another trip or a booking came since it chose full scope. Before, full
+  statuses that ran at the same time and all failed doubled the cooldown one after the other.
 - What it still costs: a try that fails takes the rest of one command's budget.
 - What it cannot do: a worktree stays in reduced scope while its full status doesn't fit beside the
   reduced reconcile, even if it would fit alone. A command that is running while the scope changes
@@ -355,13 +353,15 @@ Windows" and "The kill is sent before the hook returns").
   worktrees.
 - A hook that is to run reduced lists the submodules before its status. If there are none, it now runs
   the full status in the same hook, and the hub compares that snapshot with the full one before it.
-- The hook notes in the breaker's file when there were none (`no_submodules_ms`). For ten minutes hooks
-  there run full without looking again, and a full status that is late is no further trip. Then a hook
-  looks again, because a submodule may have been added. Without the note every hook would list the index
-  first, and a full status that only just fits would be late each time.
+- The write that ends or records a trip then names the index that was listed (`no_submodules`), by a
+  digest of the six values that tell one generation of it from another. While the index is the same,
+  hooks there run full without listing it. After any change of it the next hook lists it again, so a
+  new submodule counts at once. Without the name every hook after a trip would list the index first, and
+  a full status that only just fits would be late each time.
+- A full status that is late right after such a listing is a trip even if it had less than half of the
+  budget. Otherwise a worktree where the listing takes more than half could never record the name.
 - An empty set is a complete listing that names no submodule. A listing that fails still gives no
   snapshot (decision 2).
-- What it cannot do: a submodule that is added within the ten minutes is noticed only after them. A
-  worktree without submodules whose full status never fits still detects nothing, as in reduced scope
-  before. And an older Iris on the same computer ignores the note, so its hooks still change the scope
-  there.
+- What it cannot do: a worktree without submodules whose full status never fits still detects nothing,
+  as in reduced scope before. And an older Iris on the same computer drops the name when it writes the
+  file, and its hooks still change the scope there.

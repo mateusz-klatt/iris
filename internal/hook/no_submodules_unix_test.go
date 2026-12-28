@@ -44,62 +44,101 @@ func TestWithoutSubmodulesAReducedHookRunsFull(t *testing.T) {
 			if calls := f.hub.calls(); !slices.Equal(calls, tc.calls) {
 				t.Fatalf("calls %v, want %v", calls, tc.calls)
 			}
-			if b, _ := f.breaker(); b != (breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull, LastFullOKMS: f.now().UnixMilli()}) {
+			index, _ := f.r.IndexID("")
+			if b, _ := f.breaker(); b != (breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull, LastFullOKMS: f.now().UnixMilli(), NoSubmodules: indexName(index)}) {
 				t.Fatalf("after a full status that finished: %+v", b)
 			}
 		})
 	}
 }
 
-// Once a hook has found no submodules, the hooks of the next ten minutes run full without looking
-// for them, and a status that is late there is no further trip. Then a hook looks again, because a
-// submodule may have been added. A note later than now comes from a clock that moved (ADR 018).
-func TestAWorktreeWithoutSubmodulesTripsOnce(t *testing.T) {
+// A hook that finds no submodules names the index that it listed when the trip is recorded or ends,
+// also if the listing left the status less time than a trip needs. While the index is the same, hooks
+// run full without listing it. One that was replaced is listed again, also if that happened during the
+// listing, and a submodule in it counts at once (ADR 018).
+func TestAnIndexWithoutSubmodulesIsListedOnce(t *testing.T) {
 	f := newScopeFixture(t)
 	f.warm()
 	f.ev.Kind = KindPostTool
-	var submodules []string
+	type step struct {
+		name string
+		git  gitStandIn
+		// The index as the hook starts, as it is once it has been listed, and what it lists.
+		index, listed int64
+		submodules    []string
+		calls         []string
+		scope         string
+		named         int64
+	}
+	var now step
+	name := func(index int64) string { return indexName(gitinfo.IndexID{Size: index}) }
+	f.r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{Size: now.index}, nil }
 	f.r.Gitlinks = func(context.Context, string) ([]string, error) {
 		f.hub.note("gitlinks")
-		return submodules, nil
+		now.index = now.listed
+		return now.submodules, nil
 	}
-	hook := func(at time.Time, git gitStandIn, budget time.Duration) []string {
-		f.at(at)
-		before := len(f.hub.calls())
-		f.run(git, budget)
-		return f.hub.calls()[before:]
-	}
-	hook(f.now(), f.slowGit(tripBudget), tripBudget)
-	tripped, _ := f.breaker()
-
-	looked, only := []string{"gitlinks", "status full"}, []string{"status full"}
-	found := f.now().Add(time.Second)
-	over := found.Add(breakerCap)
-	for _, step := range []struct {
-		name  string
-		at    time.Time
-		calls []string
-		noted time.Time
-	}{
-		{"the first hook after the trip", found, looked, found},
-		{"the next one", found.Add(time.Second), only, found},
-		{"the last one of the ten minutes", over.Add(-time.Millisecond), only, found},
-		{"after ten minutes", over, looked, over},
-		{"after the clock went back", found, looked, found},
+	late, short, quick := f.slowGit(tripBudget), f.slowGit(tripBudget/4), f.quickGit(nil)
+	for _, now = range []step{
+		{"the first trip", late, 1, 1, nil, []string{"status full"}, scopeReduced, 0},
+		{"the hook after it", short, 1, 1, nil, []string{"gitlinks", "status full"}, scopeReduced, 1},
+		{"a late one", late, 1, 1, nil, []string{"status full"}, scopeReduced, 1},
+		{"one that finishes", quick, 1, 1, nil, []string{"status full", "one-call"}, scopeFull, 1},
+		{"the next trip", late, 1, 1, nil, []string{"status full"}, scopeReduced, 1},
+		{"the hook after that", late, 1, 1, nil, []string{"status full"}, scopeReduced, 1},
+		{"an index that is replaced while it is listed", late, 2, 3, nil, []string{"gitlinks", "status full"}, scopeReduced, 2},
+		{"the one that replaced it", late, 3, 3, nil, []string{"gitlinks", "status full"}, scopeReduced, 3},
+		{"an index with a submodule", quick, 4, 4, []string{"lib"}, []string{"gitlinks", "status reduced", "scoped one-call"}, scopeReduced, 3},
 	} {
-		if calls := hook(step.at, f.slowGit(tripBudget), tripBudget); !slices.Equal(calls, step.calls) {
-			t.Fatalf("%s: calls %v, want %v", step.name, calls, step.calls)
+		f.at(f.now().Add(time.Second))
+		before := len(f.hub.calls())
+		f.run(now.git, tripBudget)
+		if calls := f.hub.calls()[before:]; !slices.Equal(calls, now.calls) {
+			t.Fatalf("%s: calls %v, want %v", now.name, calls, now.calls)
 		}
-		want := tripped
-		want.NoSubmodulesMS = step.noted.UnixMilli()
-		if b, _ := f.breaker(); b != want {
-			t.Fatalf("%s: breaker %+v, want %+v", step.name, b, want)
+		want := ""
+		if now.named != 0 {
+			want = name(now.named)
+		}
+		if b, _ := f.breaker(); b.Scope != now.scope || b.NoSubmodules != want {
+			t.Fatalf("%s: breaker %+v, want scope %q and the index %d", now.name, b, now.scope, now.named)
 		}
 	}
+}
 
-	submodules = []string{"lib"}
-	if calls := hook(over, f.quickGit(nil), time.Hour); !slices.Equal(calls, []string{"gitlinks", "status reduced", "scoped one-call", "status full"}) {
-		t.Fatalf("after a submodule was added: calls %v", calls)
+// An index that can't be read is not the one that was named. The hook then records why it sent no
+// snapshot, as it does without a name (ADR 018).
+func TestAnIndexThatCannotBeReadMatchesNoName(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.reduced(time.Minute)
+	index, _ := f.r.IndexID("")
+	b, _ := f.breaker()
+	b.NoSubmodules = indexName(index)
+	f.m.SetBreaker(f.key(), b)
+	f.r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{}, errors.New("unreadable") }
+	_, state := f.run(f.quickGit(nil), time.Hour)
+	if _, err := state.snapshot(); err == nil || err.Error() != shellScopeUnknown {
+		t.Fatalf("recorded %v, want %q", err, shellScopeUnknown)
+	}
+	if calls := f.hub.calls(); calls != nil {
+		t.Fatalf("calls %v, want none", calls)
+	}
+}
+
+// A try that finishes in a worktree with submodules leaves no index named as one without
+// (ADR 018).
+func TestATryThatFinishesNamesNoIndex(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.reduced(0)
+	b, _ := f.breaker()
+	b.NoSubmodules = "an earlier index"
+	f.m.SetBreaker(f.key(), b)
+	f.ev.Kind = KindPostTool
+	f.run(f.quickGit(nil), time.Hour)
+	if b, _ := f.breaker(); b.Scope != scopeFull || b.NoSubmodules != "" {
+		t.Fatalf("after the try: %+v", b)
 	}
 }
 
@@ -163,19 +202,24 @@ func TestATripDuringACommandLosesNothingWithoutSubmodules(t *testing.T) {
 			}
 			m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().Add(time.Minute).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
 			hook(KindPostTool)
-			seen, err := client.RegisterSession(context.Background(), hubclient.SessionRequest{Client: "codex", SessionID: "watcher", Host: "testhost", CWD: "/other", Worktree: "/other", RemoteURL: scopeRemote})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var claimed []string
-			for _, claim := range seen.Claims {
-				claimed = append(claimed, claim.Path)
-			}
-			if !slices.Equal(claimed, tc.claimed) {
+			if claimed := claimedIn(t, client, scopeRemote, ""); !slices.Equal(claimed, tc.claimed) {
 				t.Fatalf("claimed %v, want %v", claimed, tc.claimed)
 			}
 		})
 	}
+}
+
+// claimedIn lists the files claimed in a repository, as another session sees them when it registers.
+func claimedIn(t *testing.T, client *hubclient.Client, remote, rootCommit string) (paths []string) {
+	t.Helper()
+	seen, err := client.RegisterSession(context.Background(), hubclient.SessionRequest{Client: "codex", SessionID: "watcher of " + t.Name(), Host: "testhost", CWD: "/other", Worktree: "/other", RemoteURL: remote, RootCommit: rootCommit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, claim := range seen.Claims {
+		paths = append(paths, claim.Path)
+	}
+	return paths
 }
 
 // reduceNextHook makes the next hook in h's repository run reduced. For that the repository gets a

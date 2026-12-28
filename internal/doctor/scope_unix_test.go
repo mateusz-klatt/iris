@@ -15,24 +15,26 @@ import (
 )
 
 // Each worktree's line says which scope its breaker suggests and why, when the next full attempt is
-// due, and the last one recorded as succeeding there. Where hooks run full although the breaker
-// tripped, because there are no submodules or a clock moved, the line says that instead. The limits
-// follow the lines (ADR 018 decision 6).
+// due, and the last one recorded as succeeding there. A breaker that tripped and suggests full scope
+// all the same, for one attempt or because a clock moved, says that instead, and so does one that
+// knows an index without submodules. The limits follow the lines (ADR 018 decision 6).
 func TestDoctorNamesEachWorktreesShellScope(t *testing.T) {
 	next := time.Date(2026, 11, 10, 12, 1, 0, 0, time.UTC)
 	finished := time.Date(2026, 11, 10, 11, 0, 0, 0, time.UTC)
 	const reason = "a full git status passed its 300ms budget"
 	got := scopeLines([]hook.ScopeHint{
-		{Worktree: "/a", LastFullOK: finished},
+		{Worktree: "/a", LastFullOK: finished, NoSubmodules: true},
 		{Worktree: "/b", Reduced: true, Suggested: true, Reason: reason, NextFull: next},
 		{Worktree: "/c", Reduced: true, Suggested: true, Due: true, Reason: reason, NextFull: next, LastFullOK: finished},
 		{Worktree: "/d", Reduced: true, Reason: reason, NextFull: next},
+		{Worktree: "/e", Reduced: true, Suggested: true, NoSubmodules: true, Reason: reason, NextFull: next},
 	})
 	want := []string{
 		"/a: the breaker suggests full scope; last recorded full status that succeeded: 2026-11-10T11:00:00Z",
 		"/b: the breaker suggests reduced scope, because " + reason + "; next full attempt due: 2026-11-10T12:01:00Z; last recorded full status that succeeded: none",
 		"/c: the breaker suggests reduced scope, because " + reason + "; next full attempt due: now; last recorded full status that succeeded: 2026-11-10T11:00:00Z",
-		"/d: the breaker tripped because " + reason + ", and the next shell command tries full scope again; last recorded full status that succeeded: none",
+		"/d: the breaker tripped because " + reason + ", and now suggests full scope again; last recorded full status that succeeded: none",
+		"/e: the breaker tripped because " + reason + ". Its index had no submodule when a hook listed it, and until the index changes, hooks run full scope; last recorded full status that succeeded: none",
 		scopeLimits,
 	}
 	if !slices.Equal(got, want) {

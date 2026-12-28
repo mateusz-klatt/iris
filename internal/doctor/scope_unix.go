@@ -26,6 +26,8 @@ func scopeLines(hints []hook.ScopeHint) []string {
 	for _, h := range hints {
 		var line string
 		switch {
+		case h.Suggested && h.NoSubmodules:
+			line = fmt.Sprintf("%s: the breaker tripped because %s. Its index had no submodule when a hook listed it, and until the index changes, hooks run full scope", h.Worktree, h.Reason)
 		case h.Suggested:
 			next := h.NextFull.Format(time.RFC3339)
 			if h.Due {
@@ -33,7 +35,7 @@ func scopeLines(hints []hook.ScopeHint) []string {
 			}
 			line = fmt.Sprintf("%s: the breaker suggests reduced scope, because %s; next full attempt due: %s", h.Worktree, h.Reason, next)
 		case h.Reduced:
-			line = fmt.Sprintf("%s: the breaker tripped because %s, and the next shell command tries full scope again", h.Worktree, h.Reason)
+			line = fmt.Sprintf("%s: the breaker tripped because %s, and now suggests full scope again", h.Worktree, h.Reason)
 		default:
 			line = h.Worktree + ": the breaker suggests full scope"
 		}

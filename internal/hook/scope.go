@@ -7,21 +7,25 @@ import (
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
-// shellRun is what the reconcile's worker shares with the hook while it runs: the worktree,
-// when it chose a full status, the index in which it found no submodule, and that status's
-// Attempt. The hook reads them when the deadline passes, as the worker may still be waiting for
-// git. Only a system that keeps a breaker reads them (ADR 018).
+// shellRun is what the reconcile's worker shares with the hook while it runs: the worktree, the
+// scope it chose, the index in which it found no submodule, and its status's Attempt. The hook
+// reads them when the deadline passes, as the worker may still be waiting for git. Only a system
+// that keeps a breaker reads them (ADR 018).
 type shellRun struct {
 	mu           sync.Mutex
 	repo         gitinfo.Repo
-	full         time.Time // by the Runner's clock; zero while the status is not a full one
-	noSubmodules string    // names the index that this hook listed, if it had no submodule
+	reduced      bool
+	full         time.Time // when it chose full scope, by the Runner's clock; zero if it did not
+	noSubmodules string    // names the index that it listed, if that has no submodule
 	attempt      gitinfo.Attempt
 }
 
-func (s *shellRun) setRepo(repo gitinfo.Repo)     { s.mu.Lock(); s.repo = repo; s.mu.Unlock() }
-func (s *shellRun) setFull(at time.Time)          { s.mu.Lock(); s.full = at; s.mu.Unlock() }
-func (s *shellRun) setNoSubmodules(index string) { s.mu.Lock(); s.noSubmodules = index; s.mu.Unlock() }
+func (s *shellRun) setRepo(repo gitinfo.Repo) { s.mu.Lock(); s.repo = repo; s.mu.Unlock() }
+func (s *shellRun) setFull(at time.Time) {
+	s.mu.Lock()
+	s.reduced, s.full = false, at
+	s.mu.Unlock()
+}
 
 // shellScopeUnknown is what a reduced reconcile records when it sends nothing because the index
 // changed between its reads, or it or its gitlinks could not be read whole. Like a status past

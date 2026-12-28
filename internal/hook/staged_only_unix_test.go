@@ -35,15 +35,6 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 		srv.Start()
 		defer srv.Close()
 
-		root := t.TempDir()
-		gitDir := filepath.Join(root, ".git")
-		if err := os.MkdirAll(gitDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(gitDir, "index"), []byte("idx"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
 		for _, tc := range []struct {
 			name          string
 			cachedCapable bool
@@ -55,6 +46,15 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 			{"one-call-no-submodules", true, nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				// Each session has a worktree of its own. The hub claims nothing in one that several share.
+				root := t.TempDir()
+				gitDir := filepath.Join(root, ".git")
+				if err := os.MkdirAll(gitDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(gitDir, "index"), []byte("idx"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 				env := failureEnv(t)
 				getenv := func(key string) string {
 					if key == "IRIS_HUB_URL" {
@@ -122,6 +122,9 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				out := run("PostToolUse", "tc-1")
 				if out.Exit != 0 || diffCalls != 1 || strings.Contains(string(out.Stdout), "Shell edit detected") {
 					t.Fatalf("reduced staged-only exit=%d diffCalls=%d stdout=%s", out.Exit, diffCalls, out.Stdout)
+				}
+				if claimed := claimedIn(t, client, "https://example.invalid/team/proj.git", strings.Repeat("b", 40)); claimed != nil {
+					t.Fatalf("the hub claimed %v, though the command had only moved the head", claimed)
 				}
 			})
 		}
