@@ -138,7 +138,7 @@ func (l *syncLog) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(
 func (l *syncLog) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
 // The hub sweeps at start and logs what the first sweep removed, which after a deploy can be a
-// lot. Later sweeps that remove nothing stay quiet, and it stops with its context.
+// lot. Later sweeps speak only when they remove something, and it stops with its context.
 func TestRunSweepsLogsTheFirstSweepAndStops(t *testing.T) {
 	s, c, _ := testStore(t)
 	ended(t, s, "retention-log")
@@ -151,22 +151,26 @@ func TestRunSweepsLogsTheFirstSweepAndStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.RunSweeps(ctx, 5*time.Millisecond, log); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(log.String(), "1 idempotency records") {
-		if time.Now().After(deadline) {
-			t.Fatalf("the first sweep said %q", log.String())
+	said := func(what string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), what); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("want %q, the sweeps said %q", what, log.String())
+			}
 		}
-		time.Sleep(time.Millisecond)
 	}
+	said("1 idempotency records")
 	if !strings.Contains(log.String(), "retired 1 Agents and removed 1 repositories") {
 		t.Fatalf("the first sweep omitted retention counts: %q", log.String())
 	}
 	time.Sleep(50 * time.Millisecond) // several more ticks, with nothing left to remove
-	cancel()
-	<-done
 	if lines := strings.Count(log.String(), "\n"); lines != 1 {
 		t.Fatalf("sweeps that removed nothing spoke: %q", log.String())
 	}
+	retentionWrite(t, s, "INSERT INTO Waiter(execution_id,repository_id,path_key,kind,expires_ms) SELECT id,repository_id,'f','exact',0 FROM Execution WHERE id=?", a.ExecutionID)
+	said("0 finished claims, 1 past waits")
+	cancel()
+	<-done
 }
 
 // A sweep that fails is reported, and the next tick tries again. One the stopping hub cuts

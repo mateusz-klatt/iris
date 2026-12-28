@@ -264,7 +264,8 @@ func TestTheSweepPassesOverAnExecutionWithoutAnID(t *testing.T) {
 // to wait for it.
 func TestARepositoryIsNotEmptyBeforeTheSweepSeesIt(t *testing.T) {
 	s, clock, _ := testStore(t)
-	ended(t, s, "slow")
+	_, slow := ended(t, s, "slow")
+	setUp(t, s, slow["repository_id"])
 	clock.advance(finishedHorizon + time.Millisecond)
 	ctx := withLockObserver(t.Context(), lockObserver{
 		beforeLock:  func() { clock.advance(time.Minute) },
@@ -285,8 +286,9 @@ func TestARepositoryIsNotEmptyBeforeTheSweepSeesIt(t *testing.T) {
 func TestASweepThatFailsAnywhereIsFinishedByTheNext(t *testing.T) {
 	for at := 1; ; at++ {
 		s, clock, file := testStore(t)
-		ended(t, s, "first")
-		ended(t, s, "second")
+		_, first := ended(t, s, "first")
+		setUp(t, s, first["repository_id"])
+		_, silent := ended(t, s, "silent")
 		retentionWrite(t, s, "INSERT INTO Cursor(consumer_id,execution_id,seq) SELECT session_id,id,0 FROM Execution")
 		clock.advance(finishedHorizon + time.Millisecond)
 		retentionWrite(t, s, "INSERT INTO Repository(id,root_commit,empty_since_ms) VALUES('empty','',?)", clock.Now().Add(-finishedHorizon).UnixMilli())
@@ -296,7 +298,7 @@ func TestASweepThatFailsAnywhereIsFinishedByTheNext(t *testing.T) {
 		removed, err := s.Sweep(t.Context())
 		f.at = 0
 		if err == nil {
-			if at == 1 || removed["executions"] != 2 || removed["agents"] != 2 || removed["repositories"] != 1 {
+			if at == 1 || removed["executions"] != 2 || removed["agents"] != 2 || removed["repositories"] != 2 {
 				t.Fatalf("the sweep without a fault, after %d with one: %v", at-1, removed)
 			}
 			return
@@ -311,9 +313,9 @@ func TestASweepThatFailsAnywhereIsFinishedByTheNext(t *testing.T) {
 			t.Fatalf("fault %d split an event's removal from its mark for %d mailboxes", at, n)
 		}
 		live := rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE retired_ms IS NULL")
-		dated := rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id<>'empty' AND empty_since_ms IS NOT NULL")
-		if live+dated != 2 || (live != 0 && dated != 0) {
-			t.Fatalf("fault %d split the retirement: %d live mailboxes, %d repositories dated empty", at, live, dated)
+		undated := rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE empty_since_ms IS NULL")
+		if live != undated || live == 1 {
+			t.Fatalf("fault %d split the retirement: %d live mailboxes, %d repositories not dated empty", at, live, undated)
 		}
 		if live != 0 && (rowCount(t, s, "SELECT COUNT(*) FROM Execution") != 2 || rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id='empty'") != 1) {
 			t.Fatalf("fault %d let a later step run before the mailboxes retired", at)
@@ -321,7 +323,7 @@ func TestASweepThatFailsAnywhereIsFinishedByTheNext(t *testing.T) {
 		if _, err = s.Sweep(t.Context()); err != nil {
 			t.Fatalf("the sweep after fault %d: %v", at, err)
 		}
-		if rowCount(t, s, "SELECT (SELECT COUNT(*) FROM Execution)+(SELECT COUNT(*) FROM Cursor)+(SELECT COUNT(*) FROM Agent WHERE retired_ms IS NULL)+(SELECT COUNT(*) FROM Repository WHERE id='empty')") != 0 {
+		if rowCount(t, s, "SELECT (SELECT COUNT(*) FROM Execution)+(SELECT COUNT(*) FROM Cursor)+(SELECT COUNT(*) FROM Agent WHERE retired_ms IS NULL)+(SELECT COUNT(*) FROM Repository WHERE id IN ('empty',?))", silent["repository_id"]) != 0 {
 			t.Fatalf("the sweep after fault %d left work", at)
 		}
 	}

@@ -130,6 +130,7 @@ func TestAgentTerminalEvidenceFollowsExecutionTransitions(t *testing.T) {
 	if rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND latest_terminal_state='lost' AND latest_terminal_ms=?", agent, clock.Now().UnixMilli()) != 1 {
 		t.Fatal("losing the newest Execution did not record the transition")
 	}
+	setUp(t, s, first["repository_id"])
 	clock.advance(finishedHorizon)
 	if removed := sweep(t, s); removed["agents"] != 0 ||
 		rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE id=? AND retired_ms IS NULL", agent) != 1 {
