@@ -1,7 +1,7 @@
 # Codex notifications while idle
 
 Iris asks a loaded Codex root thread to read its inbox and claims when new attention arrives
-and its native status is verified idle. This is enabled by default for Codex and uses the
+and its verified native status is `idle` or `systemError`. This is enabled by default for Codex and uses the
 thread's own model and queue. Each wake can start a model turn and spend your model budget.
 Other clients keep their existing attention mechanisms.
 
@@ -25,22 +25,23 @@ the flag. Those old entries are indistinguishable and take the new enabled defau
 The thread must stay loaded, and its Iris hooks must be reviewed in Codex's `/hooks` screen.
 It must make a root Iris tool call, such as `whoami`, so the MCP child learns its identity.
 Subagents and legacy or overridden bindings cannot arm idle wakes. A thread reported unloaded
-does not pass the idle check. After Codex unloads the thread and ends its MCP child, or after
+does not pass the status check. After Codex unloads the thread and ends its MCP child, or after
 daemon stop or reboot, no listener remains; mail is available at the next session hook.
 Closing a TUI alone is not proof that its thread has already unloaded.
 
 Iris settles activity, checks whether attention still needs a wake and reads the exact thread's
 native status. Busy, unloaded, unavailable or unknown status defers without spending wake
-quota. After verified idle it reads attention and told state again, so a hook announcement or
+quota. After a positive status check it reads attention and told state again, so a hook announcement or
 an inbox fetch during the check can remove the need to queue.
 
-There is one automatic wake opportunity for new attention, with one retry only for a known
-queue failure. The runner does not start another turn merely because the same mail remains
+There is one automatic wake opportunity for new attention. A known queue failure
+after an idle check can get one retry. A wake after `systemError` has one queue
+attempt and omits `--resume`. The runner does not start another turn merely because the same mail remains
 pending for ten minutes. A later prompt can still carry the usual hook reminder. An outstanding
 queued wake blocks later ones until its exact prompt hook consumes it, including guards kept
 by an older version.
 
-Checking idle and queueing are separate operations. A person can start a turn or fetch mail
+Checking native status and queueing are separate operations. A person can start a turn or fetch mail
 between them, so a queued wake can run later and find no work. Iris does not cancel it and
 cannot guarantee zero empty or billable turns. Queue acceptance proves neither a new turn nor
 an inbox fetch, and a model may ignore the note.

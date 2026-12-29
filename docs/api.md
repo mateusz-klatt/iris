@@ -1042,8 +1042,9 @@ The Codex wake runner always sends its positive binding's `generation` to both
 only on authoritative events reads; socket frames are triggers to read, never delivery proof.
 
 Codex enables the runner by default; `iris mcp --client codex --wake=false` disables it.
-Before admission, the local MCP child requires the exact thread's verified native idle status
-through Codex's public app-server proxy, then obtains fresh attention and told state. Active,
+Before admission, the local MCP child verifies `idle` or `systemError` for the
+exact thread through Codex's public app-server proxy, then obtains fresh attention
+and told state. A `systemError` wake has one queue attempt without resume. Active,
 unloaded, unavailable or unknown native state defers without quota use. Preflight failure
 retries first ask authoritative attention again and stop when no wake is needed. The runner
 creates no automatic ten-minute second wake for the same identity; prompt-hook reminders are

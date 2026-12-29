@@ -609,7 +609,7 @@ Each client gets the strongest tier it has:
 | Tier | Mechanism | Clients |
 |---|---|---|
 | Instant, idle session | Plugin monitor running `iris watch` | Claude Code (measured: 0.3 s from line to model turn) |
-| Loaded idle root | Own queue command after a positive native idle check | Codex, enabled by default; [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
+| Loaded root | Own queue command after a native status check | Codex, enabled by default; [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
 | Loaded foreground session | Copilot CLI extension runs `iris watch` and submits a fixed automation message through its SDK | Copilot CLI (experimental; [ADR 024](adr/024-copilot-extension-wake.md)) |
 | Asked at a user prompt | Model keeps one managed background task, `iris watch --client kimi --once`, whose end opens a turn | Kimi, on by default on Linux after its native acceptance, off on macOS and Windows until theirs; [ADR 030](adr/030-kimi-one-shot-wake.md) |
 | Asked at Stop | Model starts a persistent `iris watch` in the `monitor` tool | Grok, enabled by default; [ADR 025](adr/025-grok-stop-monitor.md) |
@@ -635,10 +635,11 @@ session is idle, and it gets `CLAUDE_CODE_SESSION_ID`. The monitor event passes 
 run under `claude -p`.
 
 Codex's MCP child learns its own root thread from a tool call, follows that binding's attention
-stream and enables idle wake by default. It requires a positive read of that exact loaded
-thread's native idle status through `codex app-server proxy`, then rereads authoritative
-attention and told state before admission. Active, unloaded, failed or unknown status defers
-without consuming wake quota. This changes no other client's tier. `iris integrate codex
+stream and enables idle wake by default. It checks that exact thread through
+`codex app-server proxy`, then rereads authoritative attention and told state before
+admission. It accepts `idle` and `systemError`. A wake after `systemError` has one
+queue attempt without resume. Active, unloaded or unknown status and a failed
+probe defer without consuming wake quota. This changes no other client's tier. `iris integrate codex
 --no-wake` writes `--wake=false`; setup and reintegration preserve it. Older bare MCP entries
 cannot distinguish the previous default-off state from an old explicit off choice, and take
 the new enabled default. The [Codex wake guide](codex-wake.md) explains that migration.
