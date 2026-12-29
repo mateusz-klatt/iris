@@ -427,9 +427,10 @@ from four facts").
 - The due note goes in its own local file beside the breaker. It applies only to the trip and
   cooldown it observed. A delayed note leaves a full reset intact and cannot make a newer
   cooldown overdue. A hook still reads an older hook's inline `waiting_ms` from the breaker.
-- The hook writes the note and then the full reset, when both are needed, beside the request.
-  At the shell deadline it gives any answer that is ready and stops waiting for those writes.
-  If the process exits with a write pending, a later hook can still see the previous hint.
+- The hook after a command reads and updates the note beside the request. When both the note
+  and the full reset are needed, the note is handled first. At the shell deadline the hook gives
+  any answer that is ready and stops waiting for these operations. If the process exits with a
+  write pending, a later hook can still see the previous hint.
 - For a combined registration and reconcile reply, local admission, session proof and any
   before-hook receipt come first. The hook sets aside its answer before it learns what the
   reply says about reduced scope. A missed cache update can cost another registration or a

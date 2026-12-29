@@ -332,8 +332,8 @@ func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, sta
 	case !b.dueAt(now):
 		return true
 	}
-	b.WaitingMS = m.FullDueSince(key, b)
 	if ev.Kind == KindPreTool {
+		b.WaitingMS = m.FullDueSince(key, b)
 		if !b.insteadAt(now) {
 			return true
 		}
@@ -344,10 +344,14 @@ func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, sta
 		run.setFull(now, false)
 		return false
 	}
-	// A note from after now can only come from a clock that moved.
-	if b.WaitingMS == 0 || b.WaitingMS > now.UnixMilli() {
-		run.writeAside(ctx, func() { m.NoteFullDue(key, b, now) })
-	}
+	// The after snapshot does not need the note. Read and update it beside the request.
+	run.writeAside(ctx, func() {
+		waiting := m.FullDueSince(key, b)
+		// A note from after now can only come from a clock that moved.
+		if waiting == 0 || waiting > now.UnixMilli() {
+			m.NoteFullDue(key, b, now)
+		}
+	})
 	return true
 }
 
@@ -557,9 +561,10 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 		state.at("shell session")
 		res, callErr := r.reconcileScopedSession(ctx, state, hub, ev, repo, taken, scope, scopeKey, call)
 		out, err = res.CheckResponse, callErr
-		if err == nil {
+		switch err {
+		case nil:
 			run.learnScope = func() { r.learnScope(res.Session.Capabilities) }
-		} else if err == errShellNeedsRegistration {
+		case errShellNeedsRegistration:
 			registered, _, regErr := r.registerWithAttempt(ctx, state, ev, repo, "shell session", attempt)
 			if regErr != nil {
 				return out, false, regErr

@@ -423,7 +423,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 					NextFullMS: clock.Now().Add(time.Minute).UnixMilli(),
 					CooldownMS: time.Minute.Milliseconds(),
 				}
-				m.SetBreaker(root, reduced)
+				setTestBreaker(t, m, root, reduced)
 				m.SetCapable(srv.URL, tc.cachedCapable)
 
 				head := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -470,7 +470,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				}
 				// Without submodules the first hook ran full and ended the trip. Even
 				// if the breaker trips again, the after hook still runs full.
-				m.SetBreaker(root, reduced)
+				setTestBreaker(t, m, root, reduced)
 				head = "cccccccccccccccccccccccccccccccccccccccc"
 				statusMap = map[string]string{"lib": "M ", "a.txt": "A "}
 				diffOut = nil
@@ -501,7 +501,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 		}
 		env := failureEnv(t)
 		m := sessionsFor(env)
-		m.SetBreaker(root, breaker{
+		setTestBreaker(t, m, root, breaker{
 			V: 1, Worktree: root, Scope: scopeReduced,
 			NextFullMS: now.Add(time.Minute).UnixMilli(),
 			CooldownMS: time.Minute.Milliseconds(),
@@ -552,7 +552,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 
 		run("PreToolUse", "p1")
 		// Keep the breaker reduced for after, which must still use the full receipt.
-		m.SetBreaker(root, breaker{
+		setTestBreaker(t, m, root, breaker{
 			V: 1, Worktree: root, Scope: scopeReduced,
 			NextFullMS: now.Add(time.Minute).UnixMilli(),
 			CooldownMS: time.Minute.Milliseconds(),

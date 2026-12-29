@@ -118,7 +118,7 @@ func TestATryThatFinishesNamesNoIndex(t *testing.T) {
 	f.reduced(0)
 	b, _ := f.breaker()
 	b.NoSubmodules = "an earlier index"
-	f.m.SetBreaker(f.key(), b)
+	setTestBreaker(f.t, f.m, f.key(), b)
 	f.ev.Kind = KindPostTool
 	f.run(f.quickGit(nil), time.Hour)
 	if b, _ := f.breaker(); b.Scope != scopeFull || b.NoSubmodules != "" {
@@ -187,7 +187,7 @@ func TestATripDuringACommandKeepsItsFullSnapshot(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().Add(time.Minute).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
+			setTestBreaker(t, m, worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().Add(time.Minute).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
 			hook(KindPostTool)
 			claimed := claimedIn(t, client, scopeRemote, "")
 			slices.Sort(claimed)
@@ -225,5 +225,5 @@ func reduceNextHook(h *restoredHook) {
 	}
 	m := sessionsFor(h.getenv)
 	m.SetCapable(h.server.URL, true)
-	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Scope: scopeReduced, NextFullMS: time.Now().Add(time.Minute).UnixMilli()})
+	setTestBreaker(h.t, m, worktreeKey(repo), breaker{V: 1, Scope: scopeReduced, NextFullMS: time.Now().Add(time.Minute).UnixMilli()})
 }

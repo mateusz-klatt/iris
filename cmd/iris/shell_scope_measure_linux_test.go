@@ -313,7 +313,11 @@ func (m *measurement) measure(binary, path, session, edited string, reduced bool
 
 // breaker records the worktree's breaker and returns when its next full attempt is due.
 func (m *measurement) breaker(binary, after, token string) time.Time {
-	files, _ := filepath.Glob(filepath.Join(filepath.Dir(token), "sessions", "breaker-*"))
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(token), "sessions", "breaker-*"))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	files = slices.DeleteFunc(files, func(path string) bool { return strings.HasSuffix(path, ".waiting") })
 	if len(files) != 1 {
 		m.t.Fatalf("breakers %v", files)
 	}

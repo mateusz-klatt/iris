@@ -1672,11 +1672,12 @@ aside by then, so a try that fails costs time and no snapshot. If hooks have fou
 for ten minutes and none had the time to try it, the next command begins with it in place of the
 reduced one, once, and that can cost a snapshot. Either recovery try starts only after its booking
 is written. A full status that finishes in time returns the worktree to full scope. The waiting
-note belongs to one cooldown and updates a separate file. The note and reset can run beside the
-request, and the hook stops waiting for them at the shell deadline. A combined reply publishes
-the session proof and saves any receipt before the hook sets aside its answer and updates the
-capability cache. An after hook with a receipt uses the recorded scope even if the breaker
-has tripped or recovered. A timeout on a pinned full status leaves an active cooldown in place.
+note belongs to one cooldown and updates a separate file. After a command, reading and updating the
+note and writing the reset can run beside the request. The hook stops waiting for them at the
+shell deadline. A combined reply publishes the session proof and saves any receipt before the hook
+sets aside its answer and updates the capability cache. An after hook with a receipt uses the recorded
+scope even if the breaker has tripped or recovered. A timeout on a pinned full status leaves an active
+cooldown in place.
 A valid snapshot with a different submodule set only sets a new
 baseline. A failed gitlink listing or a failed or different index read after reduced status
 leaves the hook without a snapshot. With hooks running at once, the breaker's

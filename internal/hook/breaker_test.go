@@ -50,6 +50,7 @@ func occurrences(calls []string, entry string) int {
 // scopeFixture is a worktree with an index file, a memory, a fixed clock and stand-ins for git
 // that answer at once. A test changes only what it is about.
 type scopeFixture struct {
+	t     *testing.T
 	r     Runner
 	ev    Event
 	m     fileMemory
@@ -70,6 +71,7 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 		t.Fatal(err)
 	}
 	f := &scopeFixture{
+		t:    t,
 		repo: gitinfo.Repo{Worktree: root, GitDir: gitDir, CommonDir: gitDir, WorktreeID: "1:2"},
 		m:    fileMemory{dir: t.TempDir(), now: time.Now, mono: stands, restrict: func(string) error { return nil }},
 		hub:  &scopeHub{generation: 2},
@@ -89,6 +91,13 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 	}
 	f.ev = Event{Client: ClientClaude, Kind: KindPreTool, SessionID: "s", CWD: root, ToolClass: ClassShell}
 	return f
+}
+
+func setTestBreaker(t *testing.T, m fileMemory, key string, b breaker) {
+	t.Helper()
+	if err := m.SetBreaker(key, b); err != nil {
+		t.Fatalf("set breaker for %q: %v", key, err)
+	}
 }
 
 // succession turns session_succession on in the fixture's profile. reconcile is called without
@@ -124,7 +133,7 @@ func (f *scopeFixture) waiting(d time.Duration) breaker {
 	f.reduced(0)
 	b, _ := f.breaker()
 	b.WaitingMS = f.now().Add(-d).UnixMilli()
-	f.m.SetBreaker(f.key(), b)
+	setTestBreaker(f.t, f.m, f.key(), b)
 	return b
 }
 
@@ -142,7 +151,7 @@ func (f *scopeFixture) budget() *context.Context {
 // reduced gives the worktree the breaker a trip with this cooldown would have left now.
 func (f *scopeFixture) reduced(cooldown time.Duration) {
 	now := f.now()
-	f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, Reason: "tripped", TrippedMS: now.UnixMilli(), NextFullMS: now.Add(cooldown).UnixMilli(), CooldownMS: cooldown.Milliseconds()})
+	setTestBreaker(f.t, f.m, f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, Reason: "tripped", TrippedMS: now.UnixMilli(), NextFullMS: now.Add(cooldown).UnixMilli(), CooldownMS: cooldown.Milliseconds()})
 }
 
 // warm is a hook that has already heard this hub say it takes reduced snapshots.
@@ -1172,7 +1181,7 @@ func TestReducedScopeIsChosenOnlyWhenItCanBeVouchedFor(t *testing.T) {
 		{"a reduced breaker at the end of a cooldown of the cap", func(f *scopeFixture) { f.reduced(breakerCap) }, "status reduced"},
 		{"the cooldown over, before a command", func(f *scopeFixture) { f.reduced(0) }, "status reduced"},
 		{"a next attempt past the cap, from a clock that moved", func(f *scopeFixture) { f.reduced(breakerCap + time.Millisecond) }, "status full"},
-		{"a full breaker", func(f *scopeFixture) { f.m.SetBreaker(f.key(), breaker{V: 1, Scope: scopeFull}) }, "status full"},
+		{"a full breaker", func(f *scopeFixture) { setTestBreaker(f.t, f.m, f.key(), breaker{V: 1, Scope: scopeFull}) }, "status full"},
 		{"no breaker", func(*scopeFixture) {}, "status full"},
 		{"a file cut short", write(`{"v":1,"scope":"redu`), "status full"},
 		{"another version's file", write(fmt.Sprintf(`{"v":2,"scope":"reduced","next_full_ms":%d}`, time.Date(2026, 11, 10, 12, 1, 0, 0, time.UTC).UnixMilli())), "status full"},
@@ -1294,7 +1303,7 @@ func TestAnIndexWithoutAGenerationLeavesTheHookFull(t *testing.T) {
 		f.warm()
 		b, _ := f.breaker()
 		b.NoSubmodules = named
-		f.m.SetBreaker(f.key(), b)
+		setTestBreaker(f.t, f.m, f.key(), b)
 		f.r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{}, errors.New("no change time") }
 		out, state := f.run(f.quickGit(map[string]string{"a.txt": "??"}), time.Hour)
 		if stage, err := state.snapshot(); err != nil || !isAllow(out) {
@@ -1495,7 +1504,7 @@ func TestABreakerReplacedDuringTheStatusDoesNotChangeTheRequest(t *testing.T) {
 	f.reduced(time.Minute)
 	f.warm()
 	f.run(func(ctx context.Context, root string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
-		f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull})
+		setTestBreaker(f.t, f.m, f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull})
 		return f.quickGit(map[string]string{"a.txt": "??"})(ctx, root, scope, a)
 	}, time.Hour)
 	if len(f.hub.scopedOneCall) != 1 || len(f.hub.oneCall) != 0 || f.hub.scopedOneCall[0].Scope.Mode != "dirty" {
@@ -1539,7 +1548,7 @@ func TestConcurrentHooksLeaveABreakerTheNextHookFollows(t *testing.T) {
 	t.Run("two trips from one reading", func(t *testing.T) {
 		f := newScopeFixture(t)
 		// A next try too far away is not trusted, so both hooks run full from this breaker.
-		f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, NextFullMS: f.now().Add(24 * time.Hour).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
+		setTestBreaker(f.t, f.m, f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, NextFullMS: f.now().Add(24 * time.Hour).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
 		arrived, proceed := make(chan struct{}), make(chan struct{})
 		var wg sync.WaitGroup
 		for range 2 {
@@ -1756,7 +1765,7 @@ func TestEveryClientsOutputIsValidInReducedScope(t *testing.T) {
 			if out, _ := f.run(f.quickGit(nil), time.Hour); string(out.Stdout) != string(allow.Stdout) || out.Exit != allow.Exit {
 				t.Fatalf("no snapshot: %#v", out)
 			}
-			f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull})
+			setTestBreaker(f.t, f.m, f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeFull})
 			if out, _ := f.run(f.slowGit(tripBudget), tripBudget); string(out.Stdout) != string(allow.Stdout) || out.Exit != allow.Exit {
 				t.Fatalf("a trip: %#v", out)
 			}
@@ -1864,15 +1873,15 @@ func TestScopeHintsAreWhatTheNextHookActsOn(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	at := func(d time.Duration) time.Time { return time.UnixMilli(now.Add(d).UnixMilli()).UTC() }
 	const reason = "a full git status passed its 300ms budget"
-	m.SetBreaker("b", breaker{V: 1, Worktree: "/b", Scope: scopeReduced, Reason: reason, NextFullMS: at(time.Minute).UnixMilli(), CooldownMS: 60000, LastFullOKMS: at(-time.Hour).UnixMilli()})
-	m.SetBreaker("a", breaker{V: 1, Worktree: "/a", Scope: scopeFull, LastFullOKMS: at(-time.Minute).UnixMilli()})
-	m.SetBreaker("c", breaker{V: 1, Worktree: "/c", Scope: scopeReduced, Reason: reason, NextFullMS: at(-time.Second).UnixMilli()})
-	m.SetBreaker("d", breaker{V: 1, Worktree: "/d", Scope: scopeReduced, Reason: reason, NextFullMS: at(breakerCap + time.Second).UnixMilli()})
+	setTestBreaker(t, m, "b", breaker{V: 1, Worktree: "/b", Scope: scopeReduced, Reason: reason, NextFullMS: at(time.Minute).UnixMilli(), CooldownMS: 60000, LastFullOKMS: at(-time.Hour).UnixMilli()})
+	setTestBreaker(t, m, "a", breaker{V: 1, Worktree: "/a", Scope: scopeFull, LastFullOKMS: at(-time.Minute).UnixMilli()})
+	setTestBreaker(t, m, "c", breaker{V: 1, Worktree: "/c", Scope: scopeReduced, Reason: reason, NextFullMS: at(-time.Second).UnixMilli()})
+	setTestBreaker(t, m, "d", breaker{V: 1, Worktree: "/d", Scope: scopeReduced, Reason: reason, NextFullMS: at(breakerCap + time.Second).UnixMilli()})
 	due := breaker{V: 1, Worktree: "/e", Scope: scopeReduced, Reason: reason, NextFullMS: at(-time.Hour).UnixMilli()}
-	m.SetBreaker("e", due)
+	setTestBreaker(t, m, "e", due)
 	m.NoteFullDue("e", due, at(-breakerCap))
-	m.SetBreaker("f", breaker{V: 1, Worktree: "/f", Scope: scopeReduced, Reason: reason, NextFullMS: at(-time.Hour).UnixMilli(), WaitingMS: at(-breakerCap + time.Millisecond).UnixMilli()})
-	m.SetBreaker("g", breaker{V: 1, Worktree: "/g", Scope: scopeReduced, Reason: reason, NextFullMS: at(time.Minute).UnixMilli(), NoSubmodules: "an index"})
+	setTestBreaker(t, m, "f", breaker{V: 1, Worktree: "/f", Scope: scopeReduced, Reason: reason, NextFullMS: at(-time.Hour).UnixMilli(), WaitingMS: at(-breakerCap + time.Millisecond).UnixMilli()})
+	setTestBreaker(t, m, "g", breaker{V: 1, Worktree: "/g", Scope: scopeReduced, Reason: reason, NextFullMS: at(time.Minute).UnixMilli(), NoSubmodules: "an index"})
 	if err := os.WriteFile(filepath.Join(m.dir, "breaker-cut"), []byte(`{"v":1,"scope":"redu`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1924,6 +1933,51 @@ type stallCapabilityMemory struct{ *stallMemory }
 
 func (s stallCapabilityMemory) SetCapable(hub string, capable bool) {
 	s.hold(func() { s.fileMemory.SetCapable(hub, capable) })
+}
+
+type stallWaitingReadMemory struct{ *stallMemory }
+
+func (s stallWaitingReadMemory) FullDueSince(worktree string, b breaker) (since int64) {
+	s.hold(func() { since = s.fileMemory.FullDueSince(worktree, b) })
+	return since
+}
+
+func TestAStalledWaitingNoteReadDoesNotHoldTheAfterSnapshot(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.waiting(time.Minute)
+	f.ev.Kind = KindPostTool
+	f.hub.message = "Shell edit detected."
+	budget := f.budget()
+	entered := make(chan time.Time, 1)
+	release, read, finished, returned := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	goOn := sync.OnceFunc(func() { close(release) })
+	defer goOn()
+	f.r.shellFinished = finished
+	f.r.Memory = stallWaitingReadMemory{&stallMemory{fileMemory: f.m, entered: entered, release: release, wrote: read}}
+
+	var out Output
+	var state *runState
+	go func() {
+		defer close(returned)
+		out, state = f.run(f.quickGit(map[string]string{"a.txt": "??"}), time.Hour)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Minute):
+		t.Fatal("a minute passed without reading the waiting note")
+	}
+	waitFor(t, finished, "the reduced snapshot and answer while the note read is blocked")
+	passDeadline(*budget)
+	waitFor(t, returned, "the hook's answer")
+	if _, err := state.snapshot(); out.Exit != 0 || err != nil || !strings.Contains(string(out.Stdout), f.hub.message) {
+		t.Fatalf("after answer: %#v, error %v", out, err)
+	}
+	if calls := f.hub.calls(); !slices.Equal(calls, []string{"status reduced", "scoped one-call"}) {
+		t.Fatalf("calls %v", calls)
+	}
+	goOn()
+	waitFor(t, read, "the waiting note read")
 }
 
 // A breaker write that stalls cannot hold the hook past its own deadline: the output is valid,
@@ -2168,7 +2222,7 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().Add(breakerCap / 2).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
+	setTestBreaker(t, m, worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().Add(breakerCap / 2).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
 	ev := Event{Client: ClientClaude, Kind: KindPreTool, SessionID: "shell", CWD: super, ToolClass: ClassShell}
 	if out := r.reconcile(ctx, ev, &runState{}); !isAllow(out) || !m.Capable(url) {
 		t.Fatalf("before: capable %t: %s", m.Capable(url), out.Stdout)
@@ -2249,7 +2303,7 @@ func TestATryThatFinishesLeavesTheNextCommandInFullScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
+	setTestBreaker(t, m, worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
 	ev := Event{Client: ClientClaude, SessionID: "shell", CWD: super, ToolClass: ClassShell}
 	hook := func(kind Kind) {
 		t.Helper()
