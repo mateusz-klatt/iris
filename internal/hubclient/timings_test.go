@@ -162,39 +162,35 @@ func TestRequestTimingsControlledClockAndEdgeCases(t *testing.T) {
 		t.Fatalf("failed read local snapshot = %+v", snap)
 	}
 
-	// Resuming after a completed read returns phase to local.
-	timings.resumeLocal(true)
-	snap = timings.Snapshot()
-	if snap.Phase != PhaseLocal || snap.LocalMS == nil || *snap.LocalMS != 18 {
-		t.Fatalf("resumed local snapshot = %+v", snap)
-	}
-
-	// Freezing an attempt closes open spans and ignores all later callbacks.
-	a.begin(spanTLS)
-	advance(3 * time.Millisecond)
-	a.freeze()
-	advance(20 * time.Millisecond)
-	a.begin(spanRead)
-	a.finish(spanTLS, false)
-	a.connectStart("tcp", "127.0.0.1:1")
-	a.connectDone("tcp", "127.0.0.1:1", nil)
-	a.wroteRequest(httptrace.WroteRequestInfo{})
-	a.gotFirstResponseByte()
-	snap = timings.Snapshot()
-	if snap.TLSMS == nil || *snap.TLSMS != 3 || snap.ReadMS == nil || *snap.ReadMS != 4 {
-		t.Fatalf("frozen snapshot = %+v", snap)
-	}
-
-	// A second BeginRequest clears old HTTP spans while keeping cumulative local_ms
-	// (18 ms before plus the 3 ms and 20 ms elapsed while local remained running).
+	// A second BeginRequest closes local, clears old HTTP spans, and stops local_ms.
 	timings.BeginRequest()
+	advance(13 * time.Millisecond)
 	snap = timings.Snapshot()
-	if snap.Phase != PhaseLocal || snap.Attempt != 0 || snap.LocalMS == nil || *snap.LocalMS != 41 || snap.ReadMS != nil || snap.ConnectMS != nil {
+	if snap.Phase != PhaseLocal || snap.Attempt != 0 || snap.LocalMS == nil || *snap.LocalMS != 18 || snap.ReadMS != nil || snap.ConnectMS != nil {
 		t.Fatalf("second request reset snapshot = %+v", snap)
 	}
 
-	// TryLock returns nil immediately if either lock is held.
+	// Resuming after a completed read returns phase to local and freezes open spans cleanly.
 	a2 := timings.StartAttempt(1)
+	timings.SelectWinner(a2)
+	a2.begin(spanTLS)
+	advance(3 * time.Millisecond)
+	a2.freeze()
+	advance(20 * time.Millisecond)
+	a2.begin(spanRead)
+	a2.finish(spanTLS, false)
+	a2.connectStart("tcp", "127.0.0.1:1")
+	a2.connectDone("tcp", "127.0.0.1:1", nil)
+	a2.wroteRequest(httptrace.WroteRequestInfo{})
+	a2.gotFirstResponseByte()
+	timings.resumeLocal(true)
+	advance(5 * time.Millisecond)
+	snap = timings.Snapshot()
+	if snap.Phase != PhaseLocal || snap.TLSMS == nil || *snap.TLSMS != 3 || snap.ReadMS != nil || snap.LocalMS == nil || *snap.LocalMS != 23 {
+		t.Fatalf("frozen + resumed local snapshot = %+v", snap)
+	}
+
+	// TryLock returns nil immediately if either lock is held.
 	timings.mu.Lock()
 	if got := timings.Snapshot(); got != nil {
 		timings.mu.Unlock()
@@ -464,7 +460,7 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 				advance(40 * time.Millisecond)
 				return nil, errors.New("backup failed")
 			}),
-			delay: time.Millisecond,
+			delay: time.Hour,
 		}
 		c := &Client{Config: staticConfig{url: "https://hub"}, HTTP: &http.Client{Transport: h}}
 		timings := newTimingsWithClock(clock)
@@ -577,7 +573,48 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 			t.Fatalf("sentOnce error snapshot = %+v", snap)
 		}
 	})
+
+	t.Run("Client.Do failing body read resumes local_ms and keeps read phase", func(t *testing.T) {
+		var mu sync.Mutex
+		now := time.Unix(400, 0)
+		clock := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		}
+		advance := func(d time.Duration) {
+			mu.Lock()
+			now = now.Add(d)
+			mu.Unlock()
+		}
+		rt := tripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body: &failingBody{read: func() error {
+					advance(4 * time.Millisecond)
+					return errors.New("body read failed")
+				}},
+			}, nil
+		})
+		c := &Client{Config: staticConfig{url: "https://hub"}, HTTP: &http.Client{Transport: rt}}
+		timings := newTimingsWithClock(clock)
+		advance(7 * time.Millisecond)
+		if err := c.Do(WithTimings(t.Context(), timings), http.MethodPost, "/v1/claims/touch", map[string]string{}, nil); err == nil {
+			t.Fatal("expected read error")
+		}
+		advance(11 * time.Millisecond)
+		snap := timings.Snapshot()
+		if snap == nil || snap.Phase != PhaseRead || snap.ReadMS == nil || *snap.ReadMS != 4 || snap.LocalMS == nil || *snap.LocalMS != 18 {
+			t.Fatalf("failing body snapshot = %+v", snap)
+		}
+	})
 }
+
+type failingBody struct{ read func() error }
+
+func (b *failingBody) Read([]byte) (int, error) { return 0, b.read() }
+func (b *failingBody) Close() error             { return nil }
 
 func TestRequestTimingsConcurrentCallbacksDoNotRaceOrBlock(t *testing.T) {
 	timings := NewTimings()
