@@ -41,7 +41,7 @@ func (t *transaction) checkMemberRepositorySearchReady(repo string) error {
  WHERE grants.account_id=? AND grants.mode IN ('ro','rw')
  AND (?='' OR grants.repository_id=?)
  AND EXISTS(SELECT 1 FROM MessageScope ms WHERE ms.repository_id=grants.repository_id)
- AND (COALESCE(rsi.ready,0)!=1 OR (SELECT boot_epoch FROM FeatureEpoch WHERE feature='repository_search')!=(SELECT boot_epoch FROM Meta WHERE id=1))
+ AND (COALESCE(rsi.ready,0)!=1 OR NOT EXISTS(SELECT 1 FROM FeatureEpoch fe JOIN Meta m ON m.id=1 WHERE fe.feature='repository_search' AND fe.boot_epoch=m.boot_epoch))
 )`
 	var unready bool
 	if err := t.row(q, t.console.ID, repo, repo).Scan(&unready); err != nil {

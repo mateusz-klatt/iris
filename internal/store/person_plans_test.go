@@ -32,6 +32,9 @@ func TestMailToYouIsFoundWithoutReadingOtherPeoplesMail(t *testing.T) {
 	for i := range 40 {
 		mustNamedSend(t, s, olga, Request{RepositoryID: repo, Key: fmt.Sprint("other", i), People: []string{olga.ID}, Body: "needle"})
 	}
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	principal := readConsolePrincipal(t, s, reader)
 	for name, tc := range map[string]struct {
 		operation string

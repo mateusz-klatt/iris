@@ -95,7 +95,7 @@ func repositorySearchBuildFault(t *testing.T, s *Store) repositorySearchFaultSce
 			return err
 		},
 		unchanged: func() {
-			if s.repositorySearchActive || count(t, s, "SELECT boot_epoch FROM FeatureEpoch WHERE feature='repository_search'") != epoch ||
+			if !s.repositorySearchActive || count(t, s, "SELECT boot_epoch FROM FeatureEpoch WHERE feature='repository_search'") != epoch ||
 				count(t, s, "SELECT COUNT(*) FROM RepositorySearchIndex") != 0 ||
 				count(t, s, "SELECT COUNT(*) FROM MessageScope WHERE search_indexed=1") != 0 ||
 				count(t, s, "SELECT COUNT(*) FROM sqlite_schema WHERE name GLOB 'repository_search_*' AND type IN ('table','view')") != 0 {
@@ -172,7 +172,7 @@ func repositorySearchMergeFault(t *testing.T, s *Store) repositorySearchFaultSce
 	}
 }
 
-func TestRepositorySearchUnavailableAfterReopeningOldCatalog(t *testing.T) {
+func TestRepositorySearchReopeningAdvancesEpochAndKeepsCatalog(t *testing.T) {
 	s, clock, file := testStore(t)
 	sender, info := session(t, s, 1)
 	repo := info["repository_id"].(string)
@@ -180,17 +180,17 @@ func TestRepositorySearchUnavailableAfterReopeningOldCatalog(t *testing.T) {
 	index := buildReadyRepositorySearch(t, s, repo)
 	epoch := count(t, s, "SELECT boot_epoch FROM Meta WHERE id=1")
 	s = restart(t, s, file, clock)
-	if now := count(t, s, "SELECT boot_epoch FROM Meta WHERE id=1"); now <= epoch {
+	now := count(t, s, "SELECT boot_epoch FROM Meta WHERE id=1")
+	if now <= epoch {
 		t.Fatalf("boot epoch after reopening = %d, want greater than %d", now, epoch)
 	}
 	ready, err := s.buildRepositorySearchBatch(t.Context(), repo)
-	var unavailable *Error
-	if ready || !errors.As(err, &unavailable) || unavailable.Code != "unavailable" {
-		t.Fatalf("build before catalog reconciliation = %t, %v, want unavailable", ready, err)
+	if err != nil || !ready {
+		t.Fatalf("build after clean reopen = %t, %v, want true, nil", ready, err)
 	}
 	after, storedReady := testRepositorySearchCatalog(t, s, repo)
-	if after != index || !storedReady || s.repositorySearchActive ||
-		count(t, s, "SELECT boot_epoch FROM FeatureEpoch WHERE feature='repository_search'") != epoch {
-		t.Fatal("reopen of an unreconciled catalog changed the saved index or claimed its feature epoch")
+	if after != index || !storedReady || !s.repositorySearchActive || !s.repositorySearchReads.Load() ||
+		count(t, s, "SELECT boot_epoch FROM FeatureEpoch WHERE feature='repository_search'") != now {
+		t.Fatal("clean reopen did not preserve the ready catalog and advance its feature epoch")
 	}
 }

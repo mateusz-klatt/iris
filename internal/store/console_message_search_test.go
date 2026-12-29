@@ -29,6 +29,9 @@ func TestConsoleMessageSearchFiltersEnvelopesBeforePagingAndDoesNotAcknowledge(t
 	last := sendTo(c, "last", "needle last visible body", agentName(ao))
 	last.Subject, last.ReplyTo = "Last visible subject", hidden["message_id"].(string)
 	fromC := call(t, s, "messages", last)
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	before := databaseState(t, s)
 
 	request := Request{Q: "needle", RepositoryID: repo, Agent: "human", Limit: 1}
@@ -85,6 +88,9 @@ func TestConsoleMessageSearchBindsCursorAndRechecksGrantsAcrossEqualTimestamps(t
 	}
 	slices.Sort(ids)
 	slices.Reverse(ids)
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	paged := Request{Q: "needle", Limit: 1}
 	first := accountRead(t, s, p, "ui_message_search", paged)

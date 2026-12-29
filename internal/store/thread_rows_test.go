@@ -112,6 +112,9 @@ func TestTheUnreadFilterKeepsWhatTheRowsShowAsUnread(t *testing.T) {
 	human(ids["read in A"])
 	readByReader := map[string]any{"thread_id": ids["read by the reader"], "message_id": ids["read by the reader"]}
 	f.read(t, f.reader, readByReader, "")
+	if err := f.s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	named := func(rows []map[string]any) []string {
 		names := []string{}
@@ -195,6 +198,9 @@ func TestTheUnreadFilterStartsAtTheUnreadDeliveries(t *testing.T) {
 	olga, reader := createTestConsoleAccount(t, s, "Olga", "operator"), createTestConsoleAccount(t, s, "Robert", "member")
 	grantNamed(t, s, reader, out["repository_id"].(string), "ro")
 	call(t, s, "messages", sendTo(in, "unread", "needle", "human"))
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	for name, account := range map[string]ConsoleAccount{"operator": olga, "member": reader} {
 		for list, r := range map[string]Request{"newest": {}, "search": {Q: "needle"}, "ranked": {Q: "needle", Sort: "relevance"}} {
 			r.Unread = true

@@ -285,12 +285,21 @@ func run(args []string) error {
 		defer close(sweepsDone)
 		s.RunSweeps(sweepsCtx, time.Hour, os.Stderr)
 	}()
+	// Repository search indexes (ADR 048): build pending batches in the background until the hub stops.
+	searchCtx, stopSearch := context.WithCancel(ctx)
+	searchDone := make(chan struct{})
+	go func() {
+		defer close(searchDone)
+		s.RunRepositorySearchBuilder(searchCtx, 5*time.Second, os.Stderr)
+	}()
 	fmt.Fprintf(os.Stderr, "Iris listening on %s\n", listener.Addr())
 	if tlsConfig != nil {
 		err = server.ServeTLS(listener, "", "")
 	} else {
 		err = server.Serve(listener)
 	}
+	stopSearch()
+	<-searchDone
 	stopSweeps()
 	<-sweepsDone
 	saveClocks(s, os.Stderr)
