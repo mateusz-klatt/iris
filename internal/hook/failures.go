@@ -43,6 +43,9 @@ type Failure struct {
 	// entry whose client, text and key the log has from the last repeatWindow is not written
 	// again (#747). It stays in this local log too.
 	Key string `json:"key,omitempty"`
+	// Timings reports where a failed or late hook spent its time, in whole milliseconds. It holds
+	// only fixed phase names and non-negative integers, never URLs, paths, or error text.
+	Timings *hubclient.RequestTimings `json:"timings,omitempty"`
 }
 
 // repeatWindow is much shorter than the 24 hours doctor looks back, so doctor still shows a cause

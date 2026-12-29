@@ -49,11 +49,23 @@ type hedgeResult struct {
 	err error
 	// index is which attempt this was, so the other can be stopped.
 	index int
+	trace *attemptTrace
 }
 
 func (h hedge) RoundTrip(req *http.Request) (*http.Response, error) {
+	timings := TimingsFromContext(req.Context())
 	if req.Context().Value(sentOnce{}) != nil {
-		return h.primary.RoundTrip(req)
+		var trace *attemptTrace
+		if timings != nil {
+			trace = timings.StartAttempt(1)
+			req = req.WithContext(trace.withTrace(req.Context()))
+			timings.SelectWinner(trace)
+		}
+		res, err := h.primary.RoundTrip(req)
+		if err != nil && trace != nil {
+			trace.freeze()
+		}
+		return res, err
 	}
 	if req.Body != nil {
 		// Each attempt reads its own copy from GetBody.
@@ -65,13 +77,21 @@ func (h hedge) RoundTrip(req *http.Request) (*http.Response, error) {
 		ctx, cancel := context.WithCancel(req.Context())
 		index := len(cancels)
 		cancels = append(cancels, cancel)
+		var trace *attemptTrace
+		if timings != nil {
+			trace = timings.StartAttempt(index + 1)
+			ctx = trace.withTrace(ctx)
+		}
 		attempt := req.Clone(ctx)
 		if req.GetBody != nil {
 			attempt.Body, _ = req.GetBody() // a bytes.Reader, which cannot fail
 		}
 		go func() {
 			res, err := rt.RoundTrip(attempt)
-			results <- hedgeResult{res, err, index}
+			if err != nil && trace != nil {
+				trace.freeze()
+			}
+			results <- hedgeResult{res, err, index, trace}
 		}()
 	}
 	start(h.primary)
@@ -87,6 +107,9 @@ func (h hedge) RoundTrip(req *http.Request) (*http.Response, error) {
 		case r := <-results:
 			received++
 			if r.err == nil {
+				if timings != nil {
+					timings.SelectWinner(r.trace)
+				}
 				return settle(r, cancels, results, len(cancels)-received), nil
 			}
 			cancels[r.index]()

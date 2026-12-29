@@ -212,6 +212,32 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    `hub request failed: too_large (request_body_limit)`, or `hub request failed: too_large (unknown)`
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
+   When a hook run times out or fails, its `hook-failures.log` line also carries `timings` (always
+   on, no switch; a hook that finishes in time writes nothing new): `phase` (`local`, `dns`,
+   `connect`, `tls`, `first_byte`, or `read`), `attempt` (the 1-based hedged attempt that answered,
+   or `1` when none did), and whole-millisecond durations (`local_ms`, `dns_ms`, `connect_ms`,
+   `tls_ms`, `first_byte_ms`, `read_ms`). `local_ms` covers all time outside hub requests (before
+   the first request, between requests, and after a completed answer is read);
+   `net/http/httptrace` provides the HTTP phases (`connect` counts overlapping dial attempts so it
+   starts at the first attempt and ends when a connection succeeds or the last attempt fails;
+   `first_byte_ms` starts when the request is written without error and ends at the first response
+   byte; `read_ms` covers reading the response body). The phases do not add up to the total elapsed
+   time because request writing and the interval between the first byte and completed headers are
+   not measured. An attempt whose transport returns an error stops its open spans immediately and
+   ignores later callbacks. Once a response body finishes reading without error, `phase` returns to
+   `local`; on a transport or read error, `local_ms` still resumes counting while `phase` keeps the
+   phase in which the request failed. If a hook makes a second hub request (such as a shell reconcile fallback),
+   `timings` describes the last request started while `local_ms` still covers all time outside
+   requests. When Go's HTTP/2 transport retries a request by itself inside one attempt (for example
+   after `GOAWAY` or `REFUSED_STREAM`), the recorded phases are approximate. A phase that never
+   began is omitted, whereas a phase that began and finished in less
+   than a millisecond is `0`. Callbacks are tracked per attempt under a lock, and on timeout the
+   snapshot uses `TryLock` so it returns immediately without waiting for any callback, lookup, or
+   handshake (omitting `timings` if a lock is held). The object contains
+   only fixed words and numbers (never URLs, paths, commands, names, or external error text). These
+   phases show where the time went, not why (for example, `connect_ms` cannot distinguish packet
+   loss from a slow peer, and `first_byte_ms` cannot distinguish CPU contention from a database
+   lock).
    In a Windows directory whose path has a name ending in a dot or a space, Iris doesn't start
    `git`, because Git for Windows fails there or answers for the directory without that ending,
    whether `core.protectNTFS` is on or off (#768). The log then says `git cannot work in a Windows

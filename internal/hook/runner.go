@@ -266,6 +266,7 @@ func (r Runner) withHubProfile() Runner {
 func (r Runner) Run() Output {
 	allow := FallbackAllow(Canonical(r.ClientName))
 	state := &runState{stage: "read"}
+	timings := hubclient.NewTimings()
 	var failure error
 	var failureStage string
 	var observations []string
@@ -279,7 +280,7 @@ func (r Runner) Run() Output {
 			entries = append(entries, Failure{Stage: stageObserved, Error: obs, Key: state.cause(obs)})
 		}
 		if failure != nil {
-			entries = append(entries, Failure{Stage: failureStage, Error: failureText(failure), Shape: state.payloadShape()})
+			entries = append(entries, Failure{Stage: failureStage, Error: failureText(failure), Shape: state.payloadShape(), Timings: timings.Snapshot()})
 		}
 		if len(entries) != 0 {
 			r.recordEntriesDeadline(ctx, entries...)
@@ -303,6 +304,7 @@ func (r Runner) Run() Output {
 		ctx, cancel = context.WithCancel(parent)
 	}
 	defer cancel()
+	runCtx := hubclient.WithTimings(ctx, timings)
 	ch := make(chan Output, 1)
 	go func() {
 		if r.runFinished != nil {
@@ -314,7 +316,7 @@ func (r Runner) Run() Output {
 				ch <- allow
 			}
 		}()
-		ch <- r.execute(ctx, state)
+		ch <- r.execute(runCtx, state)
 	}()
 	var out Output
 	select {
