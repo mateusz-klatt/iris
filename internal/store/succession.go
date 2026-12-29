@@ -68,7 +68,8 @@ func (t *transaction) checkProcessSuperseded(prev execution) error {
 	if (prev.Single || (!prev.Parent.Valid && prev.Client == "claude")) && prev.PID > 0 && prev.PIDStart > 0 {
 		var superseded int
 		if err := t.row(`SELECT COUNT(*) FROM Execution WHERE host_id=? AND client=? AND client_pid=? AND client_pid_start_ms=?
-			AND hook_seen_ms>0 AND hook_seen_ms>=? AND session_id<>? AND rowid>(SELECT rowid FROM Execution WHERE id=?)`,
+			AND hook_seen_ms>0 AND hook_seen_ms>=? AND session_id<>? AND rowid>(SELECT rowid FROM Execution WHERE id=?)
+			AND (client<>'antigravity' OR parent_id IS NULL)`,
 			prev.Host, prev.Client, prev.PID, prev.PIDStart, prev.HookSeenMS, prev.Session, prev.ID).Scan(&superseded); err != nil {
 			return err
 		}

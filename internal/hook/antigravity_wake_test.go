@@ -2383,6 +2383,16 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if err != nil || !already {
 		t.Fatalf("second live MCP PublishAntigravityWaiter = %v, %v; want already=true", already, err)
 	}
+	// A different conversation on the same agy process must not displace CurrentSessionID or Waiter.
+	ownerNonRoot := AntigravityWaiterOwner{AgyPID: 200, AgyStartMS: 2000, MCPPID: 303, MCPStartMS: 3003, SessionID: "conv-sub", WaitID: "ws1"}
+	already, err = PublishAntigravityWaiter(configDir, ownerNonRoot, lookupAntigravityProc)
+	if err != nil || !already {
+		t.Fatalf("non-root PublishAntigravityWaiter = %v, %v; want already=true", already, err)
+	}
+	stAfterNonRoot, _ := readAntigravityProcFile(antigravityProcFile(filepath.Join(configDir, antigravityHelperDirName), 200, 2000))
+	if stAfterNonRoot.CurrentSessionID != "conv-a" || len(stAfterNonRoot.SupersededSessionIDs) != 0 || stAfterNonRoot.Waiter == nil || stAfterNonRoot.Waiter.WaitID != "w1" {
+		t.Fatalf("non-root waiter mutated proc state: %+v", stAfterNonRoot)
+	}
 	// Another MCP process cannot claim a wake while ownerBase holds the live wait.
 	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerOther, "st1", 5, 5, nil); err != nil || claimed {
 		t.Fatalf("non-owner ClaimAntigravityWaitWake = %v, %v; want false, nil", claimed, err)

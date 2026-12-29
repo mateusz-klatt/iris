@@ -1100,7 +1100,7 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionReques
 	if err != nil {
 		return hubclient.SessionRequest{}, err
 	}
-	single := proc.SingleSession(anc, string(ev.Client)) && ev.ParentSessionID == ""
+	single := proc.SingleSession(anc, string(ev.Client))
 	return hubclient.SessionRequest{
 		CommonDir:        repo.CommonDir,
 		Client:           string(ev.Client),

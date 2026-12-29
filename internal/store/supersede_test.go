@@ -883,16 +883,14 @@ func TestAntigravitySubagentsKeepMainActiveAndBindUnique(t *testing.T) {
 	mainID := mainOut["execution_id"].(string)
 
 	// Subagent and nested subagent share the parent agy process with parent_session_id set,
-	// single_session false, and supersede_process false.
+	// single_session true (preserving exact child bind), and supersede_process false.
 	sub1Req := singleHookReq("antigravity", "host", "conv-sub-1", "/repo/w", 5500, 88000, false)
 	sub1Req.ParentSessionID = "conv-main"
-	sub1Req.SingleSession = false
 	sub1Out := call(t, s, "sessions", sub1Req)
 	sub1ID := sub1Out["execution_id"].(string)
 
 	sub2Req := singleHookReq("antigravity", "host", "conv-sub-2", "/repo/w", 5500, 88000, false)
 	sub2Req.ParentSessionID = "conv-main"
-	sub2Req.SingleSession = false
 	sub2Out := call(t, s, "sessions", sub2Req)
 	sub2ID := sub2Out["execution_id"].(string)
 
@@ -907,6 +905,30 @@ func TestAntigravitySubagentsKeepMainActiveAndBindUnique(t *testing.T) {
 	bound := call(t, s, "bind", Request{Client: "antigravity", Host: "host", Cwd: "/repo/w", ClientPID: 5500, ClientPIDStartMS: 88000})
 	if bound["execution_id"] != mainID {
 		t.Fatalf("bind returned %v, want main %s", bound["execution_id"], mainID)
+	}
+
+	// Exact session+process bind still resolves linked Antigravity children.
+	for _, want := range []struct {
+		session string
+		id      string
+	}{{"conv-sub-1", sub1ID}, {"conv-sub-2", sub2ID}} {
+		got := call(t, s, "bind", Request{
+			Client: "antigravity", Host: "host", Cwd: "/repo/w", SessionID: want.session,
+			ClientPID: 5500, ClientPIDStartMS: 88000,
+		})
+		if got["execution_id"] != want.id {
+			t.Fatalf("exact bind for %s returned %v, want %s", want.session, got["execution_id"], want.id)
+		}
+	}
+
+	// A newer linked Antigravity child must not make checkProcessSuperseded reject root reattach.
+	reattach := singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, false)
+	reattach.Source = "shim"
+	reattach.Generation = 1
+	reattach.ProcessBound = true
+	gotMain := call(t, s, "sessions", reattach)
+	if gotMain["execution_id"] != mainID || gotMain["generation"] != int64(1) {
+		t.Fatalf("root shim reattach failed with active subagents: %v", gotMain)
 	}
 
 	// A real new top-level conversation still replaces main and ends both child subagents.

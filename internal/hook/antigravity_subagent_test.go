@@ -51,14 +51,14 @@ func TestAntigravitySubagentDecodeAndSessionRequest(t *testing.T) {
 			name:          "direct subagent",
 			payload:       `{"hookEventName":"SessionStart","conversationId":"conv-sub-1","rootConversationId":"conv-main","workspacePaths":["/repo/w"]}`,
 			wantParent:    "conv-main",
-			wantSingle:    false,
+			wantSingle:    true,
 			wantSupersede: false,
 		},
 		{
 			name:          "nested subagent keeps root parent",
 			payload:       `{"hookEventName":"SessionStart","conversationId":"conv-sub-2","rootConversationId":"conv-main","workspacePaths":["/repo/w"]}`,
 			wantParent:    "conv-main",
-			wantSingle:    false,
+			wantSingle:    true,
 			wantSupersede: false,
 		},
 	}
@@ -252,6 +252,60 @@ func TestLostRefusalMessagesDistinguishSupersededProcessFromRecovery(t *testing.
 			if got != tc.wantText {
 				t.Fatalf("%s = %q, want %q (stdout=%s)", tc.wantField, got, tc.wantText, out.Stdout)
 			}
+		})
+	}
+}
+
+func TestAntigravityMissingOrForeignParentFailsOpen(t *testing.T) {
+	parentErr := &hubclient.Error{
+		Code:    "bad_request",
+		Message: "parent session is not active in this repository",
+	}
+	for _, tc := range []struct {
+		name    string
+		event   string
+		payload string
+	}{
+		{
+			name:    "pre invocation allows",
+			event:   "PreInvocation",
+			payload: `{"hookEventName":"PreInvocation","conversationId":"conv-sub","rootConversationId":"conv-missing","workspacePaths":["%s"]}`,
+		},
+		{
+			name:    "pre shell allows",
+			event:   "PreToolUse",
+			payload: `{"hookEventName":"PreToolUse","conversationId":"conv-sub","rootConversationId":"conv-missing","workspacePaths":["%s"],"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			token := filepath.Join(dir, "token")
+			if err := os.WriteFile(token, []byte("tok\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.ToSlash(t.TempDir())
+			r := Runner{
+				ClientName: "antigravity",
+				EventName:  tc.event,
+				Stdin:      strings.NewReader(strings.ReplaceAll(tc.payload, "%s", root)),
+				Getenv: func(k string) string {
+					if k == "IRIS_TOKEN_FILE" {
+						return token
+					}
+					return ""
+				},
+				Find: func(string) (gitinfo.Repo, error) {
+					return gitinfo.Repo{Worktree: root, RootCommit: "abc", Branch: "main"}, nil
+				},
+				Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+					return map[string]string{}, nil
+				},
+				Host:          func() string { return "test-host" },
+				Hub:           lostReasonHub{err: parentErr},
+				ShellDeadline: time.Second,
+				Deadline:      time.Second,
+			}
+			assertAllow(t, ClientAntigravity, r.Run())
 		})
 	}
 }

@@ -959,7 +959,7 @@ func (t *transaction) bind(r Request) (map[string]any, error) {
 		// A process positively known to host one session, or one top-level session, as a
 		// Claude process does: its subagents register with a parent and do not compete. A
 		// process that multiplexes sessions is never matched this way (D6).
-		query += " AND e.client_pid=? AND e.client_pid_start_ms=? AND (e.single_session=1 OR (e.parent_id IS NULL AND e.client IN ('claude')))"
+		query += " AND e.client_pid=? AND e.client_pid_start_ms=? AND ((e.single_session=1 AND (e.client<>'antigravity' OR e.parent_id IS NULL)) OR (e.parent_id IS NULL AND e.client IN ('claude')))"
 		args = append(args, r.ClientPID, r.ClientPIDStartMS)
 	}
 	if r.Exclude != "" {

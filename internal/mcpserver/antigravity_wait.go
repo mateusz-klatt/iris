@@ -145,6 +145,14 @@ func waitDuplicateResult() map[string]any {
 	}
 }
 
+func waitNotRootResult() map[string]any {
+	return map[string]any{
+		"attention": false,
+		"stopped":   true,
+		"message":   "Iris attention wait belongs to this process's active root conversation.",
+	}
+}
+
 func waitTimedOutResult() map[string]any {
 	return map[string]any{
 		"attention": false,
@@ -252,7 +260,23 @@ func (w *antigravityWaiter) sessionSuperseded(convID string, anc proc.Ancestor, 
 	return cur != "" && cur != convID
 }
 
+func (w *antigravityWaiter) isNonRoot(meta mcp.Meta) bool {
+	convID, _ := meta["antigravity.google/conversation_id"].(string)
+	if convID == "" || w.cfg.ConfigDir == "" || w.cfg.Ancestor == nil {
+		return false
+	}
+	a, err := w.cfg.Ancestor()
+	if err != nil || a.PID <= 0 || a.StartMS <= 0 || !proc.SingleSession(a, "antigravity") {
+		return false
+	}
+	cur, _ := hook.ReadAntigravitySession(w.cfg.ConfigDir, a.PID, a.StartMS, w.cfg.Lookup)
+	return cur != "" && cur != convID
+}
+
 func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver, execution string, meta mcp.Meta) (any, error) {
+	if w.isNonRoot(meta) {
+		return waitNotRootResult(), nil
+	}
 	waitCtx, waitCancel := context.WithTimeout(ctx, w.cfg.Timeout)
 	defer waitCancel()
 

@@ -1363,6 +1363,52 @@ func TestAntigravityWaitSeparateRPCBudgetsOfflineLossAndSupersededLoss(t *testin
 	<-newWaitCh
 }
 
+func TestAntigravityWaitIgnoresNonRootConversation(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(configDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	anc := proc.Ancestor{PID: 510, StartMS: 5100, Name: "agy"}
+	lookup := func(pid int) (proc.Snapshot, bool) {
+		switch pid {
+		case 510:
+			return proc.Snapshot{PID: 510, StartMS: 5100}, true
+		case 520:
+			return proc.Snapshot{PID: 520, StartMS: 5200}, true
+		default:
+			return proc.Snapshot{}, false
+		}
+	}
+	if already, err := hook.PublishAntigravityWaiter(configDir, hook.AntigravityWaiterOwner{
+		AgyPID: 510, AgyStartMS: 5100, MCPPID: 520, MCPStartMS: 5200, SessionID: "conv-main", WaitID: "w-main",
+	}, lookup); err != nil || already {
+		t.Fatalf("seed root waiter = %v, %v", already, err)
+	}
+
+	w := newAntigravityWaiter(AntigravityWaitConfig{
+		ConfigDir: configDir,
+		Ancestor:  func() (proc.Ancestor, error) { return anc, nil },
+		Lookup:    lookup,
+		SelfPID:   func() int { return 520 },
+		Timeout:   time.Second,
+	})
+	rootCanceled := false
+	w.activate(func() { rootCanceled = true })
+
+	raw, err := w.Wait(t.Context(), nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-sub"})
+	if err != nil {
+		t.Fatalf("non-root Wait error: %v", err)
+	}
+	got, _ := raw.(map[string]any)
+	if got["stopped"] != true || rootCanceled {
+		t.Fatalf("non-root Wait = %+v, rootCanceled=%t", got, rootCanceled)
+	}
+	cur, _ := hook.ReadAntigravitySession(configDir, 510, 5100, lookup)
+	if cur != "conv-main" {
+		t.Fatalf("current session = %q, want conv-main", cur)
+	}
+}
+
 func waitForReaderBlockedInSelect(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
