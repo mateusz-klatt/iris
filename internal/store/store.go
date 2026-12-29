@@ -231,6 +231,8 @@ type Store struct {
 	agentSearchBatchBytes    int
 	// repositorySearchActive is guarded by the writer and published after commit.
 	repositorySearchActive bool
+	// repositorySearchReads gates member search routing until startup reconciliation turns it on.
+	repositorySearchReads atomic.Bool
 	// Connector admission only indexes committed access-token digests. Its lock
 	// is independent of the writer and the read pool.
 	connectorAccessMu       sync.RWMutex

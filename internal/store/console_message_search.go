@@ -9,6 +9,14 @@ import (
 
 const consoleMessageSnippetLimit = 512
 
+func trimSearchSnippet(snippet string) string {
+	if len(snippet) > consoleMessageSnippetLimit {
+		const ellipsis = "…"
+		return snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
+	}
+	return snippet
+}
+
 // consoleMessageSearch projects visible matching envelopes without changing
 // delivery state. The continuation records a position in the authorized view.
 func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
@@ -32,6 +40,11 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
 		cursor = decoded
 	}
 
+	limit := boundedLimit(r.Limit, 50, 100)
+	if t.useRepositorySearchReads() {
+		return t.repositoryMessageSearch(r, match, cursor, limit)
+	}
+
 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
 	q := `SELECT m.id,m.thread_id,m.subject,snippet(MessageSearch,-1,'','','…',16),m.created_ms,` + mailAgentLabel + `,
  COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
@@ -47,7 +60,6 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
 		q += " AND (m.created_ms<? OR (m.created_ms=? AND m.id<?))"
 		args = append(args, cursor.At, cursor.At, cursor.ID)
 	}
-	limit := boundedLimit(r.Limit, 50, 100)
 	q += " ORDER BY m.created_ms DESC,m.id DESC LIMIT ?"
 	rows, err := t.rows(q, append(args, limit+1)...)
 	if err != nil {
@@ -66,10 +78,7 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
 		var message, thread, subject, snippet, sender, accountID, username, displayName, correspondence, connector string
 		var created int64
 		rows.Scan(&message, &thread, &subject, &snippet, &created, &sender, &accountID, &username, &displayName, &correspondence, &connector)
-		if len(snippet) > consoleMessageSnippetLimit {
-			const ellipsis = "…"
-			snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
-		}
+		snippet = trimSearchSnippet(snippet)
 		hit := map[string]any{
 			"message_id": message,
 			"thread_id":  thread,
