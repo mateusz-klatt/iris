@@ -1,13 +1,13 @@
 # Iris compatibility and rollback
 
-Beginning with Iris 1.0, each stable hub keeps serving clients from earlier releases under the
-published contracts below, including across the move to 2.0: a 2.0 hub keeps serving every 1.x
-client under the same contracts, and a 2.x hub keeps serving earlier 1.x and 2.x clients. A newer
-client on an older hub uses the documented fallbacks. Features that require a newer hub are
-available only on a hub that supports them. A change that breaks a contract requires a new major
-version, though a major version can also ship without breaking any contract (2.0.0 breaks none).
-New tools, routes and optional fields can be added when existing calls keep their documented
-behaviour. See the [client status](status.md) for measured integrations and platform limits and
+Beginning with Iris 1.0, each stable 1.x or 2.x hub keeps serving clients from earlier 1.x and
+2.x releases under the published contracts below: a 2.0 hub keeps serving every 1.x client under
+the same contracts, and a 2.x hub keeps serving earlier 1.x and 2.x clients. A newer client on an
+older hub uses the documented fallbacks. Features that require a newer hub are available only on a
+hub that supports them. A change that breaks a contract requires a new major version, though a
+major version can also ship without breaking any contract (2.0.0 breaks none). New tools, routes
+and optional fields can be added when existing calls keep their documented behaviour. See the
+[client status](status.md) for measured integrations and platform limits and
 [ADR 041](adr/041-criteria-for-1.0.md) for the 1.0 release criteria.
 
 ## Client support in 1.0
@@ -59,7 +59,8 @@ once the integration has been measured live on Linux, macOS and Windows.
 - **Command line.** Keep documented commands, flags and exit statuses, and the JSON output of
   `iris status --json`. Text meant for people can change.
 - **Database upgrades.** Start the upgrade to 1.0.0 from the version named in its release notes;
-  each later release's notes name its tested upgrade and rollback pair.
+  each later release's notes name the exact rollback target, its image digest, the schema versions
+  before and after the upgrade, and the rollback procedure.
   On documented upgrade paths the hub applies pending migrations in order. It preserves durable
   state subject to documented retention rules and migration exceptions. SQLite tables are internal.
   See [retention and restore](deploy.md#retention-and-restore-adr-006).
@@ -71,7 +72,9 @@ Release binaries target Linux, macOS and Windows on amd64 and arm64, and images 
 on amd64 and arm64. Pin deployment and rollback images by digest because tags can move.
 
 `make compat` checks selected mixed-version client and hub behaviour, migrations and backup
-restores against pinned historical builds, and each release pair still needs its own rehearsal.
+restores against pinned historical builds (it does not cover a 2.0 hub, every 1.x client binary,
+mixed-version remote connectors, or `iris status --json` parity), and each release pair still
+needs its own rehearsal.
 
 ## Rollback in release notes
 
