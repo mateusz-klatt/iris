@@ -664,6 +664,12 @@ func (r *Resolver) reattachByMemoryHeld(ctx context.Context, session string, run
 		// an explicit handle. replay is that permission, fixed before a known-gone
 		// handle is cleared.
 		b, err := r.reattachRecordedHeld(ctx, session, snap, replay)
+		if hubLost(err) && replay {
+			confirmed := &lostProof{generation: snap.Record.Generation, executionID: snap.Record.ExecutionID}
+			if next, ok, succErr := r.replaySuccession(ctx, session, snap, confirmed, nil); ok {
+				return next, true, succErr
+			}
+		}
 		return b, true, err
 	}
 	req := hubclient.SessionRequest{

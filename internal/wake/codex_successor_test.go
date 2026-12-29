@@ -159,3 +159,24 @@ func TestCodexDirectSuccessorSharesWakeGuardAcrossShimsAndRestart(t *testing.T) 
 	f.call(t, "end", store.Request{ExecutionID: child.ExecutionID, Generation: int64(child.Generation)})
 	assertNoStart(r1, target)
 }
+
+func TestSuccessorEngineWaitsForProofAndRetriesARejectedFinalCheck(t *testing.T) {
+	e, r, source, now := newEngineTest(t)
+	e.target.Successor.Generation = 2
+	r.target = e.target
+	source.hookErr = errors.New("proof unavailable")
+	if got := e.step(t.Context()); got != engineDue(*now, 30*time.Second) ||
+		e.reason != hubclient.WakeWaitingForHook || mustSnapshot(t, e.store).Present || r.starts != 0 {
+		t.Fatalf("missing proof changed the guard or prepared a wake: %+v", got)
+	}
+	source.hookErr = nil
+	r.admit = func(func() error) (bool, error) { return false, nil }
+	c, _, _ := commandSetup(t, commandBinary(t), commandScenario{VersionOut: "codex-cli " + commandVersion + "\n"})
+	e.commands = engineIdle(c)
+	if got := e.step(t.Context()); got != engineDue(*now, 30*time.Second) || e.reason != hubclient.WakeWaitingForHook || r.starts != 0 {
+		t.Fatalf("final refusal did not defer the wake: %+v %q", got, e.reason)
+	}
+	if doc := mustSnapshot(t, e.store).Document; nativeQuota(doc) != 0 || doc.outstanding() != nil {
+		t.Fatalf("a final refusal spent a wake allowance: %+v", doc)
+	}
+}

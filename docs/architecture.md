@@ -515,8 +515,8 @@ A first tool call that ends during the grace period asks the model to retry beca
 binding the session. After a loss the shim waits for an eligible binding or uses exact generation
 proof for reattachment (D9).
 A Codex root thread's shim in id mode waits the same grace period on its first bind. Id-mode
-shims never create Executions, adopt them or hand over mail, so this fallback and the adoption
-below belong to the chain above alone.
+shims never register a fallback Execution, adopt one or hand over mail. An opted-in
+root can create a successor with exact proof under D9.
 
 A lost registration does not move a session out of its repository
 ([ADR 049](adr/049-session-place-after-a-loss.md)). When a hook registers a session with no active
@@ -2678,9 +2678,10 @@ On `modernc.org/sqlite`, with real concurrency:
   nothing left to check.
 - On the stage-1b hub (`POST /v1/sessions/succeed/exact`, while `/v1/sessions/succeed` returns `404
   not_found` before any mutation), succession creates or replays at most one live `G+1` child keyed
-  by exact `(prior_generation, prior_execution_id)` from a lost, hook-registered, non-superseded
-  predecessor strictly above `ended_through`, requiring matching process identity when supplied or
-  required by `single_session`. Like all session routes, `succeed` accepts a token without a host for
+  by exact `(prior_generation, prior_execution_id)` from a lost, non-superseded predecessor
+  with hook evidence or the [shared hookless proof](adr/039-session-succession-client-admission.md#proof-for-a-hookless-successor).
+  The end floor must leave the required generations live. A shim must match the process when the
+  request names it or `single_session` requires it. Like all session routes, `succeed` accepts a token without a host for
   any host whose proof it presents, and a bound one for its own host only. Created children preserve
   repository context and start with zero claims and `hook_seen_ms = 0`. They keep the predecessor's
   mailbox when it is nonretired. From an eligible retired predecessor they get a fresh Agent in

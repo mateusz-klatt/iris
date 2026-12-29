@@ -109,17 +109,19 @@ func (HeartbeatRequest) omitSessionLists() bool { return true }
 
 // SucceedRequest supplies the body and optional header of POST /v1/sessions/succeed/exact.
 type SucceedRequest struct {
-	Client           string `json:"client"`
-	Host             string `json:"host"`
-	SessionID        string `json:"session_id"`
-	Source           string `json:"source"`
-	PriorGeneration  int    `json:"prior_generation"`
-	PriorExecutionID string `json:"prior_execution_id"`
-	EndedThrough     int    `json:"ended_through,omitempty"`
-	ClientPID        int64  `json:"client_pid,omitempty"`
-	ClientPIDStartMS int64  `json:"client_pid_start_ms,omitempty"`
-	SingleSession    bool   `json:"single_session,omitempty"`
-	OmitSessionLists bool   `json:"-"`
+	// PriorShimPredecessorID names the earlier hop in a hookless predecessor's exact record.
+	PriorShimPredecessorID string `json:"prior_shim_predecessor_id,omitempty"`
+	Client                 string `json:"client"`
+	Host                   string `json:"host"`
+	SessionID              string `json:"session_id"`
+	Source                 string `json:"source"`
+	PriorGeneration        int    `json:"prior_generation"`
+	PriorExecutionID       string `json:"prior_execution_id"`
+	EndedThrough           int    `json:"ended_through,omitempty"`
+	ClientPID              int64  `json:"client_pid,omitempty"`
+	ClientPIDStartMS       int64  `json:"client_pid_start_ms,omitempty"`
+	SingleSession          bool   `json:"single_session,omitempty"`
+	OmitSessionLists       bool   `json:"-"`
 }
 
 func (r SucceedRequest) omitSessionLists() bool { return r.OmitSessionLists }

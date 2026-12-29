@@ -268,8 +268,7 @@ func (r *Resolver) successorWakeHeld(ctx context.Context, target WakeTarget) (Wa
 		return WakeTarget{}, false
 	}
 	a := r.ancestor()
-	client, _ := proc.ClientNameOf(proc.Snapshot(a), nil)
-	if client != "codex" || a.PID <= 0 || a.StartMS <= 0 {
+	if !sameClientProcess(a, "codex") || a.PID <= 0 || a.StartMS <= 0 {
 		return WakeTarget{}, false
 	}
 	snap, err := r.inspectEvidence(ctx, target.SessionID, true)
@@ -281,4 +280,9 @@ func (r *Resolver) successorWakeHeld(ctx context.Context, target WakeTarget) (Wa
 		PID: int64(a.PID), StartMS: a.StartMS,
 	}
 	return target, true
+}
+
+func sameClientProcess(a proc.Ancestor, client string) bool {
+	name, _ := proc.ClientNameOf(proc.Snapshot(a), nil)
+	return name == client
 }

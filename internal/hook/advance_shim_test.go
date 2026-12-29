@@ -53,6 +53,14 @@ func shimPair(gen int, id string) sessionproof.Pair {
 	return sessionproof.Pair{Generation: gen, ExecutionID: id}
 }
 
+func hookShimRecord(prior sessionproof.Pair) sessionproof.Record {
+	return sessionproof.Record{Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: prior.Generation, ExecutionID: prior.ExecutionID}
+}
+
+func advanceHookSuccessor(s *Sessions, ctx context.Context, client, session string, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (bool, bool, bool, int, int, error) {
+	return s.AdvanceShimEvidence(ctx, client, session, hookShimRecord(prior), child, genFloor, endedFloor, prior.Generation, hookWinner)
+}
+
 func writeShimPredecessor(t *testing.T, s *Sessions, gen int, id string) string {
 	t.Helper()
 	rec := sessionproof.Record{Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: gen, ExecutionID: id}
@@ -124,7 +132,7 @@ func TestAdvanceShimEvidenceRejectsBeforeLock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewSessions(filepath.Join(t.TempDir(), "hub.token"))
 			s.SetPublicationGuards(tc.enabled, tc.parent)
-			admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), tc.client, tc.session, tc.prior, tc.child, 0, 0, tc.hook)
+			admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), tc.client, tc.session, tc.prior, tc.child, 0, 0, tc.hook)
 			assertShimVeto(t, admitted, veto, observed, err)
 			if _, statErr := os.Stat(s.memory.dir); !os.IsNotExist(statErr) {
 				t.Fatalf("veto created the sessions directory: %v", statErr)
@@ -136,7 +144,7 @@ func TestAdvanceShimEvidenceRejectsBeforeLock(t *testing.T) {
 		s.SetPublicationGuards(func(context.Context) bool { return true }, func() bool { return true })
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(ctx, shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, ctx, shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		if _, statErr := os.Stat(s.memory.dir); !os.IsNotExist(statErr) {
 			t.Fatalf("cancelled publication created the directory: %v", statErr)
@@ -144,7 +152,7 @@ func TestAdvanceShimEvidenceRejectsBeforeLock(t *testing.T) {
 	})
 	t.Run("same execution id", func(t *testing.T) {
 		s, _ := newShimPublisher(t)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, prior), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, prior), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		if _, statErr := os.Stat(executionPath(s.memory.name(shimClient, shimSession))); !os.IsNotExist(statErr) {
 			t.Fatalf("rejected successor wrote an exact record: %v", statErr)
@@ -157,7 +165,7 @@ func TestAdvanceShimEvidenceRejectsBeforeLock(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.memory.dir = blocker
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		if err == nil || admitted || veto || observed {
 			t.Fatalf("directory failure = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -172,7 +180,7 @@ func TestAdvanceShimEvidenceRejectsBeforeLock(t *testing.T) {
 			}
 			return errors.New("protect")
 		}
-		_, _, _, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		_, _, _, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		if err == nil || !strings.Contains(err.Error(), "protect") {
 			t.Fatalf("protect error = %v", err)
 		}
@@ -187,7 +195,7 @@ func TestAdvanceShimEvidenceRejectsBeforeLock(t *testing.T) {
 			}
 			return errors.New("protect hash")
 		}
-		_, _, _, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		_, _, _, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		if err == nil || !strings.Contains(err.Error(), "protect hash") {
 			t.Fatalf("second protect error = %v", err)
 		}
@@ -200,7 +208,7 @@ func TestAdvanceShimEvidencePublishesPredecessor(t *testing.T) {
 	t.Run("hookless child", func(t *testing.T) {
 		s, _ := newShimPublisher(t)
 		writeShimPredecessor(t, s, 2, prior)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 2, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 2, 0, false)
 		if !admitted || veto || observed || err != nil {
 			t.Fatalf("publish = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -216,7 +224,7 @@ func TestAdvanceShimEvidencePublishesPredecessor(t *testing.T) {
 	t.Run("hook winner", func(t *testing.T) {
 		s, _ := newShimPublisher(t)
 		writeShimPredecessor(t, s, 2, prior)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, true)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, true)
 		if !admitted || veto || observed || err != nil {
 			t.Fatalf("hook winner = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -230,7 +238,7 @@ func TestAdvanceShimEvidencePublishesPredecessor(t *testing.T) {
 		writeTestExecutionRecord(t, s.memory, shimClient, shimSession, sessionproof.Record{
 			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 2, ExecutionID: prior,
 		})
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		if !admitted || veto || observed || err != nil {
 			t.Fatalf("absent hash = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -263,7 +271,7 @@ func TestAdvanceShimEvidenceAdmitsMatchingChild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 3, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 3, 0, false)
 		if !admitted || veto || observed || err != nil {
 			t.Fatalf("admit = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -275,7 +283,7 @@ func TestAdvanceShimEvidenceAdmitsMatchingChild(t *testing.T) {
 	t.Run("origin hook winner", func(t *testing.T) {
 		s, _ := newShimPublisher(t)
 		writeShimRecord(t, s, sessionproof.Record{Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 3, ExecutionID: child})
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, true)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, true)
 		if !admitted || veto || observed || err != nil {
 			t.Fatalf("hook admit = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -289,7 +297,7 @@ func TestAdvanceShimEvidenceAdmitsMatchingChild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		after, err := os.ReadFile(path)
 		if err != nil || string(after) != string(before) {
@@ -302,7 +310,7 @@ func TestAdvanceShimEvidenceAdmitsMatchingChild(t *testing.T) {
 			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginShim, Generation: 3, ExecutionID: other,
 			PriorGeneration: 2, PriorExecutionID: prior,
 		})
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("shim lineage names another predecessor", func(t *testing.T) {
@@ -311,7 +319,7 @@ func TestAdvanceShimEvidenceAdmitsMatchingChild(t *testing.T) {
 			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginShim, Generation: 3, ExecutionID: child,
 			PriorGeneration: 2, PriorExecutionID: other,
 		})
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("generation file is ahead of the child", func(t *testing.T) {
@@ -323,7 +331,7 @@ func TestAdvanceShimEvidenceAdmitsMatchingChild(t *testing.T) {
 		if err := os.WriteFile(s.memory.name(shimClient, shimSession), []byte("4\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("attempt floor is ahead of the child", func(t *testing.T) {
@@ -332,7 +340,7 @@ func TestAdvanceShimEvidenceAdmitsMatchingChild(t *testing.T) {
 			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginShim, Generation: 3, ExecutionID: child,
 			PriorGeneration: 2, PriorExecutionID: prior,
 		})
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 4, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 4, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 }
@@ -360,7 +368,7 @@ func TestAdvanceShimEvidenceKeepsPredecessor(t *testing.T) {
 			t.Fatal("generation file was replaced after the exact record failed")
 			return orig(oldpath, newpath, deadline, required, now, pause)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		after, err := os.ReadFile(path)
 		if err != nil || string(after) != string(before) {
@@ -376,7 +384,7 @@ func TestAdvanceShimEvidenceKeepsPredecessor(t *testing.T) {
 		if err := os.WriteFile(s.memory.name(shimClient, shimSession), []byte("2\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("generation file is ahead of the predecessor", func(t *testing.T) {
@@ -385,7 +393,7 @@ func TestAdvanceShimEvidenceKeepsPredecessor(t *testing.T) {
 		if err := os.WriteFile(s.memory.name(shimClient, shimSession), []byte("3\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		if gen, err := ReadGeneration(s.memory.name(shimClient, shimSession)); err != nil || gen != 3 {
 			t.Fatalf("ahead generation changed: %d %v", gen, err)
@@ -394,7 +402,7 @@ func TestAdvanceShimEvidenceKeepsPredecessor(t *testing.T) {
 	t.Run("attempt floor is ahead of the predecessor", func(t *testing.T) {
 		s, _ := newShimPublisher(t)
 		writeShimPredecessor(t, s, 2, prior)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 3, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 3, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("damaged exact record", func(t *testing.T) {
@@ -403,7 +411,7 @@ func TestAdvanceShimEvidenceKeepsPredecessor(t *testing.T) {
 		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		raw, err := os.ReadFile(path)
 		if err != nil || string(raw) != "{" {
@@ -416,7 +424,7 @@ func TestAdvanceShimEvidenceKeepsPredecessor(t *testing.T) {
 		if err := os.WriteFile(s.memory.name(shimClient, shimSession), []byte("nope\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("damaged end marker", func(t *testing.T) {
@@ -425,7 +433,7 @@ func TestAdvanceShimEvidenceKeepsPredecessor(t *testing.T) {
 		if err := os.WriteFile(s.memory.name(shimClient, shimSession)+".ended", []byte("nope\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("lock held past the budget", func(t *testing.T) {
@@ -439,7 +447,7 @@ func TestAdvanceShimEvidenceKeepsPredecessor(t *testing.T) {
 		// The holder already has the lock. Retries advance the pinned clock, so the
 		// budget ends without a wall-clock sleep.
 		start := clock.at
-		_, _, _, _, _, err = s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		_, _, _, _, _, err = advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		if !errors.Is(err, ErrSessionsLocked) {
 			t.Fatalf("contended lock = %v", err)
 		}
@@ -462,7 +470,7 @@ func TestAdvanceShimEvidenceAdmitsWhenGenerationFileStays(t *testing.T) {
 		}
 		return errors.New("sharing")
 	}
-	admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+	admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	if !admitted || veto || !observed || err != nil {
 		t.Fatalf("hash failure = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 	}
@@ -494,7 +502,7 @@ func TestAdvanceShimEvidenceHonorsEndedFloor(t *testing.T) {
 		s, _ := newShimPublisher(t)
 		writeShimPredecessor(t, s, 2, prior)
 		path := writeEnded(t, s, 2)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		if _, statErr := os.Stat(path); statErr != nil {
 			t.Fatalf("end marker = %v", statErr)
@@ -504,13 +512,13 @@ func TestAdvanceShimEvidenceHonorsEndedFloor(t *testing.T) {
 		s, _ := newShimPublisher(t)
 		writeShimPredecessor(t, s, 2, prior)
 		writeEnded(t, s, 3)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("attempt floor", func(t *testing.T) {
 		s, _ := newShimPublisher(t)
 		writeShimPredecessor(t, s, 2, prior)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 2, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 2, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("fresh marker below the predecessor stays", func(t *testing.T) {
@@ -522,7 +530,7 @@ func TestAdvanceShimEvidenceHonorsEndedFloor(t *testing.T) {
 		if err := os.Chtimes(path, clock.at, clock.at); err != nil {
 			t.Fatal(err)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		if !admitted || veto || observed || err != nil {
 			t.Fatalf("fresh marker = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -535,7 +543,7 @@ func TestAdvanceShimEvidenceHonorsEndedFloor(t *testing.T) {
 		writeShimPredecessor(t, s, 2, prior)
 		path := writeEnded(t, s, 1)
 		ageShimFile(t, clock, path)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		if !admitted || veto || observed || err != nil {
 			t.Fatalf("cleanup = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -558,7 +566,7 @@ func TestAdvanceShimEvidenceHonorsEndedFloor(t *testing.T) {
 		}
 		path := writeEnded(t, s, 1)
 		ageShimFile(t, clock, path)
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(4, prior), shimPair(5, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(4, prior), shimPair(5, child), 0, 0, false)
 		if !admitted || veto || observed || err != nil {
 			t.Fatalf("kept marker = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -576,7 +584,7 @@ func TestAdvanceShimEvidenceHonorsEndedFloor(t *testing.T) {
 		ageShimFile(t, clock, path)
 		// The attempt's predecessor is generation 4, so the marker is below it, but the
 		// stored shim record names a predecessor the marker already ended.
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(4, testExecutionID("d")), shimPair(5, testExecutionID("e")), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(4, testExecutionID("d")), shimPair(5, testExecutionID("e")), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		if _, statErr := os.Stat(path); statErr != nil {
 			t.Fatalf("ended record lost its marker: %v", statErr)
@@ -599,7 +607,7 @@ func TestAdvanceShimEvidenceHonorsEndedFloor(t *testing.T) {
 			}
 			return orig(name)
 		}
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		if err == nil || !strings.Contains(err.Error(), "busy marker") || !admitted || veto || observed {
 			t.Fatalf("cleanup = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 		}
@@ -627,7 +635,7 @@ func TestAdvanceShimEvidenceRechecksGuardsUnderTheLock(t *testing.T) {
 			n++
 			return n == 1
 		}, func() bool { return true })
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		rec := readShimRecord(t, executionPath(s.memory.name(shimClient, shimSession)))
 		if rec.ExecutionID != prior || rec.Origin != sessionproof.OriginHook {
@@ -642,7 +650,7 @@ func TestAdvanceShimEvidenceRechecksGuardsUnderTheLock(t *testing.T) {
 			n++
 			return n == 1
 		})
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 	t.Run("context cancelled while the parent is checked", func(t *testing.T) {
@@ -657,7 +665,7 @@ func TestAdvanceShimEvidenceRechecksGuardsUnderTheLock(t *testing.T) {
 			}
 			return true
 		})
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(ctx, shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, ctx, shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 	})
 }
@@ -685,7 +693,7 @@ func TestAdvanceShimEvidenceDeadlineDuringRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			expireShimOnEvidenceOpen(t, clock, prefix+tc.suffix)
-			admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+			admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 			if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed {
 				t.Fatalf("%s read = admitted %t veto %t observed %t err %v", tc.name, admitted, veto, observed, err)
 			}
@@ -747,7 +755,7 @@ func TestAdvanceShimEvidenceMatchingChildCleanupErrorDoesNotAdmit(t *testing.T) 
 		}
 		return orig(name)
 	}
-	admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+	admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	if err == nil || !strings.Contains(err.Error(), "busy marker") || admitted || veto || observed {
 		t.Fatalf("matching cleanup = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 	}
@@ -768,7 +776,7 @@ func TestAdvanceShimEvidencePartialReadKeepsFloors(t *testing.T) {
 		t.Fatal(err)
 	}
 	expireShimOnEvidenceOpen(t, clock, path)
-	admitted, veto, observed, gen, end, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+	admitted, veto, observed, gen, end, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed || gen != 3 || end != 1 {
 		t.Fatalf("partial read = admitted %t veto %t observed %t gen %d end %d err %v", admitted, veto, observed, gen, end, err)
 	}
@@ -796,7 +804,7 @@ func TestAdvanceShimEvidenceSharingVetoKeepsAgedEnd(t *testing.T) {
 		}
 		return orig(oldpath, newpath, deadline, required, now, pause)
 	}
-	admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+	admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	assertShimVeto(t, admitted, veto, observed, err)
 	raw, readErr := os.ReadFile(ended)
 	if readErr != nil || string(raw) != "1\n" {
@@ -828,7 +836,7 @@ func TestAdvanceShimEvidenceVetoReturnsFloorsAndKeepsEnded(t *testing.T) {
 			t.Fatal(err)
 		}
 		ended := writeAgedEnd(t, s, clock)
-		admitted, veto, observed, gen, end, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, gen, end, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		if gen != 3 || end != 1 {
 			t.Fatalf("floors = generation %d ended %d, want 3 and 1", gen, end)
@@ -847,7 +855,7 @@ func TestAdvanceShimEvidenceVetoReturnsFloorsAndKeepsEnded(t *testing.T) {
 			t.Fatal(err)
 		}
 		ended := writeAgedEnd(t, s, clock)
-		admitted, veto, observed, gen, end, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, gen, end, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		if gen != 3 || end != 1 {
 			t.Fatalf("fork floors = generation %d ended %d", gen, end)
@@ -879,7 +887,7 @@ func TestAdvanceShimEvidenceBoundsTheGuardToTheHold(t *testing.T) {
 		}, func() bool { return true })
 		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 		defer cancel()
-		admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(ctx, shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+		admitted, veto, observed, _, _, err := advanceHookSuccessor(s, ctx, shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 		assertShimVeto(t, admitted, veto, observed, err)
 		if calls != 2 {
 			t.Fatalf("publication guard called %d times, want before and during the hold", calls)
@@ -915,7 +923,7 @@ func TestAdvanceShimEvidenceGuardDeadlineBeforeRead(t *testing.T) {
 		guards++
 		return true
 	}, func() bool { return true })
-	admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+	admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed || guards != 1 {
 		t.Fatalf("guard deadline = admitted %t veto %t observed %t err %v guards %d", admitted, veto, observed, err, guards)
 	}
@@ -974,7 +982,7 @@ func TestAdvanceShimEvidenceMatchingChildHonorsDeadline(t *testing.T) {
 					return err
 				}
 			}
-			admitted, veto, observed, gen, end, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+			admitted, veto, observed, gen, end, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 			if phase == afterReturn {
 				clock.at = clock.at.Add(time.Second)
 				if !admitted || veto || observed || err != nil {
@@ -1005,7 +1013,7 @@ func TestDecideShimAdvanceRejectsUnusableEvidence(t *testing.T) {
 	}
 	skipped := base
 	skipped.GenerationState = sessionproof.FileSkipped
-	if publish, admit := decideShimAdvance(skipped, prior, child, 0, 0, false); publish || admit {
+	if publish, admit := decideShimAdvance(skipped, hookShimRecord(prior), child, 0, 0, prior.Generation, false); publish || admit {
 		t.Fatalf("skipped generation = publish %t admit %t", publish, admit)
 	}
 	hookWithPrior := sessionproof.Snapshot{
@@ -1016,17 +1024,17 @@ func TestDecideShimAdvanceRejectsUnusableEvidence(t *testing.T) {
 			Origin: sessionproof.OriginHook, Generation: 3, ExecutionID: child.ExecutionID, PriorGeneration: 2, PriorExecutionID: prior.ExecutionID,
 		},
 	}
-	if publish, admit := decideShimAdvance(hookWithPrior, prior, child, 0, 0, true); publish || admit {
+	if publish, admit := decideShimAdvance(hookWithPrior, hookShimRecord(prior), child, 0, 0, prior.Generation, true); publish || admit {
 		t.Fatalf("hook record with a predecessor = publish %t admit %t", publish, admit)
 	}
 	priorOnly := hookWithPrior
 	priorOnly.Record.PriorGeneration = 0
-	if publish, admit := decideShimAdvance(priorOnly, prior, child, 0, 0, true); publish || admit {
+	if publish, admit := decideShimAdvance(priorOnly, hookShimRecord(prior), child, 0, 0, prior.Generation, true); publish || admit {
 		t.Fatalf("hook record with a prior id = publish %t admit %t", publish, admit)
 	}
 	endedOnly := base
 	endedOnly.Record.PriorExecutionID = prior.ExecutionID
-	if publish, admit := decideShimAdvance(endedOnly, prior, child, 0, 0, false); publish || admit {
+	if publish, admit := decideShimAdvance(endedOnly, hookShimRecord(prior), child, 0, 0, prior.Generation, false); publish || admit {
 		t.Fatalf("predecessor with a prior id = publish %t admit %t", publish, admit)
 	}
 	if shimCleanupAllowed(sessionproof.Snapshot{Ended: 1, EndedState: sessionproof.FileValid, RecordState: sessionproof.FileValid, Record: base.Record}, false, 2) {
@@ -1034,7 +1042,7 @@ func TestDecideShimAdvanceRejectsUnusableEvidence(t *testing.T) {
 	}
 	genOnly := base
 	genOnly.Record.PriorGeneration = 1
-	if publish, admit := decideShimAdvance(genOnly, prior, child, 0, 0, false); publish || admit {
+	if publish, admit := decideShimAdvance(genOnly, hookShimRecord(prior), child, 0, 0, prior.Generation, false); publish || admit {
 		t.Fatalf("predecessor with a prior generation = publish %t admit %t", publish, admit)
 	}
 	aged := sessionproof.Snapshot{
@@ -1064,5 +1072,41 @@ func TestHookMemorySharesTheSessionsDirectoryAndClock(t *testing.T) {
 	}
 	if !errors.Is(err, failSessionsLock) || !now.After(start) {
 		t.Fatalf("lock past its budget on the Sessions' clock: %v, clock moved %v", err, now.Sub(start))
+	}
+}
+
+func TestAdvanceShimEvidenceKeepsEarlierLineageAndEndFloor(t *testing.T) {
+	prior := sessionproof.Record{
+		Version: sessionproof.FormatVersion, Origin: sessionproof.OriginShim, Generation: 2,
+		ExecutionID: testExecutionID("b"), PriorGeneration: 1, PriorExecutionID: testExecutionID("a"),
+	}
+	child := shimPair(3, testExecutionID("c"))
+	for _, name := range []string{"advance", "conflicting earlier link", "late ancestor end"} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newShimPublisher(t)
+			record := prior
+			if name == "conflicting earlier link" {
+				record.PriorExecutionID = testExecutionID("d")
+			}
+			writeShimRecord(t, s, record)
+			prefix := s.memory.name(shimClient, shimSession)
+			if name == "late ancestor end" {
+				if err := os.WriteFile(prefix+".ended", []byte("1\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			admitted, veto, obs, _, ended, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, prior, child, 0, 0, 1, false)
+			got := readShimRecord(t, executionPath(prefix))
+			if name == "advance" {
+				if !admitted || veto || obs || err != nil || got != shimChildRecord(prior.Pair(), child, false) {
+					t.Fatalf("advance from shim evidence %+v: admitted %t, veto %t, observed %t, error %v", got, admitted, veto, obs, err)
+				}
+				return
+			}
+			assertShimVeto(t, admitted, veto, obs, err)
+			if got != record || (name == "late ancestor end" && ended != 1) {
+				t.Fatalf("veto did not retain evidence: %+v and end floor %d", got, ended)
+			}
+		})
 	}
 }

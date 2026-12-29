@@ -49,15 +49,17 @@ func (r SessionRequest) omitSessionLists() bool { return r.OmitSessionLists }
 
 // SessionResponse is the registration result.
 type SessionResponse struct {
-	ExecutionID  string  `json:"execution_id"`
-	Generation   int     `json:"generation"`
-	Handle       string  `json:"handle"`
-	RepositoryID string  `json:"repository_id"`
-	Agent        Agent   `json:"agent"`
-	SessionID    string  `json:"session_id,omitempty"`
-	LeaseMS      int64   `json:"lease_ms"`
-	Peers        []Peer  `json:"peers"`
-	Claims       []Claim `json:"claims"`
+	// HookAncestorGeneration is present on a proven succession from a hookless predecessor.
+	HookAncestorGeneration int     `json:"hook_ancestor_generation,omitempty"`
+	ExecutionID            string  `json:"execution_id"`
+	Generation             int     `json:"generation"`
+	Handle                 string  `json:"handle"`
+	RepositoryID           string  `json:"repository_id"`
+	Agent                  Agent   `json:"agent"`
+	SessionID              string  `json:"session_id,omitempty"`
+	LeaseMS                int64   `json:"lease_ms"`
+	Peers                  []Peer  `json:"peers"`
+	Claims                 []Claim `json:"claims"`
 	// Resources is empty when the hub knows no name, and from an older hub.
 	Resources     []Resource `json:"resources,omitempty"`
 	PeersOmitted  int        `json:"peers_omitted,omitempty"`

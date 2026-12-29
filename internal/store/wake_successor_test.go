@@ -118,3 +118,18 @@ func wakeEvidenceSQL(t *testing.T, s *Store, query string, args ...any) {
 		t.Fatal(err)
 	}
 }
+
+func TestMemberWakeProofRequiresWriteAccessToTheExactMailbox(t *testing.T) {
+	h := newMemberHub(t)
+	reg := projectCheckout(memberHost, "beta")
+	reg.Client = "codex"
+	succeed, _ := successionFixture(t, h.s, h.clock, reg)
+	child := call(t, h.s, "succeed", succeed)
+	req := Request{Host: reg.Host, Client: reg.Client, SessionID: reg.SessionID, Execution: child["execution_id"].(string), SuccessionProof: true,
+		WakeSuccessor: &hubclient.WakeProof{Generation: 2, PriorExecutionID: succeed.PriorExecutionID, PID: reg.ClientPID, StartMS: reg.ClientPIDStartMS}}
+	h.refuses(t, "bind", req)
+	h.grant(t, "beta", "rw")
+	if got := machineTestCall(t, h.s, h.home, "bind", req); got["match"] != "wake_successor" {
+		t.Fatalf("member with write access could not check the wake proof: %+v", got)
+	}
+}

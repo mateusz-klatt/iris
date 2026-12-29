@@ -15,9 +15,6 @@ func (t *transaction) bindWakeSuccessor(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := t.scope.requireWrite(e.Repo); err != nil {
-		return nil, err
-	}
 	if e.Host != r.Host || e.Client != r.Client || e.Session != r.SessionID || e.Parent.Valid ||
 		e.PID != proof.PID || e.PIDStart != proof.StartMS || e.PriorExecutionID.String != proof.PriorExecutionID {
 		return nil, fail("lost", "wake proof does not match this session, process or predecessor")
@@ -30,7 +27,11 @@ func (t *transaction) bindWakeSuccessor(r Request) (map[string]any, error) {
 	if newer {
 		return nil, fail("lost", "wake proof does not name the latest generation")
 	}
-	if err := t.verifyWakeAncestor(e, int64(proof.EndedThrough)); err != nil {
+	ancestor, err := t.successionHookAncestor(e, int64(proof.EndedThrough))
+	if err != nil {
+		return nil, err
+	}
+	if err := t.checkProcessSuperseded(ancestor); err != nil {
 		return nil, err
 	}
 	reply := bound(e)
@@ -38,15 +39,19 @@ func (t *transaction) bindWakeSuccessor(r Request) (map[string]any, error) {
 	return reply, nil
 }
 
-func (t *transaction) verifyWakeAncestor(child execution, endedThrough int64) error {
-	prior, err := t.lostShimPredecessor(child, endedThrough)
-	if err != nil {
-		return err
+// successionHookAncestor walks back over exact shim links until a lost row
+// with hook evidence. Each step must decrease the generation by exactly one.
+func (t *transaction) successionHookAncestor(child execution, endedThrough int64) (execution, error) {
+	for {
+		prior, err := t.lostShimPredecessor(child, endedThrough)
+		if err != nil {
+			return execution{}, err
+		}
+		if prior.HookSeenMS > 0 {
+			return prior, nil
+		}
+		child = prior
 	}
-	if prior.HookSeenMS <= 0 {
-		return fail("lost", "the predecessor has no hook evidence")
-	}
-	return t.checkProcessSuperseded(prior)
 }
 
 func (t *transaction) lostShimPredecessor(child execution, endedThrough int64) (execution, error) {
@@ -62,12 +67,15 @@ func (t *transaction) lostShimPredecessor(child execution, endedThrough int64) (
 	if err != nil {
 		return execution{}, err
 	}
-	if prev.State != "lost" || prev.Recovery.Valid || prev.Generation != child.Generation-1 ||
-		prev.Host != child.Host || prev.Client != child.Client || prev.Session != child.Session ||
-		prev.Repo != child.Repo || prev.Worktree != child.Worktree || prev.Parent != child.Parent ||
-		prev.AgentID != child.AgentID || prev.RetiredMailbox || prev.PID != child.PID || prev.PIDStart != child.PIDStart ||
-		prev.Single != child.Single {
+	if prev.State != "lost" || prev.Recovery.Valid || prev.Generation != child.Generation-1 || !sameSuccessionIdentity(prev, child) {
 		return execution{}, refusal
 	}
 	return prev, nil
+}
+
+// A lost hookless row cannot establish a changed identity or a replacement mailbox.
+func sameSuccessionIdentity(a, b execution) bool {
+	return a.Host == b.Host && a.Client == b.Client && a.Session == b.Session && a.Parent == b.Parent &&
+		a.Repo == b.Repo && a.Worktree == b.Worktree && a.AgentID == b.AgentID && !a.RetiredMailbox && !b.RetiredMailbox &&
+		a.PID == b.PID && a.PIDStart == b.PIDStart && a.Single == b.Single
 }

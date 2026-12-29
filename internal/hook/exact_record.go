@@ -364,9 +364,10 @@ func isExecutionFile(path string) bool {
 // caller's deadline and 50ms on the sessions clock. The generation file is
 // replaced only after the exact record. A generation-file failure keeps the new
 // record, reports SessionEvidenceWriteFailed and still admits the successor.
+// The hook ancestor is the lowest generation that the end marker must leave live.
 // An exact-record failure writes neither file and vetoes.
-func (s *Sessions) AdvanceShimEvidence(ctx context.Context, client, session string, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error) {
-	if client == "" || session == "" || prior.Validate() != nil || child.Validate() != nil || child.Generation != prior.Generation+1 {
+func (s *Sessions) AdvanceShimEvidence(ctx context.Context, client, session string, prior sessionproof.Record, child sessionproof.Pair, genFloor, endedFloor, ancestorGeneration int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error) {
+	if client == "" || session == "" || prior.Validate() != nil || child.Validate() != nil || child.Generation != prior.Generation+1 || ancestorGeneration <= 0 || ancestorGeneration > prior.Generation {
 		return false, true, false, 0, 0, nil
 	}
 	if hookWinner && child.ExecutionID == prior.ExecutionID {
@@ -375,7 +376,7 @@ func (s *Sessions) AdvanceShimEvidence(ctx context.Context, client, session stri
 	if !s.successionGuards(ctx) {
 		return false, true, false, 0, 0, nil
 	}
-	body, err := sessionproof.EncodeRecord(shimChildRecord(prior, child, hookWinner))
+	body, err := sessionproof.EncodeRecord(shimChildRecord(prior.Pair(), child, hookWinner))
 	if err != nil {
 		return false, true, false, 0, 0, nil
 	}
@@ -395,7 +396,7 @@ func (s *Sessions) AdvanceShimEvidence(ctx context.Context, client, session stri
 
 	prefix := s.memory.name(client, session)
 	deadline := s.memory.lockBudgetDeadline(lockDeadlineFromCtx(ctx))
-	admitted, veto, observed, generationFloor, endedFloorOut, err = s.publishShimSuccessor(ctx, prefix, tmpExec, tmpHash, deadline, prior, child, genFloor, endedFloor, hookWinner)
+	admitted, veto, observed, generationFloor, endedFloorOut, err = s.publishShimSuccessor(ctx, prefix, tmpExec, tmpHash, deadline, prior, child, genFloor, endedFloor, ancestorGeneration, hookWinner)
 	if observed {
 		s.observeBinding(client, SessionEvidenceWriteFailed+" at "+prefix)
 	}
@@ -455,7 +456,7 @@ func shimChildRecord(prior, child sessionproof.Pair, hookWinner bool) sessionpro
 	return rec
 }
 
-func (s *Sessions) publishShimSuccessor(ctx context.Context, prefix, tmpExec, tmpHash string, deadline time.Time, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error) {
+func (s *Sessions) publishShimSuccessor(ctx context.Context, prefix, tmpExec, tmpHash string, deadline time.Time, prior sessionproof.Record, child sessionproof.Pair, genFloor, endedFloor, ancestorGeneration int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error) {
 	mode := lockHoldMode{holdDeadline: deadline}
 	unlock, err := s.memory.lockAcquire(mode)
 	if err != nil {
@@ -481,7 +482,7 @@ func (s *Sessions) publishShimSuccessor(ctx context.Context, prefix, tmpExec, tm
 		return false, false, false, 0, 0, err
 	}
 	generationFloor, endedFloorOut = observedShimFloors(snap, genFloor, endedFloor)
-	publish, admit := decideShimAdvance(snap, prior, child, genFloor, endedFloor, hookWinner)
+	publish, admit := decideShimAdvance(snap, prior, child, genFloor, endedFloor, ancestorGeneration, hookWinner)
 	// A veto leaves every file alone, including an aged end marker. Cleanup waits
 	// until this attempt is actually admitted.
 	if !publish && !admit {
@@ -581,7 +582,7 @@ func (m fileMemory) readShimSnapshot(prefix string, deadline time.Time) (session
 
 // decideShimAdvance chooses whether to rewrite the predecessor, admit a record
 // that already names the successor, or veto. It does not touch the filesystem.
-func decideShimAdvance(snap sessionproof.Snapshot, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (publish, admit bool) {
+func decideShimAdvance(snap sessionproof.Snapshot, prior sessionproof.Record, child sessionproof.Pair, genFloor, endedFloor, ancestorGeneration int, hookWinner bool) (publish, admit bool) {
 	if !shimStateUsable(snap.GenerationState) || !shimStateUsable(snap.RecordState) || !shimStateUsable(snap.EndedState) {
 		return false, false
 	}
@@ -589,10 +590,10 @@ func decideShimAdvance(snap sessionproof.Snapshot, prior, child sessionproof.Pai
 	if snap.EndedState == sessionproof.FileValid {
 		ended = max(ended, snap.Ended)
 	}
-	if ended >= prior.Generation {
+	if ended >= ancestorGeneration {
 		return false, false
 	}
-	if matchingPublishedChild(snap, prior, child, hookWinner) {
+	if matchingPublishedChild(snap, prior.Pair(), child, hookWinner) {
 		if snap.GenerationState == sessionproof.FileValid && snap.Generation > child.Generation {
 			return false, false
 		}
@@ -601,7 +602,7 @@ func decideShimAdvance(snap sessionproof.Snapshot, prior, child sessionproof.Pai
 		}
 		return false, true
 	}
-	if !exactPredecessor(snap, prior) {
+	if snap.RecordState != sessionproof.FileValid || snap.Record != prior {
 		return false, false
 	}
 	if snap.GenerationState == sessionproof.FileValid && snap.Generation > prior.Generation {

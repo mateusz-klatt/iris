@@ -1,0 +1,200 @@
+package binding
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
+	"github.com/mateusz-klatt/iris/internal/store"
+)
+
+func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
+	for _, path := range []string{"same shim", "restarted shim", "lost reply"} {
+		t.Run(path, func(t *testing.T) {
+			h := newRestartableBindingHub(t)
+			ancestor := proc.Ancestor{PID: 24, StartMS: 200, Name: "codex"}
+			reg := store.Request{Host: "host", Client: "codex", SessionID: m2eSession, Source: "hook",
+				Cwd: t.TempDir(), ClientPID: int64(ancestor.PID), ClientPIDStartMS: ancestor.StartMS}
+			first, err := h.store.Call(t.Context(), "sessions", reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sessions, _, _ := bindingEvidenceFilesFor(t, "codex")
+			sessions.SetPublicationGuards(enableResolverSuccession, func() bool { return true })
+			snap, err := sessions.InspectEvidence("codex", reg.SessionID, time.Time{}, true, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := sessionproof.EncodeRecord(sessionproof.Record{Version: sessionproof.FormatVersion,
+				Origin: sessionproof.OriginHook, Generation: 1, ExecutionID: first["execution_id"].(string)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeBindingEvidence(t, snap.BasePath+".execution", string(raw))
+
+			newShim := func() *Resolver {
+				client := *h.srv.Client()
+				r := New(&hubclient.Client{Config: config{h.srv.URL}, HTTP: &client}, "codex")
+				r.Host, r.CWD, r.Evidence = reg.Host, reg.Cwd, sessions
+				r.Getenv = func(string) string { return "" }
+				r.SuccessionEnabled = enableResolverSuccession
+				r.ParentAlive = func() bool { return true }
+				r.Ancestor = func() (proc.Ancestor, error) { return ancestor, nil }
+				return r
+			}
+			resolve := func(r *Resolver, generation int) Bound {
+				t.Helper()
+				b, primary, err := r.ResolveCall(t.Context(), "", reg.SessionID, reg.SessionID)
+				if err != nil || !primary || b.Generation != generation || b.HookSeen != (generation == 1) {
+					t.Fatalf("generation %d: admitted %+v, primary=%t, error=%v", generation, b, primary, err)
+				}
+				return b
+			}
+			r := newShim()
+			resolve(r, 1)
+			h.clock.Advance(16 * time.Minute)
+			if err := r.Heartbeat(t.Context(), "shim"); err != nil {
+				t.Fatal("first succession:", err)
+			}
+			second := resolve(r, 2)
+			h.clock.Advance(61 * time.Second)
+
+			switch path {
+			case "same shim":
+				if err := r.Heartbeat(t.Context(), "shim"); err != nil {
+					t.Fatal("second succession:", err)
+				}
+			case "restarted shim":
+				r = newShim()
+			case "lost reply":
+				base := r.Hub.HTTP.Transport
+				dropped := false
+				r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+					resp, err := base.RoundTrip(req)
+					if err == nil && req.URL.Path == "/v1/sessions/succeed/exact" {
+						if resp.StatusCode != http.StatusOK {
+							t.Errorf("second succession did not commit: %d", resp.StatusCode)
+						}
+						_ = resp.Body.Close()
+						dropped = true
+						return nil, io.ErrUnexpectedEOF
+					}
+					return resp, err
+				})
+				if err := r.Heartbeat(t.Context(), "shim"); err == nil || !dropped {
+					t.Fatalf("expected a dropped second succession reply, got %v", err)
+				}
+				snap, err := sessions.InspectEvidence("codex", reg.SessionID, time.Time{}, true, false)
+				if err != nil || snap.Record.ExecutionID != second.ExecutionID {
+					t.Fatalf("dropped reply published a new record: %+v %v", snap, err)
+				}
+				// A new shim can replay from G2 even though bind already finds G3.
+				r = newShim()
+			}
+			third := resolve(r, 3)
+			if third.Class.PriorExecutionID != second.ExecutionID || third.Class.PriorGeneration != 2 {
+				t.Fatalf("published successor lost its immediate lineage: %+v", third)
+			}
+			target, ok := r.Primary()
+			if !ok {
+				t.Fatal("proved successor did not make a local wake target")
+			}
+			if proved, err := target.ConfirmSuccessorWake(t.Context(), r.Hub); !proved || err != nil {
+				t.Fatalf("third generation wake proof = %v, %v", proved, err)
+			}
+
+			noQueue := func() error {
+				t.Error("queue started without current local and hub proof")
+				return nil
+			}
+			r.ParentAlive = func() bool { return false }
+			if got, ok := r.Primary(); ok {
+				t.Fatalf("dead parent left a wake target: %+v", got)
+			}
+			r.ParentAlive = func() bool { return true }
+
+			// A damaged exact record cannot keep the verified target armed.
+			path := snap.BasePath + ".execution"
+			exact, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeBindingEvidence(t, path, "broken")
+			if got, ok := r.Primary(); ok {
+				t.Fatalf("damaged evidence left a wake target: %+v", got)
+			}
+			writeBindingEvidence(t, path, string(exact))
+
+			base := r.Hub.HTTP.Transport
+			r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"forbidden","message":"lost access"}}`))}, nil
+			})
+			if started, err := r.StartIfPrimary(target, noQueue); started || err != nil {
+				t.Fatalf("wake after hub refusal = %v, %v", started, err)
+			}
+
+			// A local end observed after the final hub proof still vetoes start.
+			r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+				resp, err := base.RoundTrip(req)
+				if err == nil && req.URL.Path == "/v1/bind" && resp.StatusCode == http.StatusOK {
+					writeBindingEvidence(t, snap.BasePath+".ended", "1\n")
+				}
+				return resp, err
+			})
+			if started, err := r.StartIfPrimary(target, noQueue); started || err != nil {
+				t.Fatalf("final wake check = %v, %v", started, err)
+			}
+		})
+	}
+}
+
+func TestSecondSuccessionRequiresAHookAncestorInTheReply(t *testing.T) {
+	prior := shimSnap(2, m2eChild, m2ePrior)
+	for _, tc := range []struct {
+		name, ancestor string
+		processChanged bool
+		want           error
+	}{
+		{"missing ancestor", "", false, errInvalidCandidate},
+		{"wrong ancestor", `,"hook_ancestor_generation":2`, false, errInvalidCandidate},
+		{"process changed during reply", `,"hook_ancestor_generation":1`, true, errGenerationFloor},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := New(&hubclient.Client{Config: config{"http://127.0.0.1"}}, "codex")
+			r.Host = "host"
+			r.Getenv = func(string) string { return "" }
+			r.ParentAlive = func() bool { return true }
+			r.SuccessionEnabled = enableResolverSuccession
+			parent := proc.Ancestor{PID: 24, StartMS: 200, Name: "codex"}
+			r.Ancestor = func() (proc.Ancestor, error) { return parent, nil }
+			r.decided.Store(decide(m2eSession, m2eSession))
+			r.Evidence = &seqEvidence{snaps: []sessionproof.Snapshot{prior}}
+			pub := &countingPublisher{admitted: true}
+			r.Publisher = pub
+			r.Hub.HTTP = &http.Client{Transport: diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+				var in hubclient.SucceedRequest
+				if err := json.NewDecoder(req.Body).Decode(&in); err != nil || in.PriorShimPredecessorID != m2ePrior {
+					t.Fatalf("missing local shim lineage: %+v %v", in, err)
+				}
+				reply := `{"execution_id":"` + m2eOther + `","generation":3,"session_id":"` + m2eSession +
+					`","capabilities":["succession_proof"],"hook_seen":false,"prior_execution_id":"` + m2eChild + `","creation_source":"shim","creation_proof":"shim_succession"` + tc.ancestor + `}`
+				if tc.processChanged {
+					parent.Name = "claude"
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(reply))}, nil
+			})}
+			if b, attempted, err := r.replaySuccession(context.Background(), m2eSession, prior, &lostProof{2, m2eChild}, nil); b != (Bound{}) || !attempted || !errors.Is(err, tc.want) || pub.calls != 0 {
+				t.Fatalf("unproved reply advanced the local record: %+v %t %v, writes %d", b, attempted, err, pub.calls)
+			}
+		})
+	}
+}
