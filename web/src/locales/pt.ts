@@ -242,6 +242,7 @@ const translation = {
     search: "Pesquisar mensagens",
     messageSearchResults: "Resultados da pesquisa",
     emptyMessageSearch: "Nenhuma mensagem corresponde à pesquisa.",
+    searchPreparing: "A pesquisa está sendo preparada. Tente novamente em instantes.",
     olderMessageResults: "Resultados mais antigos",
     moreMessageResults: "Mais tópicos correspondentes",
     searchSort: "Ordenar",

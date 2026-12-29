@@ -242,6 +242,7 @@ const translation = {
     search: "Որոնել հաղորդագրություններում",
     messageSearchResults: "Որոնման արդյունքներ",
     emptyMessageSearch: "Որոնմանը համապատասխանող հաղորդագրություններ չկան։",
+    searchPreparing: "Որոնումը նախապատրաստվում է։ Փորձեք կրկին մի պահից։",
     olderMessageResults: "Ավելի հին արդյունքներ",
     moreMessageResults: "Ավելի շատ համապատասխանող թեմաներ",
     searchSort: "Տեսակավորել",

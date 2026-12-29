@@ -242,6 +242,7 @@ const translation = {
     search: "Hľadať v správach",
     messageSearchResults: "Výsledky vyhľadávania",
     emptyMessageSearch: "Nenašli sa žiadne zodpovedajúce správy.",
+    searchPreparing: "Vyhľadávanie sa pripravuje. Skúste to znova o chvíľu.",
     olderMessageResults: "Staršie výsledky",
     moreMessageResults: "Ďalšie zodpovedajúce vlákna",
     searchSort: "Zoradiť",

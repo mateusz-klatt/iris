@@ -531,7 +531,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   // Keep the number of opened pages for the current search or thread filters.
   const [openedPages, setOpenedPages] = useState({ filters: "", pages: 1 });
   const [threadsErrorFilters, setThreadsErrorFilters] = useState<string | null>(null);
+  const [searchUnavailableFilters, setSearchUnavailableFilters] = useState<string | null>(null);
   const threadsError = threadsErrorFilters === filters;
+  const searchUnavailable = searchUnavailableFilters === filters;
   const loadingMailbox = mailbox === null && !threadsError;
   const [openedThread, setOpenedThread] = useState<ThreadOpening | null>(() => {
     const link = initialRoute.kind === "allowed" ? initialRoute.route.messageTarget : undefined;
@@ -1377,19 +1379,28 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             setNotice(translationRef.current("operator.sortRelevanceUnavailable"));
             setMailbox({ ...result, filters: threadFilters(repositoryId, participant, query, "newest", toYou, unreadOnly) });
             setThreadsErrorFilters(null);
+            setSearchUnavailableFilters(null);
             return;
           }
           setMailbox(result);
           setThreadsErrorFilters(null);
+          setSearchUnavailableFilters(null);
         }
       })
       .catch((error: unknown) => {
         if (ignore || isAbort(error)) {
           return;
         }
+        if (isSearch && error instanceof ApiError && error.status === 503) {
+          setMailbox(null);
+          setSearchUnavailableFilters(filters);
+          setThreadsErrorFilters(filters);
+          return;
+        }
         if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
           setMailbox(null);
         }
+        setSearchUnavailableFilters(null);
         setThreadsErrorFilters(filters);
       });
     return () => {
@@ -2030,7 +2041,18 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 <div className="mailbox-layout" data-reading={selectedId !== null ? "yes" : "no"}>
                   <div ref={mailboxList} className="mailbox-list">
                     <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1} aria-describedby={notice.length > 0 ? noticeId : undefined}>{t(isSearch ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
-                    {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
+                    {threadsError ? (
+                      searchUnavailable ? (
+                        <div className="state-panel">
+                          <p role="alert">{t("operator.searchPreparing")}</p>
+                          <button type="button" className="secondary-button" onClick={() => {
+                            setThreadsErrorFilters(null);
+                            setSearchUnavailableFilters(null);
+                            setThreadRevision((value) => value + 1);
+                          }}>{t("operator.retry")}</button>
+                        </div>
+                      ) : <p role="alert">{t("operator.loadError")}</p>
+                    ) : null}
                     {loadingMailbox ? <p className="state-panel" role="status">{t("inbox.loading")}</p> : null}
                     {/* Search results, or their empty state, are announced once they arrive; the inbox is not. */}
                     <div className="thread-list" aria-busy={loadingMailbox} aria-live={isSearch ? "polite" : undefined}>

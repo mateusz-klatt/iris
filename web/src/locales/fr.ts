@@ -242,6 +242,7 @@ const translation = {
     search: "Rechercher dans les messages",
     messageSearchResults: "Résultats de recherche",
     emptyMessageSearch: "Aucun message ne correspond à la recherche.",
+    searchPreparing: "La recherche est en cours de préparation. Réessayez dans un instant.",
     olderMessageResults: "Résultats plus anciens",
     moreMessageResults: "Plus de fils correspondants",
     searchSort: "Trier",

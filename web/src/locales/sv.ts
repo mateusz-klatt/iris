@@ -242,6 +242,7 @@ const translation = {
     search: "Sök i meddelanden",
     messageSearchResults: "Sökresultat",
     emptyMessageSearch: "Inga matchande meddelanden.",
+    searchPreparing: "Sökningen förbereds. Försök igen om en stund.",
     olderMessageResults: "Äldre träffar",
     moreMessageResults: "Fler matchande trådar",
     searchSort: "Sortera",

@@ -242,6 +242,7 @@ const translation = {
     search: "Cari mesej",
     messageSearchResults: "Hasil carian",
     emptyMessageSearch: "Tiada mesej yang sepadan.",
+    searchPreparing: "Carian sedang disediakan. Cuba lagi sebentar lagi.",
     olderMessageResults: "Hasil carian lebih lama",
     moreMessageResults: "Lagi bebenang yang sepadan",
     searchSort: "Isih",

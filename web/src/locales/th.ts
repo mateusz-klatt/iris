@@ -242,6 +242,7 @@ const translation = {
     search: "ค้นหาข้อความ",
     messageSearchResults: "ผลการค้นหา",
     emptyMessageSearch: "ไม่พบข้อความที่ตรงกับการค้นหา",
+    searchPreparing: "กำลังเตรียมการค้นหา โปรดลองอีกครั้งในอีกสักครู่",
     olderMessageResults: "ผลลัพธ์ที่เก่ากว่า",
     moreMessageResults: "เธรดที่ตรงกันเพิ่มเติม",
     searchSort: "เรียงตาม",

@@ -242,6 +242,7 @@ const translation = {
     search: "Tafuta katika ujumbe",
     messageSearchResults: "Matokeo ya utafutaji",
     emptyMessageSearch: "Hakuna ujumbe unaolingana na utafutaji.",
+    searchPreparing: "Utafutaji unatayarishwa. Jaribu tena baada ya muda mfupi.",
     olderMessageResults: "Matokeo ya zamani zaidi",
     moreMessageResults: "Nyuzi zaidi zinazolingana",
     searchSort: "Panga",

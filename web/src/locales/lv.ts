@@ -242,6 +242,7 @@ const translation = {
     search: "Meklēt ziņojumos",
     messageSearchResults: "Meklēšanas rezultāti",
     emptyMessageSearch: "Nav atrasts neviens atbilstošs ziņojums.",
+    searchPreparing: "Meklēšana tiek sagatavota. Mēģiniet vēlreiz pēc brīža.",
     olderMessageResults: "Senāki rezultāti",
     moreMessageResults: "Vairāk atbilstošu pavedienu",
     searchSort: "Kārtot",

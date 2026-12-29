@@ -242,6 +242,7 @@ const translation = {
     search: "البحث في الرسائل",
     messageSearchResults: "نتائج البحث",
     emptyMessageSearch: "لا توجد رسائل مطابقة.",
+    searchPreparing: "يجري تجهيز البحث. حاول مرة أخرى بعد لحظة.",
     olderMessageResults: "نتائج أقدم",
     moreMessageResults: "مزيد من المحادثات المطابقة",
     searchSort: "الترتيب",

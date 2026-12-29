@@ -242,6 +242,7 @@ const translation = {
     search: "Berichten doorzoeken",
     messageSearchResults: "Zoekresultaten",
     emptyMessageSearch: "Geen overeenkomende berichten.",
+    searchPreparing: "Zoeken wordt voorbereid. Probeer het zo meteen opnieuw.",
     olderMessageResults: "Oudere resultaten",
     moreMessageResults: "Meer overeenkomende threads",
     searchSort: "Sorteren",

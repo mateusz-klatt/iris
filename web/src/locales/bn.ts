@@ -242,6 +242,7 @@ const translation = {
     search: "বার্তায় খুঁজুন",
     messageSearchResults: "অনুসন্ধানের ফলাফল",
     emptyMessageSearch: "অনুসন্ধানের সঙ্গে মেলে এমন কোনো বার্তা নেই।",
+    searchPreparing: "অনুসন্ধান প্রস্তুত করা হচ্ছে। একটু পরে আবার চেষ্টা করুন।",
     olderMessageResults: "পুরোনো ফলাফল",
     moreMessageResults: "আরও মিল থাকা থ্রেড",
     searchSort: "সাজান",

@@ -242,6 +242,7 @@ const translation = {
     search: "חיפוש בהודעות",
     messageSearchResults: "תוצאות חיפוש",
     emptyMessageSearch: "לא נמצאו הודעות התואמות לחיפוש.",
+    searchPreparing: "החיפוש בהכנה. נסה שוב בעוד רגע.",
     olderMessageResults: "תוצאות ישנות יותר",
     moreMessageResults: "עוד שרשורים תואמים",
     searchSort: "מיון",

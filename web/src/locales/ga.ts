@@ -242,6 +242,7 @@ const translation = {
     search: "Cuardaigh teachtaireachtaí",
     messageSearchResults: "Torthaí cuardaigh",
     emptyMessageSearch: "Níor aimsíodh aon teachtaireacht a oireann don chuardach.",
+    searchPreparing: "Tá an cuardach á ullmhú. Bain triail eile as i gceann nóiméid.",
     olderMessageResults: "Torthaí níos sine",
     moreMessageResults: "Tuilleadh snáitheanna meaitseála",
     searchSort: "Sórtáil",

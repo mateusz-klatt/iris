@@ -352,6 +352,7 @@ const resources = {
         search: "Search mail",
         messageSearchResults: "Search results",
         emptyMessageSearch: "No matching messages.",
+        searchPreparing: "Search is being prepared. Try again shortly.",
         olderMessageResults: "Older matches",
         moreMessageResults: "More matching threads",
         searchSort: "Sort",
