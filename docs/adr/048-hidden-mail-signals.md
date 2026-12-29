@@ -1,9 +1,10 @@
 # ADR 048: Search and event numbers that don't reveal hidden mail
 
-Status: Accepted. The overview's number, the per-agent event numbers (migration `051`), the agents'
-own search, and the message scope table (migration `052`) are built. The owner
+Status: Accepted. All five slices are implemented. The per-repository search indexes
+(migration `053`) merged in [#1050](https://github.com/mateusz-klatt/iris/pull/1050) on
+2026-12-29. The [rollout rehearsal](#production-copy-rehearsal) is pending. The owner
 [reopened the final two slices](https://github.com/mateusz-klatt/iris/issues/676#issuecomment-8187626376)
-on 2026-12-29. Per-repository search indexes follow the measurements below. This amends
+on 2026-12-29. This amends
 [ADR 006](006-retention-and-restore.md) on the retention of events,
 [ADR 017](017-wake-codex-by-queue.md) on the event cursor's high-water mark and stream, and
 [ADR 011](011-agent-history.md) on pages of history.
@@ -97,9 +98,9 @@ An agent may search only mail that it sent or received. So the hub:
 4. stops when the page is full, or after a fixed amount of mail.
 
 When it stops at the limit, it returns what it found, possibly nothing, with a `next` that names the
-last message it read. Proposed limit: 1,000 messages or 4 MiB of text, whichever comes first, to be set
-by measurement. The hub runs at most two such searches at once and one for each agent. Others wait
-until their request's deadline.
+last message it read. The default limit is 1,000 messages or 4 MiB of subject and body text,
+whichever comes first. The hub runs at most two such searches at once and one for each agent.
+Others wait until their request's deadline.
 
 ### 4. One table says which repository sees which message (built, migration `052`)
 
@@ -116,8 +117,8 @@ and `(repository_id, arrival_seq DESC, message_id)`.
 
 Thread listing and detail start with the repositories the reader can access. The count, date, unread
 number, subject, participants, authors, page cursor and participant filter share that scope. Each
-message contributes once, even when several repositories expose it. The next slice covers the
-full-text lookup.
+message contributes once, even when several repositories expose it. The full-text lookup uses
+the repository indexes described below.
 
 Member fleet overviews select the visible roster from current grants. For each admitted agent,
 the overview reads its executions and last send, and counts its unread deliveries through
@@ -129,7 +130,7 @@ repository in arrival order, then takes the newest 32 distinct messages. Clock c
 order intact. The sequence stays inside the hub for members. The unscoped operator keeps its
 bounded reverse rowid walk.
 
-### 5. Members and connectors: one search index for each repository
+### 5. Members and connectors: one search index for each repository (built, migration `053`)
 
 - Each repository gets its own FTS5 table when its builder first runs. A numeric catalog ID names the
   FTS table and its external-content view. The view selects the repository's `MessageScope` rows
@@ -178,8 +179,9 @@ route exclusively through ready per-repository indexes.
   - the repositories' search indexes are dropped and marked as not ready. An older hub's `forget` doesn't
     clean them, and SQLite can give a forgotten message's row number to the next one.
 - **One transaction** at the start holds the comparison, these repairs and the saved epochs, so a crash
-  during the start undoes them together. The migration saves the current epoch, because preparing a
-  restore migrates without raising it.
+  during the start undoes them together. Migration `051` seeds the current event-number epoch.
+  Migration `053` seeds an inactive search epoch. A serving hub records the current search epoch
+  after reconciliation.
 - **Building an index** runs in small batches, so the hub starts quickly. Until a repository's index is
   ready, a search that needs it answers `unavailable`, and never falls back to the shared index. The same
   holds after a merge and after a restore.
@@ -249,14 +251,31 @@ Each slice is its own pull request with two readers.
 1. The overview's number (built).
 2. Event numbers for each agent (built, migration `051`, PR #967 + compat/docs PR).
 3. The agents' search (built, PR #970). It needs none of the tables below, and frees the writer lock.
-4. `MessageScope` for envelope lookups, including the overview (#778).
-5. The repositories' indexes, after the measurement below.
+4. `MessageScope` for envelope lookups, including the overview (built, migration `052`,
+   [#1034](https://github.com/mateusz-klatt/iris/pull/1034)).
+5. The repositories' indexes (built, migration `053`,
+   [#1050](https://github.com/mateusz-klatt/iris/pull/1050)).
+
+## Production-copy rehearsal
+
+Measurements on a disposable copy of the production database are pending in
+[#676](https://github.com/mateusz-klatt/iris/issues/676). A message between two repositories is
+indexed three times, counting the shared index. Record the observed results here after the
+rehearsal.
+
+| Measurement | Result |
+| --- | --- |
+| Candidate and rollback image digests, schema versions and fixture size | Pending |
+| Database size before and after the index build | Pending |
+| Total build time, longest batch writer hold, and ordinary write wait during and after the build | Pending |
+| Clean startup and startup after an older hub or marked restore | Pending |
+| Upgrade, rollback using the pre-deploy backup, and re-upgrade | Pending |
+| Shared-index integrity on the restored copy | Pending |
 
 ## Open questions
 
-- **Size and write cost.** A message between two repositories is indexed three times, counting the
-  shared index. This has to be measured on a copy of real data before the fifth slice, as do the limits
-  of the agents' search and the start of a hub with many indexes.
+- **Agent search limits.** Measure how the current search limits behave on a representative
+  copy of deployed data.
 - **Whether agents in one repository need hiding from each other.** ADR 011 says that agents of one
   operating system user trust each other. If that is enough, they could use their repository's index, and
   the third slice would shrink to leaving the writer lock. This ADR hides them, because `history`
