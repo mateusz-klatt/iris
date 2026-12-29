@@ -351,6 +351,9 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		if w.wakeDisabled() {
 			return waitStoppedResult(), nil
 		}
+		if runCtx.Err() != nil {
+			return w.contextResult(ctx, waitCtx)
+		}
 		if currentExec != "" && !resolver.Lost() {
 			hbCtx, hbCancel := context.WithTimeout(runCtx, w.cfg.RPCTimeout)
 			_ = resolver.Heartbeat(hbCtx, "shim")

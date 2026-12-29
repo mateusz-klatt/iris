@@ -1688,9 +1688,15 @@ func TestAntigravityWaitQueuedCancellationPreservesIncumbent(t *testing.T) {
 	origPublish := publishAntigravityWaiter
 	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
 	var pubCount atomic.Int32
+	var cancelOnPub context.CancelFunc
 	publishAntigravityWaiter = func(dir string, owner hook.AntigravityWaiterOwner, l func(int) (proc.Snapshot, bool)) (bool, error) {
 		pubCount.Add(1)
-		return origPublish(dir, owner, l)
+		already, err := origPublish(dir, owner, l)
+		if cancelOnPub != nil {
+			cancelOnPub()
+			cancelOnPub = nil
+		}
+		return already, err
 	}
 
 	newRes := func() *binding.Resolver {
@@ -1749,6 +1755,13 @@ func TestAntigravityWaitQueuedCancellationPreservesIncumbent(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("incumbent A did not wake on mail")
+	}
+
+	// Cancellation arriving during publish must exit at the loop-top check without entering ResolveCall.
+	ctxC, cancelC := context.WithCancel(t.Context())
+	cancelOnPub = cancelC
+	if _, err := w.Wait(ctxC, nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-q"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("post-publish canceled C err = %v, want context.Canceled", err)
 	}
 }
 
