@@ -774,6 +774,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	limit := boundedLimit(r.Limit, 50, 100)
 	var out []map[string]any
 	var nextCursor string
+	var scopedTargets []repositorySearchTarget
 	if r.Sort == "relevance" && match != "" {
 		var err error
 		visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
@@ -781,68 +782,30 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+	} else if match != "" && t.useRepositorySearchReads() {
+		var err error
+		scopedTargets, err = t.memberRepositorySearchTargets(r.RepositoryID)
+		if err != nil {
+			return nil, err
+		}
+		out, nextCursor, err = t.repositorySearchThreads(r, match, scopedTargets, limit)
+		if err != nil {
+			return nil, err
+		}
 	} else {
-		source, args := t.scopedMessageFrom("m", r.RepositoryID)
-		q := `SELECT m.thread_id,COUNT(*),MAX(m.created_ms) FROM ` + source + ` WHERE 1=1`
+		var matchClause string
+		var matchArgs []any
 		if match != "" {
 			search, searchArgs := t.consoleMatchIn("ms", r.RepositoryID)
-			q += " AND m.thread_id IN (SELECT ms.thread_id FROM Message ms WHERE ms.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?) AND " + search + ")"
-			args = append(append(args, match), searchArgs...)
+			matchClause = " AND m.thread_id IN (SELECT ms.thread_id FROM Message ms WHERE ms.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?) AND " + search + ")"
+			matchArgs = append([]any{match}, searchArgs...)
 		}
-		if r.Agent != "" {
-			participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
-			q += " AND " + participant
-			args = append(args, participantArgs...)
-		}
-		if r.ToYou {
-			q += threadsToYouSQL
-			args = append(args, t.console.ID, r.RepositoryID, r.RepositoryID)
-		}
-		if r.Unread {
-			unread, unreadArgs := t.threadsUnreadSQL(r)
-			q += unread
-			args = append(args, unreadArgs...)
-		}
-		q += " GROUP BY m.thread_id"
-		if r.Before != "" {
-			// A thread cursor continues after that thread in the list's own order: by its last
-			// message visible in this view, then by thread id, so threads that share the
-			// cursor's millisecond are neither skipped nor repeated (gap review A15). A cursor
-			// that names no thread is a millisecond timestamp, as before.
-			cursorSource, cursorArgs := t.scopedMessageFrom("mc", r.RepositoryID, r.Before)
-			cursor := " FROM " + cursorSource + " WHERE mc.thread_id=?"
-			at := "COALESCE((SELECT MAX(mc.created_ms)" + cursor + "),CAST(? AS INTEGER))"
-			q += " HAVING MAX(m.created_ms)<" + at + " OR (MAX(m.created_ms)=" + at + " AND m.thread_id<? AND EXISTS(SELECT 1" + cursor + "))"
-			for range 2 {
-				args = append(append(args, cursorArgs...), r.Before, r.Before)
-			}
-			args = append(args, r.Before)
-			args = append(append(args, cursorArgs...), r.Before)
-		}
-		// One more than the page is read, to tell whether another page follows.
-		q += " ORDER BY MAX(m.created_ms) DESC,m.thread_id DESC LIMIT ?"
-		args = append(args, limit+1)
-		rows, err := t.rows(q, args...)
+		q, args := t.threadsNewestQuery(r, matchClause, matchArgs, limit)
+		rows, err := t.readThreadsNewestRows(q, args)
 		if err != nil {
-			return nil, matchError(err)
+			return nil, err
 		}
-		defer func(rows *queryRows) { _ = rows.Close() }(rows)
-		out = []map[string]any{}
-		for rows.Next() {
-			var id string
-			var count, at int64
-			rows.Scan(&id, &count, &at)
-			out = append(out, map[string]any{"id": id, "count": count, "last_at": timestamp(sql.NullInt64{Int64: at, Valid: true}), "unread": int64(0)})
-		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return nil, matchError(err)
-		}
-		if len(out) > limit {
-			out = out[:limit]
-			nextCursor = out[limit-1]["id"].(string)
-		}
+		out, nextCursor = formatThreadsNewestPage(rows, limit)
 	}
 	page := map[string]any{}
 	if nextCursor != "" {
@@ -884,7 +847,12 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if match != "" {
-			if err = t.threadMatches(byID, match, r.RepositoryID, canRank); err != nil {
+			if t.useRepositorySearchReads() {
+				err = t.repositoryThreadMatches(byID, match, scopedTargets)
+			} else {
+				err = t.threadMatches(byID, match, r.RepositoryID, canRank)
+			}
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -1122,10 +1090,7 @@ func (t *transaction) threadMatches(threads map[string]map[string]any, match, re
 		var threadID, messageID, sender, snippet, accountID, username, displayName, correspondence, connector string
 		var created int64
 		rows.Scan(&threadID, &messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence, &connector)
-		if len(snippet) > consoleMessageSnippetLimit {
-			const ellipsis = "…"
-			snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
-		}
+		snippet = trimSearchSnippet(snippet)
 		hit := map[string]any{
 			"message_id": messageID,
 			"sender":     sender,
