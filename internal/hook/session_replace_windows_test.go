@@ -48,7 +48,9 @@ func TestShellReceiptTakeMissesWhenAnotherHandleCanRename(t *testing.T) {
 		V: shellWitnessVersion, Client: ClientClaude, SessionID: "session", CallIDHash: digest("id"),
 		Worktree: "checkout", ExecutionID: "execution", Generation: 1,
 	}
-	m.saveShellWitness(ctx, w)
+	if err := m.saveShellWitness(ctx, w); err != nil {
+		t.Fatal(err)
+	}
 	path, err := windows.UTF16PtrFromString(extendedWindowsPath(m.shellWitnessPath(w.Client, w.SessionID, w.CallIDHash)))
 	if err != nil {
 		t.Fatal(err)
@@ -63,11 +65,11 @@ func TestShellReceiptTakeMissesWhenAnotherHandleCanRename(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = windows.CloseHandle(held) }()
-		if _, ok := m.takeShellWitness(ctx, w.Client, w.SessionID, w.CallIDHash); ok {
-			t.Fatal("take read the slot when it could not acquire exclusive rename access")
+		if _, ok, err := m.takeShellWitness(ctx, w.Client, w.SessionID, w.CallIDHash); ok || err == nil {
+			t.Fatalf("take with a sharing error returned ok=%v and err=%v", ok, err)
 		}
 	}()
-	if got, ok := m.takeShellWitness(ctx, w.Client, w.SessionID, w.CallIDHash); !ok || got.ExecutionID != w.ExecutionID {
+	if got, ok, _ := m.takeShellWitness(ctx, w.Client, w.SessionID, w.CallIDHash); !ok || got.ExecutionID != w.ExecutionID {
 		t.Fatalf("take after sharing error = %+v, %v", got, ok)
 	}
 }

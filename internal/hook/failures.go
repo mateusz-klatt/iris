@@ -94,6 +94,18 @@ func (f Failure) Degraded() bool {
 // session files (ADR 017).
 func (f Failure) Skipped() bool { return f.Stage == stageSessionFiles }
 
+// ShellReceiptLost reports a shell baseline receipt that could not be saved or read.
+// The hook still answers normally, and an after hook without a receipt only sets a baseline.
+func (f Failure) ShellReceiptLost() bool {
+	return f.Stage == stageShellReceipt && (f.Error == shellReceiptWriteFailed || f.Error == shellReceiptReadFailed)
+}
+
+const (
+	stageShellReceipt       = "shell receipt"
+	shellReceiptWriteFailed = "could not save shell receipt"
+	shellReceiptReadFailed  = "could not read shell receipt"
+)
+
 // stageObserved marks an entry that is not a failure: something doctor should report, such
 // as an unknown tool or a cross-load, while the hook still did its work (gap review C4).
 const stageObserved = "observed"
@@ -138,6 +150,7 @@ var hubCodes = []string{"unauthorized", "forbidden", "bad_request", "not_found",
 var fixedFailures = []string{
 	string(failPanic), string(failPanicShell), string(failUnknownClient), string(failNoHub),
 	string(failNoPaths), string(failBadTouch), string(failBadProcessDir), string(failSessionsLock), string(errRestoreFloor), shellOverBudget, shellScopeUnknown, errNoSession.Error(),
+	shellReceiptWriteFailed, shellReceiptReadFailed,
 	"hook deadline exceeded", "hook operation canceled", "incomplete hook input or hub response",
 	"hub request failed",
 	"hub request failed: too_large (" + hubclient.LimitClaim + ")",
@@ -169,7 +182,7 @@ const (
 // stages are the stages a run records a failure or an observation at.
 var stages = []string{
 	"client", "decode", "antigravity", "repository", "hub", "session", "end", "paths", "touch",
-	"shell repository", "shell scope", "shell status", "shell session", "shell reconcile", stageSessionFiles, stageObserved,
+	"shell repository", "shell scope", "shell status", "shell session", "shell reconcile", stageShellReceipt, stageSessionFiles, stageObserved,
 }
 
 // stageSessionFiles is a run's work on its session's files under the sessions directory's lock:
@@ -242,6 +255,8 @@ type runState struct {
 	mandatoryStage string
 	mandatoryErr   error
 	localVeto      bool
+	// A receipt loss is reported only if the shell hook has no other failure.
+	shellReceiptLoss string
 	// answer is the output of a shell reconcile that has ended; see answered.
 	answer *Output
 }
@@ -357,6 +372,18 @@ func (s *runState) snapshot() (string, error) {
 	}
 	return s.stage, s.err
 }
+func (s *runState) lostShellReceipt(reason string) {
+	s.mu.Lock()
+	s.shellReceiptLoss = reason
+	s.mu.Unlock()
+}
+
+func (s *runState) receiptLoss() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shellReceiptLoss
+}
+
 func (s *runState) receiptLine() []byte { s.mu.Lock(); defer s.mu.Unlock(); return s.receipt }
 
 // failureText deliberately excludes dependency-provided messages: JSON errors,

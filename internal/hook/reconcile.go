@@ -169,7 +169,11 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		}()
 		var call shellCall
 		if ev.Kind != KindPreTool {
-			call.witness, call.hasWitness = r.takeShellWitness(ctx, ev)
+			var err error
+			call.witness, call.hasWitness, err = r.takeShellWitness(ctx, ev)
+			if err != nil {
+				state.lostShellReceipt(shellReceiptReadFailed)
+			}
 		}
 		repo, err := r.repoFor(ev)
 		if errors.Is(err, gitinfo.ErrNotRepo) {
@@ -332,14 +336,16 @@ func (r Runner) shellEvidence(ctx context.Context, ev Event, repo gitinfo.Repo, 
 // keepShellReceipt runs only after a successful snapshot and its local admission checks.
 // Shared checkouts can give the same answer as a saved baseline. A named foreign checkout
 // can be ruled out when there is no worktree ID for the hub to resolve as an alias.
-func (r Runner) keepShellReceipt(ctx context.Context, ev Event, repo gitinfo.Repo, scopeKey string, sess hubclient.SessionResponse, snapshot map[string]string) {
-	if ev.Kind != KindPreTool || ctx.Err() != nil {
+func (r Runner) keepShellReceipt(ctx context.Context, state *runState, ev Event, repo gitinfo.Repo, scopeKey string, sess hubclient.SessionResponse, snapshot map[string]string) {
+	if ev.Kind != KindPreTool {
 		return
 	}
 	if sess.Worktree != "" && repo.WorktreeID == "" && !gitinfo.SameWorktree(sess.Worktree, repo.Worktree) {
 		return
 	}
-	r.recordShellWitness(ctx, ev, repo, scopeKey, sess.ExecutionID, sess.Generation, snapshot)
+	if err := r.recordShellWitness(ctx, ev, repo, scopeKey, sess.ExecutionID, sess.Generation, snapshot); err != nil {
+		state.lostShellReceipt(shellReceiptWriteFailed)
+	}
 }
 
 // shellFull reconciles a shell call in full scope. A hub that can takes the snapshot in one
@@ -406,7 +412,7 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		if err = checkEndedRegistration(state, ev, r.memory(), attempt.endedFloor, sess.Generation); err != nil {
 			return out, false, err
 		}
-		r.keepShellReceipt(ctx, ev, repo, "", *sess, taken)
+		r.keepShellReceipt(ctx, state, ev, repo, "", *sess, taken)
 	}
 	return out, false, err
 }
@@ -464,7 +470,7 @@ func (r Runner) reconcileSession(ctx context.Context, state *runState, hub sessi
 	if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 		return hubclient.ShellResponse{}, admitErr
 	}
-	r.keepShellReceipt(ctx, ev, repo, "", res.Session, snapshot)
+	r.keepShellReceipt(ctx, state, ev, repo, "", res.Session, snapshot)
 	return res, nil
 }
 

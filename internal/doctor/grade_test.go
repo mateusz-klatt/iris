@@ -32,6 +32,9 @@ func TestFailuresAreGradedByStage(t *testing.T) {
 		exit                      int
 	}{
 		{"one slow git status", overBudget(integrate.Claude, 1), StatusOK, "degraded: 1 shell reconciliation(s) ran past their budget", 0},
+		{"a failed shell receipt write", entry(integrate.Claude, "shell receipt", "could not save shell receipt"), StatusOK, "1 shell receipt(s) could not be saved or read in 24 h; shell edits may have gone unclaimed", 0},
+		{"a failed shell receipt read beside a broken hook", entry(integrate.Claude, "shell receipt", "could not read shell receipt") + entry(integrate.Claude, "decode", "invalid JSON at byte 1"), StatusSilent, "pre_tool decode: invalid JSON at byte 1, at 11:00 UTC; 1 shell receipt(s) could not be saved or read", 1},
+		{"an unrelated shell receipt diagnostic", entry(integrate.Claude, "shell receipt", "hook deadline exceeded"), StatusSilent, "shell receipt: hook deadline exceeded", 1},
 		{"ten are still degraded", overBudget(integrate.Claude, slowLimit), StatusOK, "degraded: 10", 0},
 		{"more than ten are slow", overBudget(integrate.Claude, slowLimit+1), StatusSlow, "11 shell reconciliations ran past their budget (1s, or 300ms for a hub on this machine) in 24 h", 1},
 		{"a broken hook beside slow ones", overBudget(integrate.Claude, 3) + entry(integrate.Claude, "decode", "invalid JSON at byte 1"), StatusSilent, "hook failed open in the last 24 h; edits may have gone unclaimed: pre_tool decode: invalid JSON at byte 1", 1},

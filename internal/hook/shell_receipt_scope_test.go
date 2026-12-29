@@ -212,7 +212,9 @@ func TestReducedAfterFailsOpenWhenReceiptRegistrationFails(t *testing.T) {
 			f.ev.Kind = KindPostTool
 			f.ev.ToolCallID, f.ev.CallIDVerified = "call", tt.verified
 			// A before hook can save its receipt even if the generation write fails.
-			f.r.recordShellWitness(t.Context(), f.ev, f.repo, "dirty:lib", "ex", 2, nil)
+			if err := f.r.recordShellWitness(t.Context(), f.ev, f.repo, "dirty:lib", "ex", 2, nil); err != nil {
+				t.Fatal(err)
+			}
 			slot := f.m.shellWitnessPath(f.ev.Client, f.ev.SessionID, shellCallIDHash(f.ev))
 			if _, err := os.Stat(slot); err != nil {
 				t.Fatalf("seed receipt: %v", err)
@@ -230,7 +232,7 @@ func TestReducedAfterFailsOpenWhenReceiptRegistrationFails(t *testing.T) {
 			if req := f.hub.registers[0]; req.Generation != 0 || req.SessionID != f.ev.SessionID {
 				t.Fatalf("registration did not use the unproved session: %+v", req)
 			}
-			if _, ok := f.r.takeShellWitness(t.Context(), f.ev); ok == tt.verified {
+			if _, ok, _ := f.r.takeShellWitness(t.Context(), f.ev); ok == tt.verified {
 				t.Fatalf("receipt readable after registration failed = %v, want %v", ok, !tt.verified)
 			}
 		})

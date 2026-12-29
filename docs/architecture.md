@@ -1604,6 +1604,9 @@ changes there.
 
 Without a matching receipt, the hook after the command can send a new baseline. It
 claims nothing, releases nothing and gives no shell conflict warning for that command.
+A failed receipt write or a failed read of an existing receipt gets a bounded `shell receipt`
+entry in `hook-failures.log`. Doctor counts these beside the client's status. A post hook
+without evidence of a receipt has no receipt failure to record.
 An automatic claim on a committed path can then stay until its normal expiry. The hub keeps
 one baseline per session, so overlapping commands can replace each other's baseline.
 Git status cannot say who wrote a file while a command ran.

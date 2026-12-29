@@ -29,9 +29,13 @@ func TestShellReceiptSlotsDoNotNeedTheSessionsLock(t *testing.T) {
 	unknown := first
 	unknown.CallIDVerified = false
 
-	r.recordShellWitness(ctx, first, repo, "", "execution", 1, map[string]string{"first.txt": " M"})
-	r.recordShellWitness(ctx, second, repo, "", "execution", 1, map[string]string{"second.txt": " M"})
-	if _, ok := r.takeShellWitness(ctx, unknown); ok {
+	if err := r.recordShellWitness(ctx, first, repo, "", "execution", 1, map[string]string{"first.txt": " M"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.recordShellWitness(ctx, second, repo, "", "execution", 1, map[string]string{"second.txt": " M"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := r.takeShellWitness(ctx, unknown); ok {
 		t.Fatal("an unverified after hook found a receipt with a verified ID")
 	}
 	if p := m.shellWitnessPath(first.Client, first.SessionID, shellCallIDHash(first)); filepath.Dir(p) != m.dir || strings.Contains(p, first.ToolCallID) {
@@ -41,27 +45,31 @@ func TestShellReceiptSlotsDoNotNeedTheSessionsLock(t *testing.T) {
 		ev   Event
 		path string
 	}{{second, "second.txt"}, {first, "first.txt"}} {
-		w, ok := r.takeShellWitness(ctx, call.ev)
+		w, ok, _ := r.takeShellWitness(ctx, call.ev)
 		if !ok || !w.fits(call.ev, repo, "execution", 1) || len(w.BeforePaths) != 1 || w.BeforePaths[0] != call.path {
 			t.Fatalf("take receipt for %s = %+v, %v", call.path, w, ok)
 		}
-		if _, ok := r.takeShellWitness(ctx, call.ev); ok {
+		if _, ok, _ := r.takeShellWitness(ctx, call.ev); ok {
 			t.Fatalf("receipt for %s was readable twice", call.path)
 		}
 	}
 
-	r.recordShellWitness(ctx, unknown, repo, "", "execution", 1, map[string]string{"older.txt": " M"})
+	if err := r.recordShellWitness(ctx, unknown, repo, "", "execution", 1, map[string]string{"older.txt": " M"}); err != nil {
+		t.Fatal(err)
+	}
 	r.clearShellWitness(ctx, unknown)
-	if _, ok := r.takeShellWitness(ctx, unknown); ok {
+	if _, ok, _ := r.takeShellWitness(ctx, unknown); ok {
 		t.Fatal("new before hook left the previous session receipt")
 	}
-	r.recordShellWitness(ctx, unknown, repo, "", "execution", 1, map[string]string{"later.txt": " M"})
-	if _, ok := r.takeShellWitness(ctx, first); ok {
+	if err := r.recordShellWitness(ctx, unknown, repo, "", "execution", 1, map[string]string{"later.txt": " M"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := r.takeShellWitness(ctx, first); ok {
 		t.Fatal("an after hook with a verified ID found the unaddressed receipt")
 	}
 	for _, rawID := range []string{"ignored-old-id", "ignored-new-id"} {
 		unknown.ToolCallID = rawID
-		w, ok := r.takeShellWitness(ctx, unknown)
+		w, ok, _ := r.takeShellWitness(ctx, unknown)
 		if !ok || !w.fits(unknown, repo, "", 1) || len(w.BeforePaths) != 1 || w.BeforePaths[0] != "later.txt" {
 			t.Fatalf("unaddressed take = %+v, %v", w, ok)
 		}
@@ -159,8 +167,10 @@ func TestShellReceiptWithoutStagedEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := gitinfo.Repo{Worktree: "/repo", HeadOID: tc.head}
-			r.recordShellWitness(ctx, ev, repo, "dirty:lib", "execution", 1, tc.status)
-			w, ok := r.takeShellWitness(ctx, ev)
+			if err := r.recordShellWitness(ctx, ev, repo, "dirty:lib", "execution", 1, tc.status); err != nil {
+				t.Fatal(err)
+			}
+			w, ok, _ := r.takeShellWitness(ctx, ev)
 			if !ok || !w.fits(ev, repo, "execution", 1) || w.ScopeKey != "dirty:lib" || w.HeadOID != "" || w.BeforePaths != nil {
 				t.Fatalf("incomplete staged evidence lost the receipt or was kept: %+v, %v", w, ok)
 			}
@@ -187,12 +197,18 @@ func TestShellReceiptFileFailures(t *testing.T) {
 	}
 
 	t.Run("corrupt and old versions in a current slot are discarded", func(t *testing.T) {
-		for _, raw := range []string{"not-json", `{"v":1,"head_oid":"old"}`} {
-			if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+		for _, tt := range []struct {
+			raw     string
+			wantErr bool
+		}{
+			{raw: "not-json", wantErr: true},
+			{raw: `{"v":1,"head_oid":"old"}`},
+		} {
+			if err := os.WriteFile(p, []byte(tt.raw), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := m.takeShellWitness(ctx, ev.Client, ev.SessionID, key); ok {
-				t.Fatalf("invalid receipt returned ok: %q", raw)
+			if _, ok, err := m.takeShellWitness(ctx, ev.Client, ev.SessionID, key); ok || (err != nil) != tt.wantErr {
+				t.Fatalf("receipt %q returned ok=%v and err=%v", tt.raw, ok, err)
 			}
 			if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("invalid addressed receipt was not discarded: %v", err)
@@ -200,27 +216,67 @@ func TestShellReceiptFileFailures(t *testing.T) {
 		}
 	})
 
+	for _, tt := range []struct{ name, call string }{
+		{name: "after taking the addressed slot", call: key},
+		{name: "while reading the shared slot"},
+	} {
+		t.Run("reading fails "+tt.name, func(t *testing.T) {
+			slot := m.shellWitnessPath(ev.Client, ev.SessionID, tt.call)
+			if err := os.WriteFile(slot, []byte(`{"v":2}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			open := generationFileOpen
+			t.Cleanup(func() { generationFileOpen = open })
+			generationFileOpen = func(path string) (*os.File, error) {
+				if path == slot || strings.HasPrefix(filepath.Base(path), "shell-taken-") {
+					return nil, os.ErrPermission
+				}
+				return open(path)
+			}
+			if _, ok, err := m.takeShellWitness(ctx, ev.Client, ev.SessionID, tt.call); ok || !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("unreadable receipt returned ok=%v and err=%v", ok, err)
+			}
+			if tt.call == "" {
+				if err := os.Remove(slot); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, ok, err := m.takeShellWitness(ctx, ev.Client, ev.SessionID, tt.call); ok || err != nil {
+				t.Fatalf("no remaining receipt returned ok=%v and err=%v", ok, err)
+			}
+		})
+	}
+
 	t.Run("a cancelled context leaves the existing receipt and writes nothing", func(t *testing.T) {
 		r := Runner{Memory: m}
-		r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil)
+		if err := r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil); err != nil {
+			t.Fatal(err)
+		}
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
 		r.clearShellWitness(cancelled, ev)
-		if _, ok := r.takeShellWitness(cancelled, ev); ok {
-			t.Fatal("cancelled take found a receipt")
+		if _, ok, err := r.takeShellWitness(cancelled, ev); ok || err != nil {
+			t.Fatalf("cancelled take returned receipt=%v and err=%v", ok, err)
 		}
-		m.saveShellWitness(cancelled, shellWitness{V: shellWitnessVersion, Client: ev.Client, SessionID: ev.SessionID})
-		if _, ok := r.takeShellWitness(ctx, ev); !ok {
+		if err := r.recordShellWitness(cancelled, ev, repo, "", "execution", 1, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled receipt recording error = %v", err)
+		}
+		if err := m.saveShellWitness(cancelled, shellWitness{V: shellWitnessVersion, Client: ev.Client, SessionID: ev.SessionID}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled write error = %v", err)
+		}
+		if _, ok, _ := r.takeShellWitness(ctx, ev); !ok {
 			t.Fatal("cancelled hooks removed the addressed receipt")
 		}
-		if _, ok := m.takeShellWitness(ctx, ev.Client, ev.SessionID, ""); ok {
+		if _, ok, _ := m.takeShellWitness(ctx, ev.Client, ev.SessionID, ""); ok {
 			t.Fatal("cancelled write left an unaddressed receipt")
 		}
 	})
 
 	t.Run("no successful write after preparation fails", func(t *testing.T) {
 		r := Runner{Memory: m}
-		r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil)
+		if err := r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil); err != nil {
+			t.Fatal(err)
+		}
 		r.clearShellWitness(ctx, ev)
 		restricted := m.restrict
 		m.restrict = func(path string) error {
@@ -230,8 +286,10 @@ func TestShellReceiptFileFailures(t *testing.T) {
 			return restricted(path)
 		}
 		r.Memory = m
-		r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil)
-		if _, ok := r.takeShellWitness(ctx, ev); ok {
+		if err := r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil); !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("failed preparation error = %v", err)
+		}
+		if _, ok, _ := r.takeShellWitness(ctx, ev); ok {
 			t.Fatal("failed preparation left a receipt")
 		}
 		if leftovers, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(leftovers) != 0 {
@@ -247,8 +305,10 @@ func TestShellReceiptFileFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := Runner{Memory: missing}
-		r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil)
-		if _, ok := r.takeShellWitness(ctx, ev); ok {
+		if err := r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil); err == nil {
+			t.Fatal("writing through a non-directory returned no error")
+		}
+		if _, ok, _ := r.takeShellWitness(ctx, ev); ok {
 			t.Fatal("a receipt was found without a sessions directory")
 		}
 	})
@@ -257,7 +317,9 @@ func TestShellReceiptFileFailures(t *testing.T) {
 		r := Runner{Memory: m}
 		oversized := repo
 		oversized.Worktree = strings.Repeat("x", maxShellReceiptBytes+1)
-		r.recordShellWitness(ctx, ev, oversized, "", "execution", 1, nil)
+		if err := r.recordShellWitness(ctx, ev, oversized, "", "execution", 1, nil); err == nil {
+			t.Fatal("oversized identity returned no error")
+		}
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("oversized identity left a receipt: %v", err)
 		}
@@ -266,8 +328,10 @@ func TestShellReceiptFileFailures(t *testing.T) {
 	t.Run("memory without receipt support is safe", func(t *testing.T) {
 		r := Runner{Memory: plainMemory{}}
 		r.clearShellWitness(ctx, ev)
-		r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil)
-		if _, ok := r.takeShellWitness(ctx, ev); ok {
+		if err := r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, _ := r.takeShellWitness(ctx, ev); ok {
 			t.Fatal("memory without receipt support found a receipt")
 		}
 	})
@@ -288,11 +352,13 @@ func TestSessionSweepRemovesAbandonedShellReceipts(t *testing.T) {
 	if err := os.WriteFile(oldFormat, []byte(`{"v":1,"head_oid":"old"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.takeShellWitness(ctx, ev); ok {
+	if _, ok, _ := r.takeShellWitness(ctx, ev); ok {
 		t.Fatal("current hook treated the old witness as a receipt")
 	}
-	r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil)
-	if w, ok := r.takeShellWitness(ctx, ev); !ok || w.HeadOID != "head" {
+	if err := r.recordShellWitness(ctx, ev, repo, "", "execution", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if w, ok, _ := r.takeShellWitness(ctx, ev); !ok || w.HeadOID != "head" {
 		t.Fatalf("current hook read the old slot: %+v, %v", w, ok)
 	}
 	if raw, err := os.ReadFile(oldFormat); err != nil || string(raw) != `{"v":1,"head_oid":"old"}` {
@@ -300,7 +366,9 @@ func TestSessionSweepRemovesAbandonedShellReceipts(t *testing.T) {
 	}
 	abandoned := ev
 	abandoned.CallIDVerified, abandoned.ToolCallID = true, "cancelled-call"
-	r.recordShellWitness(ctx, abandoned, repo, "", "execution", 1, nil)
+	if err := r.recordShellWitness(ctx, abandoned, repo, "", "execution", 1, nil); err != nil {
+		t.Fatal(err)
+	}
 	taken := filepath.Join(m.dir, "shell-taken-crashed-hook")
 	if err := os.WriteFile(taken, []byte(`{"v":2}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -320,7 +388,7 @@ func TestSessionSweepRemovesAbandonedShellReceipts(t *testing.T) {
 			t.Errorf("sweep kept an abandoned shell file %s: %v", p, err)
 		}
 	}
-	if _, ok := r.takeShellWitness(ctx, ev); !ok {
+	if _, ok, _ := r.takeShellWitness(ctx, ev); !ok {
 		t.Fatal("sweep removed a fresh receipt")
 	}
 }

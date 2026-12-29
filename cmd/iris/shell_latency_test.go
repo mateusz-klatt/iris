@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -23,16 +23,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
 // TestShellReconcileLatency runs real shell hooks against a hub 80 ms away, which a hook
 // reaches over TLS on a non-loopback address and so gives the 1 s remote budget, and against a
-// loopback hub with no added delay, which keeps 300 ms. Every reconcile must finish inside its
-// budget: one that ran out is recorded in hook-failures.log, and its changes went unclaimed
-// (D3). A hook refuses cleartext to any host but loopback, so the remote hub needs a
-// certificate the binary trusts, given through SSL_CERT_FILE, which Linux and macOS honour.
+// loopback hub with no added delay, which keeps 300 ms. Each unclaimed file needs a local
+// failure recorded by its own hook pair (D3). A remote hook requires TLS, so it trusts the
+// test certificate through SSL_CERT_FILE on Linux and macOS.
 func TestShellReconcileLatency(t *testing.T) {
 	if os.Getenv("IRIS_MEASURE_LATENCY") != "1" {
 		t.Skip("set IRIS_MEASURE_LATENCY=1 to run real shell hooks against a delayed hub")
@@ -170,6 +170,51 @@ func shellHooks(t *testing.T, binary, host string, delay time.Duration) {
 		env = append(env, v)
 	}
 	env = append(append(env, trust...), "IRIS_HUB_URL="+server.URL, "IRIS_TOKEN_FILE="+token)
+	logPath := filepath.Join(dir, "hook-failures.log")
+	var previousLog []byte
+	var gitSlow, receiptsLost int
+	readLocalFailure := func(event string, i int) bool {
+		t.Helper()
+		raw, err := os.ReadFile(logPath)
+		if errors.Is(err, os.ErrNotExist) && len(previousLog) == 0 {
+			return false
+		}
+		if err != nil {
+			t.Fatalf("%s %d: read failure log: %v", event, i, err)
+		}
+		added, ok := bytes.CutPrefix(raw, previousLog)
+		if !ok {
+			t.Fatalf("%s %d: failure log was rewritten", event, i)
+		}
+		previousLog = raw
+		if len(added) == 0 {
+			return false
+		}
+		var entry hook.Failure
+		if added[len(added)-1] != '\n' || json.Unmarshal(added, &entry) != nil ||
+			entry.Time.IsZero() || entry.Client != string(hook.ClientClaude) || entry.Event != event {
+			t.Fatalf("%s %d: invalid new failure log entry: %q", event, i, added)
+		}
+		if entry.ShellReceiptLost() {
+			want := "could not save shell receipt"
+			if event == "PostToolUse" {
+				want = "could not read shell receipt"
+			}
+			if entry.Error != want {
+				t.Fatalf("%s %d: unexpected receipt failure: %q", event, i, added)
+			}
+			receiptsLost++
+			return true
+		}
+		// A remote hub must answer inside its budget. On loopback, a slow git status
+		// may instead exhaust the local budget before the hub call has a chance to run.
+		machine := entry.Stage == "shell status" || (delay == 0 && strings.HasPrefix(entry.Stage, "shell "))
+		if !machine || entry.Error != "shell reconciliation passed its deadline" {
+			t.Fatalf("%s %d: shell hook failed open: %q", event, i, added)
+		}
+		gitSlow++
+		return true
+	}
 	run := func(event string, i int) time.Duration {
 		payload, err := json.Marshal(map[string]any{"session_id": "shell-latency", "cwd": repo, "hook_event_name": event, "tool_name": "Bash", "tool_use_id": fmt.Sprintf("shell-%d", i), "tool_input": map[string]string{"command": "touch"}, "tool_response": map[string]any{"stdout": ""}})
 		if err != nil {
@@ -186,48 +231,41 @@ func shellHooks(t *testing.T, binary, host string, delay time.Duration) {
 	}
 	const calls = 10
 	var slowest time.Duration
+	diagnosed := make(map[string]bool, calls)
 	for i := range calls {
+		path := fmt.Sprintf("out%d.txt", i)
 		slowest = max(slowest, run("PreToolUse", i))
-		if err = os.WriteFile(filepath.Join(repo, fmt.Sprintf("out%d.txt", i)), []byte("x"), 0600); err != nil {
+		beforeFailed := readLocalFailure("PreToolUse", i)
+		if err = os.WriteFile(filepath.Join(repo, path), []byte("x"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		slowest = max(slowest, run("PostToolUse", i))
+		afterFailed := readLocalFailure("PostToolUse", i)
+		// Both hooks' failures count toward the noise cap. They can only explain this path.
+		diagnosed[path] = beforeFailed || afterFailed
 	}
-	// A reconcile past its budget fails open and says so here. What this test is about is the
-	// hub's share: a run out of budget while talking to the hub fails it. git status is this
-	// machine's share, and a slow one, as on a busy Windows runner, is the degraded case doctor
-	// already tolerates, so it is allowed here; every such call is one change that may go
-	// unclaimed.
-	gitSlow := 0
-	if raw, err := os.ReadFile(filepath.Join(dir, "hook-failures.log")); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			if line == "" {
-				continue
-			}
-			var entry struct{ Stage, Error string }
-			if json.Unmarshal([]byte(line), &entry) != nil {
-				t.Fatalf("an unreadable failure log:\n%s", raw)
-			}
-			// On a loopback hub every overrun is this machine's: git status runs first and can
-			// use the budget up before the hub call, so the overrun shows at that call's stage.
-			machine := entry.Stage == "shell status" || (delay == 0 && strings.HasPrefix(entry.Stage, "shell "))
-			if !machine || entry.Error != "shell reconciliation passed its deadline" {
-				t.Fatalf("a shell hook failed open:\n%s", raw)
-			}
-			gitSlow++
-		}
+	// A few recorded local failures are noise; more would leave too few claims to prove anything.
+	if gitSlow+receiptsLost > 2*calls/4 {
+		t.Fatalf("%d slow git status calls and %d lost receipts in %d shell hooks", gitSlow, receiptsLost, 2*calls)
 	}
-	// A few slow git calls are noise; more would leave too few claims to prove anything.
-	if gitSlow > 2*calls/4 {
-		t.Fatalf("git status ran out of the budget in %d of %d shell hooks", gitSlow, 2*calls)
-	}
-	// And the changes reached the hub as claims, rather than the hook answering without it.
-	status, err := s.Call(context.Background(), "status", store.Request{})
+	// Verify the live paths across the scratch hub so a claim on another path cannot make up
+	// for a missing one.
+	overview, err := s.Call(t.Context(), "ui_overview", store.Request{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := status["counts"].(map[string]int)["Claim"]; n < calls-gitSlow || n > calls {
-		t.Fatalf("%d claims for %d changed files, %d slow git status", n, calls, gitSlow)
+	claimed := make(map[string]bool, calls)
+	for _, claim := range overview["claims"].([]map[string]any) {
+		path := claim["path"].(string)
+		if _, ok := diagnosed[path]; !ok || claimed[path] || claim["origin"] != "auto" || claim["kind"] != "exact" {
+			t.Errorf("unexpected shell claim: %+v", claim)
+		}
+		claimed[path] = true
 	}
-	t.Logf("shell hooks os=%s hub=%s delay=%s n=%d slowest=%s slow git status=%d", runtime.GOOS, host, delay, 2*calls, slowest, gitSlow)
+	for path, recorded := range diagnosed {
+		if !claimed[path] && !recorded {
+			t.Errorf("missing claim on %s without a recorded failure from its hook pair", path)
+		}
+	}
+	t.Logf("shell hooks os=%s hub=%s delay=%s n=%d slowest=%s slow git status=%d lost receipts=%d", runtime.GOOS, host, delay, 2*calls, slowest, gitSlow, receiptsLost)
 }
