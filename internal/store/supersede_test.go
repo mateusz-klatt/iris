@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -873,5 +874,60 @@ func TestMemberHostTokenScopeProtectsSupersessionAndSessionsEnd(t *testing.T) {
 	endedM2, err := s.CallAuthorized(ctx, memberPrincipal, "sessions_end", Request{Client: "kimi", Host: "host", SessionID: "m2", Generation: 0})
 	if err != nil || endedM2["ended"] != true {
 		t.Fatalf("member sessions_end failed: %+v, %v", endedM2, err)
+	}
+}
+
+func TestAntigravitySubagentsKeepMainActiveAndBindUnique(t *testing.T) {
+	s, _, _ := testStore(t)
+	mainOut := call(t, s, "sessions", singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, true))
+	mainID := mainOut["execution_id"].(string)
+
+	// Subagent and nested subagent share the parent agy process with parent_session_id set,
+	// single_session false, and supersede_process false.
+	sub1Req := singleHookReq("antigravity", "host", "conv-sub-1", "/repo/w", 5500, 88000, false)
+	sub1Req.ParentSessionID = "conv-main"
+	sub1Req.SingleSession = false
+	sub1Out := call(t, s, "sessions", sub1Req)
+	sub1ID := sub1Out["execution_id"].(string)
+
+	sub2Req := singleHookReq("antigravity", "host", "conv-sub-2", "/repo/w", 5500, 88000, false)
+	sub2Req.ParentSessionID = "conv-main"
+	sub2Req.SingleSession = false
+	sub2Out := call(t, s, "sessions", sub2Req)
+	sub2ID := sub2Out["execution_id"].(string)
+
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id=? AND state='active'", mainID) != 1 {
+		t.Fatal("subagents ended the main conversation")
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id IN (?,?) AND state='active' AND parent_id=?", sub1ID, sub2ID, mainID) != 2 {
+		t.Fatal("subagents were not linked as active children of the main conversation")
+	}
+
+	// Process bind without session_id uniquely resolves to the main conversation (never ambiguous).
+	bound := call(t, s, "bind", Request{Client: "antigravity", Host: "host", Cwd: "/repo/w", ClientPID: 5500, ClientPIDStartMS: 88000})
+	if bound["execution_id"] != mainID {
+		t.Fatalf("bind returned %v, want main %s", bound["execution_id"], mainID)
+	}
+
+	// A real new top-level conversation still replaces main and ends both child subagents.
+	nextOut := call(t, s, "sessions", singleHookReq("antigravity", "host", "conv-next", "/repo/w", 5500, 88000, true))
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id IN (?,?,?) AND state='ended'", mainID, sub1ID, sub2ID) != 3 {
+		t.Fatal("real new conversation did not end main and child subagents")
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id=? AND state='active'", nextOut["execution_id"]) != 1 {
+		t.Fatal("real new conversation is not active")
+	}
+
+	// Retrying the superseded main conversation returns lost with details.reason=superseded_process.
+	retryMain := singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, false)
+	retryMain.RetryGeneration = 1
+	_, err := s.Call(context.Background(), "sessions", retryMain)
+	var refusal *Error
+	if !errors.As(err, &refusal) || refusal.Code != "lost" {
+		t.Fatalf("expected lost refusal, got %v", err)
+	}
+	details, _ := refusal.Details.(map[string]any)
+	if details["reason"] != "superseded_process" || details["highest_generation"] != int64(1) {
+		t.Fatalf("unexpected refusal details: %#v", refusal.Details)
 	}
 }

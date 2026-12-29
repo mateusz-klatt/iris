@@ -208,13 +208,21 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 			return
 		}
 		if hubclient.IsCode(err, "lost") {
-			// A recovering session without its proof must not run unclaimed changes past it, as
-			// an edit may not. After the call, only a warning is possible.
+			// A recovering session without its proof or a superseded conversation must not run
+			// unclaimed changes past it, as an edit may not. After the call, only a warning is possible.
 			if ev.Kind == KindPreTool {
-				answer(Encode(ev, Decision{Action: ActionDeny, Reason: shellRefused}))
+				reason := shellRefused
+				if isSupersededProcess(err) {
+					reason = shellSuperseded
+				}
+				answer(Encode(ev, Decision{Action: ActionDeny, Reason: reason}))
 				return
 			}
-			answer(settle(err, Encode(ev, Decision{Action: ActionWarn, Context: shellRecovering})))
+			warning := shellRecovering
+			if isSupersededProcess(err) {
+				warning = shellSupersededWarn
+			}
+			answer(settle(err, Encode(ev, Decision{Action: ActionWarn, Context: warning})))
 			return
 		}
 		if err != nil {
@@ -499,6 +507,12 @@ const shellRefused = "Iris: the hub restarted and this session cannot prove it i
 
 // shellRecovering is the warning after a shell call that could not be checked during recovery.
 const shellRecovering = "Iris: the hub restarted and this session cannot prove it is the same one yet, so the changes this command made were not checked or claimed. Other agents cannot see them until the session reattaches."
+
+// shellSuperseded is the denial of a shell call when another conversation owns this client process.
+const shellSuperseded = "Iris: another conversation took over this client process session, so the command is refused rather than run unchecked. Start a new conversation or restart this client to reattach."
+
+// shellSupersededWarn is the warning after a shell call when another conversation owns this client process.
+const shellSupersededWarn = "Iris: another conversation took over this client process session, so the changes this command made were not checked or claimed. Start a new conversation or restart this client to reattach."
 
 const (
 	// ReconcileSkippedClaimReserve is the observation kind recorded when shell reconcile

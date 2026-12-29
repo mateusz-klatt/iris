@@ -28,7 +28,7 @@ func (t *transaction) refuseStaleProcessSession(r Request) error {
 		return err
 	}
 	if stale {
-		return fail("lost", "a newer session is active on this client process")
+		return &Error{Code: "lost", Message: "a newer session is active on this client process", Details: map[string]any{"reason": "superseded_process"}}
 	}
 	return nil
 }

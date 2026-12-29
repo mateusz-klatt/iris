@@ -525,9 +525,13 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 			return r.finish(state, ev, Encode(ev, Decision{Action: ActionDeny, Reason: endedSessionRefused}))
 		}
 		if hubclient.IsCode(err, "lost") {
-			// Only a recovering Execution refuses a request that carries no generation. Its
-			// claims still block others, so allowing the edit would leave it unclaimed.
-			return r.finish(state, ev, Encode(ev, Decision{Action: ActionDeny, Reason: recovering}))
+			// Only a recovering Execution or a superseded process refuses a request that carries no
+			// generation. Its claims still block others, so allowing the edit would leave it unclaimed.
+			reason := recovering
+			if isSupersededProcess(err) {
+				reason = supersededProcessRefused
+			}
+			return r.finish(state, ev, Encode(ev, Decision{Action: ActionDeny, Reason: reason}))
 		}
 		if err != nil {
 			return state.fail(err, r.failOpen(state, ev, err, allow))
@@ -635,6 +639,14 @@ func (r Runner) failOpen(state *runState, ev Event, err error, allow Output) Out
 
 // recovering is the refusal while a session cannot yet prove itself after a hub restart.
 const recovering = "Iris: the hub restarted and this session cannot prove it is the same one yet, so the edit is refused rather than left unclaimed. Retry shortly: the session reattaches when Iris hears from it with proof, or starts afresh within two minutes of the restart."
+
+// supersededProcessRefused explains that another conversation owns this client process.
+const supersededProcessRefused = "Iris: another conversation took over this client process session, so the edit is refused rather than left unclaimed. Start a new conversation or restart this client to reattach."
+
+func isSupersededProcess(err error) bool {
+	var hubErr *hubclient.Error
+	return errors.As(err, &hubErr) && hubErr.HasSupersededProcessReason()
+}
 
 // checkRestoreFloor distinguishes a refused retry from recovery without proof. The latter
 // triggers D9's deliberate denial of an edit while the recovering Execution holds its claims.
@@ -1088,7 +1100,7 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionReques
 	if err != nil {
 		return hubclient.SessionRequest{}, err
 	}
-	single := proc.SingleSession(anc, string(ev.Client))
+	single := proc.SingleSession(anc, string(ev.Client)) && ev.ParentSessionID == ""
 	return hubclient.SessionRequest{
 		CommonDir:        repo.CommonDir,
 		Client:           string(ev.Client),

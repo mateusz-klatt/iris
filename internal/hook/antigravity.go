@@ -22,6 +22,7 @@ type antigravityAdapter struct{}
 func (antigravityAdapter) Decode(eventName string, payload []byte) (Event, error) {
 	var p struct {
 		ConversationID     string   `json:"conversationId"`
+		RootConversationID string   `json:"rootConversationId"`
 		WorkspacePaths     []string `json:"workspacePaths"`
 		TranscriptPath     string   `json:"transcriptPath"`
 		StepIdx            *int     `json:"stepIdx"`
@@ -44,6 +45,9 @@ func (antigravityAdapter) Decode(eventName string, payload []byte) (Event, error
 		ConversationID:    p.ConversationID,
 		NamespaceVerified: p.ConversationID != "",
 		TranscriptPath:    p.TranscriptPath,
+	}
+	if p.RootConversationID != "" && p.RootConversationID != p.ConversationID {
+		ev.ParentSessionID = p.RootConversationID
 	}
 	// The hook process runs in .agents/. The repository is workspacePaths; ignore blank or
 	// relative entries so repo discovery never resolves them against the hook process directory.
