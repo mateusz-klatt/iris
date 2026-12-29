@@ -60,6 +60,9 @@ func TestRepositorySearchIndexBuildsExistingMailInBatches(t *testing.T) {
 	newMail := call(t, s, "messages", sendTo(sender, "garden-update", "New thyme cuttings", agentName(agent)))["message_id"].(string)
 	assertRepositorySearchHits(t, s, id, "cuttings", newMail)
 	build(252, true)
+	if again := build(252, true); again != id {
+		t.Fatalf("rebuilding a ready repository changed its catalog ID from %d to %d", id, again)
+	}
 	assertRepositorySearchIntegrity(t, s, id)
 }
 
