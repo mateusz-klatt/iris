@@ -27,75 +27,79 @@ type repositorySearchTarget struct {
 	repo string
 }
 
-// memberRepositorySearchTargets resolves the per-repository search indexes in
-// the same read snapshot as the caller's grants and MessageScope check. An
-// empty granted repository needs no FTS table; any non-empty granted
-// repository without a current, ready index fails the search with unavailable.
-func (t *transaction) memberRepositorySearchTargets(repo string) ([]repositorySearchTarget, error) {
-	q := `SELECT grants.repository_id,COALESCE(rsi.id,0),
- COALESCE(rsi.ready,0)=1 AND (SELECT boot_epoch FROM FeatureEpoch WHERE feature='repository_search')=(SELECT boot_epoch FROM Meta WHERE id=1),
- EXISTS(SELECT 1 FROM MessageScope ms WHERE ms.repository_id=grants.repository_id)
- FROM ConsoleRepositoryAccess grants
+func compareRepositorySearchTargets(a, b repositorySearchTarget) int {
+	return cmp.Compare(a.id, b.id)
+}
+
+// checkMemberRepositorySearchReady verifies in the current read snapshot that
+// every non-empty granted repository has a ready per-repository search index
+// for the hub's current boot epoch. Empty granted repositories need no FTS table.
+func (t *transaction) checkMemberRepositorySearchReady(repo string) error {
+	q := `SELECT EXISTS(
+ SELECT 1 FROM ConsoleRepositoryAccess grants
  LEFT JOIN RepositorySearchIndex rsi ON rsi.repository_id=grants.repository_id
- WHERE grants.account_id=? AND grants.mode IN ('ro','rw')`
-	args := []any{t.console.ID}
-	if repo != "" {
-		q += " AND grants.repository_id=?"
-		args = append(args, repo)
+ WHERE grants.account_id=? AND grants.mode IN ('ro','rw')
+ AND (?='' OR grants.repository_id=?)
+ AND EXISTS(SELECT 1 FROM MessageScope ms WHERE ms.repository_id=grants.repository_id)
+ AND (COALESCE(rsi.ready,0)!=1 OR (SELECT boot_epoch FROM FeatureEpoch WHERE feature='repository_search')!=(SELECT boot_epoch FROM Meta WHERE id=1))
+)`
+	var unready bool
+	if err := t.row(q, t.console.ID, repo, repo).Scan(&unready); err != nil {
+		return err
 	}
-	q += " ORDER BY rsi.id,grants.repository_id"
-	rows, err := t.rows(q, args...)
+	if unready {
+		return fail("unavailable", "repository search index is being built")
+	}
+	return nil
+}
+
+// nextMemberRepositorySearchChunk keysets through the account's own grants by
+// (account_id, repository_id) in bounded 16-catalog batches so searches never
+// materialize or allocate per-grant state across large grant lists.
+func (t *transaction) nextMemberRepositorySearchChunk(repo, afterRepo string) ([]repositorySearchTarget, error) {
+	q := `SELECT rsi.id,grants.repository_id
+ FROM ConsoleRepositoryAccess grants
+ JOIN RepositorySearchIndex rsi ON rsi.repository_id=grants.repository_id
+ WHERE grants.account_id=? AND grants.mode IN ('ro','rw')
+ AND (?='' OR grants.repository_id=?)
+ AND grants.repository_id>? AND rsi.ready=1
+ AND EXISTS(SELECT 1 FROM MessageScope ms WHERE ms.repository_id=grants.repository_id)
+ ORDER BY grants.repository_id LIMIT ?`
+	rows, err := t.rows(q, t.console.ID, repo, repo, afterRepo, repositorySearchQueryChunk)
 	if err != nil {
 		return nil, err
 	}
-	var targets []repositorySearchTarget
-	var unready bool
+	var chunk []repositorySearchTarget
 	for rows.Next() {
-		var repoID string
-		var id int64
-		var ready, hasMail bool
-		rows.Scan(&repoID, &id, &ready, &hasMail)
-		if !hasMail {
-			continue
-		}
-		if !ready {
-			unready = true
-			break
-		}
-		targets = append(targets, repositorySearchTarget{id: id, repo: repoID})
+		var target repositorySearchTarget
+		rows.Scan(&target.id, &target.repo)
+		chunk = append(chunk, target)
 	}
 	err = rows.Err()
 	_ = rows.Close()
 	if err != nil {
 		return nil, err
 	}
-	if unready {
-		return nil, fail("unavailable", "repository search index is being built")
-	}
-	return targets, nil
+	return chunk, nil
 }
 
 type repositoryMessageCandidate struct {
 	id         string
 	created    int64
-	targetIdx  int
+	target     repositorySearchTarget
 	arrivalSeq int64
 }
 
 func compareRepositoryMessageCandidates(a, b repositoryMessageCandidate) int {
-	return cmp.Or(cmp.Compare(b.created, a.created), cmp.Compare(b.id, a.id))
+	return cmp.Or(cmp.Compare(b.created, a.created), cmp.Compare(b.id, a.id), cmp.Compare(a.target.id, b.target.id))
 }
 
 func (t *transaction) repositoryMessageSearch(r Request, match string, cursor historyCursor, limit int) (map[string]any, error) {
 	if match == "" {
 		return nil, fail("bad_request", "invalid message search")
 	}
-	targets, err := t.memberRepositorySearchTargets(r.RepositoryID)
-	if err != nil {
+	if err := t.checkMemberRepositorySearchReady(r.RepositoryID); err != nil {
 		return nil, err
-	}
-	if len(targets) == 0 {
-		return map[string]any{"results": []map[string]any{}}, nil
 	}
 
 	extraWhere := ""
@@ -111,13 +115,18 @@ func (t *transaction) repositoryMessageSearch(r Request, match string, cursor hi
 	}
 
 	var candidates []repositoryMessageCandidate
-	seen := make(map[string]struct{}, limit+1)
-	for start := 0; start < len(targets); start += repositorySearchQueryChunk {
-		end := min(start+repositorySearchQueryChunk, len(targets))
-		branches := make([]string, 0, end-start)
+	for afterRepo := ""; ; {
+		chunk, err := t.nextMemberRepositorySearchChunk(r.RepositoryID, afterRepo)
+		if err != nil {
+			return nil, err
+		}
+		if len(chunk) == 0 {
+			break
+		}
+		afterRepo = chunk[len(chunk)-1].repo
+		branches := make([]string, 0, len(chunk))
 		var args []any
-		for idx := start; idx < end; idx++ {
-			target := targets[idx]
+		for idx, target := range chunk {
 			table, _ := repositorySearchNames(target.id)
 			branches = append(branches, `SELECT message_id,created_ms,?,arrival_seq FROM (
  SELECT m.message_id,m.created_ms,m.arrival_seq
@@ -134,12 +143,13 @@ func (t *transaction) repositoryMessageSearch(r Request, match string, cursor hi
 			return nil, matchError(err)
 		}
 		for rows.Next() {
-			var c repositoryMessageCandidate
-			rows.Scan(&c.id, &c.created, &c.targetIdx, &c.arrivalSeq)
-			if _, dup := seen[c.id]; !dup {
-				seen[c.id] = struct{}{}
-				candidates = append(candidates, c)
-			}
+			var id string
+			var created, arrivalSeq int64
+			var idx int
+			rows.Scan(&id, &created, &idx, &arrivalSeq)
+			candidates = append(candidates, repositoryMessageCandidate{
+				id: id, created: created, target: chunk[idx], arrivalSeq: arrivalSeq,
+			})
 		}
 		err = rows.Err()
 		_ = rows.Close()
@@ -147,10 +157,10 @@ func (t *transaction) repositoryMessageSearch(r Request, match string, cursor hi
 			return nil, matchError(err)
 		}
 		slices.SortFunc(candidates, compareRepositoryMessageCandidates)
+		candidates = slices.CompactFunc(candidates, func(a, b repositoryMessageCandidate) bool {
+			return a.id == b.id
+		})
 		if len(candidates) > limit+1 {
-			for _, dropped := range candidates[limit+1:] {
-				delete(seen, dropped.id)
-			}
 			candidates = candidates[:limit+1]
 		}
 	}
@@ -165,19 +175,15 @@ func (t *transaction) repositoryMessageSearch(r Request, match string, cursor hi
 		winners = candidates[:limit]
 	}
 
-	seqsByTarget := make([][]int64, len(targets))
+	seqsByTarget := make(map[repositorySearchTarget][]int64, min(len(winners), repositorySearchQueryChunk))
 	for _, w := range winners {
-		seqsByTarget[w.targetIdx] = append(seqsByTarget[w.targetIdx], w.arrivalSeq)
+		seqsByTarget[w.target] = append(seqsByTarget[w.target], w.arrivalSeq)
 	}
 
 	byID := make(map[string]map[string]any, len(winners))
-	for idx, seqs := range seqsByTarget {
-		if len(seqs) == 0 {
-			continue
-		}
-		target := targets[idx]
+	for _, target := range slices.SortedFunc(maps.Keys(seqsByTarget), compareRepositorySearchTargets) {
 		table, _ := repositorySearchNames(target.id)
-		rawSeqs, _ := json.Marshal(seqs)
+		rawSeqs, _ := json.Marshal(seqsByTarget[target])
 		q := `SELECT m.id,m.thread_id,m.subject,snippet(` + table + `,-1,'','','…',16),m.created_ms,` + mailAgentLabel + `,
  COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
  FROM ` + table + `
@@ -236,9 +242,13 @@ func compareThreadsNewestRows(a, b threadsNewestRow) int {
 }
 
 func (t *transaction) threadsNewestQuery(r Request, matchClause string, matchArgs []any, limit int) (string, []any) {
-	source, args := t.scopedMessageFrom("m", r.RepositoryID)
-	q := `SELECT m.thread_id,COUNT(*),MAX(m.created_ms) FROM ` + source + ` WHERE 1=1` + matchClause
-	args = append(args, matchArgs...)
+	source, sourceArgs := t.scopedMessageFrom("m", r.RepositoryID)
+	return t.threadsNewestQueryWithSource("", nil, source, sourceArgs, r, matchClause, matchArgs, limit)
+}
+
+func (t *transaction) threadsNewestQueryWithSource(prefix string, prefixArgs []any, source string, sourceArgs []any, r Request, matchClause string, matchArgs []any, limit int) (string, []any) {
+	q := prefix + `SELECT m.thread_id,COUNT(*),MAX(m.created_ms) FROM ` + source + ` WHERE 1=1` + matchClause
+	args := append(append(append([]any{}, prefixArgs...), sourceArgs...), matchArgs...)
 	if r.Agent != "" {
 		participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
 		q += " AND " + participant
@@ -312,37 +322,46 @@ func formatThreadsNewestPage(rows []threadsNewestRow, limit int) ([]map[string]a
 	return out, nextCursor
 }
 
-func (t *transaction) repositorySearchThreads(r Request, match string, targets []repositorySearchTarget, limit int) ([]map[string]any, string, error) {
-	if len(targets) == 0 {
-		return []map[string]any{}, "", nil
+func (t *transaction) repositorySearchThreads(r Request, match string, limit int) ([]map[string]any, string, error) {
+	if err := t.checkMemberRepositorySearchReady(r.RepositoryID); err != nil {
+		return nil, "", err
 	}
+	source := `(SELECT DISTINCT msg_scope.message_id
+ FROM hit_threads
+ CROSS JOIN ConsoleRepositoryAccess grants ON grants.account_id=? AND grants.mode IN ('ro','rw') AND (?='' OR grants.repository_id=?)
+ CROSS JOIN MessageScope msg_scope ON msg_scope.repository_id=grants.repository_id AND msg_scope.thread_id=hit_threads.thread_id) picked_scope
+ CROSS JOIN Message m ON m.id=picked_scope.message_id`
+	sourceArgs := []any{t.console.ID, r.RepositoryID, r.RepositoryID}
+
 	var merged []threadsNewestRow
-	seen := make(map[string]struct{}, limit+1)
-	for start := 0; start < len(targets); start += repositorySearchQueryChunk {
-		end := min(start+repositorySearchQueryChunk, len(targets))
-		branches := make([]string, 0, end-start)
-		var matchArgs []any
-		for _, target := range targets[start:end] {
+	for afterRepo := ""; ; {
+		chunk, err := t.nextMemberRepositorySearchChunk(r.RepositoryID, afterRepo)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(chunk) == 0 {
+			break
+		}
+		afterRepo = chunk[len(chunk)-1].repo
+		branches := make([]string, 0, len(chunk))
+		var ftsArgs []any
+		for _, target := range chunk {
 			table, _ := repositorySearchNames(target.id)
 			branches = append(branches, `SELECT ms.thread_id FROM `+table+` CROSS JOIN MessageScope ms ON ms.repository_id=? AND ms.arrival_seq=`+table+`.rowid AND ms.search_indexed=1 WHERE `+table+` MATCH ?`)
-			matchArgs = append(matchArgs, target.repo, match)
+			ftsArgs = append(ftsArgs, target.repo, match)
 		}
-		q, args := t.threadsNewestQuery(r, " AND m.thread_id IN ("+strings.Join(branches, " UNION ")+")", matchArgs, limit)
+		prefix := "WITH hit_threads(thread_id) AS MATERIALIZED (" + strings.Join(branches, " UNION ") + ") "
+		q, args := t.threadsNewestQueryWithSource(prefix, ftsArgs, source, sourceArgs, r, "", nil, limit)
 		chunkRows, err := t.readThreadsNewestRows(q, args)
 		if err != nil {
 			return nil, "", err
 		}
-		for _, row := range chunkRows {
-			if _, dup := seen[row.id]; !dup {
-				seen[row.id] = struct{}{}
-				merged = append(merged, row)
-			}
-		}
+		merged = append(merged, chunkRows...)
 		slices.SortFunc(merged, compareThreadsNewestRows)
+		merged = slices.CompactFunc(merged, func(a, b threadsNewestRow) bool {
+			return a.id == b.id
+		})
 		if len(merged) > limit+1 {
-			for _, dropped := range merged[limit+1:] {
-				delete(seen, dropped.id)
-			}
 			merged = merged[:limit+1]
 		}
 	}
@@ -351,25 +370,31 @@ func (t *transaction) repositorySearchThreads(r Request, match string, targets [
 }
 
 type repositoryThreadHit struct {
-	targetIdx  int
+	target     repositorySearchTarget
 	arrivalSeq int64
 	created    int64
 	id         string
 }
 
 func (h repositoryThreadHit) before(other repositoryThreadHit) bool {
-	return cmp.Or(cmp.Compare(other.created, h.created), cmp.Compare(other.id, h.id)) < 0
+	return cmp.Or(cmp.Compare(other.created, h.created), cmp.Compare(other.id, h.id), cmp.Compare(h.target.id, other.target.id)) < 0
 }
 
-func (t *transaction) repositoryThreadMatches(threads map[string]map[string]any, match string, targets []repositorySearchTarget) error {
+func (t *transaction) repositoryThreadMatches(threads map[string]map[string]any, match, repo string) error {
 	ids, _ := json.Marshal(slices.Collect(maps.Keys(threads)))
 	best := make(map[string]repositoryThreadHit, len(threads))
-	for start := 0; start < len(targets); start += repositorySearchQueryChunk {
-		end := min(start+repositorySearchQueryChunk, len(targets))
-		branches := make([]string, 0, end-start)
+	for afterRepo := ""; ; {
+		chunk, err := t.nextMemberRepositorySearchChunk(repo, afterRepo)
+		if err != nil {
+			return err
+		}
+		if len(chunk) == 0 {
+			break
+		}
+		afterRepo = chunk[len(chunk)-1].repo
+		branches := make([]string, 0, len(chunk))
 		var args []any
-		for idx := start; idx < end; idx++ {
-			target := targets[idx]
+		for idx, target := range chunk {
 			table, _ := repositorySearchNames(target.id)
 			branches = append(branches, `SELECT ms.thread_id,?,ms.arrival_seq,ms.created_ms,ms.message_id
  FROM `+table+`
@@ -383,8 +408,11 @@ func (t *transaction) repositoryThreadMatches(threads map[string]map[string]any,
 		}
 		for rows.Next() {
 			var threadID string
-			var hit repositoryThreadHit
-			rows.Scan(&threadID, &hit.targetIdx, &hit.arrivalSeq, &hit.created, &hit.id)
+			var idx int
+			var arrivalSeq, created int64
+			var id string
+			rows.Scan(&threadID, &idx, &arrivalSeq, &created, &id)
+			hit := repositoryThreadHit{target: chunk[idx], arrivalSeq: arrivalSeq, created: created, id: id}
 			if known, found := best[threadID]; !found || hit.before(known) {
 				best[threadID] = hit
 			}
@@ -396,17 +424,13 @@ func (t *transaction) repositoryThreadMatches(threads map[string]map[string]any,
 		}
 	}
 
-	seqsByTarget := make([][]int64, len(targets))
+	seqsByTarget := make(map[repositorySearchTarget][]int64, len(best))
 	for _, hit := range best {
-		seqsByTarget[hit.targetIdx] = append(seqsByTarget[hit.targetIdx], hit.arrivalSeq)
+		seqsByTarget[hit.target] = append(seqsByTarget[hit.target], hit.arrivalSeq)
 	}
-	for idx, seqs := range seqsByTarget {
-		if len(seqs) == 0 {
-			continue
-		}
-		target := targets[idx]
+	for _, target := range slices.SortedFunc(maps.Keys(seqsByTarget), compareRepositorySearchTargets) {
 		table, _ := repositorySearchNames(target.id)
-		rawSeqs, _ := json.Marshal(seqs)
+		rawSeqs, _ := json.Marshal(seqsByTarget[target])
 		q := `SELECT ms.thread_id,ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(` + table + `,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')
  FROM ` + table + `
  CROSS JOIN MessageScope scope ON scope.repository_id=? AND scope.arrival_seq=` + table + `.rowid AND scope.search_indexed=1

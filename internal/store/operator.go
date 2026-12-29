@@ -774,7 +774,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	limit := boundedLimit(r.Limit, 50, 100)
 	var out []map[string]any
 	var nextCursor string
-	var scopedTargets []repositorySearchTarget
+	scopedSearch := match != "" && t.useRepositorySearchReads()
 	if r.Sort == "relevance" && match != "" {
 		var err error
 		visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
@@ -782,13 +782,9 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-	} else if match != "" && t.useRepositorySearchReads() {
+	} else if scopedSearch {
 		var err error
-		scopedTargets, err = t.memberRepositorySearchTargets(r.RepositoryID)
-		if err != nil {
-			return nil, err
-		}
-		out, nextCursor, err = t.repositorySearchThreads(r, match, scopedTargets, limit)
+		out, nextCursor, err = t.repositorySearchThreads(r, match, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -847,8 +843,8 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if match != "" {
-			if t.useRepositorySearchReads() {
-				err = t.repositoryThreadMatches(byID, match, scopedTargets)
+			if scopedSearch {
+				err = t.repositoryThreadMatches(byID, match, r.RepositoryID)
 			} else {
 				err = t.threadMatches(byID, match, r.RepositoryID, canRank)
 			}
