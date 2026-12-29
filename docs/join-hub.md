@@ -239,13 +239,16 @@ to 1.9.1). The monitor that announces new mail runs the old program until the se
 allowed: a hub serves [clients of earlier 1.x versions](compatibility.md).
 
 With Codex CLI, `iris mcp` runs under Codex's background server (`codex app-server`). Closing and
-reopening a Codex window does not replace it: measured on 2026-12-29 with Codex 0.180.0 on Linux,
-macOS and Windows, the reopened windows kept the `iris mcp` processes from before, one old process
-for each project opened in Codex.
+reopening a Codex window or resuming a session does not replace it: measured on 2026-12-29 with
+Codex 0.180.0 on Linux, macOS and Windows, the reopened windows kept the `iris mcp` processes from
+before, one old process for each project opened in Codex.
 
-To load the new binary into Codex, finish or save active work first, run
-`codex app-server daemon restart` once on each computer, and then open Codex again. The restart ends
-running work of every Codex session on that computer, and WSL and Windows each run their own server.
+To load the new binary into Codex, finish or save active work first, restart Codex's background
+server once on each computer, and then open Codex again (WSL and Windows each run their own
+server). `codex app-server daemon restart` is documented in Codex 0.180.0 for that, ending running
+work across every Codex session on that server; we have not measured that command itself yet (all
+four computers moved their Codex sessions to Iris 1.9.4 through machine or server restarts on
+2026-12-29).
 
 ## Checking it
 
