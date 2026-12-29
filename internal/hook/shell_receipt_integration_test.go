@@ -345,7 +345,13 @@ func TestShellWithoutReceiptOnlySetsBaseline(t *testing.T) {
 			run("PostToolUse", "first", nil)
 			write("editor.txt", "changed outside the shell\n")
 			memory := (Runner{Getenv: env}).withHubProfile().memory().(fileMemory)
-			receiptPath := memory.shellWitnessPath(ClientClaude, sessionID, digest("missed"))
+			callID := namespaceToolCallID(Event{
+				Client:            ClientClaude,
+				ConversationID:    sessionID,
+				ToolCallID:        "missed",
+				NamespaceVerified: true,
+			})
+			receiptPath := memory.shellWitnessPath(ClientClaude, sessionID, digest(callID))
 			if scenario.failure == shellReceiptWriteFailed {
 				publish := publishSessionFile
 				t.Cleanup(func() { publishSessionFile = publish })
