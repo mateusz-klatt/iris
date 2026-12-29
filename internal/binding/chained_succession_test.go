@@ -136,6 +136,26 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 
 			base := r.Hub.HTTP.Transport
 			r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+				resp, err := base.RoundTrip(req)
+				if err != nil {
+					return resp, err
+				}
+				defer func() { _ = resp.Body.Close() }()
+				var reply map[string]json.RawMessage
+				if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil {
+					return nil, err
+				}
+				delete(reply, "match") // Ordinary bind replies from older hubs omit the proof.
+				raw, err := json.Marshal(reply)
+				if err != nil {
+					return nil, err
+				}
+				return &http.Response{StatusCode: resp.StatusCode, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
+			})
+			if started, err := r.StartIfPrimary(target, noQueue); started || err != nil {
+				t.Fatalf("wake after ordinary bind reply = %v, %v", started, err)
+			}
+			r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"forbidden","message":"lost access"}}`))}, nil
 			})
 			if started, err := r.StartIfPrimary(target, noQueue); started || err != nil {
