@@ -7,7 +7,11 @@ import (
 	"testing"
 )
 
-const removeMessageScopeSchema = `
+const removeMessageScopeSchema = removeRepositorySearchCapture + `
+DROP TABLE IF EXISTS RepositorySearchIndex;
+DROP TABLE IF EXISTS RepositorySearchChange;
+DROP TABLE IF EXISTS RepositorySearchDrop;
+DELETE FROM FeatureEpoch WHERE feature='repository_search';
 DROP TRIGGER IF EXISTS message_scope_message_insert;
 DROP TRIGGER IF EXISTS message_scope_message_update;
 DROP TRIGGER IF EXISTS message_scope_delivery_insert;

@@ -1,8 +1,12 @@
 package store
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const messageScopeVersion = 52
+const repositorySearchVersion = 53
 
 // migrateSchema applies schema and data upgrades within the caller's transaction.
 // Startup recovery and offline restore preparation run separately.
@@ -281,6 +285,21 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 	}
 	if version < messageScopeVersion {
 		if _, err := t.exec(messageScopeSchema); err != nil {
+			return err
+		}
+	}
+	if version < repositorySearchVersion {
+		var hasSearchIndexed bool
+		if err := t.row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('MessageScope') WHERE name='search_indexed')").Scan(&hasSearchIndexed); err != nil {
+			return err
+		}
+		migration := repositorySearchSchema
+		if hasSearchIndexed {
+			// Fixtures that rewind the schema can keep the additive column.
+			// Skip the initial ALTER TABLE and recreate any missing objects.
+			_, migration, _ = strings.Cut(migration, ";")
+		}
+		if _, err := t.exec(migration); err != nil {
 			return err
 		}
 	}

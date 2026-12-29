@@ -181,6 +181,9 @@ var eventNumbersSchema string
 //go:embed migrations/052.sql
 var messageScopeSchema string
 
+//go:embed migrations/053.sql
+var repositorySearchSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -226,6 +229,8 @@ type Store struct {
 	agentSearches            agentSearchLimiter
 	agentSearchBatchMessages int
 	agentSearchBatchBytes    int
+	// repositorySearchActive is guarded by the writer and published after commit.
+	repositorySearchActive bool
 	// Connector admission only indexes committed access-token digests. Its lock
 	// is independent of the writer and the read pool.
 	connectorAccessMu       sync.RWMutex
@@ -309,6 +314,8 @@ type transaction struct {
 	// connectorGrantCursor, when set, is published after COMMIT, so a failed cleanup batch
 	// does not skip the grants it examined.
 	connectorGrantCursor *connectorGrantCursor
+	// Enable maintenance only when the transaction that initializes it commits.
+	repositorySearchEnabled bool
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
 	// scope limits a member's host token to the member's repositories (ADR 051). Nil sets no limit.
@@ -938,12 +945,18 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 	if err = f(tx); err != nil {
 		return err
 	}
+	if s.repositorySearchActive || tx.repositorySearchEnabled {
+		if err = tx.flushRepositorySearch(); err != nil {
+			return err
+		}
+	}
 	// The driver can report cancellation after executing COMMIT. Once ready to commit, get a
 	// definite result so post-commit state (connector admission, cursors and stream wakes) stays
 	// aligned with SQLite (#864, point 54).
 	if _, err = c.ExecContext(context.WithoutCancel(ctx), "COMMIT"); err != nil {
 		return err
 	}
+	s.repositorySearchActive = s.repositorySearchActive || tx.repositorySearchEnabled
 	s.applyConnectorAccess(tx.connectorAccessChanges)
 	if tx.wakeReport != nil {
 		s.saveWakeReport(*tx.wakeReport)
