@@ -550,3 +550,101 @@ func TestRepositorySearchLifecycleStorageFailuresRollBack(t *testing.T) {
 		fault.at = 0
 	}
 }
+
+func TestBuildRepositorySearchHealsReadyCatalogWithPendingRow(t *testing.T) {
+	s, _, file := testStore(t)
+	sender, info := session(t, s, 1)
+	repo := info["repository_id"].(string)
+	member := newSessionAccount(t, s, "heal-member", "member")
+	grantNamed(t, s, member, repo, "ro")
+	memberPrincipal := issueTestSession(t, s, member, 1)
+
+	m1 := call(t, s, "messages", sendTo(sender, "heal-1", "Heal garnet first", agentName(info)))["message_id"].(string)
+	m2 := call(t, s, "messages", sendTo(sender, "heal-2", "Heal garnet second", agentName(info)))["message_id"].(string)
+	oldIdx := buildReadyRepositorySearch(t, s, repo)
+	assertMemberSearchFinds(t, s, memberPrincipal, "garnet", m1, m2)
+
+	// Force BOTH inconsistent states on a ready catalog:
+	// 1) m1 still has its posting in oldIdx's FTS5 table, with search_indexed flipped back to 0;
+	// 2) m3 exists in MessageScope with search_indexed=0 and was never posted to oldIdx.
+	if _, err := s.db.Exec(`UPDATE MessageScope SET search_indexed=0 WHERE repository_id=? AND message_id=?`, repo, m1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE FeatureEpoch SET boot_epoch=-1 WHERE feature='repository_search'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO Message(id,sender_execution_id,repository_id,thread_id,subject,body,created_ms) VALUES('ms_heal_missing',?,?,?,'Heal missing','Heal garnet third',?)`,
+		sender.ExecutionID, repo, "ms_heal_missing", s.clock.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE FeatureEpoch SET boot_epoch=(SELECT boot_epoch FROM Meta WHERE id=1) WHERE feature='repository_search'`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fault every SQL boundary on the ready-with-pending healing path so any
+	// failure rolls back atomically without leaving partial catalog state.
+	before := databaseState(t, s)
+	fault := installFaultDriver(t, s, file)
+	everyStorageFault(t, fault, func() error {
+		_, err := s.buildRepositorySearchBatch(t.Context(), repo)
+		return err
+	}, func() {
+		if databaseState(t, s) != before {
+			t.Fatal("failed ready-catalog heal left partial state")
+		}
+	})
+
+	// RunRepositorySearchBuilder must heal the inconsistent catalog without
+	// spinning, retire the old FTS objects, and leave no pending work behind.
+	ctx, cancel := context.WithCancel(t.Context())
+	var logBuf strings.Builder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.RunRepositorySearchBuilder(ctx, 5*time.Millisecond, &logBuf)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		pending, err := s.nextPendingRepositorySearch(t.Context())
+		if err != nil {
+			cancel()
+			<-done
+			t.Fatal(err)
+		}
+		if pending == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("builder spun on ready catalog with pending row: pending=%q log=%q", pending, logBuf.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	txAtRest := s.transactions.Load()
+	time.Sleep(25 * time.Millisecond)
+	if after := s.transactions.Load(); after != txAtRest {
+		cancel()
+		<-done
+		t.Fatalf("builder did not come to rest after healing: transactions rose from %d to %d", txAtRest, after)
+	}
+	cancel()
+	<-done
+	if logBuf.Len() != 0 {
+		t.Fatalf("unexpected builder fault log while healing ready catalog: %q", logBuf.String())
+	}
+
+	oldTable, oldView := repositorySearchNames(oldIdx)
+	if n := count(t, s, `SELECT COUNT(*) FROM sqlite_schema WHERE name IN (?,?)`, oldTable, oldView); n != 0 {
+		t.Fatalf("retired catalog %d kept %d FTS objects on disk", oldIdx, n)
+	}
+	newIdx, ready := testRepositorySearchCatalog(t, s, repo)
+	if !ready || newIdx == oldIdx {
+		t.Fatalf("healed catalog = (%d,%t), want new id != %d and ready=true", newIdx, ready, oldIdx)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM MessageScope WHERE repository_id=? AND search_indexed=0`, repo); n != 0 {
+		t.Fatalf("healed catalog still has %d unindexed rows", n)
+	}
+	assertRepositorySearchIntegrity(t, s, newIdx)
+	assertMemberSearchFinds(t, s, memberPrincipal, "garnet", m1, m2, "ms_heal_missing")
+}
