@@ -286,6 +286,17 @@ func TestAHookThatTripsLeavesTheNextOneReduced(t *testing.T) {
 	if _, err = client.Touch(t.Context(), hubclient.TouchRequest{ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "held", Paths: []string{"held.txt"}}); err != nil {
 		t.Fatal(err)
 	}
+	// The hook before it takes the snapshot that the one after it is compared with.
+	if out, _ = runChild("PreToolUse", "IRIS_CHILD_UNHURRIED=1"); out != "{}\n" {
+		t.Fatalf("hook before the next command: %q", out)
+	}
+	if calls := readGitLog(); !strings.Contains(calls, "--ignore-submodules=dirty") || strings.Contains(calls, "--ignore-submodules=untracked") {
+		t.Fatalf("hook before the next command ran:\n%s", calls)
+	}
+	if now := scoped(); now != sent+1 {
+		t.Fatalf("%d reduced snapshots before the next command, want %d", now, sent+1)
+	}
+	sent++
 	if err = os.WriteFile(filepath.Join(super, "held.txt"), []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
