@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,51 +161,57 @@ func TestRepositorySearchReadsMergeChunksAndTrimLongSnippets(t *testing.T) {
 	s, clock, _ := testStore(t)
 	member := createTestConsoleAccount(t, s, "Many grants", "member")
 
-	const totalRepos = repositorySearchQueryChunk + 2 // 18 repos -> 2 compound SQL chunks (16 + 2)
-	senders := make([]Request, totalRepos)
-	infos := make([]map[string]any, totalRepos)
-	for i := range totalRepos {
-		senders[i], infos[i] = thirdReadRepository(t, s, fmt.Sprintf("chunk-repo-%02d", i))
-		giveReadGrant(t, s, member, infos[i]["repository_id"].(string), "ro")
+	type fixture struct {
+		sender    Request
+		id, agent string
 	}
+	const totalRepos = repositorySearchQueryChunk + 2
+	repos := make([]fixture, totalRepos)
+	for i := range repos {
+		sender, info := thirdReadRepository(t, s, fmt.Sprintf("chunk-repo-%02d", i))
+		repos[i] = fixture{sender, info["repository_id"].(string), agentName(info)}
+		giveReadGrant(t, s, member, repos[i].id, "ro")
+	}
+	// The reader pages grants by generated repository ID, independently of registration order.
+	slices.SortFunc(repos, func(a, b fixture) int { return strings.Compare(a.id, b.id) })
+	first, last := repos[0], repos[totalRepos-1]
 
 	longPrefix := strings.Repeat("word ", 120)
-	for i := range totalRepos {
-		to := []string{agentName(infos[i])}
-		if i == 0 || i == 2 || i == 4 {
-			// Cross-repository shared messages so keyset enumeration by repository_id
-			// encounters duplicate message IDs in both catalog-id orders.
-			to = append(to, agentName(infos[totalRepos-1-i]))
+	for i, repo := range repos {
+		to := []string{repo.agent}
+		if i == 0 || i == 1 || i == 2 || i == 4 {
+			// The first two pairs cross the chunk boundary. The others share a chunk.
+			to = append(to, repos[totalRepos-1-i].agent)
 		}
-		sent := call(t, s, "messages", sendTo(senders[i], fmt.Sprintf("root-%02d", i), longPrefix+" sapphire "+fmt.Sprintf("item-%02d ", i)+longPrefix, to...))
-		// Keep i==0 and i==totalRepos-1 in the same millisecond via an explicit
-		// cross-chunk same-ms pair below; advance between the rest.
+		sent := call(t, s, "messages", sendTo(repo.sender, fmt.Sprintf("root-%02d", i), longPrefix+" sapphire "+fmt.Sprintf("item-%02d ", i)+longPrefix, to...))
 		clock.advance(time.Millisecond)
 		if i == 1 {
 			// Second matching message in the same thread so threadMatches compares multiple hits,
 			// followed by an even newer non-matching reply from the cross-repository recipient.
-			reply := sendTo(senders[i], "second-hit", "sapphire newer thread hit", agentName(infos[totalRepos-1]))
+			reply := sendTo(repo.sender, "second-hit", "sapphire newer thread hit", last.agent)
 			reply.ReplyTo = sent["message_id"].(string)
 			replyOut := call(t, s, "messages", reply)
 			clock.advance(time.Millisecond)
-			lift := sendTo(senders[totalRepos-1], "non-matching-lift", "plain follow-up", agentName(infos[i]))
+			lift := sendTo(last.sender, "non-matching-lift", "plain follow-up", repo.agent)
 			lift.ReplyTo = replyOut["message_id"].(string)
 			call(t, s, "messages", lift)
 			clock.advance(time.Millisecond)
 		}
 	}
-	// Two distinct hits in the exact same millisecond across repo 0 (chunk 1) and repo 17 (chunk 2),
-	// plus two same-millisecond hits inside a single thread spanning repo 0 and repo 17.
-	sameMS0 := call(t, s, "messages", sendTo(senders[0], "tie-ms-0", "sapphire same millisecond zero", agentName(infos[0])))
-	call(t, s, "messages", sendTo(senders[totalRepos-1], "tie-ms-17", "sapphire same millisecond seventeen", agentName(infos[totalRepos-1])))
+	// Two threads in different chunks share a timestamp.
+	call(t, s, "messages", sendTo(first.sender, "tie-first", "sapphire same millisecond first", first.agent))
+	call(t, s, "messages", sendTo(last.sender, "tie-last", "sapphire same millisecond last", last.agent))
 	clock.advance(time.Millisecond)
-	tieThreadRoot := call(t, s, "messages", sendTo(senders[0], "tie-thread-a", "sapphire tie thread first", agentName(infos[totalRepos-1])))
-	tieThreadReply := sendTo(senders[totalRepos-1], "tie-thread-b", "sapphire tie thread second", agentName(infos[0]))
+	// An ungranted relay gives each chunk just one of two simultaneous hits in the same thread.
+	relay, bridge := thirdReadRepository(t, s, "tie-relay")
+	tieThreadRoot := call(t, s, "messages", sendTo(first.sender, "tie-thread-a", "sapphire tie thread first", agentName(bridge)))
+	tieThreadReply := sendTo(relay, "tie-thread-b", "sapphire tie thread second", last.agent)
 	tieThreadReply.ReplyTo = tieThreadRoot["message_id"].(string)
 	call(t, s, "messages", tieThreadReply)
-	_ = sameMS0
-	for i := range totalRepos {
-		buildReadyRepositorySearch(t, s, infos[i]["repository_id"].(string))
+	// Give the first chunk the smaller catalog ID for one shared pair and the larger for the other.
+	repos[1], repos[totalRepos-2] = repos[totalRepos-2], repos[1]
+	for _, repo := range repos {
+		buildReadyRepositorySearch(t, s, repo.id)
 	}
 
 	principal := readConsolePrincipal(t, s, member)
