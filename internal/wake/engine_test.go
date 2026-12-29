@@ -48,7 +48,7 @@ type engineSource struct {
 	check            func(context.Context)
 }
 
-func (s *engineSource) HookSeen(ctx context.Context, target binding.WakeTarget) (bool, error) {
+func (s *engineSource) WakeAllowed(ctx context.Context, target binding.WakeTarget) (bool, error) {
 	s.hooks++
 	s.target = target
 	if s.check != nil {

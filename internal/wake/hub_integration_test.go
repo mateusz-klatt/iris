@@ -171,36 +171,36 @@ func (f *integrationHub) assertAnonymousRequests(t *testing.T, target binding.Wa
 func TestHubSourceRealHubHookEvidenceMatchesExactTarget(t *testing.T) {
 	f := newIntegrationHub(t)
 	target := f.register(t, "008521c3-8831-4be9-8895-0ce68ac753c0", "codex", "hook")
-	if seen, err := f.source.HookSeen(t.Context(), target); err != nil || !seen {
+	if seen, err := f.source.WakeAllowed(t.Context(), target); err != nil || !seen {
 		t.Fatalf("registered hook was not proved: %t %v", seen, err)
 	}
 	stale := target
 	stale.Bound.Generation++
-	if seen, err := f.source.HookSeen(t.Context(), stale); err != nil || seen {
+	if seen, err := f.source.WakeAllowed(t.Context(), stale); err != nil || seen {
 		t.Fatalf("hook proof crossed generation: %t %v", seen, err)
 	}
 	wrongHost := target
 	wrongHost.Host = "another-host"
-	if seen, err := f.source.HookSeen(t.Context(), wrongHost); err == nil || seen {
+	if seen, err := f.source.WakeAllowed(t.Context(), wrongHost); err == nil || seen {
 		t.Fatalf("hook proof crossed host: %t %v", seen, err)
 	}
 	missing := target
 	missing.Bound.ExecutionID = "ex_missing"
-	if seen, err := f.source.HookSeen(t.Context(), missing); err == nil || seen {
+	if seen, err := f.source.WakeAllowed(t.Context(), missing); err == nil || seen {
 		t.Fatalf("missing execution had hook proof: %t %v", seen, err)
 	}
 	otherClient := f.register(t, "another-client", "claude", "hook")
-	if seen, err := f.source.HookSeen(t.Context(), otherClient); err == nil || seen {
+	if seen, err := f.source.WakeAllowed(t.Context(), otherClient); err == nil || seen {
 		t.Fatalf("hook proof crossed client: %t %v", seen, err)
 	}
 	shimOnly := f.register(t, "shim-only", "codex", "mcp")
-	if seen, err := f.source.HookSeen(t.Context(), shimOnly); err != nil || seen {
+	if seen, err := f.source.WakeAllowed(t.Context(), shimOnly); err != nil || seen {
 		t.Fatalf("MCP registration became hook proof: %t %v", seen, err)
 	}
 	if err := f.client.EndExecution(t.Context(), target.Bound.ExecutionID, target.Bound.Generation); err != nil {
 		t.Fatal(err)
 	}
-	if seen, err := f.source.HookSeen(t.Context(), target); err == nil || seen {
+	if seen, err := f.source.WakeAllowed(t.Context(), target); err == nil || seen {
 		t.Fatalf("ended target retained hook proof: %t %v", seen, err)
 	}
 }
@@ -324,7 +324,7 @@ func (c *blockingWakeCommands) idle(context.Context, string) (bool, string) {
 	return true, ""
 }
 
-func (c *blockingWakeCommands) queue(ctx context.Context, _, _ string, start func(func() error) (bool, error)) commandAnswer {
+func (c *blockingWakeCommands) queue(ctx context.Context, _, _ string, _ bool, start func(func() error) (bool, error)) commandAnswer {
 	started, err := start(func() error { return nil })
 	if !started || err != nil {
 		return commandAnswer{answer: "failed", detail: "queue start failed"}

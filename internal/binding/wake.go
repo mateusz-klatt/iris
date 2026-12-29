@@ -3,6 +3,7 @@ package binding
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
@@ -17,6 +18,7 @@ type WakeTarget struct {
 	Bound     Bound
 	Host      string
 	Client    string
+	Successor hubclient.WakeProof
 }
 
 type wakeReport struct {
@@ -41,7 +43,31 @@ func (r *Resolver) wakeReason(b Bound, source string) hubclient.WakeReason {
 	if report := r.wakeReport.Load(); report != nil && report.execution == b.ExecutionID && report.generation == b.Generation {
 		return report.reason
 	}
+	// Let the hub infer waiting for a hook until the worker has an observation.
+	if !b.HookSeen {
+		return ""
+	}
 	return hubclient.WakeUnknown
+}
+
+// ConfirmSuccessorWake asks the hub for affirmative proof about this exact
+// hookless child. An older hub does not return the required match.
+func (target WakeTarget) ConfirmSuccessorWake(ctx context.Context, h *hubclient.Client) (bool, error) {
+	candidate, err := h.Bind(ctx, hubclient.BindRequest{
+		Client: "codex", Host: target.Host, SessionID: target.SessionID, Execution: target.Bound.ExecutionID,
+		WakeSuccessor: &target.Successor, SuccessionProof: true,
+	})
+	if err != nil {
+		return false, err
+	}
+	if candidate.Match != "wake_successor" || candidate.SessionID != target.SessionID {
+		return false, nil
+	}
+	fresh, err := boundFromCandidate(candidate, target.SessionID, 2)
+	b := target.Bound
+	return err == nil && fresh.ExecutionID == b.ExecutionID && fresh.Generation == b.Generation &&
+		fresh.RepositoryID == b.RepositoryID && fresh.Worktree == b.Worktree && fresh.Agent.ID == b.Agent.ID &&
+		fresh.Outside == b.Outside && fresh.Class == b.Class, nil
 }
 
 // HookWakeBinding requires the hub's confirmation that it matched the session
@@ -178,6 +204,18 @@ func (r *Resolver) StartIfPrimary(expected WakeTarget, start func() error) (bool
 	if !ok || current != expected {
 		return false, nil
 	}
+	if current.Successor.Generation > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		proved, err := current.ConfirmSuccessorWake(ctx, r.Hub)
+		if err != nil || !proved {
+			return false, nil
+		}
+		// The hub check took time. Read the local record and process again.
+		if final, ok := r.primaryHeld(ctx); !ok || final != current {
+			return false, nil
+		}
+	}
 	if err := start(); err != nil {
 		return false, err
 	}
@@ -201,11 +239,15 @@ func (r *Resolver) primaryHeld(ctx context.Context) (WakeTarget, bool) {
 			return WakeTarget{}, false
 		}
 		opted := r.successionEnabled(ctx)
+		target := WakeTarget{SessionID: m.session, Bound: r.bound, Host: r.Host}
+		if r.bound.Class.IsHooklessSuccession() && opted {
+			return r.successorWakeHeld(ctx, target)
+		}
 		if (opted || r.bound.Classified) && !r.bound.HookSeen ||
 			r.admitHeld(ctx, r.bound, false, opted, sessionproof.Snapshot{}) != nil {
 			return WakeTarget{}, false
 		}
-		return WakeTarget{SessionID: m.session, Bound: r.bound, Host: r.Host}, true
+		return target, true
 	case "antigravity":
 		if m == nil || m.mode != legacy || r.wakeSession == "" || r.own || r.bound.Rung != 3 || r.bound.SessionID != r.wakeSession ||
 			r.admitHeld(ctx, r.bound, false, r.successionEnabled(ctx), sessionproof.Snapshot{}) != nil {
@@ -215,4 +257,28 @@ func (r *Resolver) primaryHeld(ctx context.Context) (WakeTarget, bool) {
 	default:
 		return WakeTarget{}, false
 	}
+}
+
+// successorWakeHeld uses the same local lineage check as a shim heartbeat.
+// The process proof is measured again for each wake admission.
+func (r *Resolver) successorWakeHeld(ctx context.Context, target WakeTarget) (WakeTarget, bool) {
+	b := target.Bound
+	if b.SessionID != target.SessionID || b.RepositoryID == "" || b.Agent.ID == "" ||
+		!r.successionEligible(ctx, target.SessionID) {
+		return WakeTarget{}, false
+	}
+	a := r.ancestor()
+	client, _ := proc.ClientNameOf(proc.Snapshot(a), nil)
+	if client != "codex" || a.PID <= 0 || a.StartMS <= 0 {
+		return WakeTarget{}, false
+	}
+	snap, err := r.inspectEvidence(ctx, target.SessionID, true)
+	if err != nil || r.checkCandidate(b, r.processGenerationHeld(b.SessionID), true, true, true, snap) != nil {
+		return WakeTarget{}, false
+	}
+	target.Successor = hubclient.WakeProof{
+		Generation: b.Generation, PriorExecutionID: b.Class.PriorExecutionID, EndedThrough: snap.Ended,
+		PID: int64(a.PID), StartMS: a.StartMS,
+	}
+	return target, true
 }

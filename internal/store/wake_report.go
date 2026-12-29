@@ -41,10 +41,10 @@ func (t *transaction) wakeReason(execution string, hookSeen int64) hubclient.Wak
 	if report := t.s.wakeReports[execution]; report.until > t.s.clock.Tick() {
 		reason = report.reason
 	}
-	if hookSeen == 0 && reason != hubclient.WakeOff {
+	if hookSeen == 0 && reason == "" {
 		return hubclient.WakeWaitingForHook
 	}
-	if reason == hubclient.WakeWaitingForHook {
+	if hookSeen > 0 && reason == hubclient.WakeWaitingForHook {
 		return hubclient.WakeUnknown
 	}
 	return reason

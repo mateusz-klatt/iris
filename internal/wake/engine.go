@@ -47,9 +47,12 @@ func (e *engine) step(ctx context.Context) stepResult {
 	}
 	if !e.hookSeen {
 		call, cancel := context.WithTimeout(ctx, 5*time.Second)
-		seen, err := e.source.HookSeen(call, e.target)
+		seen, err := e.source.WakeAllowed(call, e.target)
 		cancel()
 		if err != nil {
+			if e.target.Successor.Generation > 0 {
+				e.reason = hubclient.WakeWaitingForHook
+			}
 			e.note(failedHookCheck)
 			return e.after(30 * time.Second)
 		}
@@ -60,7 +63,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 			e.note(observedHooksUnseen)
 			return e.after(30 * time.Second)
 		}
-		e.hookSeen = true
+		e.hookSeen = e.target.Successor.Generation == 0
 	}
 	next, current, id, result, eligible := e.candidate(ctx, before)
 	if !eligible {
@@ -134,7 +137,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 		}
 		return stepResult{}
 	}
-	answer := e.commands.queue(ctx, session, a.Message, func(start func() error) (bool, error) {
+	answer := e.commands.queue(ctx, session, a.Message, e.target.Successor.Generation == 0, func(start func() error) (bool, error) {
 		return e.resolver.StartIfPrimary(e.target, start)
 	})
 	if err := e.merge(a.ID, answer.answer, answer.detail); err != nil {
@@ -143,6 +146,10 @@ func (e *engine) step(ctx context.Context) stepResult {
 	}
 	switch answer.answer {
 	case "aborted":
+		if e.target.Successor.Generation > 0 {
+			e.reason = hubclient.WakeWaitingForHook
+			return e.after(30 * time.Second)
+		}
 		switch answer.detail {
 		case antigravityActive:
 			return e.recheck(last, abortedSessionActive, 15*time.Second)

@@ -185,7 +185,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			if r.All {
 				v, err = t.everyAgent()
 			} else {
-				v, err = t.agents(r.RepositoryID)
+				v, err = t.agents(r.RepositoryID, true)
 			}
 			out = map[string]any{"agents": v}
 		case "agents_page":

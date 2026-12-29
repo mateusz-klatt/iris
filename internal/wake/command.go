@@ -149,11 +149,16 @@ type commandAnswer struct {
 	started bool
 }
 
-func (c *commands) queue(ctx context.Context, session, message string, start func(func() error) (bool, error)) commandAnswer {
+func (c *commands) queue(ctx context.Context, session, message string, resume bool, start func(func() error) (bool, error)) commandAnswer {
 	ctx, cancel := context.WithTimeout(ctx, c.queueTimeout)
 	defer cancel()
 	out, errs := &limitedOutput{limit: 64 << 10}, &limitedOutput{limit: 64 << 10}
-	cmd := exec.CommandContext(ctx, c.path, "queue", "--thread", session, "--resume", "--message", message)
+	args := []string{"queue", "--thread", session}
+	if resume {
+		args = append(args, "--resume")
+	}
+	args = append(args, "--message", message)
+	cmd := exec.CommandContext(ctx, c.path, args...)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = c.dir, c.env, c.waitDelay
 	cmd.Stdout, cmd.Stderr = out, errs
 	started, err := start(cmd.Start)

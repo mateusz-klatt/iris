@@ -264,6 +264,7 @@ func TestWakeCallerWaitDoesNotHoldTheBindingLock(t *testing.T) {
 func TestWakeHeartbeatReportsOnlyTheRootExactPair(t *testing.T) {
 	r, _, target := wakeRoot(t, nil)
 	b := target.Bound
+	b.HookSeen = true
 	if got := r.wakeReason(b, "shim"); got != hubclient.WakeUnknown {
 		t.Fatalf("unobserved root: %q", got)
 	}

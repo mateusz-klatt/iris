@@ -19,6 +19,7 @@ import (
 
 // Request contains the version-one wire fields. Unknown client metadata is ignored.
 type Request struct {
+	WakeSuccessor            *hubclient.WakeProof `json:"wake_successor,omitempty"`
 	CommonDir                string               `json:"common_dir"`
 	Status                   map[string]string    `json:"status"`
 	Scope                    *ShellScope          `json:"scope,omitempty"`
@@ -878,7 +879,7 @@ func (t *transaction) sessionResponse(e execution, lease int64, classified, omit
 	out["handle"] = e.ID
 	out["lease_ms"] = lease
 	if !omitLists {
-		peers, err := t.agents(e.Repo)
+		peers, err := t.agents(e.Repo, false)
 		if err != nil {
 			return nil, err
 		}
@@ -906,6 +907,9 @@ func (t *transaction) sessionResponse(e execution, lease int64, classified, omit
 	return out, nil
 }
 func (t *transaction) bind(r Request) (map[string]any, error) {
+	if r.WakeSuccessor != nil {
+		return t.bindWakeSuccessor(r)
+	}
 	if r.Execution != "" {
 		e, err := t.live(r.Execution, 0)
 		if err != nil {
@@ -1161,7 +1165,7 @@ func (t *transaction) settleDuplicate(delivery, message, kept, execution string)
 	}
 	return nil
 }
-func (t *transaction) agents(repo string) ([]map[string]any, error) {
+func (t *transaction) agents(repo string, showWake bool) ([]map[string]any, error) {
 	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.id,''),COALESCE(e.hook_seen_ms,0) FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.repository_id=? AND a.retired_ms IS NULL ORDER BY a.name`, repo)
 	if err != nil {
 		return nil, err
@@ -1173,7 +1177,9 @@ func (t *transaction) agents(repo string) ([]map[string]any, error) {
 		var hookSeen int64
 		rows.Scan(&a, &n, &c, &w, &b, &s, &ex, &hookSeen)
 		row := map[string]any{"id": a, "name": n, "client": c, "worktree": w, "branch": b, "state": s}
-		t.addPeerWake(row, c, s, ex, hookSeen)
+		if showWake {
+			t.addPeerWake(row, c, s, ex, hookSeen)
+		}
 		out = append(out, row)
 	}
 	return out, rows.Err()

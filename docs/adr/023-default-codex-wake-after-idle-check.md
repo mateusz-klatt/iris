@@ -41,8 +41,9 @@ manually written entries, survives setup and reintegration.
 
 ### Positive native idle evidence
 
-The existing root binding, UUID, generation and hook-evidence checks still select the only
-thread Iris may wake. The runner first establishes that authoritative attention still needs
+The root binding, UUID and generation checks select the only thread Iris may wake.
+[ADR 039](039-session-succession-client-admission.md#wake-and-mcp-renewal) defines the
+hook or successor proof that this binding needs. The runner first establishes that authoritative attention still needs
 a wake. It then uses the same absolute, version-matched Codex executable and inherited home
 as the queue command to run the public `codex app-server proxy` command.
 

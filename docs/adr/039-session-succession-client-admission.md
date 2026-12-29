@@ -345,12 +345,21 @@ state cannot promote a hookless succession child or allow a wake.
 
 ### Wake and MCP renewal
 
-Codex wake uses `Primary()` to select a target and `StartIfPrimary()` to check it again at native
-start. Both require admission and affirmative hub `hook_seen` for the same exact pair. An
-admitted hookless succession child can handle MCP work. Wake requires a registering hook,
-so such a child produces no wake target, worker, stream or `HookSeen` probe. A resolver
-refresh can expose the same exact pair to wake after the hook registers it. The wake
-worker's hub `HookSeen` check for the exact pair remains in place.
+An admitted Codex root can wake its own loaded thread. When a hook has reached its
+Execution, the wake uses that hook evidence. A live hookless shim successor can wake
+with another proof. Its local shim record must name the exact child and predecessor,
+its parent must be alive, and the hub must confirm the same latest child and its lost,
+hook-registered predecessor. The two rows must name the same host, client, thread,
+repository, checkout and nonretired mailbox, and carry the same positive process ID
+and start time measured by the shim. The proof must be above the local end floor.
+
+The shim checks hub proof before the native idle probe and again before starting the
+queue command. It rereads local evidence and the parent after the final hub reply.
+Missing, damaged or conflicting proof leaves the wake waiting for a hook. The hub's
+reply is optional on the wire, so old hubs cannot authorize this path. The shim queues
+without `--resume` for a hookless successor. A still-loaded thread can wake even if
+its window is closed. `hook_seen` still records a hook on the named Execution, and
+the usual rules for claims and the shared wake guard apply.
 
 Primary `whoami` renews the resolved exact pair through the same resolver path as scheduled
 and refresh heartbeats. The resolver checks local evidence and any required process identity
@@ -570,8 +579,8 @@ transient `unavailable` errors rather than `lost` or malformed proof.
    automatic succession. Replay adds no lease renewal, grant, event or generation change.
    The client renews only admitted bindings whose Execution the hub has not confirmed lost.
 5. Rung 3 reattachment keeps the hub's process check. The resolver checks the exact pair in
-   the renewal reply before returning it to primary `whoami`. Codex wake also requires
-   affirmative hub `hook_seen` for that exact pair.
+   the renewal reply before returning it to primary `whoami`. Codex wake requires a hook
+   on that exact pair or the successor proof in [Wake and MCP renewal](#wake-and-mcp-renewal).
 6. Hooks use D3's deadline and return valid adapter output. A local write failure alone
    cannot deny an edit. A confirmed end follows D9 when the evidence is undamaged and the
    other mandatory checks complete. Damage or an incomplete mandatory check in the same
@@ -634,7 +643,7 @@ and local evidence, claims, lease renewal time, events and generation changes as
 | Optional hook write failure | Fail replacement of the exact record after admission. Check normal allow and a real conflict on both Touch paths, plus authoritative 409 retry refusals where supported and malformed or transport failures. Check adapter encoding and the write observation, with no `silent` grade from that observation alone. Separately force a mandatory lock miss during edit or shell admission. Require bounded allow, no dependent request, a D3 failure and `silent`. Also veto a reply with the same generation and a different Execution ID. A combined reconcile may already have committed. |
 | Eligibility and boot recovery | Try ended, expired, recovering, superseded, restored-lower and same-generation fork cases. An eligible Rung 2 shim can reattach the same recovering child from its current exact record. Set the end floor at the predecessor, restart hub and shim, and assert no heartbeat. Replay cannot renew a recovering child whose exact record is absent. A hookless succession child cannot start another hop. Exercise dead parent, cross-load, watcher, wake, active override, handles and Codex foreign and sub-agent paths. |
 | Rung 3 process check and legacy hook state | Try Rung 3 recovery with an exact record and with only a generation file, including a refresh that finds a recovering row. Vary matching process identity, omitted tuple, different PID and the same PID with a different start time. Assert no heartbeat by Execution ID in place of registration and no renewal or resume from a failed check. Against v0.1.15 omit `hook_seen` on Rung 2 reattachment by heartbeat. Follow with bind replies that confirm `hook_seen:true`, omit it, set it false or name a different exact pair. Only an affirmative bind for the matching pair admits the hook-registered binding. |
-| Codex wake and primary `whoami` | Give the Codex root an admitted hookless succession child. Assert `Primary()` and `StartIfPrimary()` refuse it, with no worker or `HookSeen` probe. Register a hook and refresh the same child, then check wake eligibility. On the live admitted pair, MCP `whoami` sends one resolver heartbeat with shim source and opt-in. Inject a wrong exact pair, invalid provenance, a late local end or a concurrent binding replacement. No stale reply reaches MCP or the cache. Lookup-only `whoami` sends no heartbeat. |
+| Codex wake and primary `whoami` | Give the Codex root an admitted hookless succession child. Verify wake only with the exact local record, matching live process and an affirmative hub proof. Refuse an older hub reply, damage and an end on either row. Verify one queue without `--resume` with two shims and across restart. Register a hook and refresh the same child, then check ordinary wake eligibility. On the live admitted pair, MCP `whoami` sends one resolver heartbeat with shim source and opt-in. Inject a wrong exact pair, invalid provenance, a late local end or a concurrent binding replacement. No stale reply reaches MCP or the cache. Lookup-only `whoami` sends no heartbeat. |
 | Versions and fallback | Run all four client modes against all four hubs in the compatibility table. Replay the full v0.1.15 hook trace with succession off. Verify default off and the in-process disable. Test missing or inconsistent provenance from a capable hub and zero mutation on either stage's unsupported route. Assert D9 `lost` for a confirmed loss or local generation veto and `unbound` for a first bind without a usable binding. Exercise an older hub's raw `404 not_found` on the stage 1b route during first bind and lost-binding recovery. Assert that callers receive only the applicable D9 error and that ticks emit no MCP result. On live and recovering hookless succession children, test legacy bind and all heartbeat sources with and without opt-in. Only `shim` with opt-in renews. Prune the predecessor on the hub and check that non-hook registration cannot renew the child or replace it after loss. Check ordinary recovery, D6 fallback, Choice A, pre-029 backup rollback and startup refusal for the ADR 037 worktree-claim schema. |
 
 ## Effort and sequencing

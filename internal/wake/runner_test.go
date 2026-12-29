@@ -54,7 +54,7 @@ type runnerSource struct {
 	connect   func(context.Context, binding.WakeTarget, int64, string) (eventConnection, error)
 }
 
-func (s runnerSource) HookSeen(ctx context.Context, target binding.WakeTarget) (bool, error) {
+func (s runnerSource) WakeAllowed(ctx context.Context, target binding.WakeTarget) (bool, error) {
 	if s.hook != nil {
 		return s.hook(ctx, target)
 	}

@@ -72,17 +72,27 @@ type Provenance struct {
 	HookSeen         OptionalBool   `json:"hook_seen"`
 }
 
+// WakeProof names the exact local succession record and the shim's client process.
+type WakeProof struct {
+	Generation       int    `json:"generation"`
+	PriorExecutionID string `json:"prior_execution_id"`
+	EndedThrough     int    `json:"ended_through,omitempty"`
+	PID              int64  `json:"client_pid"`
+	StartMS          int64  `json:"client_pid_start_ms"`
+}
+
 // BindRequest is the body of POST /v1/bind.
 type BindRequest struct {
-	Client           string `json:"client"`
-	Host             string `json:"host"`
-	SessionID        string `json:"session_id,omitempty"`
-	Execution        string `json:"execution,omitempty"`
-	Exclude          string `json:"exclude,omitempty"`
-	ClientPID        int64  `json:"client_pid,omitempty"`
-	ClientPIDStartMS int64  `json:"client_pid_start_ms,omitempty"`
-	Cwd              string `json:"cwd,omitempty"`
-	SuccessionProof  bool   `json:"succession_proof,omitempty"`
+	WakeSuccessor    *WakeProof `json:"wake_successor,omitempty"`
+	Client           string     `json:"client"`
+	Host             string     `json:"host"`
+	SessionID        string     `json:"session_id,omitempty"`
+	Execution        string     `json:"execution,omitempty"`
+	Exclude          string     `json:"exclude,omitempty"`
+	ClientPID        int64      `json:"client_pid,omitempty"`
+	ClientPIDStartMS int64      `json:"client_pid_start_ms,omitempty"`
+	Cwd              string     `json:"cwd,omitempty"`
+	SuccessionProof  bool       `json:"succession_proof,omitempty"`
 }
 
 // HeartbeatRequest is the body of POST /v1/executions/{id}/heartbeat.
