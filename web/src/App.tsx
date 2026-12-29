@@ -1406,7 +1406,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return () => {
       ignore = true;
     };
-  }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, threadRevision, toYou, unreadOnly]);
+  }, [effectiveSort, filters, isSearch, participant, openedPages, phase, query, repositoryId, threadRevision, toYou, unreadOnly]);
 
   const applyReplySuggestion = useCallback((messages: ThreadMessage[], scope: string) => {
     const fresh = replySuggestion(messages, member, me, peopleRef.current ?? [], translationRef.current);
