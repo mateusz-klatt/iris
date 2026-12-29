@@ -119,13 +119,25 @@ type Agent struct {
 	Name string `json:"name"`
 }
 
+// WakeReason reports a Codex wake blocker or an unknown state.
+type WakeReason string
+
+const (
+	WakeWaitingForHook WakeReason = "waiting_for_hook"
+	WakeLastTurnFailed WakeReason = "last_turn_failed"
+	WakeOff            WakeReason = "off"
+	WakeEarlierOpen    WakeReason = "earlier_wake_open"
+	WakeUnknown        WakeReason = "unknown"
+)
+
 // Peer is another agent on the same repository.
 type Peer struct {
-	Name     string `json:"name"`
-	Client   string `json:"client"`
-	State    string `json:"state"`
-	Worktree string `json:"worktree"`
-	Branch   string `json:"branch"`
+	Wake     WakeReason `json:"wake,omitempty"`
+	Name     string     `json:"name"`
+	Client   string     `json:"client"`
+	State    string     `json:"state"`
+	Worktree string     `json:"worktree"`
+	Branch   string     `json:"branch"`
 }
 
 // Claim is a live claim returned with the session.

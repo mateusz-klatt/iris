@@ -260,3 +260,26 @@ func TestWakeCallerWaitDoesNotHoldTheBindingLock(t *testing.T) {
 		t.Fatalf("binding could not update during caller Wait: %+v, %v", got, ok)
 	}
 }
+
+func TestWakeHeartbeatReportsOnlyTheRootExactPair(t *testing.T) {
+	r, _, target := wakeRoot(t, nil)
+	b := target.Bound
+	if got := r.wakeReason(b, "shim"); got != hubclient.WakeUnknown {
+		t.Fatalf("unobserved root: %q", got)
+	}
+	r.ReportWake(target, hubclient.WakeLastTurnFailed)
+	if got := r.wakeReason(b, "shim"); got != hubclient.WakeLastTurnFailed {
+		t.Fatalf("observed root: %q", got)
+	}
+	b.Generation++
+	if got := r.wakeReason(b, "shim"); got != hubclient.WakeUnknown {
+		t.Fatalf("replacement inherited an observation: %q", got)
+	}
+	if got := r.wakeReason(b, "watch"); got != "" {
+		t.Fatalf("watch reported a root observation: %q", got)
+	}
+	r.WakeDisabled = true
+	if got := r.wakeReason(b, "shim"); got != hubclient.WakeOff {
+		t.Fatalf("explicit off: %q", got)
+	}
+}

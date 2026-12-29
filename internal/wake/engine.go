@@ -32,6 +32,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 	// clears it.
 	last := e.condition
 	e.condition = ""
+	e.reason = hubclient.WakeUnknown
 	session, valid := canonicalTargetSession(e.target)
 	if !valid || !e.current(ctx) {
 		return stepResult{}
@@ -41,6 +42,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 		return e.fileFailure(err)
 	}
 	if before.Document.outstanding() != nil {
+		e.reason = hubclient.WakeEarlierOpen
 		return e.waitFile()
 	}
 	if !e.hookSeen {
@@ -54,6 +56,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 		if !seen {
 			// No command ran and none failed: the hub has no hook report from this
 			// execution and generation yet, so the session is not eligible for a wake.
+			e.reason = hubclient.WakeWaitingForHook
 			e.note(observedHooksUnseen)
 			return e.after(30 * time.Second)
 		}
@@ -86,6 +89,9 @@ func (e *engine) step(ctx context.Context) stepResult {
 		if detail == codexActive || detail == antigravityActive {
 			return e.recheck(last, deferredSessionActive, 15*time.Second)
 		}
+		if detail == codexLastTurnFailed {
+			e.reason = hubclient.WakeLastTurnFailed
+		}
 		return e.preflightFailure(current, info, detail, failedIdleCheck)
 	}
 	// A busy turn may have fetched its mail or emitted a hook note while the
@@ -96,6 +102,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 		return e.fileFailure(err)
 	}
 	if before.Document.outstanding() != nil {
+		e.reason = hubclient.WakeEarlierOpen
 		return e.waitFile()
 	}
 	next, current, id, result, eligible = e.candidate(ctx, before)
@@ -149,6 +156,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 	case "unknown":
 		e.note("wake_unknown")
 	}
+	e.reason = hubclient.WakeEarlierOpen
 	return e.waitFile()
 }
 

@@ -217,6 +217,9 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			out, err = t.autoClaimScope(r)
 		case "hooks_seen":
 			out, err = t.hooksSeen(r.Host, r.Platform)
+			if err == nil && r.ShowWake {
+				err = t.addDoctorWake(r, out)
+			}
 		case "forget":
 			out, err = t.forget(r)
 		case "merge_outside":

@@ -14,6 +14,9 @@ import (
 )
 
 const codexActive = "Codex thread is active"
+const codexLastTurnFailed = "Codex thread reports a failed turn"
+
+var errCodexLastTurnFailed = errors.New("thread status is unavailable")
 
 // The proxy is a byte bridge to the daemon selected by the inherited Codex
 // environment. It neither starts a daemon nor resumes or subscribes to a thread.
@@ -60,6 +63,9 @@ func (c *commands) idle(ctx context.Context, session string) (bool, string) {
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(256 << 10)
 	status, err := readIdle(ctx, conn, session)
+	if errors.Is(err, errCodexLastTurnFailed) {
+		return false, codexLastTurnFailed
+	}
 	if err != nil {
 		return false, "Codex thread status could not be verified"
 	}
@@ -133,6 +139,9 @@ func readIdle(ctx context.Context, conn *websocket.Conn, session string) (string
 	}
 	if err := json.Unmarshal(result, &reply); err != nil {
 		return "", err
+	}
+	if reply.Thread.ID == session && reply.Thread.Status.Type == "systemError" {
+		return "", errCodexLastTurnFailed
 	}
 	if reply.Thread.ID != session || (reply.Thread.Status.Type != "idle" && reply.Thread.Status.Type != "active") {
 		return "", errors.New("thread status is unavailable")

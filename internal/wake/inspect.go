@@ -135,6 +135,7 @@ func inspectionFailureReason(detail string) string {
 		"Codex executable and initialized client versions differ",
 		"Codex status proxy could not start",
 		"Codex status proxy did not establish its connection",
+		codexLastTurnFailed,
 		"Codex thread status could not be verified",
 		"Codex status proxy exceeded its bound or failed",
 		"Codex queue command could not start",

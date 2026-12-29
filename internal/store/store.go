@@ -288,6 +288,9 @@ type Store struct {
 	sweepArmed         bool
 	lastExpireTick     int64
 	observeLeaseExpiry func(LeaseExpiry)
+	// Wake reports and their cleanup tick are guarded by the writer lock.
+	wakeReports map[string]wakeReport
+	wakeSweepAt int64
 	// invitationKey seals claim delegation invitations (#567). It lives only in memory, so a
 	// pending invitation ends with the process; an accepted link is stored.
 	invitationKey [32]byte
@@ -325,6 +328,7 @@ type transaction struct {
 	refused *Error
 	// A diagnostic becomes observable only after its replacement generation commits.
 	generationChange *GenerationChange
+	wakeReport       *wakeReport
 	// A combined shell registration can fail after it inserts an Execution.
 	insertedExecution string
 	// replayed is set when t.succeed returns an already-committed G+1 Execution.
@@ -938,6 +942,9 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 		return err
 	}
 	s.applyConnectorAccess(tx.connectorAccessChanges)
+	if tx.wakeReport != nil {
+		s.saveWakeReport(*tx.wakeReport)
+	}
 	if tx.connectorGrantCursor != nil {
 		s.connectorGrantCursor = *tx.connectorGrantCursor // only cleanup, holding the writer, uses it
 	}

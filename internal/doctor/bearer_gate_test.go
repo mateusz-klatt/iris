@@ -372,7 +372,7 @@ func TestBearerRequestsRefuseAnUnvalidatedURL(t *testing.T) {
 		}
 	})
 	t.Run("last hooks", func(t *testing.T) {
-		if got := lastHooks(context.Background(), "http://hub.example", "secret", "h", trapHub(t)); got != nil {
+		if got := lastHooks(context.Background(), "http://hub.example", "secret", "h", trapHub(t)); got.Clients != nil || got.Wake != nil {
 			t.Fatalf("%v", got)
 		}
 	})

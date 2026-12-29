@@ -64,6 +64,15 @@ The existing whole-file comparisons, private publication, final binding/start ad
 merge-by-attempt-id rules still apply. The read before a failed probe is also authoritative:
 operational retries stop when attention no longer needs a wake.
 
+### Wake reasons
+
+`peers` and `iris doctor` can show why a live Codex session is waiting. The shim sends
+a fixed reason with its heartbeat, and the hub keeps it in memory for up to one shim
+lease. The hub can also tell when a session is waiting for a hook. The reasons cover
+wake off, an earlier wake guard still open, a failed turn and an unknown state.
+`systemError` reports a failed turn and still defers the wake without spending the
+allowance. These observations can lag and do not establish idle or promise delivery.
+
 ### One automatic wake, retained accounting
 
 The runner creates no automatic second queued wake for an unchanged attention identity.

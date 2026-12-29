@@ -67,6 +67,7 @@ type engine struct {
 	now           func() time.Time
 	observe       func(string)
 	filePoll      time.Duration
+	reason        hubclient.WakeReason
 	hookSeen      bool
 	cursor        int64
 	stream        string

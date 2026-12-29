@@ -87,9 +87,10 @@ type BindRequest struct {
 
 // HeartbeatRequest is the body of POST /v1/executions/{id}/heartbeat.
 type HeartbeatRequest struct {
-	Generation      int    `json:"generation"`
-	Source          string `json:"source"`
-	SuccessionProof bool   `json:"succession_proof,omitempty"`
+	Wake            WakeReason `json:"wake,omitempty"`
+	Generation      int        `json:"generation"`
+	Source          string     `json:"source"`
+	SuccessionProof bool       `json:"succession_proof,omitempty"`
 }
 
 // omitSessionLists asks for the short answer. A heartbeat that resumes an Execution is answered

@@ -19,6 +19,31 @@ type WakeTarget struct {
 	Client    string
 }
 
+type wakeReport struct {
+	execution  string
+	generation int
+	reason     hubclient.WakeReason
+}
+
+// ReportWake records an observation for the heartbeat of this exact binding.
+func (r *Resolver) ReportWake(target WakeTarget, reason hubclient.WakeReason) {
+	r.wakeReport.Store(&wakeReport{target.Bound.ExecutionID, target.Bound.Generation, reason})
+}
+
+func (r *Resolver) wakeReason(b Bound, source string) hubclient.WakeReason {
+	m := r.decided.Load()
+	if source != "shim" || r.Client != "codex" || b.Rung != 2 || m == nil || m.mode != root || b.SessionID != m.session {
+		return ""
+	}
+	if r.WakeDisabled {
+		return hubclient.WakeOff
+	}
+	if report := r.wakeReport.Load(); report != nil && report.execution == b.ExecutionID && report.generation == b.Generation {
+		return report.reason
+	}
+	return hubclient.WakeUnknown
+}
+
 // HookWakeBinding requires the hub's confirmation that it matched the session
 // and process together, as well as positive hook evidence.
 func HookWakeBinding(candidate hubclient.Candidate, session string) (Bound, error) {

@@ -3,10 +3,13 @@ package doctor
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hook"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/integrate"
 	"github.com/mateusz-klatt/iris/internal/wake"
 )
@@ -93,6 +96,25 @@ func antigravityHelperLine(h hook.AntigravityHelperState) string {
 	default:
 		return fmt.Sprintf("agy pid %d: helper record unrecognized; restart agy if wake stays unavailable", h.AgyPID)
 	}
+}
+
+func hubWakeLines(reports map[string]hubclient.WakeReason) []string {
+	var lines []string
+	for _, agent := range slices.Sorted(maps.Keys(reports)) {
+		detail := "wake status unknown"
+		switch reports[agent] {
+		case hubclient.WakeWaitingForHook:
+			detail = "waiting for a registering hook"
+		case hubclient.WakeLastTurnFailed:
+			detail = "Codex thread reports a failed turn"
+		case hubclient.WakeOff:
+			detail = "idle wake off"
+		case hubclient.WakeEarlierOpen:
+			detail = "an earlier wake guard is still open"
+		}
+		lines = append(lines, "codex wake "+agent+": "+detail)
+	}
+	return lines
 }
 
 func wakeReport(layout integrate.Layout, tokenFile string, now time.Time) []string {

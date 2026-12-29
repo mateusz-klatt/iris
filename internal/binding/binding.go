@@ -86,6 +86,9 @@ type Resolver struct {
 	// Production leaves it nil. A test sets it to fail one recovery read.
 	RecoveryInspect RecoveryInspectFunc
 	ParentAlive     func() bool
+	// WakeDisabled records the Codex shim's startup preference.
+	WakeDisabled bool
+	wakeReport   atomic.Pointer[wakeReport]
 	// HeartbeatSource names the heartbeat source sent during refresh reattachment (default "shim").
 	HeartbeatSource string
 	mu              sync.Mutex
@@ -1173,7 +1176,7 @@ func (r *Resolver) Heartbeat(ctx context.Context, source string) error {
 }
 
 func (r *Resolver) sendHeartbeat(ctx context.Context, b Bound, source string, opted bool) (hubclient.Candidate, error) {
-	req := hubclient.HeartbeatRequest{Generation: b.Generation, Source: source, SuccessionProof: opted}
+	req := hubclient.HeartbeatRequest{Generation: b.Generation, Source: source, SuccessionProof: opted, Wake: r.wakeReason(b, source)}
 	var candidate hubclient.Candidate
 	var err error
 	hub := pinnedHub(r.Hub)

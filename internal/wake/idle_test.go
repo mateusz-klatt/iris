@@ -215,6 +215,9 @@ func TestWakeNativeIdleProxy(t *testing.T) {
 			if idle || detail == "" || strings.Contains(detail, commandSecret) || time.Since(before) > 3*time.Second {
 				t.Fatalf("unverified status admitted or leaked: %t %q, elapsed %s", idle, detail, time.Since(before))
 			}
+			if mode == "systemError" && detail != codexLastTurnFailed {
+				t.Fatalf("failed turn detail: %q", detail)
+			}
 		})
 	}
 	t.Run("start failure", func(t *testing.T) {
