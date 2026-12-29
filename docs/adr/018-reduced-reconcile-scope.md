@@ -336,11 +336,9 @@ the hook returns").
   to full scope one command later than before, so that command's edits inside submodules are not
   claimed.
 - What it cannot do: a worktree stays in reduced scope while its full status, with the start of git,
-  doesn't fit beside the reduced reconcile, even if it would fit alone. A command that is running
-  while the scope changes only gets a new baseline (decision 2). An older Iris on the same computer
+  doesn't fit beside the reduced reconcile, even if it would fit alone. An older Iris on the same computer
   shares the breaker's file, and its hooks still run the full status in place of the reduced one when
-  a try is due. And as before, where a hook before a command comes late, the snapshot after that
-  command is compared with an older one, so what others changed in between is claimed for the command.
+  a try is due.
 
 **No reduced scope without submodules** (the hook's side, 2026-12-28, #1014; amends decisions 1 and 4).
 - Reduced scope leaves out what is inside submodules. In a worktree without any, both statuses look at
@@ -401,3 +399,22 @@ Windows").
 - What this cannot do is what reduced scope can't do elsewhere: an uncommitted edit inside a
   submodule, made by a command that runs outside of it, is neither warned about nor claimed. `iris
   doctor` says so on Windows, too.
+
+**The before hook leaves a receipt** (#1018, #1019, amends decisions 2 and 4).
+
+- After the hub answers the before hook successfully, the hook saves a local receipt. The
+  receipt names the scope and, for reduced scope, the actual submodule paths in the index.
+  The after hook follows that scope even if the breaker tripped or recovered. Breaker trips,
+  bookings and recovery tries still guide later commands.
+- A timeout on a full status pinned by a receipt leaves an active cooldown in place. A hook
+  that listed an index without submodules can still record that index when its full status
+  times out.
+- If the receipt is missing or the submodule set changed, a valid after snapshot goes with
+  the existing wire kind `before`. This sets the baseline without claiming, releasing or
+  warning about edits. When the gitlink listing fails or the index read after reduced status
+  fails or changes, the hook submits nothing. The existing full fallback applies when the
+  first index read cannot identify a generation or there are no submodules.
+- A lost answer after clearing the slot, or a missing receipt at the after hook, leaves
+  the command without a comparison. A path it committed can stay claimed until the claim
+  expires. Overlapping commands in one session still share one baseline at the hub.
+  Git status cannot say who wrote a file while a command ran.

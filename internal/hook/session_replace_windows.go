@@ -19,9 +19,8 @@ var (
 	winSetFileInformationHandle = windows.SetFileInformationByHandle
 )
 
-// sessionRenameInfo is the Win32 FILE_RENAME_INFO passed to SetFileInformationByHandle with
-// FileRenameInfoEx. Flags is the DWORD union member, FILE_RENAME_FLAG_REPLACE_IF_EXISTS |
-// FILE_RENAME_FLAG_POSIX_SEMANTICS, which x/sys names without the FLAG_ infix.
+// sessionRenameInfo is Win32 FILE_RENAME_INFO. The first member is a union:
+// FileRenameInfoEx uses the DWORD Flags and FileRenameInfo uses BOOLEAN ReplaceIfExists.
 type sessionRenameInfo struct {
 	Flags          uint32
 	RootDirectory  windows.Handle
@@ -89,6 +88,14 @@ func renameSessionFilePOSIX(oldpath, newpath string) error {
 }
 
 func renameSessionFilePOSIXDeadline(oldpath, newpath string, deadline time.Time, now func() time.Time) error {
+	return renameSessionFileByHandle(oldpath, newpath, deadline, now, true)
+}
+
+func takeSessionFileDeadline(oldpath, newpath string, deadline time.Time, now func() time.Time) error {
+	return renameSessionFileByHandle(oldpath, newpath, deadline, now, false)
+}
+
+func renameSessionFileByHandle(oldpath, newpath string, deadline time.Time, now func() time.Time, replace bool) error {
 	if deadlineExpired(now, deadline) {
 		return os.ErrDeadlineExceeded
 	}
@@ -103,10 +110,20 @@ func renameSessionFilePOSIXDeadline(oldpath, newpath string, deadline time.Time,
 	if deadlineExpired(now, deadline) {
 		return os.ErrDeadlineExceeded
 	}
+	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE)
+	class := uint32(windows.FileRenameInfo)
+	var flags uint32
+	if replace {
+		share |= windows.FILE_SHARE_DELETE
+		class = windows.FileRenameInfoEx
+		flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
+	}
+	// A take excludes other DELETE handles, including another take. The destination
+	// is unique, so it needs neither replacement semantics nor the MoveFileEx fallback.
 	h, err := winCreateFile(
 		from,
 		windows.DELETE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		share,
 		nil,
 		windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
@@ -125,10 +142,10 @@ func renameSessionFilePOSIXDeadline(oldpath, newpath string, deadline time.Time,
 	words := make([]uint64, (size+7)/8)
 	buf := unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), size)
 	info := (*sessionRenameInfo)(unsafe.Pointer(&buf[0]))
-	info.Flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
+	info.Flags = flags
 	info.FileNameLength = uint32((len(to) - 1) * 2)
 	copy(unsafe.Slice((*uint16)(unsafe.Pointer(&info.FileName)), len(to)), to)
-	return winSetFileInformationHandle(h, windows.FileRenameInfoEx, &buf[0], uint32(size))
+	return winSetFileInformationHandle(h, class, &buf[0], uint32(size))
 }
 
 func retrySessionFileRename(rename func() error, pause func(time.Duration)) error {

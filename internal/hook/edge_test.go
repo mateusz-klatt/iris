@@ -271,13 +271,15 @@ func TestReconcileReportsItsPhase(t *testing.T) {
 	if out, err := init.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	for kind, want := range map[Kind]string{KindPreTool: "before", KindPostTool: "after"} {
+	// With no receipt, a post hook sends a baseline too. It still encodes the
+	// hub's reply using the real hook event.
+	for _, kind := range []Kind{KindPreTool, KindPostTool} {
 		phase := ""
 		r, ev := shellRunner(scriptHub{phase: &phase, message: "changed"}, root)
 		r.Status = nil // the real git status, within shellRunner's hour
 		ev.Kind = kind
 		out := r.reconcile(context.Background(), ev, &runState{})
-		if phase != want || !strings.Contains(string(out.Stdout), "changed") {
+		if phase != "before" || !strings.Contains(string(out.Stdout), "changed") {
 			t.Fatalf("%s: %q %s", kind, phase, out.Stdout)
 		}
 	}

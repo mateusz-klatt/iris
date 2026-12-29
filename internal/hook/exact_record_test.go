@@ -1031,7 +1031,9 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		r := Runner{Memory: m}
 		ev := Event{Client: ClientClaude, SessionID: "s"}
 		hub := newOneCallHub()
-		_, err = r.reconcileSession(ctx, &runState{}, hub, ev, gitinfo.Repo{Worktree: "/repo"}, "before", map[string]string{})
+		state := &runState{}
+		call := shellCall{attempt: r.newRegistrationAttempt(ctx, state, ev, "shell session")}
+		_, err = r.reconcileSession(ctx, state, hub, ev, gitinfo.Repo{Worktree: "/repo"}, map[string]string{}, call)
 		if !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("reconcileSession err = %v, want ErrDeadlineExceeded after publication used the remaining budget", err)
 		}

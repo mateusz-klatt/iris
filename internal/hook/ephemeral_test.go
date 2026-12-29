@@ -15,9 +15,10 @@ import (
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
-// These are the exact requests sent before the opt-in existed. Use a fixed checkout
-// identity and process so their bytes are independent of the host running the test.
-func TestEphemeralOffKeepsHubRequestsByteIdentical(t *testing.T) {
+// With ephemeral mode off, ordinary hook requests retain their wire shapes. A post-shell
+// hook run in isolation sends only a baseline. Use a fixed checkout identity and process
+// so the request bytes are independent of the host running the test.
+func TestEphemeralOffHubRequests(t *testing.T) {
 	const root = "/work/review.V9MS1f"
 	const claude = `{"session_id":"s","cwd":"` + root + `"}`
 	const shell = `{"session_id":"s","cwd":"` + root + `","tool_name":"Bash","tool_input":{"command":"touch a.go"}}`
@@ -46,8 +47,8 @@ func TestEphemeralOffKeepsHubRequestsByteIdentical(t *testing.T) {
 		{ClientClaude, "end", "SessionEnd", claude, []string{endRequest}},
 		{ClientClaude, "edit", "PreToolUse", edit, []string{claudeSession, editRequest}},
 		{ClientClaude, "before shell", "PreToolUse", shell, []string{shellRequest("before")}},
-		{ClientClaude, "after shell", "PostToolUse", shell, []string{shellRequest("after")}},
-		{ClientClaude, "after failed shell", "PostToolUseFailure", shell, []string{shellRequest("after")}},
+		{ClientClaude, "after shell without receipt", "PostToolUse", shell, []string{shellRequest("before")}},
+		{ClientClaude, "after failed shell without receipt", "PostToolUseFailure", shell, []string{shellRequest("before")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := []string{""}

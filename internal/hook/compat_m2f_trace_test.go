@@ -80,23 +80,28 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	}
 	outside := t.TempDir()
 
-	var reviewedPeerOutputs, reviewedBranchEntries int
+	var reviewedPeerOutputs, reviewedBranchEntries, reviewedMissingReceipts int
 	t.Run("session_lifecycle", func(t *testing.T) {
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15, 17)
+		peers, branches, missing := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15, 17)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
+		reviewedMissingReceipts += missing
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 162, 102, 108)
+		peers, branches, missing := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 162, 102, 108)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
+		reviewedMissingReceipts += missing
 	})
 	if reviewedPeerOutputs != 17 {
 		t.Errorf("checked %d #482 peer outputs, want 17", reviewedPeerOutputs)
 	}
 	if reviewedBranchEntries != 22 {
 		t.Errorf("checked %d #480 claim group branch entries, want 22", reviewedBranchEntries)
+	}
+	if reviewedMissingReceipts != 4 {
+		t.Errorf("checked %d #1018 snapshots without a receipt, want 4", reviewedMissingReceipts)
 	}
 	t.Logf("Checked %d #482 peer outputs and %d #480 claim group branch entries.", reviewedPeerOutputs, reviewedBranchEntries)
 }
@@ -436,14 +441,14 @@ func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
 // route answers 404 unknown API route, after which positive-proof ends fall back to legacy
 // register-then-end (3 requests) while proofless ends skip phantom allocation (1 request).
 var replay036CurrentFixtureRequests = map[string]int{
-	"claude/SessionEnd.json":                          3,
-	"codex/SessionEnd.json":                           3,
-	"copilot/sessionEnd.json":                         3,
-	"cursor/claude-plugin-SessionEnd.json":            3,
-	"cursor/claude-settings-SessionEnd-windows.json":  3,
-	"cursor/sessionEnd.json":                          3,
-	"grok/SessionEnd-subagent.json":                   1,
-	"grok/SessionEnd.json":                            3,
+	"claude/SessionEnd.json":                         3,
+	"codex/SessionEnd.json":                          3,
+	"copilot/sessionEnd.json":                        3,
+	"cursor/claude-plugin-SessionEnd.json":           3,
+	"cursor/claude-settings-SessionEnd-windows.json": 3,
+	"cursor/sessionEnd.json":                         3,
+	"grok/SessionEnd-subagent.json":                  1,
+	"grok/SessionEnd.json":                           3,
 }
 
 func expectReplay036SessionEnd(t *testing.T, event replayHookEvent, before []compatExchange) []compatExchange {
@@ -495,7 +500,25 @@ func expectReplay036SingleSession(t *testing.T, event replayHookEvent, req compa
 	return strings.Replace(req.body, oldFlag, `"single_session":false`, 1)
 }
 
-func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantLegacyRequests, wantCurrentRequests int) (reviewedPeerOutputs, reviewedBranchEntries int) {
+// These post-shell captures have no pre-shell capture from the same call in the replay. The
+// other post-shell captures still send kind "after" and their requests stay byte-identical.
+var replay1018MissingReceipts = map[string]struct{}{
+	"antigravity/post_tool_use_command_failed_1.6.4.json": {},
+	"antigravity/post_tool_use_wake.json":                 {},
+	"claude/PostToolUseFailure-bash-2.1.358.json":         {},
+	"codex/PostToolUse-bash-failed-0.180.0.json":          {},
+}
+
+func expectReplay1018Baseline(t *testing.T, event replayHookEvent, req compatExchange) string {
+	t.Helper()
+	const after = `"kind":"after"`
+	if req.method != http.MethodPost || req.uri != "/v1/shell/reconcile" || strings.Count(req.body, after) != 1 {
+		t.Fatalf("%s: expected one historical after snapshot, got %+v", event.name, req)
+	}
+	return strings.Replace(req.body, after, `"kind":"before"`, 1)
+}
+
+func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantLegacyRequests, wantCurrentRequests int) (reviewedPeerOutputs, reviewedBranchEntries, reviewedMissingReceipts int) {
 	t.Helper()
 	legacy := replayHookPlayer(t, "v0.1.15", old, hub, proxy, direct, db, events)
 	legacyIDs := resetReplayHub(t, direct, db)
@@ -509,6 +532,7 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 		expected := expectReplay036SessionEnd(t, event, before)
 		count := min(len(expected), len(after))
 		_, reviewedBranch := replay480BranchEntries[event.name]
+		_, missingReceipt := replay1018MissingReceipts[event.name]
 		for j := range count {
 			want, got := expected[j], after[j]
 			want.body = expectReplay036SingleSession(t, event, want)
@@ -517,13 +541,21 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 			if branchEntry {
 				want.body = expectReplay480Branch(t, event.name, want)
 			}
+			if missingReceipt {
+				want.body = expectReplay1018Baseline(t, event, want)
+			}
 			want.uri, want.body = legacyIDs.Replace(want.uri), legacyIDs.Replace(want.body)
 			got.uri, got.body = offIDs.Replace(got.uri), offIDs.Replace(got.body)
 			if want != got {
 				t.Errorf("diverging request #%d at %s (request %d)\nv0.1.15 (expected OFF wire): %+v\nM2 OFF: %+v",
 					requestIndex+j+1, event.name, j+1, want, got)
-			} else if branchEntry {
-				reviewedBranchEntries++
+			} else {
+				if branchEntry {
+					reviewedBranchEntries++
+				}
+				if missingReceipt {
+					reviewedMissingReceipts++
+				}
 			}
 		}
 		if len(expected) != len(after) {
@@ -587,7 +619,7 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 		t.Errorf("unlisted M2 OFF output differences: %v", m2Differences)
 	}
 	t.Logf("Replayed %d hook events and %d requests from each client binary.", len(events), requestIndex)
-	return reviewedPeerOutputs, reviewedBranchEntries
+	return reviewedPeerOutputs, reviewedBranchEntries, reviewedMissingReceipts
 }
 
 // The reviewed v0.1.18 branch metadata change (#480, af44780) applies to
