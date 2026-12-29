@@ -461,17 +461,24 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	var attempt *attemptTrace
 	timings := TimingsFromContext(ctx)
 	if timings != nil {
 		timings.BeginRequest()
 		if !isHedgedClient(c.HTTP) {
-			attempt := timings.StartAttempt(1)
+			attempt = timings.StartAttempt(1)
 			req = req.WithContext(attempt.withTrace(req.Context()))
 			timings.SelectWinner(attempt)
 		}
 	}
 	res, err := Exchange(c.HTTP, req)
 	if err != nil {
+		if attempt != nil {
+			attempt.freeze()
+		}
+		if timings != nil {
+			timings.resumeLocal(false)
+		}
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
@@ -483,9 +490,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	slurp, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
 	if timings != nil {
 		timings.endRead()
-		if err == nil {
-			timings.resumeLocal()
-		}
+		timings.resumeLocal(err == nil)
 	}
 	if err != nil {
 		// Reading the body also parses a chunked answer's trailers, whose error quotes a

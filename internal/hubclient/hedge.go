@@ -55,12 +55,17 @@ type hedgeResult struct {
 func (h hedge) RoundTrip(req *http.Request) (*http.Response, error) {
 	timings := TimingsFromContext(req.Context())
 	if req.Context().Value(sentOnce{}) != nil {
+		var trace *attemptTrace
 		if timings != nil {
-			a := timings.StartAttempt(1)
-			req = req.WithContext(a.withTrace(req.Context()))
-			timings.SelectWinner(a)
+			trace = timings.StartAttempt(1)
+			req = req.WithContext(trace.withTrace(req.Context()))
+			timings.SelectWinner(trace)
 		}
-		return h.primary.RoundTrip(req)
+		res, err := h.primary.RoundTrip(req)
+		if err != nil && trace != nil {
+			trace.freeze()
+		}
+		return res, err
 	}
 	if req.Body != nil {
 		// Each attempt reads its own copy from GetBody.
@@ -83,6 +88,9 @@ func (h hedge) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		go func() {
 			res, err := rt.RoundTrip(attempt)
+			if err != nil && trace != nil {
+				trace.freeze()
+			}
 			results <- hedgeResult{res, err, index, trace}
 		}()
 	}

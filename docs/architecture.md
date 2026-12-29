@@ -221,8 +221,12 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    `net/http/httptrace` provides the HTTP phases (`connect` counts overlapping dial attempts so it
    starts at the first attempt and ends when a connection succeeds or the last attempt fails;
    `first_byte_ms` starts when the request is written without error and ends at the first response
-   byte; `read_ms` covers reading the response body). Once a response body finishes reading, `phase`
-   returns to `local`. If a hook makes a second hub request (such as a shell reconcile fallback),
+   byte; `read_ms` covers reading the response body). The phases do not add up to the total elapsed
+   time because request writing and the interval between the first byte and completed headers are
+   not measured. An attempt whose transport returns an error stops its open spans immediately and
+   ignores later callbacks. Once a response body finishes reading without error, `phase` returns to
+   `local`; on a transport or read error, `local_ms` still resumes counting while `phase` keeps the
+   phase in which the request failed. If a hook makes a second hub request (such as a shell reconcile fallback),
    `timings` describes the last request started while `local_ms` still covers all time outside
    requests. When Go's HTTP/2 transport retries a request by itself inside one attempt (for example
    after `GOAWAY` or `REFUSED_STREAM`), the recorded phases are approximate. A phase that never

@@ -16,6 +16,28 @@ import (
 	"time"
 )
 
+func waitPhaseAndCancel(t *testing.T, timings *Timings, want string, cancel context.CancelFunc, done <-chan struct{}) *RequestTimings {
+	t.Helper()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if snap := timings.Snapshot(); snap != nil && snap.Phase == want {
+			cancel()
+			<-done
+			return snap
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			cancel()
+			<-done
+			t.Fatalf("timed out waiting for phase %q, last=%+v", want, timings.Snapshot())
+		}
+	}
+}
+
 func TestRequestTimingsControlledClockAndEdgeCases(t *testing.T) {
 	var mu sync.Mutex
 	now := time.Unix(100, 0)
@@ -32,8 +54,19 @@ func TestRequestTimingsControlledClockAndEdgeCases(t *testing.T) {
 
 	timings := newTimingsWithClock(clock)
 	snap := timings.Snapshot()
-	if snap.Phase != PhaseLocal || snap.LocalMS == nil || *snap.LocalMS != 0 {
+	if snap.Phase != PhaseLocal || snap.LocalMS == nil || *snap.LocalMS != 0 || snap.Attempt != 0 {
 		t.Fatalf("initial local snapshot = %+v", snap)
+	}
+	rawLocal, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var localFields map[string]any
+	if err := json.Unmarshal(rawLocal, &localFields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := localFields["attempt"]; ok {
+		t.Fatalf("pure local snapshot must omit attempt: %s", rawLocal)
 	}
 
 	advance(7 * time.Millisecond)
@@ -118,15 +151,50 @@ func TestRequestTimingsControlledClockAndEdgeCases(t *testing.T) {
 		}
 	}
 
-	// Resuming local work returns phase to local and accumulates time outside requests.
-	timings.resumeLocal()
+	// Failed read resumes local_ms while preserving read as the failure phase.
+	timings.beginRead()
+	advance(4 * time.Millisecond)
+	timings.endRead()
+	timings.resumeLocal(false)
 	advance(11 * time.Millisecond)
+	snap = timings.Snapshot()
+	if snap.Phase != PhaseRead || snap.LocalMS == nil || *snap.LocalMS != 18 || snap.ReadMS == nil || *snap.ReadMS != 4 {
+		t.Fatalf("failed read local snapshot = %+v", snap)
+	}
+
+	// Resuming after a completed read returns phase to local.
+	timings.resumeLocal(true)
 	snap = timings.Snapshot()
 	if snap.Phase != PhaseLocal || snap.LocalMS == nil || *snap.LocalMS != 18 {
 		t.Fatalf("resumed local snapshot = %+v", snap)
 	}
 
+	// Freezing an attempt closes open spans and ignores all later callbacks.
+	a.begin(spanTLS)
+	advance(3 * time.Millisecond)
+	a.freeze()
+	advance(20 * time.Millisecond)
+	a.begin(spanRead)
+	a.finish(spanTLS, false)
+	a.connectStart("tcp", "127.0.0.1:1")
+	a.connectDone("tcp", "127.0.0.1:1", nil)
+	a.wroteRequest(httptrace.WroteRequestInfo{})
+	a.gotFirstResponseByte()
+	snap = timings.Snapshot()
+	if snap.TLSMS == nil || *snap.TLSMS != 3 || snap.ReadMS == nil || *snap.ReadMS != 4 {
+		t.Fatalf("frozen snapshot = %+v", snap)
+	}
+
+	// A second BeginRequest clears old HTTP spans while keeping cumulative local_ms
+	// (18 ms before plus the 3 ms and 20 ms elapsed while local remained running).
+	timings.BeginRequest()
+	snap = timings.Snapshot()
+	if snap.Phase != PhaseLocal || snap.Attempt != 0 || snap.LocalMS == nil || *snap.LocalMS != 41 || snap.ReadMS != nil || snap.ConnectMS != nil {
+		t.Fatalf("second request reset snapshot = %+v", snap)
+	}
+
 	// TryLock returns nil immediately if either lock is held.
+	a2 := timings.StartAttempt(1)
 	timings.mu.Lock()
 	if got := timings.Snapshot(); got != nil {
 		timings.mu.Unlock()
@@ -134,12 +202,12 @@ func TestRequestTimingsControlledClockAndEdgeCases(t *testing.T) {
 	}
 	timings.mu.Unlock()
 
-	a.mu.Lock()
+	a2.mu.Lock()
 	if got := timings.Snapshot(); got != nil {
-		a.mu.Unlock()
+		a2.mu.Unlock()
 		t.Fatalf("expected nil snapshot under attempt lock, got %+v", got)
 	}
-	a.mu.Unlock()
+	a2.mu.Unlock()
 }
 
 func TestRequestTimingsLocalOnlyAndNoHTTPPhaseFallback(t *testing.T) {
@@ -300,11 +368,14 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		defer close(release)
 		c := &Client{Config: staticConfig{url: srv.URL}, HTTP: srv.Client()}
 		timings := NewTimings()
-		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 80*time.Millisecond)
-		defer cancel()
-		_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
-		snap := timings.Snapshot()
-		if snap == nil || snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.TLSMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
+		ctx, cancel := context.WithCancel(WithTimings(t.Context(), timings))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
+		}()
+		snap := waitPhaseAndCancel(t, timings, PhaseFirstByte, cancel, done)
+		if snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.TLSMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
 			t.Fatalf("tls completes snapshot = %+v", snap)
 		}
 	})
@@ -321,11 +392,14 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		defer close(release)
 		c := &Client{Config: staticConfig{url: srv.URL}, HTTP: srv.Client()}
 		timings := NewTimings()
-		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 60*time.Millisecond)
-		defer cancel()
-		_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
-		snap := timings.Snapshot()
-		if snap == nil || snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
+		ctx, cancel := context.WithCancel(WithTimings(t.Context(), timings))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
+		}()
+		snap := waitPhaseAndCancel(t, timings, PhaseFirstByte, cancel, done)
+		if snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
 			t.Fatalf("first_byte snapshot = %+v", snap)
 		}
 	})
@@ -348,38 +422,58 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		defer close(release)
 		c := &Client{Config: staticConfig{url: srv.URL}, HTTP: srv.Client()}
 		timings := NewTimings()
-		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 80*time.Millisecond)
-		defer cancel()
-		_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
-		snap := timings.Snapshot()
-		if snap == nil || snap.Phase != PhaseRead || snap.ConnectMS == nil || snap.FirstByteMS == nil || snap.ReadMS == nil {
+		ctx, cancel := context.WithCancel(WithTimings(t.Context(), timings))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
+		}()
+		snap := waitPhaseAndCancel(t, timings, PhaseRead, cancel, done)
+		if snap.Phase != PhaseRead || snap.ConnectMS == nil || snap.FirstByteMS == nil || snap.ReadMS == nil {
 			t.Fatalf("read snapshot = %+v", snap)
 		}
 	})
 }
 
 func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
-	t.Run("both fail keeps attempt 1", func(t *testing.T) {
+	t.Run("both fail keeps attempt 1 frozen at its own error time", func(t *testing.T) {
+		var mu sync.Mutex
+		now := time.Unix(200, 0)
+		clock := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		}
+		advance := func(d time.Duration) {
+			mu.Lock()
+			now = now.Add(d)
+			mu.Unlock()
+		}
 		var calls atomic.Int32
 		h := hedge{
 			primary: tripFunc(func(r *http.Request) (*http.Response, error) {
 				calls.Add(1)
+				if tr := httptrace.ContextClientTrace(r.Context()); tr != nil && tr.WroteRequest != nil {
+					tr.WroteRequest(httptrace.WroteRequestInfo{})
+				}
+				advance(3 * time.Millisecond)
 				return nil, errors.New("primary failed")
 			}),
 			backup: tripFunc(func(r *http.Request) (*http.Response, error) {
 				calls.Add(1)
+				advance(40 * time.Millisecond)
 				return nil, errors.New("backup failed")
 			}),
 			delay: time.Millisecond,
 		}
 		c := &Client{Config: staticConfig{url: "https://hub"}, HTTP: &http.Client{Transport: h}}
-		timings := NewTimings()
+		timings := newTimingsWithClock(clock)
 		ctx := WithTimings(t.Context(), timings)
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", SessionRequest{}, nil); err == nil {
 			t.Fatal("expected failure")
 		}
 		snap := timings.Snapshot()
-		if snap == nil || calls.Load() != 2 || snap.Attempt != 1 {
+		if snap == nil || calls.Load() != 2 || snap.Attempt != 1 || snap.Phase != PhaseFirstByte || snap.FirstByteMS == nil || *snap.FirstByteMS != 3 {
 			t.Fatalf("calls=%d snapshot=%+v", calls.Load(), snap)
 		}
 	})
@@ -410,11 +504,14 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 		}
 		c := &Client{Config: staticConfig{url: srv.URL}, HTTP: &http.Client{Transport: h}}
 		timings := NewTimings()
-		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 120*time.Millisecond)
-		defer cancel()
-		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", SessionRequest{}, nil)
-		snap := timings.Snapshot()
-		if snap == nil || calls.Load() != 1 || snap.Attempt != 2 || snap.Phase != PhaseRead || snap.ReadMS == nil {
+		ctx, cancel := context.WithCancel(WithTimings(t.Context(), timings))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = c.Do(ctx, http.MethodPost, "/v1/sessions", SessionRequest{}, nil)
+		}()
+		snap := waitPhaseAndCancel(t, timings, PhaseRead, cancel, done)
+		if calls.Load() != 1 || snap.Attempt != 2 || snap.Phase != PhaseRead || snap.ReadMS == nil {
 			t.Fatalf("calls=%d snapshot=%+v", calls.Load(), snap)
 		}
 	})
@@ -439,6 +536,45 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 		snap := timings.Snapshot()
 		if snap == nil || snap.Attempt != 1 || snap.Phase != PhaseLocal || snap.ReadMS == nil {
 			t.Fatalf("sentOnce snapshot = %+v", snap)
+		}
+	})
+
+	t.Run("sentOnce transport error freezes attempt 1", func(t *testing.T) {
+		var mu sync.Mutex
+		now := time.Unix(300, 0)
+		clock := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		}
+		h := hedge{
+			primary: tripFunc(func(r *http.Request) (*http.Response, error) {
+				if tr := httptrace.ContextClientTrace(r.Context()); tr != nil && tr.WroteRequest != nil {
+					tr.WroteRequest(httptrace.WroteRequestInfo{})
+				}
+				mu.Lock()
+				now = now.Add(5 * time.Millisecond)
+				mu.Unlock()
+				return nil, errors.New("sentOnce failed")
+			}),
+			backup: tripFunc(func(*http.Request) (*http.Response, error) {
+				t.Fatal("backup must not run for sentOnce")
+				return nil, nil
+			}),
+			delay: time.Millisecond,
+		}
+		c := &Client{Config: staticConfig{url: "https://hub"}, HTTP: &http.Client{Transport: h}}
+		timings := newTimingsWithClock(clock)
+		_, err := c.Reconcile(WithTimings(t.Context(), timings), ReconcileRequest{})
+		if err == nil {
+			t.Fatal("expected sentOnce error")
+		}
+		mu.Lock()
+		now = now.Add(25 * time.Millisecond)
+		mu.Unlock()
+		snap := timings.Snapshot()
+		if snap == nil || snap.Attempt != 1 || snap.Phase != PhaseFirstByte || snap.FirstByteMS == nil || *snap.FirstByteMS != 5 || snap.LocalMS == nil || *snap.LocalMS != 25 {
+			t.Fatalf("sentOnce error snapshot = %+v", snap)
 		}
 	})
 }

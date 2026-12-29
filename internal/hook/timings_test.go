@@ -158,6 +158,24 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		}
 		root := t.TempDir()
 		logged := make(chan struct{})
+		runDone := make(chan struct{})
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		stopFire := make(chan struct{})
+		defer close(stopFire)
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		defer unblock()
+		fire := make(chan time.Time, 1)
+		go func() {
+			select {
+			case <-entered:
+				fire <- time.Now()
+			case <-time.After(2 * time.Second):
+				fire <- time.Now()
+			case <-stopFire:
+			}
+		}()
 		r := Runner{
 			ClientName: "claude",
 			EventName:  "PreToolUse",
@@ -169,26 +187,38 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 				return ""
 			},
 			Find: func(string) (gitinfo.Repo, error) {
-				time.Sleep(120 * time.Millisecond)
+				close(entered)
+				<-release
 				return gitinfo.Repo{}, nil
 			},
-			Deadline: 30 * time.Millisecond,
-			logged:   func() { close(logged) },
+			after:       func(time.Duration) <-chan time.Time { return fire },
+			logged:      func() { close(logged) },
+			runFinished: runDone,
 		}
 		out := r.Run()
+		unblock()
 		assertAllow(t, ClientClaude, out)
-		select {
-		case <-logged:
-		case <-time.After(time.Second):
-			t.Fatal("timed out waiting for failure log")
+		for name, ch := range map[string]chan struct{}{
+			"find entered": entered,
+			"failure log":  logged,
+			"run finished": runDone,
+		} {
+			select {
+			case <-ch:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("timed out waiting for %s", name)
+			}
 		}
 		entries := readLoggedFailures(t, dir)
 		if len(entries) != 1 || entries[0].Timings == nil {
 			t.Fatalf("expected 1 entry with timings, got %+v", entries)
 		}
-		assertRawTimingsClean(t, entries[0].rawTimings, token, "secret-token", root, "hook deadline exceeded")
+		if entries[0].Stage != "repository" || entries[0].Error != "hook deadline exceeded" {
+			t.Fatalf("got stage=%q error=%q, want stage=%q error=%q", entries[0].Stage, entries[0].Error, "repository", "hook deadline exceeded")
+		}
+		assertRawTimingsClean(t, entries[0].rawTimings, token, "secret-token", root, "hook deadline exceeded", `"attempt"`)
 		tm := entries[0].Timings
-		if tm.Phase != hubclient.PhaseLocal || tm.LocalMS == nil || tm.DNSMS != nil || tm.ConnectMS != nil || tm.TLSMS != nil || tm.FirstByteMS != nil || tm.ReadMS != nil {
+		if tm.Phase != hubclient.PhaseLocal || tm.Attempt != 0 || tm.LocalMS == nil || tm.DNSMS != nil || tm.ConnectMS != nil || tm.TLSMS != nil || tm.FirstByteMS != nil || tm.ReadMS != nil {
 			t.Fatalf("unexpected local timings: %+v", tm)
 		}
 	})

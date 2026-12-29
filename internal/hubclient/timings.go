@@ -39,8 +39,10 @@ var spanNames = [spanCount]string{
 // RequestTimings describes where a failed or late hook spent its time, in whole
 // milliseconds. A phase that never began is nil and omitted from JSON; a phase
 // that began and finished in less than a millisecond is 0. Once a response body
-// finishes reading, phase returns to local and local_ms accumulates all time
-// outside hub requests.
+// finishes reading without error, phase returns to local and local_ms
+// accumulates all time outside hub requests. On a transport or body-read error,
+// local_ms still resumes counting while phase keeps the phase where the request
+// failed.
 type RequestTimings struct {
 	Phase       string `json:"phase,omitempty"`
 	Attempt     int    `json:"attempt,omitempty"`
@@ -112,6 +114,7 @@ type attemptTrace struct {
 	last          string
 	connected     bool
 	firstByteDone bool
+	frozen        bool
 	spans         [spanCount]phaseSpan
 }
 
@@ -119,22 +122,38 @@ func newAttemptTrace(index int, clock func() time.Time) *attemptTrace {
 	return &attemptTrace{index: index, clock: clock}
 }
 
+// freeze closes all active spans at the current timestamp and causes later
+// callbacks for this attempt to be ignored after RoundTrip returns an error.
+func (a *attemptTrace) freeze() {
+	a.mu.Lock()
+	now := a.clock()
+	a.frozen = true
+	for id := range a.spans {
+		a.spans[id].finish(now, true)
+	}
+	a.mu.Unlock()
+}
+
 func (a *attemptTrace) begin(id int) {
 	a.mu.Lock()
-	a.spans[id].begin(a.clock())
-	a.last = spanNames[id]
+	if !a.frozen {
+		a.spans[id].begin(a.clock())
+		a.last = spanNames[id]
+	}
 	a.mu.Unlock()
 }
 
 func (a *attemptTrace) finish(id int, all bool) {
 	a.mu.Lock()
-	a.spans[id].finish(a.clock(), all)
+	if !a.frozen {
+		a.spans[id].finish(a.clock(), all)
+	}
 	a.mu.Unlock()
 }
 
 func (a *attemptTrace) connectStart(string, string) {
 	a.mu.Lock()
-	if !a.connected {
+	if !a.frozen && !a.connected {
 		a.spans[spanConnect].begin(a.clock())
 		a.last = PhaseConnect
 	}
@@ -143,16 +162,18 @@ func (a *attemptTrace) connectStart(string, string) {
 
 func (a *attemptTrace) connectDone(_, _ string, err error) {
 	a.mu.Lock()
-	if err == nil {
-		a.connected = true
+	if !a.frozen {
+		if err == nil {
+			a.connected = true
+		}
+		a.spans[spanConnect].finish(a.clock(), err == nil)
 	}
-	a.spans[spanConnect].finish(a.clock(), err == nil)
 	a.mu.Unlock()
 }
 
 func (a *attemptTrace) wroteRequest(info httptrace.WroteRequestInfo) {
 	a.mu.Lock()
-	if info.Err == nil && !a.firstByteDone {
+	if !a.frozen && info.Err == nil && !a.firstByteDone {
 		a.spans[spanFirstByte].begin(a.clock())
 		a.last = PhaseFirstByte
 	}
@@ -161,10 +182,12 @@ func (a *attemptTrace) wroteRequest(info httptrace.WroteRequestInfo) {
 
 func (a *attemptTrace) gotFirstResponseByte() {
 	a.mu.Lock()
-	a.firstByteDone = true
-	a.spans[spanFirstByte].started = true
-	a.spans[spanFirstByte].finish(a.clock(), false)
-	a.last = PhaseFirstByte
+	if !a.frozen {
+		a.firstByteDone = true
+		a.spans[spanFirstByte].started = true
+		a.spans[spanFirstByte].finish(a.clock(), false)
+		a.last = PhaseFirstByte
+	}
 	a.mu.Unlock()
 }
 
@@ -224,11 +247,12 @@ func (a *attemptTrace) trySnapshot() (RequestTimings, bool) {
 // attempt holds its own mutex and Snapshot uses TryLock so it never waits for
 // any callback, lookup, handshake, or I/O.
 type Timings struct {
-	clock  func() time.Time
-	mu     sync.Mutex
-	local  phaseSpan
-	first  *attemptTrace
-	winner *attemptTrace
+	clock      func() time.Time
+	mu         sync.Mutex
+	local      phaseSpan
+	localPhase bool
+	first      *attemptTrace
+	winner     *attemptTrace
 }
 
 // NewTimings starts measuring the local phase immediately.
@@ -237,7 +261,7 @@ func NewTimings() *Timings {
 }
 
 func newTimingsWithClock(clock func() time.Time) *Timings {
-	t := &Timings{clock: clock}
+	t := &Timings{clock: clock, localPhase: true}
 	t.local.begin(clock())
 	return t
 }
@@ -249,15 +273,19 @@ func newTimingsWithClock(clock func() time.Time) *Timings {
 func (t *Timings) BeginRequest() {
 	t.mu.Lock()
 	t.local.finish(t.clock(), false)
+	t.localPhase = false
 	t.first = nil
 	t.winner = nil
 	t.mu.Unlock()
 }
 
-// resumeLocal resumes the local phase after a response body finishes reading.
-func (t *Timings) resumeLocal() {
+// resumeLocal resumes accumulating local_ms after a request returns. setPhase
+// is true only after a completed body read so a transport or read failure keeps
+// reporting the phase in which the request failed.
+func (t *Timings) resumeLocal(setPhase bool) {
 	t.mu.Lock()
 	t.local.begin(t.clock())
+	t.localPhase = setPhase
 	t.mu.Unlock()
 }
 
@@ -310,7 +338,8 @@ func (t *Timings) Snapshot() *RequestTimings {
 		return nil
 	}
 	now := t.clock()
-	localMS, localActive := t.local.ms(now)
+	localMS, _ := t.local.ms(now)
+	localPhase := t.localPhase
 	selected := t.selectedLocked()
 	t.mu.Unlock()
 	if selected == nil {
@@ -321,7 +350,7 @@ func (t *Timings) Snapshot() *RequestTimings {
 		return nil
 	}
 	out.LocalMS = localMS
-	if localActive {
+	if localPhase {
 		out.Phase = PhaseLocal
 	}
 	return &out
