@@ -1,14 +1,21 @@
 {
-  "release": "0.1.19",
-  "executions": 2,
   "repo": "sample-repo",
-  "claim": "internal/parser.go",
-  "fence": 1,
-  "conflict": "claim overlaps another Execution",
-  "deliveries": 1,
-  "message": {
-    "body": "I’ll cover the parser tests while you update the parser.",
-    "subject": "Parser tests"
+  "file": {
+    "path": "internal/parser.go",
+    "fence": 1,
+    "refusal": "conflict",
+    "holder": "codex-a"
   },
-  "receipt": "handled"
+  "mail": {
+    "subject": "Parser tests",
+    "body": "I'll cover the parser tests while you update the parser.",
+    "deliveries": 1,
+    "receipt": "handled"
+  },
+  "runner": {
+    "name": "demo/build-runner",
+    "refusal": "conflict",
+    "fence_before": 2,
+    "fence_after": 3
+  }
 }

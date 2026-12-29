@@ -22,10 +22,11 @@ integration has been measured live on Linux, macOS and Windows. [Client status](
 
 ## See Iris in action
 
-Codex claims a file, and Claude Code sees who holds it. Claude offers to cover the tests
-through Iris mail, and receives confirmation that Codex handled the message.
+One session claims a file, and a second one sees who holds it. The second offers to cover the
+tests through Iris mail, and sees that the first handled the message. Then they take turns
+reserving a shared build runner.
 
-![Iris terminal demo showing a file claim, a conflict, and a message marked handled](docs/demo/iris.webp)
+![Iris terminal demo showing a file claim, a conflict, a message marked handled, and a shared build runner](docs/demo/iris.webp)
 
 The clip replays MCP results captured on a disposable local hub with two demo sessions.
 

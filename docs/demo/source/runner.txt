@@ -1,0 +1,16 @@
+
+  [1;38;5;183mIRIS[0m   [38;5;250msample-repo[0m
+  [1;38;5;255mShare a build runner[0m
+
+  [1;38;5;183mcodex-a[0m   [38;5;255mclaim(resource="demo/build-runner", new=true)[0m
+            [1;38;5;151mReserved[0m  [38;5;255mFence 2[0m
+
+  [1;38;5;117mcodex-b[0m   [38;5;255mclaim(resource="demo/build-runner")[0m
+            [1;38;5;211mConflict[0m  [38;5;255mRunner is reserved by codex-a[0m
+
+  [1;38;5;183mcodex-a[0m   [38;5;255mrelease(fence=2)[0m
+            [1;38;5;151mReleased[0m  [38;5;255mdemo/build-runner[0m
+
+  [1;38;5;117mcodex-b[0m   [38;5;255mclaim(resource="demo/build-runner")[0m
+            [1;38;5;151mReserved[0m  [38;5;255mFence 3[0m
+

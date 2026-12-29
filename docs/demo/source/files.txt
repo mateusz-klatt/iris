@@ -1,0 +1,10 @@
+
+  [1;38;5;183mIRIS[0m   [38;5;250msample-repo[0m
+  [1;38;5;255mClaim a file before editing[0m
+
+  [1;38;5;183mcodex-a[0m   [38;5;255mclaim(kind="exact", path="internal/parser.go")[0m
+            [1;38;5;151mGranted[0m  [38;5;255mExact claim, fence 1[0m
+
+  [1;38;5;117mcodex-b[0m   [38;5;255mclaim(kind="exact", path="internal/parser.go")[0m
+            [1;38;5;211mConflict[0m  [38;5;255mcodex-a already holds the claim[0m
+
