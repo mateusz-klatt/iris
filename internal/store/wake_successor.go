@@ -39,38 +39,36 @@ func (t *transaction) bindWakeSuccessor(r Request) (map[string]any, error) {
 	return reply, nil
 }
 
-// successionHookAncestor walks back over exact shim links until a lost row
-// with hook evidence. Each step must decrease the generation by exactly one.
-func (t *transaction) successionHookAncestor(child execution, endedThrough int64) (execution, error) {
-	for {
-		prior, err := t.lostShimPredecessor(child, endedThrough)
-		if err != nil {
-			return execution{}, err
-		}
-		if prior.HookSeenMS > 0 {
-			return prior, nil
-		}
-		child = prior
-	}
-}
+// shimLineageLink is one exact edge from child c to lost predecessor p.
+const shimLineageLink = `p.id=c.prior_execution_id AND p.generation=c.generation-1 AND p.state='lost'
+ AND c.creation_source='shim' AND c.creation_proof='shim_succession'
+ AND c.host_id=p.host_id AND c.client=p.client AND c.session_id=p.session_id AND c.parent_id IS p.parent_id
+ AND c.repository_id=p.repository_id AND c.worktree=p.worktree AND c.agent_id=p.agent_id
+ AND c.client_pid>0 AND c.client_pid=p.client_pid AND c.client_pid_start_ms>0 AND c.client_pid_start_ms=p.client_pid_start_ms
+ AND c.single_session=p.single_session`
 
-func (t *transaction) lostShimPredecessor(child execution, endedThrough int64) (execution, error) {
-	refusal := fail("lost", "the shim successor has no matching lost predecessor")
-	if !isHooklessSuccessionChild(child) || !child.PriorExecutionID.Valid || child.PriorExecutionID.String == "" ||
-		child.Generation < 2 || child.Generation-1 <= endedThrough || child.PID <= 0 || child.PIDStart <= 0 || child.RetiredMailbox {
+// A lost row can retain its old recovery deadline. State decides whether the
+// predecessor is still recovering. The decreasing generation makes the walk finite.
+func (t *transaction) successionHookAncestor(child execution, endedThrough int64) (execution, error) {
+	refusal := fail("lost", "the shim successor has no matching lost hook ancestor")
+	if !isHooklessSuccessionChild(child) || child.RetiredMailbox {
 		return execution{}, refusal
 	}
-	prev, err := scanExecution(t.row(executionSelect+"WHERE e.id=?", child.PriorExecutionID.String))
+	ancestor, err := scanExecution(t.row(`WITH RECURSIVE lineage(id) AS (
+ SELECT ? UNION ALL
+ SELECT p.id FROM lineage l JOIN Execution c ON c.id=l.id
+ JOIN Execution p ON `+shimLineageLink+` WHERE c.hook_seen_ms=0
+ ) `+executionSelect+`JOIN lineage l ON l.id=e.id WHERE e.hook_seen_ms>0`, child.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return execution{}, refusal
 	}
 	if err != nil {
 		return execution{}, err
 	}
-	if prev.State != "lost" || prev.Recovery.Valid || prev.Generation != child.Generation-1 || !sameSuccessionIdentity(prev, child) {
-		return execution{}, refusal
+	if ancestor.Generation <= endedThrough {
+		return execution{}, endedThroughRefusal("succession requires proof above the ended generation")
 	}
-	return prev, nil
+	return ancestor, nil
 }
 
 // A lost hookless row cannot establish a changed identity or a replacement mailbox.

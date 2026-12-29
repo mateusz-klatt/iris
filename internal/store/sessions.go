@@ -724,6 +724,14 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 				}
 			}
 		}
+		var hookAncestor int64
+		if r.Source == "hook" && r.SuccessionProof && r.Generation == 0 && r.PriorShimPredecessorID != "" &&
+			e.CreationSource.String == "shim" && e.CreationProof.String == "shim_succession" {
+			hookAncestor, err = t.verifyHookRepair(e, r)
+			if err != nil {
+				return nil, err
+			}
+		}
 		// A hook reports the checkout of the event it saw, which can be another repository: a
 		// submodule, or another project the agent ran a command in. Its root and aliases describe
 		// that checkout, not this Execution's, so they are checked and learned only from the
@@ -761,7 +769,11 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 		if r.Source == "hook" {
 			e.HookSeenMS = t.s.clock.Now().UnixMilli()
 		}
-		return t.sessionResponse(e, lease, r.SuccessionProof, r.OmitSessionLists)
+		out, err := t.sessionResponse(e, lease, r.SuccessionProof, r.OmitSessionLists)
+		if hookAncestor > 0 && err == nil {
+			out["hook_ancestor_generation"] = hookAncestor
+		}
+		return out, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -1167,7 +1179,7 @@ func (t *transaction) settleDuplicate(delivery, message, kept, execution string)
 	return nil
 }
 func (t *transaction) agents(repo string, showWake bool) ([]map[string]any, error) {
-	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.id,''),COALESCE(e.hook_seen_ms,0) FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.repository_id=? AND a.retired_ms IS NULL ORDER BY a.name`, repo)
+	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.id,''),COALESCE(e.hook_seen_ms,0),e.recovery_deadline IS NULL,`+expectsSuccessorWakeReport+` FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.repository_id=? AND a.retired_ms IS NULL ORDER BY a.name`, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -1176,10 +1188,11 @@ func (t *transaction) agents(repo string, showWake bool) ([]map[string]any, erro
 	for rows.Next() {
 		var a, n, c, w, b, s, ex string
 		var hookSeen int64
-		rows.Scan(&a, &n, &c, &w, &b, &s, &ex, &hookSeen)
+		var wakeLive, expectsReport bool
+		rows.Scan(&a, &n, &c, &w, &b, &s, &ex, &hookSeen, &wakeLive, &expectsReport)
 		row := map[string]any{"id": a, "name": n, "client": c, "worktree": w, "branch": b, "state": s}
 		if showWake {
-			t.addPeerWake(row, c, s, ex, hookSeen)
+			t.addPeerWake(row, c, s, ex, hookSeen, wakeLive, expectsReport)
 		}
 		out = append(out, row)
 	}

@@ -29,6 +29,7 @@ const lastSeenSQL = "COALESCE(e.last_seen_ms,0)"
 
 // listedAgent is one row of a page. live is 1 or 0, as the cursor keeps it.
 type listedAgent struct {
+	wakeLive, expectsWakeReport                                                             bool
 	id, name, client, host, repo, repoName, worktree, branch, state, label, tone, execution string
 	seen, hookSeen, watchSeen                                                               int64
 	live                                                                                    int
@@ -121,8 +122,8 @@ func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent,
 
 	limit := boundedLimit(r.Limit, 50, 100)
 	args = append(append(args, whereArgs...), limit+1)
-	rows, err := t.rows(`WITH matched AS (SELECT a.id,a.name,a.client,a.host,a.repository_id,COALESCE(p.name,'') AS repository,a.worktree,COALESCE(e.branch,'') AS branch,COALESCE(e.state,'offline') AS state,`+list.seen+` AS last_seen_ms,COALESCE(e.hook_seen_ms,0) AS hook_seen_ms,COALESCE(e.watch_seen_ms,0) AS watch_seen_ms,a.label,a.tone,COALESCE(e.id,'') AS execution,CASE WHEN (`+list.live+`) THEN 1 ELSE 0 END AS live FROM Agent a`+overviewLatestExecutionSQL+` LEFT JOIN Repository p ON p.id=a.repository_id WHERE `+matched+`)
- SELECT id,name,client,host,repository_id,repository,worktree,branch,state,last_seen_ms,hook_seen_ms,watch_seen_ms,label,tone,execution,live FROM matched WHERE `+where+` ORDER BY live DESC,last_seen_ms DESC,name ASC,id ASC LIMIT ?`, args...)
+	rows, err := t.rows(`WITH matched AS (SELECT a.id,a.name,a.client,a.host,a.repository_id,COALESCE(p.name,'') AS repository,a.worktree,COALESCE(e.branch,'') AS branch,COALESCE(e.state,'offline') AS state,`+list.seen+` AS last_seen_ms,COALESCE(e.hook_seen_ms,0) AS hook_seen_ms,COALESCE(e.watch_seen_ms,0) AS watch_seen_ms,a.label,a.tone,COALESCE(e.id,'') AS execution,e.recovery_deadline IS NULL AS wake_live,`+expectsSuccessorWakeReport+` AS expects_wake_report,CASE WHEN (`+list.live+`) THEN 1 ELSE 0 END AS live FROM Agent a`+overviewLatestExecutionSQL+` LEFT JOIN Repository p ON p.id=a.repository_id WHERE `+matched+`)
+ SELECT id,name,client,host,repository_id,repository,worktree,branch,state,last_seen_ms,hook_seen_ms,watch_seen_ms,label,tone,execution,wake_live,expects_wake_report,live FROM matched WHERE `+where+` ORDER BY live DESC,last_seen_ms DESC,name ASC,id ASC LIMIT ?`, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -134,7 +135,7 @@ func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent,
 			break
 		}
 		var a listedAgent
-		rows.Scan(&a.id, &a.name, &a.client, &a.host, &a.repo, &a.repoName, &a.worktree, &a.branch, &a.state, &a.seen, &a.hookSeen, &a.watchSeen, &a.label, &a.tone, &a.execution, &a.live)
+		rows.Scan(&a.id, &a.name, &a.client, &a.host, &a.repo, &a.repoName, &a.worktree, &a.branch, &a.state, &a.seen, &a.hookSeen, &a.watchSeen, &a.label, &a.tone, &a.execution, &a.wakeLive, &a.expectsWakeReport, &a.live)
 		page = append(page, a)
 		cursor.Live, cursor.SeenMS, cursor.Name, cursor.ID = a.live, a.seen, a.name, a.id
 	}
@@ -163,7 +164,7 @@ func (t *transaction) peersPage(r Request) (map[string]any, error) {
 		} else {
 			agent["worktree"], agent["branch"] = a.worktree, a.branch
 		}
-		t.addPeerWake(agent, a.client, a.state, a.execution, a.hookSeen)
+		t.addPeerWake(agent, a.client, a.state, a.execution, a.hookSeen, a.wakeLive, a.expectsWakeReport)
 		agents = append(agents, agent)
 	}
 	out := map[string]any{"agents": agents}

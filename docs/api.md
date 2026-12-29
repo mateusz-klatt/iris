@@ -257,7 +257,11 @@ For a hookless shim predecessor, send `prior_shim_predecessor_id` from its local
 record and a positive `client_pid` and `client_pid_start_ms`. The hub verifies the
 [proof for a hookless successor](adr/039-session-succession-client-admission.md#proof-for-a-hookless-successor)
 and adds `hook_ancestor_generation` to a successful create or replay response. The
-shim uses that generation to recheck the local end floor during publication.
+shim uses that generation to recheck the local end floor during publication. A
+registering hook can send the same three predecessor fields on its D9 retry to
+repair a lost reply. The hub checks the chain before attaching that hook to the
+shim child. An ancestor at or below `ended_through` returns the same
+`details.reason:"ended_through"` as an immediate predecessor at that floor.
 
 In one writer transaction, the hub checks the newest retained Execution for `(host, client, session_id)`:
 - **Create `G+1`:** when `G` has `Generation == prior_generation`, `id == prior_execution_id`,

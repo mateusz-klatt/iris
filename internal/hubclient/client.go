@@ -23,6 +23,10 @@ type SessionRequest struct {
 	Generation int    `json:"generation"`
 	// RetryGeneration is the remembered inclusive floor for a generation-zero retry.
 	RetryGeneration int `json:"retry_generation,omitempty"`
+	// A hook repairing a lost shim reply sends the exact shim record it would replace.
+	PriorGeneration        int    `json:"prior_generation,omitempty"`
+	PriorExecutionID       string `json:"prior_execution_id,omitempty"`
+	PriorShimPredecessorID string `json:"prior_shim_predecessor_id,omitempty"`
 	// EndedThrough is the strict floor imposed by the local SessionEnd marker.
 	EndedThrough     int    `json:"ended_through,omitempty"`
 	Client           string `json:"client"`
@@ -130,6 +134,8 @@ const (
 	WakeOff            WakeReason = "off"
 	WakeEarlierOpen    WakeReason = "earlier_wake_open"
 	WakeUnknown        WakeReason = "unknown"
+	// WakeReady is sent by the shim to clear a reason without losing the observation.
+	WakeReady WakeReason = "ready"
 )
 
 // Peer is another agent on the same repository.
@@ -326,6 +332,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// ServerFailure means the HTTP answer did not give a definite domain refusal.
+func (e *Error) ServerFailure() bool { return e.status >= http.StatusInternalServerError }
 
 // HighestGeneration reads the restore floor from a registration conflict. Keep the JSON
 // number intact so fractional values and integers that overflow cannot become proof.

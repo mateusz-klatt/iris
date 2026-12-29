@@ -67,7 +67,7 @@ func TestWakeDiagnosticsFollowTheExactExecution(t *testing.T) {
 	if hooked["execution_id"] != beat.ExecutionID || readHookSeenMS(t, s, beat.ExecutionID) <= 0 {
 		t.Fatalf("hook did not reach the successor: %+v", hooked)
 	}
-	assertPeers(hubclient.WakeUnknown)
+	assertPeers("")
 
 	beat.Wake = hubclient.WakeLastTurnFailed
 	call(t, s, "heartbeat", beat)

@@ -91,11 +91,39 @@ func (t *transaction) successionPredecessor(prev execution, r Request) (executio
 	if r.PriorShimPredecessorID == "" {
 		return prev, nil
 	}
-	if !isHooklessSuccessionChild(prev) || prev.Recovery.Valid || prev.PriorExecutionID.String != r.PriorShimPredecessorID ||
+	if !isHooklessSuccessionChild(prev) || prev.PriorExecutionID.String != r.PriorShimPredecessorID ||
 		r.ClientPID <= 0 || r.ClientPIDStartMS <= 0 || prev.PID != r.ClientPID || prev.PIDStart != r.ClientPIDStartMS {
 		return execution{}, fail("lost", "hookless succession requires the same client process and exact shim record")
 	}
 	return t.successionHookAncestor(prev, r.EndedThrough)
+}
+
+// verifyHookRepair proves the chain before a registering hook can replace the
+// lost shim predecessor's local record. Run it before a hook can change the
+// active row's process identity or mark hook reachability.
+func (t *transaction) verifyHookRepair(child execution, r Request) (int64, error) {
+	if child.Generation-1 != r.PriorGeneration || child.PriorExecutionID.String != r.PriorExecutionID ||
+		r.RetryGeneration != r.PriorGeneration {
+		return 0, fail("lost", "hook retry does not match the shim predecessor")
+	}
+	prev, err := scanExecution(t.row(executionSelect+"WHERE e.id=?", r.PriorExecutionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fail("lost", "the shim predecessor is missing")
+	}
+	if err != nil {
+		return 0, err
+	}
+	if prev.Generation != r.PriorGeneration || !sameSuccessionIdentity(prev, child) {
+		return 0, fail("lost", "hook retry does not match the shim lineage")
+	}
+	ancestor, err := t.successionPredecessor(prev, r)
+	if err != nil {
+		return 0, err
+	}
+	if err := t.checkProcessSuperseded(ancestor); err != nil {
+		return 0, err
+	}
+	return ancestor.Generation, nil
 }
 
 // succeed creates one new generation from exact local proof of a lost Execution,

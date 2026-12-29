@@ -628,10 +628,3 @@ func matchingPublishedChild(snap sessionproof.Snapshot, prior, child sessionproo
 	}
 	return rec.Origin == sessionproof.OriginShim && rec.PriorGeneration == prior.Generation && rec.PriorExecutionID == prior.ExecutionID
 }
-
-func exactPredecessor(snap sessionproof.Snapshot, prior sessionproof.Pair) bool {
-	rec := snap.Record
-	return snap.RecordState == sessionproof.FileValid && rec.Origin == sessionproof.OriginHook &&
-		rec.Generation == prior.Generation && rec.ExecutionID == prior.ExecutionID &&
-		rec.PriorGeneration == 0 && rec.PriorExecutionID == ""
-}

@@ -71,6 +71,9 @@ operational retries stop when attention no longer needs a wake.
 a fixed reason with its heartbeat, and the hub keeps it in memory for up to one shim
 lease. The hub can also tell when a session is waiting for a hook. The reasons cover
 wake off, an earlier wake guard still open, a failed turn and an unknown state.
+A healthy shim clears its reason. Peers and doctor leave the reason out for healthy
+and recovering sessions. Unknown means the expected shim report is missing or a
+check failed without a more specific reason.
 `systemError` reports a failed turn and still defers the wake without spending the
 allowance. These observations can lag and do not establish idle or promise delivery.
 

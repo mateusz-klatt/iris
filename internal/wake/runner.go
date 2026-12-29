@@ -164,7 +164,7 @@ func (r *Runner) runTarget(ctx context.Context, target binding.WakeTarget) {
 			if pending.fileWait {
 				pending = r.pollTargetFile(ctx, target, store)
 				if !pending.fileWait {
-					e.reason = hubclient.WakeUnknown
+					e.reason = hubclient.WakeReady
 				}
 			} else {
 				pending.result(e.step(ctx))

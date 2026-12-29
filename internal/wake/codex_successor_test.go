@@ -166,17 +166,36 @@ func TestSuccessorEngineWaitsForProofAndRetriesARejectedFinalCheck(t *testing.T)
 	r.target = e.target
 	source.hookErr = errors.New("proof unavailable")
 	if got := e.step(t.Context()); got != engineDue(*now, 30*time.Second) ||
-		e.reason != hubclient.WakeWaitingForHook || mustSnapshot(t, e.store).Present || r.starts != 0 {
+		e.reason != hubclient.WakeUnknown || mustSnapshot(t, e.store).Present || r.starts != 0 {
 		t.Fatalf("missing proof changed the guard or prepared a wake: %+v", got)
+	}
+	source.hookErr = &hubclient.Error{Code: "lost", Message: "recorded proof no longer matches"}
+	if got := e.step(t.Context()); got != engineDue(*now, 30*time.Second) || e.reason != hubclient.WakeWaitingForHook {
+		t.Fatalf("definite proof refusal: %+v %q", got, e.reason)
 	}
 	source.hookErr = nil
 	r.admit = func(func() error) (bool, error) { return false, nil }
 	c, _, _ := commandSetup(t, commandBinary(t), commandScenario{VersionOut: "codex-cli " + commandVersion + "\n"})
 	e.commands = engineIdle(c)
-	if got := e.step(t.Context()); got != engineDue(*now, 30*time.Second) || e.reason != hubclient.WakeWaitingForHook || r.starts != 0 {
+	if got := e.step(t.Context()); got != engineDue(*now, 30*time.Second) || e.reason != hubclient.WakeUnknown || r.starts != 0 {
 		t.Fatalf("final refusal did not defer the wake: %+v %q", got, e.reason)
 	}
 	if doc := mustSnapshot(t, e.store).Document; nativeQuota(doc) != 0 || doc.outstanding() != nil {
 		t.Fatalf("a final refusal spent a wake allowance: %+v", doc)
+	}
+}
+
+func TestWakeReviewHealthyWorkerClearsDiagnostic(t *testing.T) {
+	e, _, source, _ := newEngineTest(t)
+	source.read.Attention.Identity = hubclient.Identity{Known: true}
+	source.readErr = errors.New("hub unavailable")
+	e.step(t.Context())
+	if e.reason != hubclient.WakeUnknown {
+		t.Fatalf("failed check reason: %q", e.reason)
+	}
+	source.readErr = nil
+	e.step(t.Context())
+	if e.reason != hubclient.WakeReady {
+		t.Fatalf("healthy session reason: %q", e.reason)
 	}
 }

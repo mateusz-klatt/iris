@@ -20,6 +20,8 @@ type successionAttempt struct {
 	maxGenFloor   int
 	maxEndedFloor int
 	tried         bool
+	retry         bool
+	refusal       error
 	// childID is the G+1 execution this attempt already expects. childHook says
 	// that execution's installed record is an OriginHook record rather than OriginShim.
 	childID   string
@@ -312,6 +314,9 @@ func (r *Resolver) replaySuccession(ctx context.Context, session string, hint se
 		}
 		return Bound{}, true, errGenerationFloor
 	}
+	if attempt.refusal != nil {
+		return Bound{}, true, attempt.refusal
+	}
 	if !dispatchReady(snap, attempt) {
 		return Bound{}, false, nil
 	}
@@ -322,8 +327,16 @@ func (r *Resolver) replaySuccession(ctx context.Context, session string, hint se
 	attempt.tried = true
 	resp, err := r.Hub.Succeed(ctx, req)
 	if err != nil {
-		return Bound{}, true, r.successionRefusal(err, attempt, confirmed)
+		err = r.successionRefusal(err, attempt, confirmed)
+		if attempt.priorShimID != "" {
+			attempt.retry = uncertainSuccession(err)
+			if !attempt.retry {
+				attempt.refusal = err
+			}
+		}
+		return Bound{}, true, err
 	}
+	attempt.retry = false
 	if !r.successionEligible(ctx, session) {
 		if confirmed.matches(attempt) {
 			r.notePredecessorLost(attempt)
@@ -456,6 +469,19 @@ func (r *Resolver) successionRefusal(err error, attempt *successionAttempt, conf
 		r.notePredecessorLost(attempt)
 	}
 	return err
+}
+
+func uncertainSuccession(err error) bool {
+	var status *hubclient.StatusError
+	var refusal *hubclient.Error
+	switch {
+	case errors.As(err, &status):
+		return status.Code >= 500
+	case errors.As(err, &refusal):
+		return refusal.ServerFailure()
+	default:
+		return true
+	}
 }
 
 func errorHasEndedThrough(err error) bool {

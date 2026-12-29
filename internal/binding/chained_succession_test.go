@@ -18,7 +18,7 @@ import (
 )
 
 func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
-	for _, path := range []string{"same shim", "restarted shim", "lost reply"} {
+	for _, path := range []string{"same shim", "restarted shim", "lost reply", "transient before commit", "transient server status", "structured server failure", "idle tick retry", "definite refusal"} {
 		t.Run(path, func(t *testing.T) {
 			h := newRestartableBindingHub(t)
 			ancestor := proc.Ancestor{PID: 24, StartMS: 200, Name: "codex"}
@@ -99,6 +99,59 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 				}
 				// A new shim can replay from G2 even though bind already finds G3.
 				r = newShim()
+			case "transient before commit", "transient server status", "structured server failure", "idle tick retry", "definite refusal":
+				base := r.Hub.HTTP.Transport
+				calls := 0
+				r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Path == "/v1/sessions/succeed/exact" {
+						calls++
+						if calls == 1 {
+							if path == "definite refusal" {
+								return &http.Response{StatusCode: http.StatusConflict, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"lost","message":"proof refused"}}`))}, nil
+							}
+							if path == "transient server status" {
+								return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("unavailable"))}, nil
+							}
+							if path == "structured server failure" {
+								return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"unavailable","message":"hub restarting"}}`))}, nil
+							}
+							return nil, io.ErrUnexpectedEOF
+						}
+					}
+					return base.RoundTrip(req)
+				})
+				if err := r.Heartbeat(t.Context(), "shim"); err == nil || calls != 1 {
+					t.Fatalf("first succession attempt: %v, calls=%d", err, calls)
+				}
+				if path == "idle tick retry" {
+					r.mu.Lock()
+					rebound := r.lookupHeld(t.Context())
+					r.mu.Unlock()
+					if !rebound || calls != 2 {
+						t.Fatalf("idle tick did not retry: rebound=%t, calls=%d", rebound, calls)
+					}
+				}
+				if path == "definite refusal" {
+					for range 2 {
+						if _, _, err := r.ResolveCall(t.Context(), "", reg.SessionID, reg.SessionID); err == nil {
+							t.Fatal("definite refusal acquired a binding")
+						}
+					}
+					// Bind can discover a child made by a different shim. Without
+					// a fresh local record this caller still cannot retry its refusal.
+					child, err := h.store.Call(t.Context(), "succeed", store.Request{
+						Host: reg.Host, Client: reg.Client, SessionID: reg.SessionID, Source: "shim",
+						PriorGeneration: 2, PriorExecutionID: second.ExecutionID, PriorShimPredecessorID: first["execution_id"].(string),
+						ClientPID: reg.ClientPID, ClientPIDStartMS: reg.ClientPIDStartMS,
+					})
+					if err != nil || child["generation"] != int64(3) {
+						t.Fatalf("other shim did not succeed: %v %v", child, err)
+					}
+					if _, _, err := r.ResolveCall(t.Context(), "", reg.SessionID, reg.SessionID); err == nil || calls != 1 {
+						t.Fatalf("definite refusal was retried after discovery: calls=%d, error=%v", calls, err)
+					}
+					return
+				}
 			}
 			third := resolve(r, 3)
 			if third.Class.PriorExecutionID != second.ExecutionID || third.Class.PriorGeneration != 2 {

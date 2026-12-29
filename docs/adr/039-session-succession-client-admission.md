@@ -365,6 +365,19 @@ generation so the locked publication also checks the end floor against it. Older
 hubs cannot authorize these paths. The current schema and exact-record format carry
 the lineage.
 
+After a hub restart, a row that missed its recovery window is lost even if its old
+recovery deadline is still stored. A row still recovering cannot be the lost
+predecessor. Retention keeps the links a live or recovering descendant needs and
+applies ordinary history retention once no such descendant needs them.
+
+After an uncertain reply, the same shim may retry the pinned request on its next
+lookup or tick. A definite refusal ends that attempt. A registering hook that
+still has the shim predecessor's record can repair a dropped reply. Its D9 retry
+carries that exact record and process. The hub checks the same chain before
+recording the hook, and the locked publication checks the returned ancestor
+against the end floor. This lets the edit reach its claim check even when the
+shim has yet to replay.
+
 An admitted root with its own hook evidence uses ordinary wake admission.
 `hook_seen` still records a hook on the named Execution. A new child starts with no
 claims and can make its own explicit claims.

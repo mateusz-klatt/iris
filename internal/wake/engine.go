@@ -32,7 +32,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 	// clears it.
 	last := e.condition
 	e.condition = ""
-	e.reason = hubclient.WakeUnknown
+	e.reason = hubclient.WakeReady
 	session, valid := canonicalTargetSession(e.target)
 	if !valid || !e.current(ctx) {
 		return stepResult{}
@@ -50,7 +50,8 @@ func (e *engine) step(ctx context.Context) stepResult {
 		seen, err := e.source.WakeAllowed(call, e.target)
 		cancel()
 		if err != nil {
-			if e.target.Successor.Generation > 0 {
+			e.reason = hubclient.WakeUnknown
+			if e.target.Successor.Generation > 0 && hubclient.IsCode(err, "lost") {
 				e.reason = hubclient.WakeWaitingForHook
 			}
 			e.note(failedHookCheck)
@@ -124,6 +125,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 	if err != nil {
 		if published.Published {
 			if mergeErr := e.merge(published.ID, "aborted", "Wake reservation was not ready for command start"); mergeErr != nil {
+				e.reason = hubclient.WakeEarlierOpen
 				e.note("wake_unknown")
 				return e.waitFile()
 			}
@@ -132,6 +134,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 	}
 	if !e.current(ctx) {
 		if err := e.merge(a.ID, "aborted", "Root binding changed before command start"); err != nil {
+			e.reason = hubclient.WakeEarlierOpen
 			e.note("wake_unknown")
 			return e.waitFile()
 		}
@@ -141,13 +144,14 @@ func (e *engine) step(ctx context.Context) stepResult {
 		return e.resolver.StartIfPrimary(e.target, start)
 	})
 	if err := e.merge(a.ID, answer.answer, answer.detail); err != nil {
+		e.reason = hubclient.WakeEarlierOpen
 		e.note("wake_unknown")
 		return e.waitFile()
 	}
 	switch answer.answer {
 	case "aborted":
 		if e.target.Successor.Generation > 0 {
-			e.reason = hubclient.WakeWaitingForHook
+			e.reason = hubclient.WakeUnknown
 			return e.after(30 * time.Second)
 		}
 		switch answer.detail {
@@ -158,6 +162,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 		}
 		return stepResult{}
 	case "failed":
+		e.reason = hubclient.WakeUnknown
 		e.note(failedQueue)
 		return e.failedRetry(next)
 	case "unknown":
@@ -189,6 +194,9 @@ func (e *engine) preflightFailure(current stateSnapshot, info binaryInfo, detail
 	if _, err := e.store.publish(current, next); err != nil {
 		return e.fileFailure(err)
 	}
+	if e.reason == hubclient.WakeReady {
+		e.reason = hubclient.WakeUnknown
+	}
 	e.note(reason)
 	return e.after(60 * time.Second)
 }
@@ -200,6 +208,7 @@ func (e *engine) candidate(ctx context.Context, before stateSnapshot) (document,
 	read, err := e.source.Attention(call, e.target, e.cursor, e.stream)
 	cancel()
 	if err != nil {
+		e.reason = hubclient.WakeUnknown
 		e.note(failedAttentionRead)
 		return document{}, stateSnapshot{}, hubclient.Identity{}, e.after(30 * time.Second), false
 	}
@@ -216,6 +225,7 @@ func (e *engine) candidate(ctx context.Context, before stateSnapshot) (document,
 	id := read.Attention.Identity
 	if !id.Known || read.Stream == "" || read.HighWater < 0 ||
 		(id.Pending && (id.Stream != read.Stream || id.Cursor <= 0 || id.Cursor > read.HighWater)) {
+		e.reason = hubclient.WakeUnknown
 		e.note("wake_invalid_state")
 		return document{}, stateSnapshot{}, hubclient.Identity{}, e.after(30 * time.Second), false
 	}
@@ -298,6 +308,7 @@ func (e *engine) waitFile() stepResult {
 }
 
 func (e *engine) fileFailure(err error) stepResult {
+	e.reason = hubclient.WakeUnknown
 	if errors.Is(err, errStateUnusable) {
 		e.note("wake_invalid_state")
 		return e.waitFile()

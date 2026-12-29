@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
@@ -232,6 +233,81 @@ func TestLostShimReplyAdmission(t *testing.T) {
 				if err != nil || !slices.ContainsFunc(obs, func(f Failure) bool { return strings.HasPrefix(f.Error, tc.wantNote) }) {
 					t.Fatalf("expected %q observation, got %+v, %v", tc.wantNote, obs, err)
 				}
+			}
+		})
+	}
+}
+
+func TestWakeReviewEditAfterLostSecondSuccessionReply(t *testing.T) {
+	for _, mode := range []string{"intact", "forked record", "different process", "older hub omits proof", "late ancestor end", "late aged ancestor end"} {
+		t.Run(mode, func(t *testing.T) {
+			clock := &hookCompatClock{wall: time.Unix(1800000000, 0), tick: 1000}
+			h, _ := newRestoredHook(t, clock)
+			successionProfile(t, h.getenv, true)
+			m := pinnedSessions(h.getenv)
+			client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: h.getenv}}
+			ancestor := proc.Ancestor{PID: 24, StartMS: 200, Name: "claude"}
+			reg := h.runner("UserPromptSubmit", `{"session_id":"s1","cwd":`+quote(h.root)+`,"hook_event_name":"UserPromptSubmit","prompt":"go"}`, client)
+			reg.Ancestor, reg.Memory = func() (proc.Ancestor, error) { return ancestor, nil }, m
+			reg.Run()
+			parent, ok := m2cReadExact(t, m, "claude", "s1")
+			if !ok || parent.Generation != 1 {
+				t.Fatalf("missing initial proof: %+v", parent)
+			}
+			clock.Advance(16 * time.Minute)
+			req := hubclient.SucceedRequest{Client: "claude", Host: "testhost", SessionID: "s1", Source: "shim", PriorGeneration: 1, PriorExecutionID: parent.ExecutionID, ClientPID: 24, ClientPIDStartMS: 200}
+			second, err := client.Succeed(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := sessionproof.Record{Version: 1, Origin: sessionproof.OriginShim, Generation: 2, ExecutionID: second.ExecutionID, PriorGeneration: 1, PriorExecutionID: parent.ExecutionID}
+			if mode == "forked record" {
+				rec.PriorExecutionID = m2cExecID(7)
+			}
+			m2cWriteExact(t, m, "claude", "s1", rec)
+			m.Remember("claude", "s1", 2)
+			clock.Advance(61 * time.Second)
+			req.PriorGeneration, req.PriorExecutionID, req.PriorShimPredecessorID = 2, second.ExecutionID, parent.ExecutionID
+			third, err := client.Succeed(t.Context(), req)
+			if err != nil || third.Generation != 3 {
+				t.Fatalf("second succession: %+v %v", third, err)
+			}
+			if out := h.run("PreToolUse", writeCall(h.root, "s2", callID(1), "a.go")); refused(out) {
+				t.Fatalf("holder: %s", out)
+			}
+			trace := &m2cHub{filesFunc: client.TouchFiles, touchFunc: client.Touch}
+			trace.regFunc = func(ctx context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+				sess, err := client.RegisterSession(ctx, req)
+				if mode == "older hub omits proof" {
+					sess.HookAncestorGeneration = 0
+				}
+				if strings.HasPrefix(mode, "late ") && err == nil {
+					marker := endedMarkerPath(m.name("claude", "s1"))
+					if err := os.WriteFile(marker, []byte("1\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					if mode == "late aged ancestor end" {
+						aged := time.Now().Add(-40 * 24 * time.Hour)
+						if err := os.Chtimes(marker, aged, aged); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return sess, err
+			}
+			r := h.runner("PreToolUse", writeCall(h.root, "s1", callID(2), "a.go"), trace)
+			if mode == "different process" {
+				ancestor.StartMS++
+			}
+			r.Ancestor, r.Memory = func() (proc.Ancestor, error) { return ancestor, nil }, m
+			out := r.Run()
+			got, _ := m2cReadExact(t, m, "claude", "s1")
+			if mode == "intact" {
+				if !strings.Contains(string(out.Stdout), "is held by") || got.Origin != sessionproof.OriginHook || got.ExecutionID != third.ExecutionID {
+					t.Fatalf("edit missed its live conflict or did not publish G3: %s record=%+v calls=%v", out.Stdout, got, trace.trace)
+				}
+			} else if got != rec || slices.Contains(trace.trace, "touch_files:id="+third.ExecutionID+":gen=3") {
+				t.Fatalf("broken proof admitted: record=%+v calls=%v", got, trace.trace)
 			}
 		})
 	}
