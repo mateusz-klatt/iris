@@ -113,7 +113,7 @@ func TestPeopleStorageFailureIsNotAnEmptyList(t *testing.T) {
 	fault := installFaultDriver(t, s, file)
 	list := func() (map[string]any, error) {
 		var people map[string]any
-		err := s.transact(t.Context(), func(tx *transaction) error {
+		err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 			tx.console = &operator
 			var err error
 			people, err = tx.consolePeople(Request{RepositoryID: repo})

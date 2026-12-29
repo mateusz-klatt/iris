@@ -624,7 +624,7 @@ INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms)
 	batch := func() int {
 		t.Helper()
 		var pages int
-		err := f.s.transact(t.Context(), func(tx *transaction) error {
+		err := f.s.transact(t.Context(), "test_write", func(tx *transaction) error {
 			fetched := func() (total int, err error) {
 				err = tx.conn.Raw(func(dc any) error {
 					for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {

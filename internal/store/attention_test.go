@@ -14,7 +14,7 @@ func TestAttentionCountsMailAndFreedPathsAndSeesTheMonitor(t *testing.T) {
 	read := func() map[string]any {
 		t.Helper()
 		var out map[string]any
-		err := s.transact(context.Background(), func(tx *transaction) error {
+		err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 			e, err := tx.live(b.ExecutionID, b.Generation)
 			if err != nil {
 				return err
@@ -41,7 +41,7 @@ func TestAttentionCountsMailAndFreedPathsAndSeesTheMonitor(t *testing.T) {
 	if got := read(); got["unread"] != 1 || got["available"] != 1 || got["monitored"] != false {
 		t.Fatal(got)
 	}
-	if err := s.transact(context.Background(), func(tx *transaction) error { return tx.watchSeen(b.ExecutionID) }); err != nil {
+	if err := s.transact(context.Background(), "test_write", func(tx *transaction) error { return tx.watchSeen(b.ExecutionID) }); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(); got["monitored"] != true {

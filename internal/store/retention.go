@@ -156,7 +156,7 @@ func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) erro
 	if err != nil {
 		return err
 	}
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "sweep_history", func(t *transaction) error {
 		// One reading serves the marks and the deletions. With two, an event that came of age in
 		// between would be deleted without its mark, and a monitor would miss it without a reset.
 		now := t.s.clock.Now()
@@ -194,7 +194,7 @@ func (s *Store) sweepHistory(ctx context.Context, removed map[string]int64) erro
 // registration or incoming mail that commits first keeps its mailbox. It returns the time by which a
 // session had to end.
 func (s *Store) retireMailboxes(ctx context.Context, removed map[string]int64) (cutoff int64, err error) {
-	err = s.transact(ctx, func(t *transaction) error {
+	err = s.transact(ctx, "retire_mailboxes", func(t *transaction) error {
 		// Read with the writer in hand: after a long wait, an earlier time could precede the
 		// moment a repository became empty.
 		now := t.s.clock.Now().UnixMilli()
@@ -263,7 +263,7 @@ func (s *Store) sweepExecutions(ctx context.Context, cutoff int64, removed map[s
 		return err
 	}
 	for _, id := range gone {
-		err := s.transact(ctx, func(t *transaction) error {
+		err := s.transact(ctx, "sweep_executions", func(t *transaction) error {
 			// A session can have started to use the Execution since it was listed.
 			var removable bool
 			if err := t.row(executionRemovable, id, cutoff).Scan(&removable); err != nil || !removable {
@@ -290,7 +290,7 @@ func (s *Store) sweepExecutions(ctx context.Context, cutoff int64, removed map[s
 // sweepRepositories deletes the retired mailboxes that nothing refers to any more, and then the
 // repositories that have been empty long enough or are silent, with their aliases and console grants.
 func (s *Store) sweepRepositories(ctx context.Context, removed map[string]int64) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "sweep_repositories", func(t *transaction) error {
 		cutoff := t.s.clock.Now().Add(-finishedHorizon).UnixMilli()
 		// Which repositories are silent is asked again here: since their mailboxes retired, somebody can
 		// have been given access to one or have changed its settings. It is asked before the mailboxes

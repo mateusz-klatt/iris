@@ -46,7 +46,7 @@ func measureQueueProbes(ctx context.Context, s *Store, count int) func() ([]time
 		done.Go(func() {
 			probe := withLockObserver(ctx, lockObserver{beforeLock: ready.Done, afterUnlock: func(time.Duration, time.Duration) {}})
 			start := time.Now()
-			errs[i] = s.transact(probe, func(t *transaction) error {
+			errs[i] = s.transact(probe, "test_write", func(t *transaction) error {
 				var one int
 				return t.row("SELECT 1 FROM MeasureRepo LIMIT 1").Scan(&one)
 			})

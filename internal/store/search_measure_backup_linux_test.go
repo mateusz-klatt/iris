@@ -60,7 +60,7 @@ func cloneSearchBackup(ctx context.Context, path string) error {
 // Remove two messages from the *private clone*, one near the start and
 // one in the middle. Skip votes. Older deliveries may already be acked.
 func measureGaps(ctx context.Context, s *Store) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "test_write", func(t *transaction) error {
 		for _, offset := range []string{"0", "(SELECT count(*)/2 FROM Message)"} {
 			var id string
 			if err := t.row(`SELECT id FROM Message WHERE rowid>=

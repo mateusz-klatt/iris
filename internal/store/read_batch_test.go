@@ -120,7 +120,7 @@ func TestAWaitingWriterGoesBeforeTheNextReadBatch(t *testing.T) {
 		go func() { read, readErr = s.Call(t.Context(), "ui_read", r) }()
 		synctest.Wait() // the read is first in the queue, the writer second
 		go func() {
-			writeErr = s.transact(t.Context(), func(t *transaction) error {
+			writeErr = s.transact(t.Context(), "test_write", func(t *transaction) error {
 				return t.row("SELECT COUNT(*) FROM Ack").Scan(&seen)
 			})
 		}()

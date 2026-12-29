@@ -350,7 +350,7 @@ func TestGroupedClaimsReplayWithOldAndCleanRemoteSpellings(t *testing.T) {
 	// checkout path. The current hub can still check them for an older client.
 	raw := filesTouch(e, "remote-retry", first, second)
 	digests := [][]byte{legacyOperationHash("touch_files", raw)}
-	if err := s.transact(t.Context(), func(tx *transaction) error {
+	if err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		ex, err := tx.live(e.ExecutionID, e.Generation)
 		if err != nil {
 			return err

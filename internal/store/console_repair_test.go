@@ -135,7 +135,7 @@ func TestConsoleRepairStorageFailuresLeaveGrantsSessionsAndRevisionsUnchanged(t 
 			}
 			invoke := func() error {
 				if operation == "console-events" {
-					return s.transact(context.Background(), func(tx *transaction) error {
+					return s.transact(context.Background(), "test_write", func(tx *transaction) error {
 						tx.console = &account
 						_, err := tx.consoleEvents()
 						return err

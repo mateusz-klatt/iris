@@ -404,7 +404,7 @@ func (b *hiddenMailTestBench) addHiddenPairs(t *testing.T, n int, repliesInVisib
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = b.s.transact(t.Context(), func(tx *transaction) error {
+	if err = b.s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		if _, err := tx.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to)
  SELECT json_extract(value,'$.id'),?,'subject',json_extract(value,'$.b'),json_extract(value,'$.at'),?,json_extract(value,'$.th'),NULLIF(json_extract(value,'$.rt'),'')
  FROM json_each(?)`, b.hidBusyExecID, b.hidRepo, string(rawJSON)); err != nil {

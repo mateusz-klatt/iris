@@ -434,7 +434,7 @@ func (s *Store) addConnectorClient(ctx context.Context, name string, redirects [
 	secret, digest := connectorSecret()
 	client := ConnectorClient{ID: id("cc_"), Name: name, AuthMethod: method, RedirectURIs: slices.Clone(redirects)}
 	uris, _ := json.Marshal(client.RedirectURIs) // a []string of valid UTF-8 always encodes
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "add_connector_client", func(t *transaction) error {
 		var err error
 		if client.OwnerAccountID, err = owner(t); err != nil {
 			return err
@@ -518,13 +518,13 @@ func decodeRedirects(uris string, c *ConnectorClient) error {
 
 // RemoveConnectorClient removes any client, shared or personal, for the hub's owner.
 func (s *Store) RemoveConnectorClient(ctx context.Context, clientID string) error {
-	return s.transact(ctx, func(t *transaction) error { return t.removeConnectorClient(clientID) })
+	return s.transact(ctx, "remove_connector_client", func(t *transaction) error { return t.removeConnectorClient(clientID) })
 }
 
 // RemoveOwnConnectorClient removes one of the signed-in person's personal clients. A shared client
 // and anyone else's are unknown to them.
 func (s *Store) RemoveOwnConnectorClient(ctx context.Context, p Principal, clientID string) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "remove_own_connector_client", func(t *transaction) error {
 		account, err := t.connectorPerson(p)
 		if err != nil {
 			return err
@@ -705,7 +705,7 @@ func expiredConnectorBatch(table string) string {
 func (s *Store) sweepConnectors(ctx context.Context) error {
 	for range s.connectorSweepBatches {
 		var backlog bool
-		err := s.transact(ctx, func(t *transaction) error {
+		err := s.transact(ctx, "sweep_connectors", func(t *transaction) error {
 			var err error
 			backlog, err = t.sweepConnectorBatch()
 			return err
@@ -1004,7 +1004,7 @@ func (s *Store) DenyConnectorRequest(ctx context.Context, resource string, p Pri
 
 func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p Principal, request string, approve bool, without []string) (ConnectorRedirect, error) {
 	var out ConnectorRedirect
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "decide_connector_request", func(t *transaction) error {
 		account, err := t.connectorPerson(p)
 		if err != nil {
 			return err
@@ -1104,7 +1104,7 @@ func (s *Store) connectorWrite(ctx context.Context, auth ConnectorClientAuth, f 
 	}()
 	var out ConnectorTokens
 	var refusal error
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "connector_tokens", func(t *transaction) error {
 		if err := t.authenticateConnectorClient(auth); err != nil {
 			return err
 		}
@@ -1474,7 +1474,7 @@ func (s *Store) RevokeConnectorGrant(ctx context.Context, p Principal, grantID s
 	if p.Kind != ConsolePrincipal {
 		return fail("forbidden", "a console account session is required")
 	}
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "revoke_connector_grant", func(t *transaction) error {
 		if err := t.authorize(p, "ui_access", Request{}); err != nil {
 			return err
 		}
@@ -1496,7 +1496,7 @@ func (s *Store) RevokeConnectorGrant(ctx context.Context, p Principal, grantID s
 // RevokeOwnConnectorGrant lets the signed-in person revoke one of their own grants. Anyone else's
 // is unknown to them.
 func (s *Store) RevokeOwnConnectorGrant(ctx context.Context, p Principal, grantID string) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "revoke_own_connector_grant", func(t *transaction) error {
 		account, err := t.connectorPerson(p)
 		if err != nil {
 			return err

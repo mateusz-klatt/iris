@@ -49,9 +49,10 @@ func (t holdErrorTransport) RoundTrip(req *http.Request) (*http.Response, error)
 // request's own Timings tracker records wantPhase (for example PhaseFirstByte).
 type phaseWaitHub struct {
 	*hubclient.Client
-	wantPhase string
-	reached   chan struct{}
-	once      sync.Once
+	wantPhase      string
+	reached        chan struct{}
+	once           sync.Once
+	afterReconcile func()
 }
 
 func (h *phaseWaitHub) watchPhase(ctx context.Context) func() {
@@ -89,7 +90,11 @@ func (h *phaseWaitHub) RegisterSession(ctx context.Context, req hubclient.Sessio
 func (h *phaseWaitHub) ReconcileSession(ctx context.Context, req hubclient.ShellSessionRequest) (hubclient.ShellResponse, error) {
 	stop := h.watchPhase(ctx)
 	defer stop()
-	return h.Client.ReconcileSession(ctx, req)
+	res, err := h.Client.ReconcileSession(ctx, req)
+	if h.afterReconcile != nil {
+		h.afterReconcile()
+	}
+	return res, err
 }
 
 func readLoggedFailures(t *testing.T, dir string) []loggedFailure {
@@ -359,6 +364,7 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		reached := make(chan struct{})
 		var afterFn func(time.Duration) <-chan time.Time
 		var settlingFn func(bool)
+		var afterReconcile func()
 		var shellTimeoutFn func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 		releaseSettle := make(chan struct{})
 		var settleOnce sync.Once
@@ -401,7 +407,38 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 				return sctx, func() {}
 			}
 		} else {
-			afterFn = func(time.Duration) <-chan time.Time { return nil }
+			// Expire the shell budget only after the request is waiting for its
+			// first byte. The outer timer is just a watchdog if that never happens.
+			afterFn = func(time.Duration) <-chan time.Time { return time.After(3 * time.Second) }
+			shellTimeoutFn = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+				ctx, cancel := handTimeout(parent, d)
+				go func() {
+					select {
+					case <-reached:
+						passDeadline(ctx)
+					case <-ctx.Done():
+					}
+				}()
+				return ctx, cancel
+			}
+			// The shell deadline cancels the real request and settles the hook
+			// concurrently. Let the client finish updating its trace before Run
+			// takes the nonblocking snapshot. Hold the worker here so the shell
+			// deadline still owns settlement and the failure stage.
+			returned := make(chan struct{})
+			afterReconcile = func() {
+				close(returned)
+				<-releaseSettle
+			}
+			settlingFn = func(first bool) {
+				if first {
+					select {
+					case <-returned:
+					case <-time.After(2 * time.Second):
+						t.Error("timed out waiting for the canceled shell request to return")
+					}
+				}
+			}
 		}
 		hub := &phaseWaitHub{
 			Client: &hubclient.Client{
@@ -412,8 +449,9 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 				}.Load(),
 				HTTP: hubclient.HedgedClient(),
 			},
-			wantPhase: hubclient.PhaseFirstByte,
-			reached:   reached,
+			wantPhase:      hubclient.PhaseFirstByte,
+			reached:        reached,
+			afterReconcile: afterReconcile,
 		}
 		r := Runner{
 			ClientName: "claude",

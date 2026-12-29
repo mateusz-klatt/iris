@@ -12,7 +12,7 @@ import (
 
 func namedSend(s *Store, account ConsoleAccount, r Request) (map[string]any, error) {
 	var out map[string]any
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		tx.console = &account
 		var err error
 		out, err = tx.consoleSend(r)

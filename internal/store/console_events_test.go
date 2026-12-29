@@ -9,7 +9,7 @@ import (
 func consoleRevision(t *testing.T, s *Store, account ConsoleAccount) int64 {
 	t.Helper()
 	var revision int64
-	if err := s.transact(context.Background(), func(tx *transaction) error {
+	if err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		tx.console = &account
 		result, err := tx.consoleEvents()
 		if err == nil {
@@ -107,7 +107,7 @@ func TestConsoleRevisionsExcludeHiddenActivityAndGlobalHeartbeats(t *testing.T) 
 		t.Fatal("operator cursor did not include deployment-wide and repository changes")
 	}
 	// The global event sequence changes without any scoped console data changing.
-	if err := s.transact(t.Context(), func(tx *transaction) error {
+	if err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		return tx.event("", "", "changed", "")
 	}); err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestConsoleRevisionsAreDurablePerAccountAndTransactional(t *testing.T) {
 	if consoleRevision(t, s, operator) <= operatorBefore {
 		t.Fatal("an operator could not refresh changed account administration data")
 	}
-	err := s.transact(t.Context(), func(tx *transaction) error {
+	err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		if _, err := tx.exec("INSERT INTO RepositoryAlias VALUES('rolled-back-alias',?)", repo); err != nil {
 			return err
 		}

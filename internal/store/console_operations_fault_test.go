@@ -23,7 +23,7 @@ func TestConsoleOperationStorageFailuresRollBackAndRetry(t *testing.T) {
 					_, err := s.Sweep(context.Background())
 					return err
 				}
-				return s.transact(context.Background(), func(tx *transaction) error {
+				return s.transact(context.Background(), "test_write", func(tx *transaction) error {
 					switch operation {
 					case "console-remember":
 						_, err := stagedConsoleSend(tx, a, "new", r, true)
@@ -94,7 +94,7 @@ func TestConsoleRetryFailureDoesNotCommitAnotherMessage(t *testing.T) {
 	r := consoleMessageRequest{RepositoryID: registered["repository_id"].(string), To: []string{registered["agent"].(map[string]any)["id"].(string)}}
 	acceptedConsoleSend(t, s, a, "same", r)
 	before := databaseState(t, s)
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		_, err := stagedConsoleSend(tx, a, "same", r, true)
 		return err
 	})

@@ -486,7 +486,7 @@ func TestRepositorySearchLifecycleStorageFailuresRollBack(t *testing.T) {
 	buildReadyRepositorySearch(t, s, repo)
 
 	runStartupTx := func() error {
-		return s.transact(t.Context(), func(tx *transaction) error {
+		return s.transact(t.Context(), "test_write", func(tx *transaction) error {
 			if err := tx.reconcileRepositorySearch(true); err != nil {
 				return err
 			}

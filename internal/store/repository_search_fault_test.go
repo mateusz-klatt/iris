@@ -120,7 +120,7 @@ func repositorySearchEditFault(t *testing.T, s *Store) repositorySearchFaultScen
 	index := buildReadyRepositorySearch(t, s, info["repository_id"].(string))
 	return repositorySearchFaultScenario{
 		run: func() error {
-			return s.transact(t.Context(), func(tx *transaction) error {
+			return s.transact(t.Context(), "test_write", func(tx *transaction) error {
 				if _, err := tx.exec("UPDATE Message SET body='Bring pears' WHERE id=?", message); err != nil {
 					return err
 				}

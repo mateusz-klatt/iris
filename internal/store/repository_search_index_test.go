@@ -111,7 +111,7 @@ func TestRepositorySearchIndexFollowsCommittedDeliveryAndForget(t *testing.T) {
 	assertRepositorySearchIntegrity(t, s, readers)
 	assertRepositorySearchIntegrity(t, s, other)
 
-	if err := s.transact(t.Context(), func(tx *transaction) error {
+	if err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		_, err := tx.exec(move, "recipient-three", delivery)
 		return err
 	}); err != nil {
@@ -123,7 +123,7 @@ func TestRepositorySearchIndexFollowsCommittedDeliveryAndForget(t *testing.T) {
 
 	// Losing and regaining membership in the same commit replaces the
 	// original posting once, even when the message text changes in between.
-	if err := s.transact(t.Context(), func(tx *transaction) error {
+	if err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		if _, err := tx.exec(move, "recipient-one", delivery); err != nil {
 			return err
 		}

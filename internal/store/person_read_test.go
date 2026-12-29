@@ -519,7 +519,7 @@ func TestPersonalMailStorageFailuresSurface(t *testing.T) {
 		name, op := tc.name, tc.op
 		t.Run(name, func(t *testing.T) {
 			invoke := func() error {
-				return s.transact(t.Context(), func(tx *transaction) error {
+				return s.transact(t.Context(), "test_write", func(tx *transaction) error {
 					tx.console = &olga
 					_, err := op(tx)
 					return err
@@ -547,7 +547,7 @@ func TestTheOverviewFailsWhenItCannotFindTheNewestPersonalMail(t *testing.T) {
 	mustNamedSend(t, s, olga, Request{RepositoryID: out["repository_id"].(string), Key: "k", People: []string{olga.ID}, Body: "unread"})
 	fault := installFaultDriver(t, s, file)
 	overview := func() error {
-		return s.transact(t.Context(), func(tx *transaction) error {
+		return s.transact(t.Context(), "test_write", func(tx *transaction) error {
 			tx.console = &olga
 			_, err := tx.overview()
 			return err

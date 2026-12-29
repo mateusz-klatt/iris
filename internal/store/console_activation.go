@@ -42,7 +42,7 @@ func (s *Store) HasEnabledConsoleOperator(ctx context.Context) (bool, error) {
 // calls it only after fresh provisioning and successful key publication. It does
 // not create or inspect the key, or change the running console's startup gate.
 func (s *Store) RecordConsoleActivationPrepared(ctx context.Context, accountID string) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "record_console_activation", func(t *transaction) error {
 		return t.consoleOwnerAction(accountID, "activation_prepared")
 	})
 }
@@ -59,7 +59,7 @@ func (s *Store) PrepareConsoleActivation(ctx context.Context, before ConsoleAcco
 		return ConsoleAccount{}, fail("bad_request", "invalid console activation material")
 	}
 	var account ConsoleAccount
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "prepare_console_activation", func(t *transaction) error {
 		var err error
 		account, err = t.consoleSnapshot(before)
 		if err != nil {

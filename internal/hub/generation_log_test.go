@@ -25,6 +25,20 @@ type generationClock struct {
 	tick int64
 }
 
+func TestSlowWriteLogUsesOnlyFixedFields(t *testing.T) {
+	var out bytes.Buffer
+	h := &Hub{Log: log.New(&out, "", 0)}
+	h.logSlowWrite(store.SlowWrite{
+		Operation: "heartbeat", Wait: 8 * time.Millisecond, Held: 635 * time.Millisecond,
+		Begin: 13 * time.Millisecond, Body: 92 * time.Millisecond, Commit: 504 * time.Millisecond,
+		Failed: true,
+	})
+	want := "write slow: operation=heartbeat lock_wait_ms=8 held_ms=635 begin_ms=13 body_ms=92 commit_ms=504 error=true\n"
+	if got := out.String(); got != want {
+		t.Fatalf("slow write log = %q, want %q", got, want)
+	}
+}
+
 func (c *generationClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()

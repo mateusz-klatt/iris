@@ -68,7 +68,7 @@ func (s *Store) writeTokenUses(ctx context.Context, digests ...[32]byte) {
 	ctx, cancel := context.WithTimeout(ctx, tokenUseWriteWait)
 	defer cancel()
 	taken := map[[32]byte]int64{}
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "write_token_uses", func(t *transaction) error {
 		for _, digest := range digests {
 			s.tokenUses.mu.Lock()
 			use := s.tokenUses.since[digest]

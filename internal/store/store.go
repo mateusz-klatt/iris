@@ -298,6 +298,7 @@ type Store struct {
 	sweepArmed         bool
 	lastExpireTick     int64
 	observeLeaseExpiry func(LeaseExpiry)
+	observeSlowWrite   func(SlowWrite)
 	// Wake reports and their cleanup tick are guarded by the writer lock.
 	wakeReports map[string]wakeReport
 	wakeSweepAt int64
@@ -495,7 +496,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		_ = s.Close()
 		return nil, err
 	}
-	err = s.transact(startup, func(t *transaction) error {
+	err = s.transact(startup, "startup", func(t *transaction) error {
 		if err := t.migrateSchema(clock.Now); err != nil {
 			return err
 		}
@@ -905,50 +906,62 @@ func (s *Store) SetLeaseExpiryObserver(observe func(LeaseExpiry)) {
 	s.observeLeaseExpiry = observe
 }
 
-func (s *Store) transact(ctx context.Context, f func(*transaction) error) error {
+func (s *Store) transact(ctx context.Context, operation string, f func(*transaction) error) error {
 	observer, hasObserver := ctx.Value(lockObserverKey{}).(lockObserver)
-	var requested, acquired time.Time
-	if hasObserver {
-		if observer.beforeLock != nil {
-			observer.beforeLock()
-		}
-		requested = time.Now()
+	if hasObserver && observer.beforeLock != nil {
+		observer.beforeLock()
 	}
+	requested := time.Now()
 	if err := s.mu.lock(ctx); err != nil {
 		if hasObserver {
 			observer.afterUnlock(time.Since(requested), 0)
 		}
 		return err
 	}
-	if hasObserver {
-		acquired = time.Now()
+	acquired := time.Now()
+	observeSlow := s.observeSlowWrite
+	timing := SlowWrite{Operation: operation, Wait: acquired.Sub(requested), Failed: true}
+	phase, started := &timing.Begin, acquired
+	nextPhase := func(next *time.Duration) {
+		now := time.Now()
+		*phase = now.Sub(started)
+		phase, started = next, now
 	}
 	var expiries []LeaseExpiry
 	defer func() {
-		var held time.Duration
-		if hasObserver {
-			held = time.Since(acquired)
-		}
+		released := time.Now()
 		observe := s.observeLeaseExpiry
 		s.mu.Unlock()
+		timing.Held = released.Sub(acquired)
 		if hasObserver {
-			observer.afterUnlock(acquired.Sub(requested), held)
+			observer.afterUnlock(timing.Wait, timing.Held)
 		}
 		for _, expiry := range expiries {
 			observe(expiry)
 		}
+		if observeSlow != nil && timing.Held > slowWriteThreshold {
+			observeSlow(timing)
+		}
 	}()
 	c, err := s.db.Conn(ctx)
 	if err != nil {
+		nextPhase(nil)
 		return err
 	}
 	defer func() { _ = c.Close() }()
 	// Cancellation can be reported after SQLite has executed BEGIN. Install cleanup
 	// before starting it, so that error cannot leak an open transaction into the pool.
 	defer func() { _, _ = c.ExecContext(context.Background(), "ROLLBACK") }() // also covers cancellation and panics
+	defer func() {
+		// Stop a failed phase before rollback and connection cleanup.
+		if phase != nil {
+			nextPhase(nil)
+		}
+	}()
 	if _, err = c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
+	nextPhase(&timing.Body)
 	s.transactions.Add(1)
 	tx := &transaction{conn: c, ctx: ctx, s: s}
 	if err = f(tx); err != nil {
@@ -962,7 +975,11 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 	// The driver can report cancellation after executing COMMIT. Once ready to commit, get a
 	// definite result so post-commit state (connector admission, cursors and stream wakes) stays
 	// aligned with SQLite (#864, point 54).
-	if _, err = c.ExecContext(context.WithoutCancel(ctx), "COMMIT"); err != nil {
+	commitContext := context.WithoutCancel(ctx)
+	nextPhase(&timing.Commit)
+	_, err = c.ExecContext(commitContext, "COMMIT")
+	nextPhase(nil)
+	if err != nil {
 		return err
 	}
 	s.repositorySearchActive = s.repositorySearchActive || tx.repositorySearchEnabled
@@ -984,6 +1001,7 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 		close(s.changed)
 		s.changed = make(chan struct{})
 	}
+	timing.Failed = false
 	return nil
 }
 

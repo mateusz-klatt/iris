@@ -55,7 +55,7 @@ func (s *Store) RecordMachineUse(ctx context.Context, u MachineUse, deferredSucc
 	}
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
-	_ = s.transact(ctx, func(t *transaction) error {
+	_ = s.transact(ctx, "record_machine_use", func(t *transaction) error {
 		if deferredSuccess {
 			t.recordLegacyUse(u)
 		}

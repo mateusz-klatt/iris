@@ -44,7 +44,7 @@ func TestCanceledTransactionsLeaveConnectionClean(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
 		timer := time.AfterFunc(time.Duration(i%10)*time.Microsecond, cancel)
-		_ = s.transact(ctx, func(*transaction) error { return nil })
+		_ = s.transact(ctx, "test_write", func(*transaction) error { return nil })
 		timer.Stop()
 		cancel()
 		call(t, s, "status", Request{})
@@ -60,7 +60,7 @@ func TestTouchAboveTheLimitKeepsPathsAlreadyHeld(t *testing.T) {
 		paths[i] = fmt.Sprintf("file-%03d", i)
 	}
 	call(t, s, "touch", touchRequest(r, "fill", paths...))
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		_, err := tx.exec("INSERT INTO Claim(execution_id,repository_id,kind,path,origin,boot_epoch,expires_ms) " +
 			"SELECT execution_id,repository_id,kind,'over-the-limit',origin,boot_epoch,expires_ms FROM Claim LIMIT 1")
 		return err
@@ -80,7 +80,7 @@ func TestTransactionNeverStartsOnACancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	ran := false
-	err := s.transact(ctx, func(*transaction) error { ran = true; return nil })
+	err := s.transact(ctx, "test_write", func(*transaction) error { ran = true; return nil })
 	if !errors.Is(err, context.Canceled) || ran {
 		t.Fatal(err, ran)
 	}
