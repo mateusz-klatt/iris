@@ -167,6 +167,26 @@ func sameDir(root, dir string) bool {
 	return ok && len(rest) == 0
 }
 
+// SameWorktree compares recorded worktree spellings. Windows drive and UNC paths
+// fold case and separators, while POSIX paths keep case and backslashes. Both
+// ignore trailing separators. Verbatim Windows paths keep their distinct prefix
+// and their trailing dots and spaces.
+func SameWorktree(a, b string) bool {
+	windows := func(p string) bool {
+		return (len(p) >= 2 && isDriveLetter(p[0]) && p[1] == ':') ||
+			strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//")
+	}
+	aWindows, bWindows := windows(a), windows(b)
+	if aWindows || bWindows {
+		if aWindows != bWindows || strings.HasPrefix(a, `\\?\`) != strings.HasPrefix(b, `\\?\`) {
+			return false
+		}
+		fold := func(p string) string { return strings.TrimRight(strings.ReplaceAll(p, "\\", "/"), "/") }
+		return strings.EqualFold(fold(a), fold(b))
+	}
+	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+}
+
 func matchPrefix(root, target []string, fold bool) ([]string, bool) {
 	if len(target) < len(root) {
 		return nil, false

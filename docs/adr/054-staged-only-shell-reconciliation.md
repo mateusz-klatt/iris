@@ -187,34 +187,38 @@ Execution rules in the hook:
   - An older hook talking to a newer hub omits `staged_verified` and behaves identically to today.
   - No SQLite migration and no new HTTP route are required.
 
-### 4. Local `before` witness lifecycle (Linux, macOS, and Windows)
+### 4. Local receipt on Linux, macOS and Windows (updated by #1018)
 
-- **Head OID discovery:** `gitinfo.Find` already calls `readHEAD` (`internal/gitinfo/gitinfo.go`),
-  resolving `.git/HEAD` (loose refs, `packed-refs`, detached SHA-1/SHA-256 OIDs) without spawning
-  `git`. Exposing `HeadOID` on `gitinfo.Repo` adds zero subprocess cost.
-- **Witness storage:** Stored per session in `fileMemory`'s `sessions/` directory under the same
-  owner-only permissions (mode `0600` in `0700` on Unix; owner-only DACL on Windows) and bounded
-  `sessions.lock` already used for session proofs, and pruned by `fileMemory.prune`.
-- **Witness fields:** `head_oid`, `worktree`, `execution_id`, `generation`, `scope_key`,
-  `before_paths` (cleaned keys present in `before.Status`, or bounded path set / digest), and
-  `tool_call_id` (set when `ev.CallIDVerified` is true).
-- **Pre-dispatch invalidation invariant:**
-  1. On `before`, the hook deletes/clears any prior witness for the session **before** dispatching
-     the `before` HTTP request to the hub.
-  2. The hook writes the new witness **only after** the hub accepts `before` (`HTTP 200`, yielding
-     the exact `execution_id` and `generation` in both one-call `ReconcileSession` and two-call
-     `RegisterSession` + `Reconcile` paths).
-  This prevents a timed-out intermediate `before` that actually committed on the hub (updating
-  `ShellSnapshot` to `H2`) from leaving a stale earlier `H1` witness on disk for `after`.
-- **Verification and consumption on `after`:**
-  - The hook consumes (deletes) the witness on `after`.
-  - The witness is used **only** when `worktree`, `generation`, `scope_key`, `execution_id`
-    (whenever known before dispatch, i.e., in the two-call `Reconcile` path or when an exact
-    session record is present under ADR 039), and (whenever either side carries a non-empty
-    verified `tool_call_id`) `tool_call_id` all match.
-  - Any missing witness, lock timeout, mismatch, unborn or reftable empty `HeadOID`, or
-    `diff-index --cached` failure sets `staged_verified = false`, degrading safely to existing D12
-    behaviour.
+- The receipt replaces the staged-only witness. It names the client, session, worktree,
+  Execution, generation and scope, and includes the call ID if the client provided a
+  verified one. The after hook checks those fields before asking the hub to compare. For
+  a combined request the hub checks the client, session and generation. The hook also
+  checks the Execution ID if it has an exact local record for that generation. A separate
+  registration gives the hook both values directly. When a receipt matches the call and
+  scope but local generation proof is missing or older than the receipt, the after hook
+  registers separately and checks the returned pair against the receipt using the
+  snapshot it already took.
+  Two known worktree IDs decide whether the checkout matches. With either ID missing,
+  the hook compares paths using the hub's spelling rules.
+- The before hook clears the slot before starting its shell budget, under the outer hook
+  deadline. If the file removal stalls, the outer runner can still return on time. The
+  hook writes the receipt only after a successful hub answer and local admission. Each
+  verified call ID has its own slot, named by a hash. The after hook takes it once by
+  renaming it before reading. Without a verified ID, the session shares a slot that after
+  hooks read without taking. The next before hook clears it. An event with a verified ID
+  cannot use the shared slot.
+- The hook writes a temporary file and renames it into the slot. It uses the owner's
+  session directory. Saving and taking use the shell budget, 300 ms for a local hub or
+  one second for a remote hub. Clearing, saving and taking a receipt need no sessions lock.
+  On session start the existing sweep can remove receipt files and leftovers whose
+  modification time is more than 30 days old. Old witness files
+  and new receipts use different versions and file names so hooks running during an update
+  cannot confuse them.
+- Git's metadata gives the hook the before `HEAD` commit ID without another git process.
+  If the ID is unknown or the before path list exceeds the path or byte limit, the receipt
+  still supports comparison. It skips staged verification. An unchanged `HEAD` or a failed
+  `diff-index --cached` also leaves the comparison to status codes. Without a matching
+  receipt the hook can only set a fresh baseline.
 
 ## What this cannot do
 
@@ -239,10 +243,11 @@ Execution rules in the hook:
   they stage a repository deletion or mode change.
 - **`skip-worktree` / `assume-unchanged` entries:** Git hides those paths from `git status`
   regardless of working-tree edits; D12 cannot observe them.
-- **Concurrent shell tools without `tool_call_id`:** On clients whose hook payloads lack a
-  verified `tool_call_id`, two overlapping shell commands in one session overwrite/consume the
-  single per-session witness; a consumed or mismatched witness degrades safely to
-  `staged_verified = false`.
+- **Concurrent shell tools:** The hub keeps one baseline per session. A hook for either
+  command can replace it while the other command runs. Without verified call IDs,
+  overlapping commands also share one receipt. If a before hook never reaches the clear
+  or the operating system refuses the removal, the shared slot can still contain the
+  previous receipt. Git status cannot say who changed a file.
 - **One-call `ReconcileSession` without an exact session record:** When `session_succession` is
   off, `fileMemory` stores only `generation` (not `execution_id`) prior to dispatch. If the
   hub expired or replaced the Execution between `before` and `after`, the hub either refuses
@@ -276,9 +281,9 @@ The implementation PR must cover:
 3. **`internal/hook`:**
    - Pre-dispatch invalidation: a timed-out or failing `before` clears any prior witness and
      leaves no stale witness on disk for `after`.
-   - Witness matching and consume-once semantics across `worktree`, `execution_id`, `generation`,
-     `scope_key`, and verified `tool_call_id` (plus lock-timeout fail-open and Windows DACL/lock
-     behaviour).
+   - Receipt matching for client, session, worktree, Execution, generation, scope and
+     verified call ID. Test taking a call's receipt only once and reading a shared receipt
+     more than once, including behaviour under Windows sharing errors.
    - Zero extra git calls on the `HEAD`-unchanged fast path and on `git commit` / clean `git
      switch`.
    - 100% statement coverage (`make cov && make cov-check`), `make race`, `make lint`, and

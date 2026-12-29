@@ -70,6 +70,42 @@ func TestShellDeadlineAndNonShellCost(t *testing.T) {
 	assertAllow(t, ClientClaude, r.Run())
 }
 
+type shellGitStopper struct{ stopped chan struct{} }
+
+func (s shellGitStopper) Stop() { close(s.stopped) }
+
+func TestReconcileStopsGitThatIgnoresTheDeadline(t *testing.T) {
+	f := newScopeFixture(t)
+	stopper := shellGitStopper{stopped: make(chan struct{})}
+	f.r.shellStopper = func(ctx context.Context) (context.Context, interface{ Stop() }) {
+		return ctx, stopper
+	}
+	f.r.shellFinished = make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		waitFor(t, f.r.shellFinished, "the reconcile worker to finish")
+	})
+	out, state := f.run(func(ctx context.Context, _ string, _ gitinfo.Scope, attempt *gitinfo.Attempt) (map[string]string, error) {
+		attempt.Begin(ctx, time.Now())
+		passDeadline(ctx)
+		// Returning requires Stop even though the reconcile context has already expired.
+		select {
+		case <-stopper.stopped:
+		case <-release:
+		}
+		return nil, ctx.Err()
+	}, time.Hour)
+	select {
+	case <-stopper.stopped:
+	default:
+		t.Fatal("reconcile returned without stopping git")
+	}
+	if stage, err := state.snapshot(); !isAllow(out) || stage != "shell status" || failureText(err) != shellOverBudget || len(f.hub.calls()) != 0 {
+		t.Fatalf("output %+v, stage %q, err %v, hub calls %v", out, stage, err, f.hub.calls())
+	}
+}
+
 func TestShellStatusAgainstRealHub(t *testing.T) {
 	root := t.TempDir()
 	cmd := exec.Command("git", "init", root)
@@ -172,7 +208,9 @@ func TestFullSplitShellRechecksEndMarkerAfterSnapshot(t *testing.T) {
 		return map[string]string{}, nil
 	}
 	state := &runState{}
-	_, fromGit, err := r.shellFull(context.Background(), hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{}, r.newShellCall(context.Background(), state, ev))
+	ctx := context.Background()
+	call := shellCall{attempt: r.newRegistrationAttempt(ctx, state, ev, "shell session")}
+	_, fromGit, err := r.shellFull(ctx, hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{}, call)
 	marker := m.name("claude", "s") + ".ended"
 	observations := state.observations()
 	if err != errEndedGeneration || fromGit || hub.reconciles != 0 || len(observations) != 1 || observations[0] != endedProof(marker).Error() { // gitleaks:allow (a test observation token and path, not a credential)
@@ -209,7 +247,8 @@ func TestFullShellStopsWhenTheBudgetEndsDuringTheStatus(t *testing.T) {
 				return map[string]string{"a.txt": "??"}, nil
 			}
 			state := &runState{}
-			_, fromGit, err := r.shellFull(ctx, hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{}, r.newShellCall(ctx, state, ev))
+			call := shellCall{attempt: r.newRegistrationAttempt(ctx, state, ev, "shell session")}
+			_, fromGit, err := r.shellFull(ctx, hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{}, call)
 			if !errors.Is(err, context.Canceled) || fromGit {
 				t.Fatalf("err %v, fromGit %t", err, fromGit)
 			}

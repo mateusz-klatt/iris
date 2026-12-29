@@ -8,6 +8,31 @@ import (
 	"testing"
 )
 
+func TestSameWorktreeKeepsPathSpellingRules(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{`C:\Repo`, "c:/repo/", true},
+		{"/src/app", "/src/app/", true},
+		{"/src/App", "/src/app", false},
+		{`C:\Repo`, `D:\Repo`, false},
+		{`\\server\share\Repo`, "//SERVER/share/repo/", true},
+		{`\\server\share\Repo`, `\\server\second\Repo`, false},
+		{`\\?\C:\outer\child `, `\\?\c:\Outer\child \`, true},
+		{`\\?\C:\outer\child `, `\\?\C:\outer\child.`, false},
+		{`\\?\C:\outer\child `, `C:\outer\child`, false},
+		{`\\?\C:\outer\child `, `//?/C:/outer/child `, false},
+		{`\\srv\share`, `/\srv\share`, false},
+		{`/\srv\share`, `\\srv\share`, false},
+		{`/src/a\b`, "/src/a/b", false},
+	} {
+		if got := SameWorktree(c.a, c.b); got != c.same {
+			t.Errorf("SameWorktree(%q, %q) = %v, want %v", c.a, c.b, got, c.same)
+		}
+	}
+}
+
 func TestRelativeWindowsADS(t *testing.T) {
 	for _, tc := range []struct {
 		root, path, want string

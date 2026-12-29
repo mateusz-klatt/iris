@@ -1592,11 +1592,20 @@ rollback behaviour and cleanup limits. [Git remote credentials](deploy.md#git-re
 ### D12. Shell edits
 
 A shell command is visible only as a string, so a pre-tool hook cannot tell what it will
-touch. After a shell tool, the hook compares `git status --porcelain -z` with the previous
-state under a time limit, and warns about paths claimed from another worktree. Only paths
-still changed after the command count: one that left the status was committed, stashed or
-restored by git in this worktree, which changes nothing in another. It detects, it
-cannot undo. In a shared worktree attribution is impossible, so it stays silent there.
+touch. The hook before the command sends a `git status --porcelain -z` snapshot to the hub.
+It clears the receipt slot before starting its shell budget, under the outer hook deadline.
+After a successful answer, it saves a local receipt for the snapshot within the same time
+limit. With a matching receipt, the hook after the command uses the same scope and asks the
+hub to compare. The hub can claim changes and warn about paths claimed from another worktree.
+A path that leaves the status can release an automatic claim, as after a commit, stash or
+restore. In a shared worktree the hub discards these snapshots because it cannot attribute
+changes there.
+
+Without a matching receipt, the hook after the command can send a new baseline. It
+claims nothing, releases nothing and gives no shell conflict warning for that command.
+An automatic claim on a committed path can then stay until its normal expiry. The hub keeps
+one baseline per session, so overlapping commands can replace each other's baseline.
+Git status cannot say who wrote a file while a command ran.
 At the time limit Iris kills git's whole process group on Linux and macOS, so the status that
 git runs inside a submodule stops with it. A process that has left the group, or work the kernel
 will not interrupt, can still run past the limit, and the hook sends the kill without waiting to
@@ -1619,14 +1628,13 @@ was already dirty therefore goes unseen. When `HEAD` moved across a shell comman
 gains newly-appearing staged-only entries (`M `, `A `, `D `, `R `, `C ` with `Y == ' '`),
 [ADR 054](adr/054-staged-only-shell-reconciliation.md) runs one bounded read-only
 `git --no-optional-locks diff-index --cached --raw --no-renames -z <before.HeadOID>` against the
-local pre-shell witness (cleared before dispatching `before` and written only after `before`
-succeeds) and reports `staged_verified` and `staged_changed` on `after`. The hub still records the
-complete truthful status map for later edits and D10 release, while ignoring newly-appearing
+staged evidence in the receipt and reports `staged_verified` and `staged_changed` on `after`.
+The hub still records the complete status map for later edits and D10 release, while ignoring newly-appearing
 staged-only paths that `diff-index --cached` proved unchanged in the working tree (such as
 `git reset --soft HEAD~N`). When `HEAD` did not move (`git cherry-pick -n`, `edit && git add`,
-`git rm`, `git mv`), no extra git call runs; any missing/mismatched witness, cap overflow, or
-unborn/reftable `HEAD` degrades conservatively to claiming the changed codes as before. A
-submodule is a single path in its superproject: it
+`git rm`, `git mv`), no extra git call runs. A matching receipt can still support a comparison
+when the staged evidence exceeds its size limit or the hook has no `HEAD` commit ID. Such a
+comparison uses the status codes alone. A submodule is a single path in its superproject. It
 shows ` M` once its tracked content changes, and nothing finer. Files that are only untracked
 inside a submodule are left out (`--ignore-submodules=untracked`). Scanning large submodules
 for them took one measured repository from 20 ms to 5.5 s, far past the budget, and a
@@ -1661,7 +1669,12 @@ when its reduced reconcile has ended in time and half of the budget is left. It 
 aside by then, so a try that fails costs time and no snapshot. If hooks have found a full status due
 for ten minutes and none had the time to try it, the next command begins with it in place of the
 reduced one, once, and that can cost a snapshot. A full status that finishes in time returns the
-worktree to full scope. With hooks running at once, this schedule is only approximate. A hook takes
+worktree to full scope. An after hook with a receipt uses the recorded scope even if the breaker
+has tripped or recovered. A timeout on a pinned full status leaves an active cooldown in place.
+A valid snapshot with a different submodule set only sets a new
+baseline. A failed gitlink listing or a failed or different index read after reduced status
+leaves the hook without a snapshot. With hooks running at once, the breaker's
+schedule is only approximate. A hook takes
 the suggestion only when its hub said in an answer that it takes reduced snapshots, nothing in its
 environment points git at another repository or index, and the index exists. If the index then lists
 no submodule, both statuses look at the same files, and the same hook runs the full one. The breaker
@@ -2594,6 +2607,9 @@ On `modernc.org/sqlite`, with real concurrency:
 - A self-touch reuses a claim and never downgrades an `explicit` one. Under the worktree opt-in,
   automatic reuse and shell release use the checkout key. A replayed tool call does not extend an
   expiry or resurrect a revoked claim.
+- A shell post hook needs a matching receipt to request comparison. With a valid snapshot but
+  no receipt, or with a different snapshot scope, it only sets the baseline. A breaker change
+  between hooks does not switch the scope of a matching pair.
 - Exact SessionEnd releases the ended Execution's claims and revokes its parent-release credential
   once. `POST /v1/sessions/end` never allocates on exit, ends a top-level root and its active
   recursive `parent_id` descendants (including active grandchildren beneath an already-ended

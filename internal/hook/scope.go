@@ -8,14 +8,15 @@ import (
 )
 
 // shellRun is what the reconcile's worker shares with the hook while it runs: the worktree, when it
-// chose a full status, the index in which it found no submodule, and its status's Attempt. The hook
-// reads them for the worktree's breaker (ADR 018) when the deadline passes, as the worker may still
-// be waiting for git.
+// chose a full status, whether a receipt pinned it, the index in which it found no submodule, and
+// its status's Attempt. The hook reads them for the worktree's breaker (ADR 018) when the
+// deadline passes, as the worker may still be waiting for git.
 type shellRun struct {
 	mu           sync.Mutex
 	repo         gitinfo.Repo
 	full         time.Time // by the Runner's clock; zero while the status is not a full one
-	noSubmodules string    // names the index that it listed, if that has no submodule
+	fullPinned   bool
+	noSubmodules string // names the index that it listed, if that has no submodule
 	attempt      gitinfo.Attempt
 	// aside takes a write from the worker. The hook makes it while the worker goes on, so a slow
 	// disk does not hold the snapshot.
@@ -24,11 +25,11 @@ type shellRun struct {
 
 func (s *shellRun) setRepo(repo gitinfo.Repo) { s.mu.Lock(); s.repo = repo; s.mu.Unlock() }
 
-// setFull keeps the first time it is given, which is that of the choice.
-func (s *shellRun) setFull(at time.Time) {
+// setFull keeps the time and reason of the first choice to run a full status.
+func (s *shellRun) setFull(at time.Time, pinned bool) {
 	s.mu.Lock()
 	if s.full.IsZero() {
-		s.full = at
+		s.full, s.fullPinned = at, pinned
 	}
 	s.mu.Unlock()
 }

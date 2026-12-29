@@ -620,21 +620,8 @@ func stricter(a, b string) string {
 	return a
 }
 
-// sameWorktree is whether two worktree paths spell one directory. A path with a drive letter, a
-// network path and one with the \\?\ prefix are Windows ones: their separators, a trailing separator
-// and their case are folded, as Windows reads them. A POSIX path loses only a trailing slash, and
-// keeps its case and any backslash, which there is a character of a name, so it never matches a
-// Windows one. A verbatim \\?\ path stays distinct from a non-verbatim //?/ path, and a dot or a
-// space at the end of a name stays, because such a root names another directory than its sibling.
 func sameWorktree(a, b string) bool {
-	if windowsDisplay(a) || windowsDisplay(b) {
-		if windowsDisplay(a) != windowsDisplay(b) || isVerbatimDisplay(a) != isVerbatimDisplay(b) {
-			return false
-		}
-		fold := func(p string) string { return strings.TrimRight(strings.ReplaceAll(p, "\\", "/"), "/") }
-		return strings.EqualFold(fold(a), fold(b))
-	}
-	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+	return gitinfo.SameWorktree(a, b)
 }
 
 // normalizeExplicitPath folds Win32 trailing dots and spaces on an explicit claim's path in a

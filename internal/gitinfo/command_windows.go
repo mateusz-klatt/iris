@@ -84,20 +84,35 @@ func launch(cmd *exec.Cmd) (ended func(), err error) {
 // wait is cmd.Wait, but it does not outlast ctx. The deadline kills the launcher, and the real git
 // goes on with the pipe for its output, which cmd.Wait reads to its end. This stops cmd itself before
 // it gives up, because the process can end before os/exec does that. cmd's output is not to be read
-// then, because more can still come. A git that can't be stopped any more has ended by itself, and
-// its result counts.
+// then, because more can still come.
 func wait(ctx context.Context, cmd *exec.Cmd) error {
+	return waitForGit(ctx, cmd.Cancel, gitWaitResult(cmd))
+}
+
+func gitWaitResult(cmd *exec.Cmd) <-chan error {
+	ended := make(chan error, 1)
+	go func() {
+		defer close(ended)
+		ended <- cmd.Wait()
+	}()
+	return ended
+}
+
+func waitForGit(ctx context.Context, cancel func() error, ended <-chan error) error {
 	var err error
-	ended := make(chan struct{})
-	go func() { err = cmd.Wait(); close(ended) }()
 	select {
-	case <-ended:
+	case err = <-ended:
 	case <-ctx.Done():
-		if cmd.Cancel() == nil {
+		_ = cancel()
+		select {
+		case err = <-ended:
+		default:
 			return ctx.Err()
 		}
 	}
-	<-ended
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	return err
 }
 

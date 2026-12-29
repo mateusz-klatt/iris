@@ -78,7 +78,15 @@ func shellEvent(ev Event) bool {
 // session's remembered generation, so it reattaches a recovering session with proof (D9, #55),
 // and every way it fails open is recorded for doctor (D3, rule 6). Gap review A17.
 func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output {
+	// Set the stage before clearance and the shell worker. Either deadline can
+	// expire before the worker starts, and doctor needs to know which check was lost.
+	state.at("shell repository")
 	allow := Encode(ev, Decision{Action: ActionAllow})
+	if ev.Kind == KindPreTool {
+		// Invalidate first, in Run's worker and within its outer deadline. The
+		// shell budget may be spent before its own worker gets to run.
+		r.clearShellWitness(ctx, ev)
+	}
 	hub, ok := r.Hub.(shellHub)
 	if !ok {
 		return allow
@@ -90,7 +98,12 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 	}
 	ctx, cancel := timeout(ctx, budget)
 	defer cancel()
-	ctx, git := gitinfo.WithStopper(ctx)
+	var git interface{ Stop() }
+	if r.shellStopper == nil {
+		ctx, git = gitinfo.WithStopper(ctx)
+	} else {
+		ctx, git = r.shellStopper(ctx)
+	}
 	// settle records only the first outcome. When the budget runs out, the git status or hub
 	// call it interrupts fails too, and that failure is the budget's, not a broken hook's:
 	// otherwise it could land first or overwrite the budget's entry, and doctor would call a
@@ -119,10 +132,6 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 	// The worker puts its output aside before it says that it is done, so no deadline can come in
 	// between and lose it.
 	answer := func(out Output) { state.answered(out); close(done) }
-	// The first stage is set before the goroutine starts. On a loaded machine the budget can run
-	// out before the goroutine first runs, and a budget spent at no stage would read as a broken
-	// hook instead of a slow one.
-	state.at("shell repository")
 	// Close shellFinished when the worker returns, including after the parent has already
 	// answered. A test waits there so cleanup cannot race a publish that follows a stalled
 	// breaker write. Production leaves the field nil.
@@ -138,9 +147,13 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 				answer(settle(failPanicShell, allow))
 			}
 		}()
+		var call shellCall
+		if ev.Kind != KindPreTool {
+			call.witness, call.hasWitness = r.takeShellWitness(ctx, ev)
+		}
 		repo, err := r.repoFor(ev)
 		if errors.Is(err, gitinfo.ErrNotRepo) {
-			answer(allow) // outside a worktree the hook does nothing (D3, rule 5)
+			answer(allow) // outside a worktree there is no shell reconciliation (D3, rule 5)
 			return
 		}
 		if err != nil {
@@ -155,7 +168,8 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		if wantAttention {
 			rev = r.toldRevision(ctx, ev)
 		}
-		out, fromGit, err := r.shell(ctx, hub, ev, repo, state, run)
+		call.attempt = r.newRegistrationAttempt(ctx, state, ev, "shell session")
+		out, fromGit, err := r.shell(ctx, hub, ev, repo, state, run, call)
 		if fromGit {
 			// A failed git status fails open without the hub's context.
 			answer(settle(err, allow))
@@ -278,33 +292,38 @@ func (r Runner) snapshot(ctx context.Context, state *runState, repo *gitinfo.Rep
 	return taken, nil
 }
 
-// shellPhase is a snapshot's kind: a baseline before the command, a comparison after it.
-func shellPhase(ev Event) string {
-	if ev.Kind == KindPreTool {
-		return "before"
-	}
-	return "after"
-}
-
 // shellCall is what one hook has for its shell reconcile, whichever scope that runs in.
 type shellCall struct {
-	phase   string
 	attempt *registrationAttempt
-	// witness is what the hook before the command left. It can be taken only once.
+	// witness is the receipt for the baseline the hook before the command sent.
 	witness    shellWitness
 	hasWitness bool
 	// session is set once this hook has registered in a call of its own.
 	session *hubclient.SessionResponse
 }
 
-func (r Runner) newShellCall(ctx context.Context, state *runState, ev Event) shellCall {
-	call := shellCall{phase: shellPhase(ev), attempt: r.newRegistrationAttempt(ctx, state, ev, "shell session")}
-	if call.phase == "before" {
-		r.clearShellWitness(ctx, ev)
-	} else {
-		call.witness, call.hasWitness = r.takeShellWitness(ctx, ev)
+// shellEvidence decides whether the snapshot can be compared once its scope and registration
+// proof are known. A one-call request can use the session's generation when there is no
+// exact Execution ID for that generation.
+func (r Runner) shellEvidence(ctx context.Context, ev Event, repo gitinfo.Repo, scopeKey, executionID string, generation int, snapshot map[string]string, call shellCall) (string, stagedCheck) {
+	if !call.hasWitness || call.witness.ScopeKey != scopeKey || !call.witness.fits(ev, repo, executionID, generation) {
+		return "before", stagedCheck{}
 	}
-	return call
+	staged := r.verifyStagedAfter(ctx, repo, snapshot, call.witness)
+	return "after", staged
+}
+
+// keepShellReceipt runs only after a successful snapshot and its local admission checks.
+// Shared checkouts can give the same answer as a saved baseline. A named foreign checkout
+// can be ruled out when there is no worktree ID for the hub to resolve as an alias.
+func (r Runner) keepShellReceipt(ctx context.Context, ev Event, repo gitinfo.Repo, scopeKey string, sess hubclient.SessionResponse, snapshot map[string]string) {
+	if ev.Kind != KindPreTool || ctx.Err() != nil {
+		return
+	}
+	if sess.Worktree != "" && repo.WorktreeID == "" && !gitinfo.SameWorktree(sess.Worktree, repo.Worktree) {
+		return
+	}
+	r.recordShellWitness(ctx, ev, repo, scopeKey, sess.ExecutionID, sess.Generation, snapshot)
 }
 
 // shellFull reconciles a shell call in full scope. A hub that can takes the snapshot in one
@@ -314,22 +333,25 @@ func (r Runner) newShellCall(ctx context.Context, state *runState, ev Event) she
 // registered already goes on with that session.
 // fromGit says that err came from git status rather than the hub.
 func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, call shellCall) (out hubclient.CheckResponse, fromGit bool, err error) {
-	run.setFull(r.now())
-	phase, attempt, witness, hasWitness := call.phase, call.attempt, call.witness, call.hasWitness
+	run.setFull(r.now(), call.hasWitness && call.witness.ScopeKey == "")
+	attempt := call.attempt
 	var taken map[string]string
+	var tookSnapshot bool
 	if combined, ok := hub.(sessionShellHub); ok && call.session == nil {
 		state.at("shell status")
 		if taken, err = r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
+		tookSnapshot = true
 		if err = r.fullSucceeded(ctx, state, repo, run); err != nil {
 			return out, false, err
 		}
 		state.at("shell session")
-		out, err = r.reconcileSessionWithAttempt(ctx, state, combined, ev, repo, phase, taken, attempt, witness, hasWitness)
+		out, err = r.reconcileSession(ctx, state, combined, ev, repo, taken, call)
 		// A lost answer may also be an older hub's to a request with no Execution, so the
 		// separate calls decide; they handle a real loss as an edit does. A local veto never falls back.
-		if err == nil || attempt.vetoed || (!hubclient.IsCode(err, "lost") && !hubclient.IsCode(err, "bad_request") && !hubclient.IsCode(err, "not_found")) {
+		if err != errShellNeedsRegistration && (err == nil || attempt.vetoed ||
+			(!hubclient.IsCode(err, "lost") && !hubclient.IsCode(err, "bad_request") && !hubclient.IsCode(err, "not_found"))) {
 			return out, false, err
 		}
 	}
@@ -342,7 +364,7 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		call.session = &registered
 	}
 	sess := call.session
-	if taken == nil {
+	if !tookSnapshot {
 		state.at("shell status")
 		if taken, err = r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
@@ -355,44 +377,35 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		return out, false, admitErr
 	}
 	r.learnScope(sess.Capabilities)
-	req := reconcileRequest(sess.ExecutionID, sess.Generation, phase, taken, repo)
-	if phase == "after" {
-		staged := r.verifyStagedAfter(ctx, ev, repo, "", sess.ExecutionID, sess.Generation, taken, witness, hasWitness)
-		req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
-	}
+	kind, staged := r.shellEvidence(ctx, ev, repo, "", sess.ExecutionID, sess.Generation, taken, call)
+	req := reconcileRequest(sess.ExecutionID, sess.Generation, kind, taken, repo)
+	req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
 	state.at("shell reconcile")
 	out, err = hub.Reconcile(ctx, req)
 	if err == nil {
 		if err = checkEndedRegistration(state, ev, r.memory(), attempt.endedFloor, sess.Generation); err != nil {
 			return out, false, err
 		}
-		if phase == "before" {
-			r.recordShellWitness(ctx, ev, repo, "", sess.ExecutionID, sess.Generation, taken)
-		}
+		r.keepShellReceipt(ctx, ev, repo, "", *sess, taken)
 	}
 	return out, false, err
 }
 
-// reconcileSession is the one-call form. The generation the hub answers with is remembered as
-// the session's next proof, as a registration's is, and so is whether the hub takes reduced
-// snapshots.
-func (r Runner) reconcileSession(ctx context.Context, state *runState, hub sessionShellHub, ev Event, repo gitinfo.Repo, phase string, snapshot map[string]string) (hubclient.CheckResponse, error) {
-	return r.reconcileSessionWithAttempt(ctx, state, hub, ev, repo, phase, snapshot, nil, shellWitness{}, false)
-}
+var errShellNeedsRegistration = errors.New("shell receipt needs separate registration")
 
-func (r Runner) reconcileSessionWithAttempt(ctx context.Context, state *runState, hub sessionShellHub, ev Event, repo gitinfo.Repo, phase string, snapshot map[string]string, attempt *registrationAttempt, witness shellWitness, hasWitness bool) (hubclient.CheckResponse, error) {
-	if attempt == nil {
-		attempt = r.newRegistrationAttempt(ctx, state, ev, "shell session")
-	}
+// shellSessionRequest builds either combined request. If local proof trails the receipt,
+// a separate registration must confirm the Execution ID and generation before comparing.
+func (r Runner) shellSessionRequest(ctx context.Context, ev Event, repo gitinfo.Repo, scopeKey string, snapshot map[string]string, call shellCall) (hubclient.ShellSessionRequest, error) {
+	attempt := call.attempt
 	sessionReq, hostErr := r.sessionReq(ev, repo)
 	generation, endedThrough, err := attempt.preInspect(ctx, 0)
 	if err != nil {
-		return hubclient.CheckResponse{}, err
+		return hubclient.ShellSessionRequest{}, err
 	}
 	if hostErr != nil {
-		return hubclient.CheckResponse{}, hostErr
+		return hubclient.ShellSessionRequest{}, hostErr
 	}
-	req := hubclient.ShellSessionRequest{SessionRequest: sessionReq, Kind: phase, Status: snapshot}
+	req := hubclient.ShellSessionRequest{SessionRequest: sessionReq, Status: snapshot}
 	req.SuccessionProof = attempt.successionEnabled
 	attempt.sentGen = generation
 	req.Generation = generation
@@ -403,10 +416,24 @@ func (r Runner) reconcileSessionWithAttempt(ctx context.Context, state *runState
 	if req.Generation == 0 {
 		req.RetryGeneration = max(attempt.genFloor, endedThrough)
 	}
-	if phase == "after" {
-		staged := r.verifyStagedAfter(ctx, ev, repo, "", exactExecutionID(attempt), req.Generation, snapshot, witness, hasWitness)
-		req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
+	if call.hasWitness && call.witness.ScopeKey == scopeKey &&
+		call.witness.Generation > endedThrough && req.Generation < call.witness.Generation {
+		return hubclient.ShellSessionRequest{}, errShellNeedsRegistration
 	}
+	kind, staged := r.shellEvidence(ctx, ev, repo, scopeKey, exactExecutionID(attempt, req.Generation), req.Generation, snapshot, call)
+	req.Kind, req.StagedVerified, req.StagedChanged = kind, staged.verified, staged.changed
+	return req, nil
+}
+
+// reconcileSession is the one-call form. The generation the hub answers with is remembered as
+// the session's next proof, as a registration's is, and so is whether the hub takes reduced
+// snapshots.
+func (r Runner) reconcileSession(ctx context.Context, state *runState, hub sessionShellHub, ev Event, repo gitinfo.Repo, snapshot map[string]string, call shellCall) (hubclient.CheckResponse, error) {
+	req, err := r.shellSessionRequest(ctx, ev, repo, "", snapshot, call)
+	if err != nil {
+		return hubclient.CheckResponse{}, err
+	}
+	attempt := call.attempt
 	res, err := hub.ReconcileSession(ctx, req)
 	_, err = attempt.admitReply(ctx, res.Session, err, req.Generation == 0, false)
 	if !attempt.vetoed {
@@ -419,9 +446,7 @@ func (r Runner) reconcileSessionWithAttempt(ctx context.Context, state *runState
 		return hubclient.CheckResponse{}, admitErr
 	}
 	r.answered(ctx, ev, res)
-	if phase == "before" {
-		r.recordShellWitness(ctx, ev, repo, "", res.Session.ExecutionID, res.Session.Generation, snapshot)
-	}
+	r.keepShellReceipt(ctx, ev, repo, "", res.Session, snapshot)
 	return res.CheckResponse, nil
 }
 
