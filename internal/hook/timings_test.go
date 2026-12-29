@@ -32,6 +32,19 @@ type loggedFailure struct {
 	rawTimings json.RawMessage
 }
 
+type holdErrorTransport struct {
+	base    http.RoundTripper
+	release <-chan struct{}
+}
+
+func (t holdErrorTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := t.base.RoundTrip(req)
+	if err != nil {
+		<-t.release
+	}
+	return res, err
+}
+
 // phaseWaitHub wraps a real *hubclient.Client and closes reached once the
 // request's own Timings tracker records wantPhase (for example PhaseFirstByte).
 type phaseWaitHub struct {
@@ -243,6 +256,10 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		logged := make(chan struct{})
 		runDone := make(chan struct{})
 		reached := make(chan struct{})
+		releaseErr := make(chan struct{})
+		var errOnce sync.Once
+		unblockErr := func() { errOnce.Do(func() { close(releaseErr) }) }
+		defer unblockErr()
 		stopFire := make(chan struct{})
 		defer close(stopFire)
 		fire := make(chan time.Time, 1)
@@ -255,6 +272,10 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 			case <-stopFire:
 			}
 		}()
+		baseTransport := srv.Client().Transport
+		if baseTransport == nil {
+			baseTransport = http.DefaultTransport
+		}
 		hub := &phaseWaitHub{
 			Client: &hubclient.Client{
 				Config: hubclient.EnvConfig{
@@ -262,7 +283,7 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 					FlagTokenFile: token,
 					Getenv:        func(string) string { return "" },
 				}.Load(),
-				HTTP: srv.Client(),
+				HTTP: &http.Client{Transport: holdErrorTransport{base: baseTransport, release: releaseErr}},
 			},
 			wantPhase: hubclient.PhaseFirstByte,
 			reached:   reached,
@@ -287,6 +308,7 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 			runFinished: runDone,
 		}
 		out := r.Run()
+		unblockErr()
 		assertAllow(t, ClientClaude, out)
 		for name, ch := range map[string]chan struct{}{
 			"first_byte trace": reached,
@@ -337,10 +359,20 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		reached := make(chan struct{})
 		var afterFn func(time.Duration) <-chan time.Time
 		var settlingFn func(bool)
+		var shellTimeoutFn func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 		releaseSettle := make(chan struct{})
 		var settleOnce sync.Once
 		unblockSettle := func() { settleOnce.Do(func() { close(releaseSettle) }) }
 		defer unblockSettle()
+		detachedCh := make(chan context.CancelFunc, 1)
+		cancelDetached := func() {
+			select {
+			case c := <-detachedCh:
+				c()
+			default:
+			}
+		}
+		defer cancelDetached()
 		if fireOuterOnWrite {
 			stopFire := make(chan struct{})
 			defer close(stopFire)
@@ -355,11 +387,18 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 				}
 			}()
 			afterFn = func(time.Duration) <-chan time.Time { return fire }
-			// Hold shell settlement until Run captures the outer deadline.
+			// Hold shell settlement and detach the hedged request context from
+			// Run's cancel until Run has logged its snapshot, so freeze/resumeLocal
+			// cannot contend with Snapshot() while keeping HedgedClient intact.
 			settlingFn = func(first bool) {
 				if first {
 					<-releaseSettle
 				}
+			}
+			shellTimeoutFn = func(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+				sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), d)
+				detachedCh <- scancel
+				return sctx, func() {}
 			}
 		} else {
 			afterFn = func(time.Duration) <-chan time.Time { return nil }
@@ -397,12 +436,14 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 			Hub:           hub,
 			ShellDeadline: shellDeadline,
 			after:         afterFn,
+			shellTimeout:  shellTimeoutFn,
 			settling:      settlingFn,
 			logged:        func() { close(logged) },
 			shellFinished: shellDone,
 			runFinished:   runDone,
 		}
 		out := r.Run()
+		cancelDetached()
 		unblockSettle()
 		assertAllow(t, ClientClaude, out)
 		for name, ch := range map[string]chan struct{}{
