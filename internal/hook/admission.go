@@ -322,7 +322,7 @@ func (a *registrationAttempt) admitReply(ctx context.Context, sess hubclient.Ses
 			return false, err
 		}
 		checkedErr := a.recheckEndedOnHubError(ctx, proofless, err)
-		if allowRetry && !a.vetoed && !a.retryUsed && hubclient.IsCode(checkedErr, "lost") && a.sentGen > 0 && a.ev.Kind != KindSessionEnd {
+		if allowRetry && !a.vetoed && !a.retryUsed && hubclient.IsCode(checkedErr, "lost") && !isSupersededProcess(checkedErr) && a.sentGen > 0 && a.ev.Kind != KindSessionEnd {
 			return true, checkedErr
 		}
 		return false, checkedErr

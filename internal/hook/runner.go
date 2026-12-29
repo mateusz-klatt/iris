@@ -645,7 +645,7 @@ const supersededProcessRefused = "Iris: another conversation took over this clie
 
 func isSupersededProcess(err error) bool {
 	var hubErr *hubclient.Error
-	return errors.As(err, &hubErr) && hubErr.HasSupersededProcessReason()
+	return errors.As(err, &hubErr) && hubErr.Code == "lost" && hubErr.HasSupersededProcessReason()
 }
 
 // checkRestoreFloor distinguishes a refused retry from recovery without proof. The latter

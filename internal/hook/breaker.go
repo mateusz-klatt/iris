@@ -608,6 +608,8 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 		// The hub was rolled back or never had the route: forget the capability, send nothing.
 		m.SetCapable(r.hubURL(), false)
 		return out, false, err
+	case isSupersededProcess(err):
+		return out, false, err
 	case hubclient.IsCode(err, "lost"):
 		// The session's proof is repaired as a registration repairs it, carrying the same floors
 		// and retry budget, and this snapshot is dropped.

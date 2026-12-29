@@ -403,7 +403,7 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		}
 		// A lost answer may also be an older hub's to a request with no Execution, so the
 		// separate calls decide; they handle a real loss as an edit does. A local veto never falls back.
-		if err != errShellNeedsRegistration && (err == nil || attempt.vetoed ||
+		if err != errShellNeedsRegistration && (err == nil || attempt.vetoed || isSupersededProcess(err) ||
 			(!hubclient.IsCode(err, "lost") && !hubclient.IsCode(err, "bad_request") && !hubclient.IsCode(err, "not_found"))) {
 			return out, false, err
 		}

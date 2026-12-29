@@ -309,3 +309,117 @@ func TestAntigravityMissingOrForeignParentFailsOpen(t *testing.T) {
 		})
 	}
 }
+
+type countedSupersededHub struct {
+	err       error
+	reconcile int
+	register  int
+	scoped    int
+}
+
+func (h *countedSupersededHub) RegisterSession(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+	h.register++
+	return hubclient.SessionResponse{}, h.err
+}
+func (h *countedSupersededHub) Touch(context.Context, hubclient.TouchRequest) (hubclient.TouchResponse, error) {
+	return hubclient.TouchResponse{}, h.err
+}
+func (*countedSupersededHub) EndExecution(context.Context, string, int) error { return nil }
+func (h *countedSupersededHub) Reconcile(context.Context, hubclient.ReconcileRequest) (hubclient.CheckResponse, error) {
+	h.register++
+	return hubclient.CheckResponse{}, h.err
+}
+func (h *countedSupersededHub) ReconcileSession(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error) {
+	h.reconcile++
+	return hubclient.ShellResponse{}, h.err
+}
+func (h *countedSupersededHub) ReconcileScoped(context.Context, hubclient.ScopedRequest) (hubclient.CheckResponse, error) {
+	h.register++
+	return hubclient.CheckResponse{}, h.err
+}
+func (h *countedSupersededHub) ReconcileScopedSession(context.Context, hubclient.ScopedSessionRequest) (hubclient.ShellResponse, error) {
+	h.scoped++
+	return hubclient.ShellResponse{}, h.err
+}
+
+func TestSupersededProcessStopsFallbackRepairAndRetry(t *testing.T) {
+	supersededErr := &hubclient.Error{
+		Code:    "lost",
+		Message: "a newer session is active on this client process",
+		Details: json.RawMessage(`{"reason":"superseded_process","highest_generation":1}`),
+	}
+	wrongCodeErr := &hubclient.Error{
+		Code:    "bad_request",
+		Message: "not lost",
+		Details: json.RawMessage(`{"reason":"superseded_process"}`),
+	}
+	genericLostErr := &hubclient.Error{
+		Code:    "lost",
+		Message: "session generation no longer exists",
+		Details: json.RawMessage(`{"highest_generation":2}`),
+	}
+	if !isSupersededProcess(supersededErr) || isSupersededProcess(wrongCodeErr) || isSupersededProcess(genericLostErr) {
+		t.Fatalf("isSupersededProcess failed code+reason check")
+	}
+
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.ToSlash(t.TempDir())
+	repo := gitinfo.Repo{Worktree: root, RootCommit: "abc", Branch: "main"}
+	ev := Event{Client: ClientAntigravity, Kind: KindPreTool, ToolClass: ClassShell, SessionID: "conv-old", CWD: root}
+
+	// 1. shellFull must not fall back to RegisterSession on typed superseded_process.
+	fullHub := &countedSupersededHub{err: supersededErr}
+	r := Runner{
+		ClientName: "antigravity",
+		EventName:  "PreToolUse",
+		Getenv: func(k string) string {
+			if k == "IRIS_TOKEN_FILE" {
+				return token
+			}
+			return ""
+		},
+		Find: func(string) (gitinfo.Repo, error) { return repo, nil },
+		Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+			return map[string]string{}, nil
+		},
+		Host:          func() string { return "test-host" },
+		Hub:           fullHub,
+		ShellDeadline: time.Second,
+		Deadline:      time.Second,
+	}.withHubProfile()
+	state := &runState{}
+	run := &shellRun{aside: make(chan func(), 3)}
+	_, _, err := r.shellFull(t.Context(), fullHub, ev, repo, state, run, shellCall{attempt: r.newRegistrationAttempt(t.Context(), state, ev, "shell session")})
+	if !isSupersededProcess(err) || fullHub.reconcile != 1 || fullHub.register != 0 {
+		t.Fatalf("shellFull err=%v reconcile=%d register=%d; want 1 reconcile and 0 fallback RPCs", err, fullHub.reconcile, fullHub.register)
+	}
+
+	// 2. shellReduced (breaker.go) must not issue a repair RegisterSession on typed superseded_process.
+	scopedHub := &countedSupersededHub{err: supersededErr}
+	repo.GitDir = filepath.Join(root, ".git")
+	r.Hub = scopedHub
+	sm, _ := r.scopeMemory()
+	sm.SetCapable(r.hubURL(), true)
+	r.IndexID = func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{Size: 1}, nil }
+	r.Gitlinks = func(context.Context, string) ([]string, error) { return []string{"sub"}, nil }
+	_, _, err = r.shellReduced(t.Context(), scopedHub, scopedHub, ev, repo, state, run, shellCall{attempt: r.newRegistrationAttempt(t.Context(), state, ev, "shell session")})
+	if !isSupersededProcess(err) || scopedHub.scoped != 1 || scopedHub.register != 0 {
+		t.Fatalf("shellReduced err=%v scoped=%d register=%d; want 1 scoped and 0 repair RPCs", err, scopedHub.scoped, scopedHub.register)
+	}
+
+	// 3. admitReply must not retry typed superseded_process, while generic positive-gen lost still retries.
+	a := r.newRegistrationAttempt(t.Context(), state, ev, "session")
+	a.sentGen = 1
+	retry, outErr := a.admitReply(t.Context(), hubclient.SessionResponse{}, supersededErr, false, true)
+	if retry || !isSupersededProcess(outErr) {
+		t.Fatalf("admitReply superseded_process = retry:%t err:%v; want retry=false", retry, outErr)
+	}
+	retry, outErr = a.admitReply(t.Context(), hubclient.SessionResponse{}, genericLostErr, false, true)
+	if !retry || outErr != genericLostErr {
+		t.Fatalf("admitReply generic lost = retry:%t err:%v; want retry=true", retry, outErr)
+	}
+}
