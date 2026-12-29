@@ -186,6 +186,46 @@ func TestRecentVisibleMailKeepsTheNewestInsertionWindow(t *testing.T) {
 	}
 }
 
+func TestRecentMemberMailKeepsTheNewestDistinctArrivalsAcrossGrants(t *testing.T) {
+	s, sender, origin, _, recipient := crossRepo(t)
+	local, other := thirdReadRepository(t, s, "local-window")
+	member := createTestConsoleAccount(t, s, "Window reader", "member")
+	giveReadGrant(t, s, member, origin["repository_id"].(string), "ro")
+	giveReadGrant(t, s, member, recipient["repository_id"].(string), "rw")
+	giveReadGrant(t, s, member, other["repository_id"].(string), "ro")
+	clock := s.clock.(*fakeClock)
+
+	// Each of the first two grants sees more than a full window of the same messages.
+	// The third grant contributes one older message, still inside the merged window.
+	const earlierShared = 4
+	var shared []string
+	var older string
+	for i := range recentVisibleMailLimit + earlierShared - 1 {
+		if i == earlierShared {
+			sent := call(t, s, "messages", sendTo(local, "local", "only in the third repository", agentName(other)))
+			older = sent["message_id"].(string)
+			clock.wall = clock.wall.Add(-time.Minute)
+		}
+		sent := call(t, s, "messages", sendTo(sender, fmt.Sprintf("shared-%d", i), "visible through two grants", agentName(recipient)))
+		shared = append(shared, sent["message_id"].(string))
+	}
+	want := append([]string{older}, shared[earlierShared:]...)
+	slices.Reverse(want)
+
+	principal := readConsolePrincipal(t, s, member)
+	recent := accountRead(t, s, principal, "ui_overview", Request{})["recent_mail"].([]map[string]any)
+	got := make([]string, 0, len(recent))
+	for _, row := range recent {
+		got = append(got, row["id"].(string))
+		if _, present := row["seq"]; present {
+			t.Errorf("member received an arrival sequence: %v", row)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("recent mail IDs = %v, want %v", got, want)
+	}
+}
+
 // A member's overview says nothing about mail that they may not see, not even how much of it lies
 // between two messages that they do see (ADR 048). An operator sees all mail and keeps the row number,
 // for a page still open from before visible_mail.
@@ -345,37 +385,12 @@ func assertLastSentIsOneMessageRead(t *testing.T, s *Store) {
 	}
 }
 
-// The arrival window is a reverse rowid read of a fixed number of messages,
-// then a join of that page. EXPLAIN QUERY PLAN only says SCAN for that walk.
-// The bytecode starts at the last row and stops after the limit, so it does
-// not sort the table and does not read every message. An operator predicate
-// is true, with no delivery scan beside it.
+// An unscoped operator's arrival window walks a fixed number of rowids before joining
+// the sender information. EXPLAIN QUERY PLAN shows SCAN for that bounded reverse walk.
 func TestRecentVisibleMailPlanIsABoundedRowidRead(t *testing.T) {
 	s, _, _ := testStore(t)
-	_, joined := session(t, s, 1)
-	repo := joined["repository_id"].(string)
-	q := recentVisibleMailQuery("1=1", "1=1")
+	q := recentVisibleMailQuery("1=1", recentOperatorWindowSQL)
 	assertBoundedRowidWindow(t, s, q, []any{recentVisibleMailLimit})
-	if strings.Contains(q, "OR EXISTS") {
-		t.Fatalf("operator recent mail still has a redundant delivery predicate: %s", q)
-	}
-
-	member := createTestConsoleAccount(t, s, "Plan member", "member")
-	giveReadGrant(t, s, member, repo, "ro")
-	var memberSQL string
-	var memberArgs []any
-	if err := s.transact(context.Background(), func(tx *transaction) error {
-		tx.console = &member
-		visible, visibleArgs := tx.recentMailVisibleSQL()
-		senderScope, senderArgs := tx.repositoryVisibleSQL("a.repository_id")
-		memberSQL = recentVisibleMailQuery(senderScope, visible)
-		memberArgs = append(append(append([]any{}, senderArgs...), senderArgs...), senderArgs...)
-		memberArgs = append(append(memberArgs, visibleArgs...), recentVisibleMailLimit)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	assertBoundedRowidWindow(t, s, memberSQL, memberArgs)
 }
 
 func assertBoundedRowidWindow(t *testing.T, s *Store, query string, args []any) {

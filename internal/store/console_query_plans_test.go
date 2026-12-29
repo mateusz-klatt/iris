@@ -324,10 +324,8 @@ func TestThreadsSplitPreservesVariantsTitlesParticipantsAuthorsUnreadAndCursor(t
 	}
 }
 
-// The participant filter shows a reader the threads of one participant's own mail, sent or received,
-// and reads nothing but that mail. Reading every message and every delivery first made the console's
-// default view, mail with "human", take a third of a second. Received mail comes from a list of the
-// mailboxes that the reader may see, so access is asked for once and not for every delivery (#778).
+// The participant filter uses participant indexes for the unscoped operator and repository scope
+// indexes for the member. Each view retains its author and recipient rules.
 func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 	tr := &sqlTracer{}
 	s, err := openDatabase(t.TempDir()+"/participant.db", newSyncFakeClock(time.Unix(1800000000, 0)), registerTraceDriver(tr))
@@ -389,16 +387,23 @@ func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 					continue
 				}
 				filtered++
-				plan := strings.Join(consoleExplainLines(t, s.db, st.SQL, st.Args), "\n")
-				for _, whole := range []string{"SCAN mm", "SCAN d", "SCAN e"} {
+				lines := consoleExplainLines(t, s.db, st.SQL, st.Args)
+				plan := strings.Join(lines, "\n")
+				for _, whole := range []string{"SCAN mm", "SCAN d", "SCAN e", "SCAN msg_scope"} {
 					if strings.Contains(plan, whole) {
 						t.Errorf("%s of %s for the %s reads a whole table:\n%s", name, c.agent, c.reader.Role, plan)
 					}
 				}
-				for _, own := range []string{"execution_agent (agent_id=?)", "(sender_execution_id=?)", "(recipient_agent_id=?)\nLIST SUBQUERY "} {
-					if !strings.Contains(plan, own) {
-						t.Errorf("%s of %s for the %s does not start at the participant, no %q:\n%s", name, c.agent, c.reader.Role, own, plan)
+				if c.reader.Role == "operator" {
+					for _, own := range []string{"execution_agent (agent_id=?)", "(sender_execution_id=?)", "(recipient_agent_id=?)\nLIST SUBQUERY "} {
+						if !strings.Contains(plan, own) {
+							t.Errorf("%s of %s does not start at the participant, no %q:\n%s", name, c.agent, own, plan)
+						}
 					}
+				} else if !slices.ContainsFunc(lines, func(line string) bool {
+					return strings.HasPrefix(line, "SEARCH msg_scope ") && strings.Contains(line, "message_scope_") && strings.Contains(line, "(repository_id=?")
+				}) {
+					t.Errorf("%s of %s does not seek the member's message scopes:\n%s", name, c.agent, plan)
 				}
 			}
 			if filtered != 1 {

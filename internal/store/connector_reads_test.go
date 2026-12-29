@@ -464,7 +464,7 @@ func TestConnectorFleetUnreadQueryUsesOnlyVisibilityArguments(t *testing.T) {
 		t.Fatal("fleet failed to count visible human mail", err)
 	}
 	records := tracer.snapshot()
-	i := slices.IndexFunc(records, func(r sqlStatementRecord) bool { return strings.HasPrefix(r.SQL, overviewHumanUnreadSQL) })
+	i := slices.IndexFunc(records, func(r sqlStatementRecord) bool { return strings.HasPrefix(r.SQL, overviewMemberHumanUnreadSQL) })
 	if i < 0 || !slices.Equal(records[i].Args, []any{f.account.ID}) {
 		t.Fatal("human unread query received arguments beyond its visibility predicate")
 	}
@@ -575,7 +575,7 @@ func TestCanceledConnectorProjectionReturnsNoPartialData(t *testing.T) {
 		req       Request
 	}{
 		{"ui_overview", "FROM Repository r WHERE", Request{ConnectorIdentityOnly: true}},
-		{"ui_thread", "SELECT COUNT(*) FROM Message m WHERE m.thread_id=", Request{Key: "unknown"}},
+		{"ui_thread", " WHERE m.thread_id=?", Request{Key: "unknown"}},
 	} {
 		ctx, cancel := context.WithCancel(t.Context())
 		tracer.setQueryHook(func(q string) {

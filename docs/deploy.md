@@ -351,6 +351,17 @@ re-announcement of still-pending attention on upgrade and on each switch between
 schema-`51` hub (already-acknowledged mail is not re-announced). As with every migration, keep the
 pre-deploy backup from step 3 as the primary rollback path.
 
+Migration 052 ([ADR 048](adr/048-hidden-mail-signals.md#4-one-table-says-which-repository-sees-which-message-built-migration-052))
+adds `MessageScope` and `MessageArrival`. Database triggers maintain the repository visibility
+and arrival order when v1.9.4 writes to the migrated database. The compatibility test exercises
+migration, an older writer, and return to the new store on one scratch database, using the store
+built from the pinned v1.9.4 tag. Before relying on image-only rollback, rehearse the same switch
+with the signed release image on a disposable database copy. Send mail and claim a file on the
+new image before switching. Check that v1.9.4 still blocks an overlapping claim, delivers the
+pending mail and omits the already acknowledged mail. Exercise sending, acknowledgment, forgetting
+and sweeping on v1.9.4, then check scope, arrival order and the pending inbox on the new image.
+Keep the pre-deploy backup as the primary rollback path.
+
 What this cannot do:
 
 - The checks tie the digest to the release workflow's run for the tag. They do not show that the

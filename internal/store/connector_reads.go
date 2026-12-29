@@ -122,9 +122,10 @@ func connectorFleetAgentsSQL(scope string) string {
 // same repository scope, so agents the account cannot read are never counted.
 const connectorAgentCountSQL = `SELECT COUNT(*) FROM Agent a WHERE ` + overviewAgentFilterSQL
 
-func (t *transaction) connectorThreadCount(id, visible string, args []any) (int, error) {
+func (t *transaction) connectorThreadCount(id, source string, sourceArgs []any) (int, error) {
 	var total int
-	if err := t.row("SELECT COUNT(*) FROM Message m WHERE m.thread_id=? AND "+visible, append([]any{id}, args...)...).Scan(&total); err != nil {
+	args := slices.Concat(sourceArgs, []any{id})
+	if err := t.row("SELECT COUNT(*) FROM "+source+" WHERE m.thread_id=?", args...).Scan(&total); err != nil {
 		return 0, err
 	}
 	if total == 0 {
@@ -133,11 +134,11 @@ func (t *transaction) connectorThreadCount(id, visible string, args []any) (int,
 	return total, nil
 }
 
-func connectorThreadPageSQL(visible string) string {
+func connectorThreadPageSQL(source string) string {
 	// Only the selected rowids reach the byte-budget window. octet_length reads
 	// the column sizes without copying subjects and bodies into the window.
 	return `WITH candidates AS MATERIALIZED (
- SELECT m.rowid FROM Message m WHERE m.thread_id=? AND ` + visible + ` ORDER BY m.created_ms,m.rowid LIMIT ? OFFSET ?
+ SELECT m.rowid FROM ` + source + ` WHERE m.thread_id=? ORDER BY m.created_ms,m.rowid LIMIT ? OFFSET ?
  ), sized AS (
  SELECT m.rowid,SUM(octet_length(m.subject)+octet_length(m.body)) OVER (ORDER BY m.created_ms,m.rowid) AS bytes
  FROM candidates CROSS JOIN Message m ON m.rowid=candidates.rowid

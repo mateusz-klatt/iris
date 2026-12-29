@@ -2,6 +2,8 @@ package store
 
 import "time"
 
+const messageScopeVersion = 52
+
 // migrateSchema applies schema and data upgrades within the caller's transaction.
 // Startup recovery and offline restore preparation run separately.
 func (t *transaction) migrateSchema(now func() time.Time) error {
@@ -274,6 +276,11 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 	}
 	if version < eventNumbersVersion {
 		if _, err := t.exec(eventNumbersSchema); err != nil {
+			return err
+		}
+	}
+	if version < messageScopeVersion {
+		if _, err := t.exec(messageScopeSchema); err != nil {
 			return err
 		}
 	}

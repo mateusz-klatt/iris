@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +15,10 @@ import (
 	"github.com/mateusz-klatt/iris/internal/compattest"
 )
 
-// TestCompatAnOlderHubWritesAndPrunesOnSchema51 verifies ADR 048 Test 7: v1.0.0 opens a schema-51
-// database, emits events with NULL agent_seq, lets delivery_attention_seq populate Delivery,
-// prunes older rows and sweeps. Returning to schema 51 repairs every NULL row, advances every
-// agent's marks to at least v1.0.0's high-water mark so cursors never go backwards, resets b's
-// stale cursor without losing pending mail, and resumes isolated per-agent numbering.
-func TestCompatAnOlderHubWritesAndPrunesOnSchema51(t *testing.T) {
+// TestCompatAnOlderHubWritesAndPrunes verifies ADR 048 Test 7. A v1.0.0 hub opens the current
+// schema, delivers mail, prunes events and sweeps. The new hub then repairs the per-agent cursors
+// without losing pending mail. The older writer also maintains MessageScope through its triggers.
+func TestCompatAnOlderHubWritesAndPrunes(t *testing.T) {
 	bin := compattest.BuildPackageDriver(t, compattest.RepoRoot(t), compattest.HistoricalRefs["v1.0.0"], "internal/store", "compat_event_numbers_driver_test.go")
 	s, clock, file := testStore(t)
 
@@ -94,6 +93,15 @@ func TestCompatAnOlderHubWritesAndPrunesOnSchema51(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
+
+	var message, originRepo, recipientRepo string
+	if err := reopened.db.QueryRow("SELECT m.id,m.repository_id,a.repository_id FROM Event ev"+
+		" JOIN Delivery d ON d.id=ev.object_id JOIN Message m ON m.id=d.message_id"+
+		" JOIN Agent a ON a.id=d.recipient_agent_id WHERE ev.seq=?", h.M3GlobalSeq).
+		Scan(&message, &originRepo, &recipientRepo); err != nil {
+		t.Fatal(err)
+	}
+	assertMessageScope(t, reopened.db, message, slices.Compact([]string{originRepo, recipientRepo})...)
 
 	var metaEpoch, featEpoch, remainingNull, m3AgentSeq, m3AttentionSeq, bHigh, bPruned int64
 	if err := reopened.db.QueryRow(`SELECT

@@ -130,7 +130,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = eventNumbersVersion
+const latestVersion = messageScopeVersion
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()
