@@ -207,12 +207,13 @@ func TestTheUnreadFilterStartsAtTheUnreadDeliveries(t *testing.T) {
 				t.Fatalf("%s, %s: %v", name, list, page)
 			}
 			plan := strings.Join(consoleExplainLines(t, s.db, statements[at].SQL, statements[at].Args), "\n") + "\n"
+			indexSeeks := strings.ReplaceAll(plan, " USING COVERING INDEX ", " USING INDEX ")
 			for _, want := range []string{
 				"SEARCH m USING INDEX message_thread (thread_id=?)",
 				"SEARCH pd USING INDEX person_delivery_account (account_id=? AND read_ms=?)",
 				"SEARCH d USING INDEX delivery_unacked_recipient (recipient_agent_id=?)",
 			} {
-				if !strings.Contains(plan, want) {
+				if !strings.Contains(indexSeeks, want) {
 					t.Errorf("%s, %s: no %q in\n%s", name, list, want, plan)
 				}
 			}
