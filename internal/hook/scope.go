@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -18,9 +19,18 @@ type shellRun struct {
 	fullPinned   bool
 	noSubmodules string // names the index that it listed, if that has no submodule
 	attempt      gitinfo.Attempt
-	// aside takes a write from the worker. The hook makes it while the worker goes on, so a slow
-	// disk does not hold the snapshot.
+	// aside holds at most a waiting note, a breaker reset and a capability update, in that order.
+	// The reconcile worker may submit all three without waiting for the writer.
 	aside chan func()
+	// learnScope is set by the reconcile worker after admitting a combined response. The
+	// worker queues it only after publishing the answer.
+	learnScope func()
+}
+
+func (s *shellRun) writeAside(ctx context.Context, write func()) {
+	if ctx.Err() == nil {
+		s.aside <- write
+	}
 }
 
 func (s *shellRun) setRepo(repo gitinfo.Repo) { s.mu.Lock(); s.repo = repo; s.mu.Unlock() }

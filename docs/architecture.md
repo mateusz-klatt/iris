@@ -1657,8 +1657,9 @@ whenever it starts. The first reduced snapshot after a start therefore only sets
 
 A worktree's breaker, a file beside the session memory, suggests the scope. It trips on four
 facts: a full status started with at least half the budget left, or right after its hook had listed
-the index and found no submodule; it had not passed the output cap; it was still running when the
-reconcile's own deadline passed; and the hook itself had not been cancelled. A status that passes
+the index and found no submodule; it had not passed the output cap; its attempt had recorded no
+completion when the reconcile deadline passed; and the hook itself had not been cancelled. A status
+that passes
 the 48 KiB stdout cap stops reading and records
 `git status output exceeds cap` in `hook-failures.log` instead of tripping the breaker or
 recording a bare `*exec.ExitError`; if the reconcile deadline passes first, that deadline takes
@@ -1669,9 +1670,14 @@ trip, and each one that fails doubles that time, up to ten minutes. A hook after
 when its reduced reconcile has ended in time and half of the budget is left. It has put its answer
 aside by then, so a try that fails costs time and no snapshot. If hooks have found a full status due
 for ten minutes and none had the time to try it, the next command begins with it in place of the
-reduced one, once, and that can cost a snapshot. A full status that finishes in time returns the
-worktree to full scope. An after hook with a receipt uses the recorded scope even if the breaker
-has tripped or recovered. A timeout on a pinned full status leaves an active cooldown in place.
+reduced one, once, and that can cost a snapshot. Either recovery try starts only after its booking
+is written. A full status that finishes in time returns the worktree to full scope. The waiting
+note belongs to one cooldown and updates a separate file. After a command, reading and updating the
+note and writing the reset can run beside the request. The hook stops waiting for them at the
+shell deadline. A combined reply publishes the session proof and saves any receipt before the hook
+sets aside its answer and updates the capability cache. An after hook with a receipt uses the recorded
+scope even if the breaker has tripped or recovered. A timeout on a pinned full status leaves an active
+cooldown in place.
 A valid snapshot with a different submodule set only sets a new
 baseline. A failed gitlink listing or a failed or different index read after reduced status
 leaves the hook without a snapshot. With hooks running at once, the breaker's

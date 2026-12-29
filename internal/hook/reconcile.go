@@ -91,7 +91,7 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 	if !ok {
 		return allow
 	}
-	parent, budget, run := ctx, r.shellLimit(), &shellRun{aside: make(chan func())}
+	parent, budget, run := ctx, r.shellLimit(), &shellRun{aside: make(chan func(), 3)}
 	timeout := r.shellTimeout
 	if timeout == nil {
 		timeout = context.WithTimeout
@@ -128,19 +128,39 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		}
 		return state.fail(err, out)
 	}
-	done := make(chan struct{})
-	// The worker puts its output aside before it says that it is done, so no deadline can come in
-	// between and lose it.
-	answer := func(out Output) { state.answered(out); close(done) }
-	// Close shellFinished when the worker returns, including after the parent has already
-	// answered. A test waits there so cleanup cannot race a publish that follows a stalled
-	// breaker write. Production leaves the field nil.
+	// The worker publishes the output even if an optional write still has to finish.
+	answer := state.answered
+	writesDone := make(chan struct{})
+	go func() {
+		defer close(writesDone)
+		for {
+			var write func()
+			select {
+			case write = <-run.aside:
+			case <-ctx.Done():
+			}
+			if write == nil || ctx.Err() != nil {
+				return
+			}
+			func() {
+				defer func() {
+					if recover() != nil {
+						state.observe(string(failPanicShell))
+					}
+				}()
+				write()
+			}()
+		}
+	}()
+	// Close shellFinished when the snapshot worker returns, even if an optional write is pending
+	// or the hook has already answered. Production leaves the field nil.
 	finished := r.shellFinished
 	if finished == nil {
 		finished = make(chan struct{})
 	}
 	go func() {
 		defer close(finished)
+		defer close(run.aside)
 		// Keep the same fail-open guarantee as the main hook, including dependency panics.
 		defer func() {
 			if recover() != nil {
@@ -216,16 +236,12 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		default:
 			answer(allow)
 		}
+		if run.learnScope != nil {
+			run.writeAside(ctx, run.learnScope)
+		}
 	}()
-	write := func() {}
 	select {
-	case write = <-run.aside:
-	case <-done:
-	case <-ctx.Done():
-	}
-	write()
-	select {
-	case <-done:
+	case <-writesDone:
 	case <-ctx.Done():
 	}
 	// An answer that is there counts, also one that came together with the end of the budget.
@@ -347,7 +363,11 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 			return out, false, err
 		}
 		state.at("shell session")
-		out, err = r.reconcileSession(ctx, state, combined, ev, repo, taken, call)
+		res, callErr := r.reconcileSession(ctx, state, combined, ev, repo, taken, call)
+		out, err = res.CheckResponse, callErr
+		if err == nil {
+			run.learnScope = func() { r.learnScope(res.Session.Capabilities) }
+		}
 		// A lost answer may also be an older hub's to a request with no Execution, so the
 		// separate calls decide; they handle a real loss as an edit does. A local veto never falls back.
 		if err != errShellNeedsRegistration && (err == nil || attempt.vetoed ||
@@ -425,13 +445,12 @@ func (r Runner) shellSessionRequest(ctx context.Context, ev Event, repo gitinfo.
 	return req, nil
 }
 
-// reconcileSession is the one-call form. The generation the hub answers with is remembered as
-// the session's next proof, as a registration's is, and so is whether the hub takes reduced
-// snapshots.
-func (r Runner) reconcileSession(ctx context.Context, state *runState, hub sessionShellHub, ev Event, repo gitinfo.Repo, snapshot map[string]string, call shellCall) (hubclient.CheckResponse, error) {
+// reconcileSession is the one-call form. It remembers the session's next proof and leaves
+// the receipt before the caller can publish the answer.
+func (r Runner) reconcileSession(ctx context.Context, state *runState, hub sessionShellHub, ev Event, repo gitinfo.Repo, snapshot map[string]string, call shellCall) (hubclient.ShellResponse, error) {
 	req, err := r.shellSessionRequest(ctx, ev, repo, "", snapshot, call)
 	if err != nil {
-		return hubclient.CheckResponse{}, err
+		return hubclient.ShellResponse{}, err
 	}
 	attempt := call.attempt
 	res, err := hub.ReconcileSession(ctx, req)
@@ -440,19 +459,13 @@ func (r Runner) reconcileSession(ctx context.Context, state *runState, hub sessi
 		err = checkRestoreFloor(state, ev, attempt.mem, req.Generation, err)
 	}
 	if err != nil {
-		return hubclient.CheckResponse{}, err
+		return hubclient.ShellResponse{}, err
 	}
 	if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
-		return hubclient.CheckResponse{}, admitErr
+		return hubclient.ShellResponse{}, admitErr
 	}
-	r.answered(ctx, ev, res)
 	r.keepShellReceipt(ctx, ev, repo, "", res.Session, snapshot)
-	return res.CheckResponse, nil
-}
-
-// answered keeps what a one-call answer says: whether the hub takes reduced snapshots.
-func (r Runner) answered(_ context.Context, _ Event, res hubclient.ShellResponse) {
-	r.learnScope(res.Session.Capabilities)
+	return res, nil
 }
 
 // shellRefused is the denial of a shell call during recovery. Every command is refused, read-only

@@ -113,7 +113,7 @@ func TestShellReceiptClaimsThroughEveryReconcileRoute(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				memory.SetBreaker(worktreeKey(repo), breaker{
+				setTestBreaker(t, memory, worktreeKey(repo), breaker{
 					V: 1, Worktree: repo.Worktree, Scope: scopeReduced,
 					NextFullMS: now.Add(time.Minute).UnixMilli(), CooldownMS: time.Minute.Milliseconds(),
 				})

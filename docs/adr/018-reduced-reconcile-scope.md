@@ -418,3 +418,23 @@ Windows").
   the command without a comparison. A path it committed can stay claimed until the claim
   expires. Overlapping commands in one session still share one baseline at the hub.
   Git status cannot say who wrote a file while a command ran.
+
+**Optional writes beside the snapshot** (#1019, amends "A try costs no snapshot" and "The trip,
+from four facts").
+
+- A recovery try starts only after its booking is written. If the booking fails, the after hook
+  has its answer and the before hook can still take its ordinary reduced path.
+- The due note goes in its own local file beside the breaker. It applies only to the trip and
+  cooldown it observed. A delayed note leaves a full reset intact and cannot make a newer
+  cooldown overdue. A hook still reads an older hook's inline `waiting_ms` from the breaker.
+- The hook after a command reads and updates the note beside the request. When both the note
+  and the full reset are needed, the note is handled first. At the shell deadline the hook gives
+  any answer that is ready and stops waiting for these operations. If the process exits with a
+  write pending, a later hook can still see the previous hint.
+- For a combined registration and reconcile reply, local admission, session proof and any
+  before-hook receipt come first. The hook sets aside its answer before it learns what the
+  reply says about reduced scope. A missed cache update can cost another registration or a
+  refused scoped request after a hub rollback.
+- The status attempt records when it gets Git's result. The breaker can then see a completion
+  even while the worker is still processing the status. Git can still exit before Go finishes
+  collecting its output, which leaves this race possible until the result is available.

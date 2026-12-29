@@ -24,7 +24,8 @@ import (
 // deadline. The worktree then runs reduced. After a cooldown a full status is due again. tryFull
 // runs it beside a reduced one. Where no hook has time for that, reducedDue lets a hook before a command
 // run it in place of a reduced one. Either is booked before it starts, with twice the cooldown up to
-// breakerCap, as if it had failed. A success ends the trip.
+// breakerCap, as if it had failed. If the booking cannot be written, neither starts. A success
+// ends the trip.
 //
 // It is a scheduling hint, not a ledger. Hooks that run at once read and replace it in no
 // particular order, so two failures can count as one doubling and a late writer can replace a
@@ -39,6 +40,7 @@ type breaker struct {
 	CooldownMS   int64  `json:"cooldown_ms"`
 	LastFullOKMS int64  `json:"last_full_ok_ms"`
 	// WaitingMS is since when hooks after a command have found a full status due and not tried it.
+	// New notes are written separately. Keep reading the inline field left by older hooks.
 	WaitingMS int64 `json:"waiting_ms,omitempty"`
 	// NoSubmodules names the index that a hook listed last without finding a submodule in it.
 	NoSubmodules string `json:"no_submodules,omitempty"`
@@ -58,7 +60,9 @@ type scopeMemory interface {
 	Capable(hub string) bool
 	SetCapable(hub string, capable bool)
 	Breaker(worktree string) (breaker, bool)
-	SetBreaker(worktree string, b breaker)
+	SetBreaker(worktree string, b breaker) error
+	FullDueSince(worktree string, b breaker) int64
+	NoteFullDue(worktree string, b breaker, at time.Time)
 }
 
 // capability and breakerFile are the files beside the session entries, named by a digest of
@@ -108,6 +112,44 @@ func readBreaker(path string) (breaker, bool) {
 		return breaker{}, false
 	}
 	return b, true
+}
+
+const waitingNoteSuffix = ".waiting"
+
+// fullDueNote belongs to one trip and booking. A slow note can reach the disk after a reset
+// or another booking, so it must have its own file and only count for the breaker it read.
+type fullDueNote struct {
+	TrippedMS    int64 `json:"tripped_ms"`
+	NextFullMS   int64 `json:"next_full_ms"`
+	CooldownMS   int64 `json:"cooldown_ms"`
+	LastFullOKMS int64 `json:"last_full_ok_ms"`
+	WaitingMS    int64 `json:"waiting_ms"`
+}
+
+func fullDueNoteFor(b breaker, waitingMS int64) fullDueNote {
+	return fullDueNote{
+		TrippedMS: b.TrippedMS, NextFullMS: b.NextFullMS, CooldownMS: b.CooldownMS,
+		LastFullOKMS: b.LastFullOKMS, WaitingMS: waitingMS,
+	}
+}
+
+func readFullDueSince(path string, b breaker) int64 {
+	var note fullDueNote
+	raw, err := readRegularBoundedBytesDeadline(path+waitingNoteSuffix, breakerReadLimit, nil, time.Time{})
+	if err == nil && json.Unmarshal(raw, &note) == nil && note.WaitingMS != 0 && fullDueNoteFor(b, note.WaitingMS) == note {
+		return note.WaitingMS
+	}
+	return b.WaitingMS
+}
+
+func (m fileMemory) FullDueSince(worktree string, b breaker) int64 {
+	return readFullDueSince(m.breakerFile(worktree), b)
+}
+
+func (m fileMemory) NoteFullDue(worktree string, b breaker, at time.Time) {
+	note := fullDueNoteFor(b, at.UnixMilli())
+	raw, _ := json.Marshal(note)
+	_ = m.write(m.breakerFile(worktree)+waitingNoteSuffix, string(raw))
 }
 
 // reducedAt is whether the breaker suggests reduced scope at now. A next try more than breakerCap
@@ -175,12 +217,16 @@ func ScopeHints(tokenPath string, now time.Time) []ScopeHint {
 	entries, _ := os.ReadDir(dir) // a missing directory has no breakers
 	var hints []ScopeHint
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), "breaker-") {
+		if !strings.HasPrefix(e.Name(), "breaker-") || strings.HasSuffix(e.Name(), waitingNoteSuffix) {
 			continue
 		}
-		b, ok := readBreaker(filepath.Join(dir, e.Name()))
+		path := filepath.Join(dir, e.Name())
+		b, ok := readBreaker(path)
 		if !ok {
 			continue
+		}
+		if b.dueAt(now) {
+			b.WaitingMS = readFullDueSince(path, b)
 		}
 		hint := ScopeHint{Worktree: b.Worktree, Reduced: b.Scope == scopeReduced, Suggested: b.reducedAt(now) && !b.insteadAt(now), Due: b.dueAt(now), NoSubmodules: b.NoSubmodules != "", Reason: b.Reason}
 		if hint.Reduced {
@@ -196,10 +242,10 @@ func ScopeHints(tokenPath string, now time.Time) []ScopeHint {
 }
 
 // SetBreaker replaces the breaker whole, through a temporary file and a rename, never in place.
-// It is best effort, as it always was.
-func (m fileMemory) SetBreaker(worktree string, b breaker) {
+// A caller booking a full try needs to know whether the write succeeded.
+func (m fileMemory) SetBreaker(worktree string, b breaker) error {
 	raw, _ := json.Marshal(b) // strings and integers always encode
-	_ = m.write(m.breakerFile(worktree), string(raw))
+	return m.write(m.breakerFile(worktree), string(raw))
 }
 
 func (s *shellRun) read() (gitinfo.Repo, time.Time, bool) {
@@ -285,23 +331,27 @@ func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, sta
 		return pinned
 	case !b.dueAt(now):
 		return true
-	case ev.Kind == KindPreTool:
+	}
+	if ev.Kind == KindPreTool {
+		b.WaitingMS = m.FullDueSince(key, b)
 		if !b.insteadAt(now) {
 			return true
 		}
 		state.at("shell scope")
+		if m.SetBreaker(key, b.booked(now)) != nil {
+			return true
+		}
 		run.setFull(now, false)
-		m.SetBreaker(key, b.booked(now))
 		return false
 	}
-	// A note from after now can only come from a clock that moved.
-	if b.WaitingMS == 0 || b.WaitingMS > now.UnixMilli() {
-		b.WaitingMS = now.UnixMilli()
-		select {
-		case run.aside <- func() { m.SetBreaker(key, b) }:
-		case <-ctx.Done():
+	// The after snapshot does not need the note. Read and update it beside the request.
+	run.writeAside(ctx, func() {
+		waiting := m.FullDueSince(key, b)
+		// A note from after now can only come from a clock that moved.
+		if waiting == 0 || waiting > now.UnixMilli() {
+			m.NoteFullDue(key, b, now)
 		}
-	}
+	})
 	return true
 }
 
@@ -316,15 +366,16 @@ func (r Runner) withoutSubmodules(b breaker, index string) bool {
 }
 
 // fullSucceeded returns a reduced worktree to full scope once a full status has finished in time.
-// It leaves the status stage first: git is done, so a deadline that passes during this write is
-// not git's and must not trip the breaker again. A stalled reset can still finish, but the
-// rest of the reconcile must stop if the budget expired while it was writing.
+// Git is done. Both reading the breaker and writing the reset can run beside the request.
 func (r Runner) fullSucceeded(ctx context.Context, state *runState, repo gitinfo.Repo, run *shellRun) error {
 	state.at("shell scope")
 	if m, ok := r.scopeMemory(); ok && ctx.Err() == nil {
-		if b, found := m.Breaker(worktreeKey(repo)); found && b.Scope == scopeReduced {
-			setFullScope(m, repo, r.now(), cmp.Or(run.foundNoSubmodules(), b.NoSubmodules))
-		}
+		at := r.now()
+		run.writeAside(ctx, func() {
+			if b, found := m.Breaker(worktreeKey(repo)); found && b.Scope == scopeReduced {
+				setFullScope(m, repo, at, cmp.Or(run.foundNoSubmodules(), b.NoSubmodules))
+			}
+		})
 	}
 	return ctx.Err()
 }
@@ -332,7 +383,7 @@ func (r Runner) fullSucceeded(ctx context.Context, state *runState, repo gitinfo
 // setFullScope returns a worktree to full scope, where a full status finished at the given time. An
 // index known to have no submodule stays named for the next trip.
 func setFullScope(m scopeMemory, repo gitinfo.Repo, at time.Time, noSubmodules string) {
-	m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeFull, LastFullOKMS: at.UnixMilli(), NoSubmodules: noSubmodules})
+	_ = m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeFull, LastFullOKMS: at.UnixMilli(), NoSubmodules: noSubmodules})
 }
 
 // tryReserve is what a try leaves of the hook's own deadline, so that its git is gone by then.
@@ -367,15 +418,20 @@ func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Ev
 	ctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	enough := func() bool { return ctx.Err() == nil && time.Until(end) >= budget/2 }
+	if !enough() {
+		return
+	}
 	key := worktreeKey(repo)
 	b, _ := m.Breaker(key)
 	now := r.now()
 	if !b.dueAt(now) || !enough() {
 		return
 	}
-	m.SetBreaker(key, b.booked(now))
+	if m.SetBreaker(key, b.booked(now)) != nil {
+		return
+	}
 	if !enough() {
-		m.SetBreaker(key, b) // the booking took the time, so the try is still due
+		_ = m.SetBreaker(key, b) // the booking took the time, so the try is still due
 		return
 	}
 	if _, err := r.status(ctx, repo.Worktree, gitinfo.FullScope, &gitinfo.Attempt{}); err == nil && ctx.Err() == nil {
@@ -399,7 +455,7 @@ func (r Runner) tripIfSlow(parent, ctx context.Context, budget time.Duration, st
 	a := &run.attempt
 	m, ok := r.scopeMemory()
 	if !ok || !errors.Is(ctx.Err(), context.DeadlineExceeded) || parent.Err() != nil ||
-		stage != "shell status" || full.IsZero() || !a.Started() || a.Capped() || (listed == "" && a.Allowance() < budget/2) {
+		stage != "shell status" || full.IsZero() || !a.Started() || a.Ended() || a.Capped() || (listed == "" && a.Allowance() < budget/2) {
 		return
 	}
 	key := worktreeKey(repo)
@@ -416,7 +472,7 @@ func (r Runner) tripIfSlow(parent, ctx context.Context, budget time.Duration, st
 		return
 	}
 	cooldown := previous.longer()
-	m.SetBreaker(key, breaker{
+	_ = m.SetBreaker(key, breaker{
 		V: 1, Worktree: repo.Worktree, Scope: scopeReduced,
 		Reason:    "a full git status passed its " + budget.String() + " budget",
 		TrippedMS: now.UnixMilli(), NextFullMS: now.Add(cooldown).UnixMilli(), CooldownMS: cooldown.Milliseconds(),
@@ -503,8 +559,12 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 	scopeKey := "dirty:" + strings.Join(set, "\x00")
 	if call.session == nil {
 		state.at("shell session")
-		out, err = r.reconcileScopedSession(ctx, state, hub, ev, repo, taken, scope, scopeKey, call)
-		if err == errShellNeedsRegistration {
+		res, callErr := r.reconcileScopedSession(ctx, state, hub, ev, repo, taken, scope, scopeKey, call)
+		out, err = res.CheckResponse, callErr
+		switch err {
+		case nil:
+			run.learnScope = func() { r.learnScope(res.Session.Capabilities) }
+		case errShellNeedsRegistration:
 			registered, _, regErr := r.registerWithAttempt(ctx, state, ev, repo, "shell session", attempt)
 			if regErr != nil {
 				return out, false, regErr
@@ -556,10 +616,10 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 }
 
 // reconcileScopedSession is the one-call form of a reduced snapshot.
-func (r Runner) reconcileScopedSession(ctx context.Context, state *runState, hub scopedShellHub, ev Event, repo gitinfo.Repo, snapshot map[string]string, scope hubclient.Scope, scopeKey string, call shellCall) (hubclient.CheckResponse, error) {
+func (r Runner) reconcileScopedSession(ctx context.Context, state *runState, hub scopedShellHub, ev Event, repo gitinfo.Repo, snapshot map[string]string, scope hubclient.Scope, scopeKey string, call shellCall) (hubclient.ShellResponse, error) {
 	sessionReq, err := r.shellSessionRequest(ctx, ev, repo, scopeKey, snapshot, call)
 	if err != nil {
-		return hubclient.CheckResponse{}, err
+		return hubclient.ShellResponse{}, err
 	}
 	attempt := call.attempt
 	res, err := hub.ReconcileScopedSession(ctx, hubclient.ScopedSessionRequest{ShellSessionRequest: sessionReq, Scope: scope})
@@ -568,14 +628,13 @@ func (r Runner) reconcileScopedSession(ctx context.Context, state *runState, hub
 		err = checkRestoreFloor(state, ev, attempt.mem, sessionReq.Generation, err)
 	}
 	if err != nil {
-		return hubclient.CheckResponse{}, err
+		return hubclient.ShellResponse{}, err
 	}
 	if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
-		return hubclient.CheckResponse{}, admitErr
+		return hubclient.ShellResponse{}, admitErr
 	}
-	r.answered(ctx, ev, res)
 	r.keepShellReceipt(ctx, ev, repo, scopeKey, res.Session, snapshot)
-	return res.CheckResponse, nil
+	return res, nil
 }
 
 // indexID and gitlinks read the index for a reduced snapshot, or the Runner's stand-ins.
