@@ -75,7 +75,6 @@ func TestWakeEngineUnavailablePreflightIsQuotaFreeAndRecovers(t *testing.T) {
 		"Codex status proxy could not start",
 		"Codex status proxy did not establish its connection",
 		"Codex thread status could not be verified",
-		codexLastTurnFailed,
 		"Codex status proxy exceeded its bound or failed",
 	} {
 		t.Run(reason, func(t *testing.T) {
@@ -88,9 +87,6 @@ func TestWakeEngineUnavailablePreflightIsQuotaFreeAndRecovers(t *testing.T) {
 			for range 2 {
 				if got := e.step(context.Background()); got != engineDue(*now, time.Minute) {
 					t.Fatalf("unverified status did not back off: %+v", got)
-				}
-				if reason == codexLastTurnFailed && (e.reason != hubclient.WakeLastTurnFailed || inspectionFailureReason(reason) != reason) {
-					t.Fatalf("failed turn reason unavailable: %q", e.reason)
 				}
 				d := mustSnapshot(t, e.store).Document
 				if len(d.Attempts) != 0 || nativeQuota(d) != 0 || d.LastFailure == nil || d.LastFailure.Detail != reason || d.Binary.Version != commandVersion || r.starts != 0 {

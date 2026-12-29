@@ -46,6 +46,7 @@ type attempt struct {
 	AnsweredMS int64                       `json:"answered_ms,omitempty"`
 	Detail     string                      `json:"detail,omitempty"`
 	ConsumedMS int64                       `json:"consumed_ms,omitempty"`
+	NoRetry    bool                        `json:"no_retry,omitempty"`
 }
 
 type document struct {
@@ -84,7 +85,7 @@ func (d document) quota(slot int) int {
 	n := 0
 	for _, a := range d.Attempts {
 		if a.Slot == slot && a.spent() {
-			if a.ConsumedMS != 0 || a.Answer != "failed" {
+			if a.NoRetry || a.ConsumedMS != 0 || a.Answer != "failed" {
 				return 2
 			}
 			n++

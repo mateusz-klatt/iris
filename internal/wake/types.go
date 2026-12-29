@@ -18,6 +18,7 @@ type nativeCommands interface {
 	// check gives the failure detail, empty when the binary is usable, and whether the
 	// failure is that the binary's version differs from the client's.
 	check(context.Context, string) (binaryInfo, string, bool)
+	// idle returns a queue admission and its status marker, or a fixed deferral reason.
 	idle(context.Context, string) (bool, string)
 	queue(context.Context, string, string, bool, func(func() error) (bool, error)) commandAnswer
 }

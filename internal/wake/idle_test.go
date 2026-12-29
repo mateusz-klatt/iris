@@ -113,7 +113,14 @@ func runProxyHelper(mode string) int {
 				if mode == "stderr overflow" || mode == "exit after read" || mode == "hang after read" || mode == "keep pipes" {
 					status = "idle"
 				}
-				result = fmt.Sprintf(`{"thread":{"id":%q,"status":{"type":%q},"turns":[]}}`, commandSession, status)
+				thread := commandSession
+				if mode == "systemError wrong thread" {
+					thread, status = commandOther, "systemError"
+				}
+				if mode == "systemError proxy failure" {
+					status = "systemError"
+				}
+				result = fmt.Sprintf(`{"thread":{"id":%q,"status":{"type":%q},"turns":[]}}`, thread, status)
 			}
 			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"method":"account/updated","params":{"secret":"`+commandSecret+`"}}`))
 			_ = conn.Write(ctx, websocket.MessageText, []byte(fmt.Sprintf(`{"id":%d,"result":%s}`, request.ID, result)))
@@ -147,7 +154,7 @@ func runProxyHelper(mode string) int {
 		}
 		return 25
 	}
-	if mode == "idle" || mode == "active" {
+	if mode == "idle" || mode == "active" || mode == "systemError" {
 		return 0
 	}
 	return 23
@@ -165,7 +172,7 @@ func TestWakeNativeIdleProxy(t *testing.T) {
 		t.Setenv("IRIS_WAKE_PROXY_RECORD", record)
 		return newCommands(), record
 	}
-	for _, mode := range []string{"idle", "active"} {
+	for _, mode := range []string{"idle", "active", "systemError"} {
 		t.Run(mode, func(t *testing.T) {
 			c, recordPath := setup(t, mode)
 			if c.idleTimeout != 5*time.Second {
@@ -174,7 +181,8 @@ func TestWakeNativeIdleProxy(t *testing.T) {
 			c.dir = t.TempDir()
 			c.env = append(os.Environ(), "HOME=home sentinel", "CODEX_HOME=custom home sentinel")
 			idle, detail := c.idle(context.Background(), commandSession)
-			if idle != (mode == "idle") || (idle && detail != "") || (!idle && detail != "Codex thread is active") {
+			wantDetail := map[string]string{"idle": "", "active": "Codex thread is active", "systemError": "systemError"}[mode]
+			if idle != (mode != "active") || detail != wantDetail {
 				t.Fatalf("status %s: %t %q", mode, idle, detail)
 			}
 			var record struct {
@@ -206,7 +214,7 @@ func TestWakeNativeIdleProxy(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []string{"exit", "hang", "bad handshake", "notLoaded", "systemError", "futureState", "exit after read", "hang after read", "stderr overflow", "stdout flood"} {
+	for _, mode := range []string{"exit", "hang", "bad handshake", "notLoaded", "systemError wrong thread", "systemError proxy failure", "futureState", "exit after read", "hang after read", "stderr overflow", "stdout flood"} {
 		t.Run(mode, func(t *testing.T) {
 			c, _ := setup(t, mode)
 			c.idleTimeout, c.waitDelay = 600*time.Millisecond, 30*time.Millisecond
@@ -215,8 +223,11 @@ func TestWakeNativeIdleProxy(t *testing.T) {
 			if idle || detail == "" || strings.Contains(detail, commandSecret) || time.Since(before) > 3*time.Second {
 				t.Fatalf("unverified status admitted or leaked: %t %q, elapsed %s", idle, detail, time.Since(before))
 			}
-			if mode == "systemError" && detail != codexLastTurnFailed {
-				t.Fatalf("failed turn detail: %q", detail)
+			if mode == "systemError wrong thread" && detail != "Codex thread status could not be verified" {
+				t.Fatalf("different thread status: %q", detail)
+			}
+			if mode == "systemError proxy failure" && detail != "Codex status proxy exceeded its bound or failed" {
+				t.Fatalf("failed proxy after status: %q", detail)
 			}
 		})
 	}

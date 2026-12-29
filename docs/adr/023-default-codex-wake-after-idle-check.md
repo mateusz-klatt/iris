@@ -1,4 +1,4 @@
-# 023: Default Codex wake after a positive idle check
+# 023: Default Codex wake after a native status check
 
 Status: accepted on the owner's direction, 2026-11-12. Changes D7. Supersedes ADR 017's
 opt-in default, its allowance for queueing after settlement without a native idle check, and
@@ -39,7 +39,7 @@ once meant off. The upgrade must say so plainly and offer the explicit off comma
 claim to preserve an old preference that was never recorded. Explicit `--wake=false`, including
 manually written entries, survives setup and reintegration.
 
-### Positive native idle evidence
+### Native status check
 
 The root binding, UUID and generation checks select the only thread Iris may wake.
 [ADR 039](039-session-succession-client-admission.md#proof-for-a-hookless-successor) defines the
@@ -49,17 +49,23 @@ as the queue command to run the public `codex app-server proxy` command.
 
 The proxy is a short-lived byte bridge. A bounded client carries an HTTP upgrade and WebSocket
 through its stdin/stdout, performs `initialize` and `initialized`, and sends `thread/read`
-with the exact root `threadId` and `includeTurns:false`. Only a response naming that same
-thread with `thread.status.type` equal to `idle` admits the next step. `active`, `notLoaded`,
-`systemError`, an unknown or missing status, a mismatched id, a protocol error or a deadline
-does not establish idle. Iris defers the wake without spending an allowance.
+with the exact root `threadId` and `includeTurns:false`. A successful response for that
+same thread can admit the next step when its status is `idle` or `systemError`.
+`active`, `notLoaded`, an unknown or missing status, a mismatched id, a protocol error
+or a deadline defers the wake without spending an allowance.
+
+`systemError` can coexist with a running turn. Iris queues without `--resume` in
+that state. Codex's queue waits for a running turn to finish, and Iris uses its
+shared guard to allow one queue attempt for the current mail. Iris requires the
+executable to match the version announced at initialization. It uses no list of
+approved versions for this status check.
 
 The probe reads state only. It sends no subscription, resume or turn-start request, reads no
 Codex database, and closes and reaps only its own proxy. It adds no host daemon or per-thread
 scheduler. An unavailable or incompatible native API leaves ordinary Iris tools and hook
-notifications usable; it does not justify queueing without idle evidence.
+notifications usable. The runner needs a supported status before queueing.
 
-After a positive idle response, take fresh told/wake snapshots and read authoritative
+After a positive status check, take fresh told/wake snapshots and read authoritative
 attention again. If a hook already told the session or attention has gone, submit nothing.
 The existing whole-file comparisons, private publication, final binding/start admission and
 merge-by-attempt-id rules still apply. The read before a failed probe is also authoritative:
@@ -70,12 +76,12 @@ operational retries stop when attention no longer needs a wake.
 `peers` and `iris doctor` can show why a live Codex session is waiting. The shim sends
 a fixed reason with its heartbeat, and the hub keeps it in memory for up to one shim
 lease. The hub can also tell when a session is waiting for a hook. The reasons cover
-wake off, an earlier wake guard still open, a failed turn and an unknown state.
+wake off, an earlier wake guard still open and an unknown state.
 A healthy shim clears its reason. Peers and doctor leave the reason out for healthy
 and recovering sessions. Unknown means the expected shim report is missing or a
 check failed without a more specific reason.
-`systemError` reports a failed turn and still defers the wake without spending the
-allowance. These observations can lag and do not establish idle or promise delivery.
+These observations can lag and give no assurance of delivery. A failed-turn reason
+can still come from an older shim that waits in that state.
 
 ### One automatic wake, retained accounting
 
@@ -90,8 +96,11 @@ attempt and spends no wake quota. Retrying does not repeatedly inspect a stale c
 attention result: ask the hub again and stop when no wake is needed. Retry delays retain at
 least the existing failure backoff.
 
-A known failure of an actual queue attempt still permits only one bounded retry. Signals,
-timeouts, output overflow and uncertain queue outcomes retain an outstanding guard. Preflight
+A known queue failure after an idle check permits one bounded retry. An attempt
+after `systemError` spends the current mail's allowance even if the queue refuses it.
+The journal keeps this choice across a shim restart and between shims. Another mail
+can get a new attempt. Signals, timeouts, output overflow and uncertain queue outcomes
+retain an outstanding guard. Preflight
 diagnostics contain fixed reasons rather than native payloads or process output.
 
 Existing version-1 journals remain readable. Their retained quota and outstanding attempts,
@@ -117,14 +126,24 @@ untrusted data and never choose commands, identity or admission.
 
 Verify Codex's default and explicit-off CLI paths, fresh and bare-config migration, persisted
 off through setup/reintegration, and unchanged other-client behavior. Native-probe tests must
-assert the exact thread, read-only protocol and bounded cleanup, admit only verified idle, and
-defer every active, unavailable, unknown or mismatched response without quota changes.
+assert the exact thread, read-only protocol and bounded cleanup. Admit verified idle and
+`systemError` and defer active, unavailable, unknown or mismatched responses without
+quota changes.
 
-Verify fresh attention/told reads after idle: mail fetched or announced during the probe must
+Verify fresh attention and told reads after the status check: mail fetched or announced during the probe must
 not cause a reservation. Keep the existing concurrent publication and late-answer tests.
 Prove that repeated pending attention cannot create a ten-minute second native wake, while
-prompt-hook reminders and legacy guards retain their behavior. Queue failures keep their
-one-retry bound and unknown outcomes never gain a fresh allowance.
+prompt-hook reminders and legacy guards retain their behavior. Exercise one
+`systemError` attempt per mail across restart, including a refused queue and a
+failed turn after successful queueing. Unknown outcomes keep the guard.
+
+A Linux test with Codex CLI 0.180.0 and a fake provider measured `systemError` after
+an HTTP 400 and a `response.failed` event. Queueing to the loaded thread without
+`--resume` started a single new turn. When the new turn failed too, the provider
+saw one request and no repeat during 15 seconds. A queue item added during an
+active turn waited for it to finish. An unloaded thread did not start a turn
+without resume during the observation. Errors Codex retries itself, macOS and
+Windows were outside that test. [Measurement](https://github.com/mateusz-klatt/iris/issues/1021)
 
 Run the repository's full local gates before the pull request is ready. Record native checks
 for this new implementation separately from the earlier opt-in measurements, including busy

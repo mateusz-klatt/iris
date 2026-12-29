@@ -39,7 +39,7 @@ func TestDoctorWakeConfigurationNeverClaimsArmingOrDelivery(t *testing.T) {
 			t.Fatalf("%s: %s", tc.name, text)
 		}
 		if tc.enabled {
-			for _, want := range []string{"one automatic wake per attention identity", "one shared retry after a known queue failure", "Retained legacy attempts count toward that same allowance", "exec probes do not prove idle wake delivery"} {
+			for _, want := range []string{"one automatic wake per attention identity", "A known queue failure after an idle check can get one shared retry", "A systemError wake has one queue attempt", "Retained legacy attempts count toward that same allowance", "exec probes do not prove idle wake delivery"} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("wake limits omit %q: %s", want, text)
 				}
