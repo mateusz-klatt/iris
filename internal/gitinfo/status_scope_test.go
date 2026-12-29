@@ -82,9 +82,9 @@ func TestReducedScopeHidesOnlyEditsInsideSubmodules(t *testing.T) {
 	}
 }
 
-// A status records that git started and what was left of the deadline then. One whose deadline
-// has already passed never starts git, and says so.
-func TestAnAttemptRecordsItsStartAndAllowance(t *testing.T) {
+// A status records when git starts and whether it finishes. One whose deadline has already passed
+// never starts git.
+func TestAnAttemptRecordsItsStartAndEnd(t *testing.T) {
 	root := superproject(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -92,8 +92,8 @@ func TestAnAttemptRecordsItsStartAndAllowance(t *testing.T) {
 	if _, err := StatusScope(ctx, root, FullScope, a); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Started() || a.Allowance() <= 0 || a.Allowance() > time.Minute || a.Capped() {
-		t.Fatalf("started %t, allowance %v, capped %t", a.Started(), a.Allowance(), a.Capped())
+	if !a.Started() || !a.Ended() || a.Allowance() <= 0 || a.Allowance() > time.Minute || a.Capped() {
+		t.Fatalf("started %t, ended %t, allowance %v, capped %t", a.Started(), a.Ended(), a.Allowance(), a.Capped())
 	}
 	without := &Attempt{}
 	if _, err := StatusScope(context.Background(), root, FullScope, without); err != nil || !without.Started() || without.Allowance() != 0 {
@@ -102,7 +102,7 @@ func TestAnAttemptRecordsItsStartAndAllowance(t *testing.T) {
 	expired, stop := context.WithCancel(context.Background())
 	stop()
 	late := &Attempt{}
-	if _, err := StatusScope(expired, root, FullScope, late); err == nil || late.Started() {
+	if _, err := StatusScope(expired, root, FullScope, late); err == nil || late.Started() || late.Ended() {
 		t.Fatalf("an ended context started git: %v", err)
 	}
 	// The allowance is measured from the moment git started, not from when it is read.

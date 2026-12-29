@@ -210,7 +210,7 @@ func TestFullSplitShellRechecksEndMarkerAfterSnapshot(t *testing.T) {
 	state := &runState{}
 	ctx := context.Background()
 	call := shellCall{attempt: r.newRegistrationAttempt(ctx, state, ev, "shell session")}
-	_, fromGit, err := r.shellFull(ctx, hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{}, call)
+	_, fromGit, err := r.shellFull(ctx, hub, ev, gitinfo.Repo{Worktree: "/repo"}, state, &shellRun{aside: make(chan func(), 1)}, call)
 	marker := m.name("claude", "s") + ".ended"
 	observations := state.observations()
 	if err != errEndedGeneration || fromGit || hub.reconciles != 0 || len(observations) != 1 || observations[0] != endedProof(marker).Error() { // gitleaks:allow (a test observation token and path, not a credential)
