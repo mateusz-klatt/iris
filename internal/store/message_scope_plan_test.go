@@ -17,7 +17,7 @@ func TestMemberThreadAndRecentMailReadPlansUseAuthorizedScope(t *testing.T) {
 	defer func() { _ = s.Close() }()
 
 	a, aOut := thirdReadRepository(t, s, "scope-plan-origin")
-	_, bOut := thirdReadRepository(t, s, "scope-plan-recipient")
+	b, bOut := thirdReadRepository(t, s, "scope-plan-recipient")
 	member := createTestConsoleAccount(t, s, "Scope plan reader", "member")
 	giveReadGrant(t, s, member, aOut["repository_id"].(string), "ro")
 	giveReadGrant(t, s, member, bOut["repository_id"].(string), "ro")
@@ -25,7 +25,7 @@ func TestMemberThreadAndRecentMailReadPlansUseAuthorizedScope(t *testing.T) {
 
 	send := func(key string) string {
 		t.Helper()
-		out := call(t, s, "messages", sendTo(a, key, "Sample message", agentName(bOut)))
+		out := call(t, s, "messages", sendTo(a, key, "Sample message", agentName(bOut), "human"))
 		return out["thread_id"].(string)
 	}
 	first := send("scope-plan-first")
@@ -76,12 +76,24 @@ func TestMemberThreadAndRecentMailReadPlansUseAuthorizedScope(t *testing.T) {
 	assertMemberScopePlan(t, s, statements, "m.thread_id IN (SELECT mm.thread_id", listMessages, scopePlanMessage{alias: "mm"})
 	assertMemberScopePlan(t, s, statements, "SELECT m.thread_id,COUNT(*) FROM ", threadMessages)
 
-	overview, statements := trace("ui_overview", Request{})
-	recent := overview["recent_mail"].([]map[string]any)
-	if len(recent) != 2 || recent[0]["thread_id"] != second || recent[1]["thread_id"] != first {
-		t.Fatalf("recent mail through overlapping grants = %v, want threads %s and %s", recent, second, first)
+	call(t, s, "end", b)
+	sentAt := clock.Now().UTC().Format(time.RFC3339Nano)
+	for _, compact := range []bool{false, true} {
+		overview, statements := trace("ui_overview", Request{Compact: compact})
+		agents := agentsByName(t, overview)
+		sender, recipient := agents[agentName(aOut)], agents[agentName(bOut)]
+		if len(agents) != 2 || sender["last_sent"] != sentAt || sender["unread"] != 0 ||
+			recipient["last_sent"] != nil || recipient["unread"] != 2 || overview["human_unread"] != 2 {
+			t.Fatalf("overview compact=%t: wrong sender, recipient or human unread counts: %v, %v, %v",
+				compact, sender, recipient, overview["human_unread"])
+		}
+		recent := overview["recent_mail"].([]map[string]any)
+		if len(recent) != 2 || recent[0]["thread_id"] != second || recent[1]["thread_id"] != first {
+			t.Fatalf("recent mail through overlapping grants = %v, want threads %s and %s", recent, second, first)
+		}
+		assertMemberRecentScopePlan(t, s, statements, member.ID)
+		assertMemberOverviewScopePlan(t, s, statements, compact)
 	}
-	assertMemberRecentScopePlan(t, s, statements, member.ID)
 }
 
 type scopePlanMessage struct {
@@ -141,6 +153,29 @@ func assertMemberRecentScopePlan(t *testing.T, s *Store, statements []sqlStateme
 	memberPlanSeeks(t, st, lines, "grants", "(account_id=?")
 	memberPlanSeeks(t, st, lines, "recent_scope", "message_scope_arrival ", "(repository_id=?")
 	memberPlanSeeks(t, st, lines, "m", "(id=?)")
+}
+
+func assertMemberOverviewScopePlan(t *testing.T, s *Store, statements []sqlStatementRecord, compact bool) {
+	t.Helper()
+	roster := memberScopeStatement(t, statements, overviewAgentIdentitySQL)
+	plan := consoleExplainLines(t, s.db, roster.SQL, roster.Args)
+	memberPlanSeeks(t, roster, plan, "grants", "(account_id=?")
+	memberPlanSeeks(t, roster, plan, "a", "(repository_id=?")
+	memberPlanSeeks(t, roster, plan, "se", "execution_agent ", "(agent_id=?)")
+	memberPlanSeeks(t, roster, plan, "m", "(sender_execution_id=?)")
+	want := 1
+	if compact {
+		want++
+	}
+	if got := memberPlanSeeks(t, roster, plan, "d", "delivery_unacked_recipient ", "(recipient_agent_id=?)"); got != want {
+		t.Errorf("overview compact=%t: got %d unread seeks, want %d:\n%s", compact, got, want, strings.Join(plan, "\n"))
+	}
+
+	human := memberScopeStatement(t, statements, overviewMemberHumanUnreadSQL)
+	plan = consoleExplainLines(t, s.db, human.SQL, human.Args)
+	memberPlanSeeks(t, human, plan, "grants", "(account_id=?")
+	memberPlanSeeks(t, human, plan, "a", "(repository_id=?")
+	memberPlanSeeks(t, human, plan, "d", "delivery_unacked_recipient ", "(recipient_agent_id=?)")
 }
 
 func memberScopeStatement(t *testing.T, statements []sqlStatementRecord, fragment string) sqlStatementRecord {

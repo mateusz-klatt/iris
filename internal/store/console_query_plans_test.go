@@ -387,8 +387,9 @@ func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 					continue
 				}
 				filtered++
-				plan := strings.Join(consoleExplainLines(t, s.db, st.SQL, st.Args), "\n")
-				for _, whole := range []string{"SCAN mm", "SCAN d", "SCAN e"} {
+				lines := consoleExplainLines(t, s.db, st.SQL, st.Args)
+				plan := strings.Join(lines, "\n")
+				for _, whole := range []string{"SCAN mm", "SCAN d", "SCAN e", "SCAN msg_scope"} {
 					if strings.Contains(plan, whole) {
 						t.Errorf("%s of %s for the %s reads a whole table:\n%s", name, c.agent, c.reader.Role, plan)
 					}
@@ -399,7 +400,9 @@ func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 							t.Errorf("%s of %s does not start at the participant, no %q:\n%s", name, c.agent, own, plan)
 						}
 					}
-				} else if !strings.Contains(plan, "message_scope_time") && !strings.Contains(plan, "message_scope_thread") {
+				} else if !slices.ContainsFunc(lines, func(line string) bool {
+					return strings.HasPrefix(line, "SEARCH msg_scope ") && strings.Contains(line, "message_scope_") && strings.Contains(line, "(repository_id=?")
+				}) {
 					t.Errorf("%s of %s does not seek the member's message scopes:\n%s", name, c.agent, plan)
 				}
 			}

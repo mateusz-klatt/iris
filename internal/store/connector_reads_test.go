@@ -464,7 +464,7 @@ func TestConnectorFleetUnreadQueryUsesOnlyVisibilityArguments(t *testing.T) {
 		t.Fatal("fleet failed to count visible human mail", err)
 	}
 	records := tracer.snapshot()
-	i := slices.IndexFunc(records, func(r sqlStatementRecord) bool { return strings.HasPrefix(r.SQL, overviewHumanUnreadSQL) })
+	i := slices.IndexFunc(records, func(r sqlStatementRecord) bool { return strings.HasPrefix(r.SQL, overviewMemberHumanUnreadSQL) })
 	if i < 0 || !slices.Equal(records[i].Args, []any{f.account.ID}) {
 		t.Fatal("human unread query received arguments beyond its visibility predicate")
 	}

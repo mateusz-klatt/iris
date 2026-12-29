@@ -23,10 +23,12 @@ func TestMessageScopeBackfillsSchema51(t *testing.T) {
 	sender, origin := seedMessageScopeRepositories(t, s)
 	execAll(t, s, removeMessageScopeSchema, "PRAGMA user_version=51")
 
-	insertMessageScopeFixture(t, s, sender, "broadcast", origin, "original-thread", clock.Now().UnixMilli())
-	insertMessageScopeFixture(t, s, sender, "origin-only", origin, nil, clock.Now().UnixMilli()+1)
-	insertMessageScopeFixture(t, s, sender, "recipient-only", nil, nil, clock.Now().UnixMilli()+2)
-	insertMessageScopeFixture(t, s, sender, "unscoped", nil, nil, clock.Now().UnixMilli()+3)
+	// A clock correction between writes leaves the insertion order intact.
+	now := clock.Now().UnixMilli()
+	insertMessageScopeFixture(t, s, sender, "broadcast", origin, "original-thread", now)
+	insertMessageScopeFixture(t, s, sender, "origin-only", origin, nil, now+1)
+	insertMessageScopeFixture(t, s, sender, "recipient-only", nil, nil, now-1)
+	insertMessageScopeFixture(t, s, sender, "unscoped", nil, nil, now)
 	execAll(t, s, `INSERT INTO Delivery(id,message_id,recipient_agent_id) VALUES
  ('broadcast-one','broadcast','recipient-one'),('broadcast-two','broadcast','recipient-two'),
  ('broadcast-three','broadcast','recipient-three'),('only-delivery','recipient-only','recipient-three')`)
@@ -42,6 +44,14 @@ func TestMessageScopeBackfillsSchema51(t *testing.T) {
 	assertMessageScope(t, s.db, "origin-only", origin)
 	assertMessageScope(t, s.db, "recipient-only", "other")
 	assertMessageScope(t, s.db, "unscoped")
+	var arrivals string
+	if err := s.db.QueryRow(`SELECT group_concat(message_id, ',') FROM
+ (SELECT message_id FROM MessageArrival ORDER BY seq)`).Scan(&arrivals); err != nil {
+		t.Fatal(err)
+	}
+	if want := "broadcast,origin-only,recipient-only,unscoped"; arrivals != want {
+		t.Errorf("backfilled arrival order = %q, want %q", arrivals, want)
+	}
 
 	for _, columns := range []string{"repository_id,created_ms,message_id", "repository_id,thread_id,created_ms"} {
 		if n := count(t, s, `SELECT COUNT(*) FROM pragma_index_list('MessageScope') AS indexes
@@ -191,8 +201,9 @@ type messageScopeQueryer interface {
 func assertMessageScope(t *testing.T, db messageScopeQueryer, id string, repositories ...string) {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), `SELECT scope.repository_id,
- scope.thread_id IS message.thread_id AND scope.created_ms=message.created_ms
+ scope.thread_id IS message.thread_id AND scope.created_ms=message.created_ms AND scope.arrival_seq IS arrival.seq
  FROM MessageScope scope LEFT JOIN Message message ON message.id=scope.message_id
+ LEFT JOIN MessageArrival arrival ON arrival.message_id=scope.message_id
  WHERE scope.message_id=? ORDER BY scope.repository_id`, id)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +217,7 @@ func assertMessageScope(t *testing.T, db messageScopeQueryer, id string, reposit
 			t.Fatal(err)
 		}
 		if !metadataMatches {
-			t.Errorf("message %q scope %q did not mirror its thread and date", id, repository)
+			t.Errorf("message %q scope %q did not mirror its thread, creation time, and arrival sequence", id, repository)
 		}
 		got = append(got, repository)
 	}

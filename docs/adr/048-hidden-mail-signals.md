@@ -119,6 +119,10 @@ number, subject, participants, authors, page cursor and participant filter share
 message contributes once, even when several repositories expose it. The next slice covers the
 full-text lookup.
 
+Member fleet overviews select the visible roster from current grants. For each admitted agent,
+the overview reads its executions and last send, and counts its unread deliveries through
+recipient indexes. The human unread total also starts at granted repositories.
+
 `MessageArrival` assigns a persistent arrival sequence, starting in existing rowid order and
 advancing as messages are inserted. Each recent-mail window reads up to 32 entries from each granted
 repository in arrival order, then takes the newest 32 distinct messages. Clock changes leave that

@@ -323,6 +323,17 @@ const overviewCompactAgentsSQL = `WITH unread AS (SELECT recipient_agent_id agen
 
 const overviewHumanUnreadSQL = `SELECT COUNT(*) FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE a.client='human' AND d.acked=0 AND `
 
+// Members select the roster from live grants. Each admitted agent reads its
+// own executions and unread deliveries through their indexes.
+const overviewMemberSourceSQL = `ConsoleRepositoryAccess grants CROSS JOIN Agent a ON a.repository_id=grants.repository_id`
+const overviewMemberGrantsSQL = `grants.account_id=? AND grants.mode IN ('ro','rw')`
+const overviewMemberAgentsSQL = overviewAgentIdentitySQL +
+	`COALESCE((SELECT MAX(m.created_ms) FROM Execution se CROSS JOIN Message m ON m.sender_execution_id=se.id WHERE se.agent_id=a.id),0),` +
+	`(SELECT COUNT(*) FROM Delivery d WHERE d.recipient_agent_id=a.id AND d.acked=0),a.label,a.tone FROM ` +
+	overviewMemberSourceSQL + overviewLatestExecutionSQL + ` WHERE ` + overviewAgentFilterSQL + overviewMemberGrantsSQL
+const overviewMemberHumanUnreadSQL = `SELECT COUNT(*) FROM ` + overviewMemberSourceSQL +
+	` CROSS JOIN Delivery d ON d.recipient_agent_id=a.id WHERE a.client='human' AND d.acked=0 AND ` + overviewMemberGrantsSQL
+
 func (t *transaction) overviewRepositories(compact bool) ([]map[string]any, error) {
 	repos := []map[string]any{}
 	byID := map[string]int{}
@@ -476,10 +487,18 @@ func (t *transaction) overviewView(compact bool) (map[string]any, error) {
 	agentScope, agentArgs := t.repositoryVisibleSQL("a.repository_id")
 	query := overviewAgentsSQL + agentScope + " ORDER BY a.name"
 	queryArgs := agentArgs
-	if t.connector != nil {
+	member := t.console != nil && t.console.Role != "operator"
+	switch {
+	case t.connector != nil:
 		query = connectorFleetAgentsSQL(agentScope)
 		queryArgs = slices.Concat(t.connectorLiveArgs(), agentArgs, []any{connectorFleetLimit + 1})
-	} else if compactView {
+	case member:
+		query = overviewMemberAgentsSQL
+		if compactView {
+			query += ` AND (e.state='active' OR EXISTS(SELECT 1 FROM Delivery d WHERE d.recipient_agent_id=a.id AND d.acked=0))`
+		}
+		query += " ORDER BY a.name"
+	case compactView:
 		query = overviewCompactAgentsSQL + agentScope + " AND (e.state='active' OR COALESCE(u.n,0)>0) ORDER BY a.name"
 	}
 	rows, err := t.rows(query, queryArgs...)
@@ -570,7 +589,11 @@ func (t *transaction) overviewView(compact bool) (map[string]any, error) {
 		}
 	}
 	var unread int
-	if err = t.row(overviewHumanUnreadSQL+agentScope, agentArgs...).Scan(&unread); err != nil {
+	humanUnreadSQL := overviewHumanUnreadSQL + agentScope
+	if member {
+		humanUnreadSQL = overviewMemberHumanUnreadSQL
+	}
+	if err = t.row(humanUnreadSQL, agentArgs...).Scan(&unread); err != nil {
 		return nil, err
 	}
 	out["repositories"], out["agents"], out["claims"], out["human_unread"] = repos, agents, claims, unread
@@ -717,12 +740,9 @@ func (t *transaction) newestPersonMail(scope string, args []any) (map[string]any
 
 // visibleIn is the condition for a message, under alias, to show in repository repo
 // (ADR 004): its sender's repository is repo, or one of its recipients is in repo.
-// After A→B and then B→C, C's view shows B→C only. With no repository, every
-// message shows. It returns the SQL and its arguments.
+// After A→B and then B→C, C's view shows B→C only. The caller has already
+// selected the sending repository.
 func visibleIn(alias, repo string) (string, []any) {
-	if repo == "" {
-		return "1=1", nil
-	}
 	return "(" + alias + ".repository_id=? OR EXISTS (SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=" + alias + ".id AND av.repository_id=?))", []any{repo, repo}
 }
 
