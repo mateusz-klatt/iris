@@ -78,7 +78,7 @@ func TestRepositorySearchIndexFollowsCommittedDeliveryAndForget(t *testing.T) {
 	assertRepositorySearchHits(t, s, from, "agenda", id)
 	assertRepositorySearchHits(t, s, readers, "agenda", id)
 
-	const move = "UPDATE Delivery SET recipient_agent_id='recipient-three' WHERE id=?"
+	const move = "UPDATE Delivery SET recipient_agent_id=? WHERE id=?"
 	func() {
 		ctx := t.Context()
 		conn, err := s.db.Conn(ctx)
@@ -90,7 +90,7 @@ func TestRepositorySearchIndexFollowsCommittedDeliveryAndForget(t *testing.T) {
 		if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := conn.ExecContext(ctx, move, delivery); err != nil {
+		if _, err := conn.ExecContext(ctx, move, "recipient-three", delivery); err != nil {
 			t.Fatal(err)
 		}
 		var pending int
@@ -109,7 +109,7 @@ func TestRepositorySearchIndexFollowsCommittedDeliveryAndForget(t *testing.T) {
 	assertRepositorySearchIntegrity(t, s, other)
 
 	if err := s.transact(t.Context(), func(tx *transaction) error {
-		_, err := tx.exec(move, delivery)
+		_, err := tx.exec(move, "recipient-three", delivery)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -117,6 +117,27 @@ func TestRepositorySearchIndexFollowsCommittedDeliveryAndForget(t *testing.T) {
 	assertRepositorySearchHits(t, s, readers, "agenda")
 	assertRepositorySearchHits(t, s, other, "agenda", id)
 	assertRepositorySearchHits(t, s, from, "agenda", id)
+
+	// Losing and regaining membership in the same commit replaces the
+	// original posting once, even when the message text changes in between.
+	if err := s.transact(t.Context(), func(tx *transaction) error {
+		if _, err := tx.exec(move, "recipient-one", delivery); err != nil {
+			return err
+		}
+		if _, err := tx.exec("UPDATE Message SET body='Agenda for Wednesday' WHERE id=?", id); err != nil {
+			return err
+		}
+		_, err := tx.exec(move, "recipient-three", delivery)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertRepositorySearchHits(t, s, readers, "wednesday")
+	for _, index := range []int64{from, other} {
+		assertRepositorySearchHits(t, s, index, "tuesday")
+		assertRepositorySearchHits(t, s, index, "wednesday", id)
+		assertRepositorySearchIntegrity(t, s, index)
+	}
 
 	call(t, s, "end", newSender)
 	call(t, s, "forget", Request{Agent: agentName(newSenderInfo)})

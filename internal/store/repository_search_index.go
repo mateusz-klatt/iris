@@ -160,14 +160,13 @@ func (t *transaction) dropRepositorySearchIndex(id int64) error {
 	return err
 }
 
-// A repository merge drops the source catalog by cascade and marks the merged
-// destination for a fresh build. The writer drops the retired FTS objects before
-// publishing either operation.
-func (t *transaction) invalidateRepositorySearchIndex(repo string) error {
-	if _, err := t.execQuiet(`DELETE FROM RepositorySearchIndex WHERE repository_id=?`, repo); err != nil {
+// Retire both indexes before rewriting merged scopes. Their postings go away
+// together, so no per-message delta is needed for either index.
+func (t *transaction) retireMergedRepositorySearchIndexes(from, into string) error {
+	if _, err := t.execQuiet(`DELETE FROM RepositorySearchIndex WHERE repository_id IN (?,?)`, from, into); err != nil {
 		return err
 	}
-	_, err := t.execQuiet(`UPDATE MessageScope SET search_indexed=0 WHERE repository_id=? AND search_indexed=1`, repo)
+	_, err := t.execQuiet(`UPDATE MessageScope SET search_indexed=0 WHERE repository_id=? AND search_indexed=1`, into)
 	return err
 }
 
