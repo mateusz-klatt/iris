@@ -236,7 +236,7 @@ process of its own. Two commands typed into an open Claude Code session bring th
 
 The session keeps its name and its claims (measured on Linux with Claude Code 2.1.358, from Iris 1.8.2
 to 1.9.1). The monitor that announces new mail runs the old program until the session ends. That is
-allowed: a hub serves [clients of earlier 1.x versions](compatibility.md).
+allowed: a hub serves [clients of earlier 1.x and 2.x versions](compatibility.md).
 
 When Codex CLI uses a persistent background server (`codex app-server`), that server keeps `iris mcp`
 running across windows. Closing and reopening a Codex window or resuming a session can leave the

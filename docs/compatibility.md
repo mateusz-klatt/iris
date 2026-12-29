@@ -1,12 +1,14 @@
-# Iris 1.x compatibility and rollback
+# Iris compatibility and rollback
 
-Beginning with Iris 1.0, a 1.x hub keeps serving clients from earlier 1.x releases under the
-published contracts below. A newer client on an older hub uses the documented fallbacks.
-Features that require a newer hub are available only on a hub that supports them.
-A change that breaks a contract requires a new major version. New tools, routes and optional
-fields can be added when existing calls keep their documented behaviour.
-See the [client status](status.md) for measured integrations and platform limits and
-[ADR 041](adr/041-criteria-for-1.0.md) for the release criteria.
+Beginning with Iris 1.0, each stable hub keeps serving clients from earlier releases under the
+published contracts below, including across the move to 2.0: a 2.0 hub keeps serving every 1.x
+client under the same contracts, and a 2.x hub keeps serving earlier 1.x and 2.x clients. A newer
+client on an older hub uses the documented fallbacks. Features that require a newer hub are
+available only on a hub that supports them. A change that breaks a contract requires a new major
+version, though a major version can also ship without breaking any contract (2.0.0 breaks none).
+New tools, routes and optional fields can be added when existing calls keep their documented
+behaviour. See the [client status](status.md) for measured integrations and platform limits and
+[ADR 041](adr/041-criteria-for-1.0.md) for the 1.0 release criteria.
 
 ## Client support in 1.0
 
@@ -18,8 +20,8 @@ Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
 because they are out of use and no live clients are available to measure later versions.
 Cursor Agent (legacy) is unsupported in 1.0 because no Cursor client is installed on the fleet.
 GitHub Copilot CLI is unsupported in 1.0 because access is unavailable until 2027-01-01.
-All six integrations remain in Iris and may still work. A 1.x release can add support once the
-integration has been measured live on Linux, macOS and Windows.
+All six integrations remain in Iris and may still work. A later 1.x or 2.x release can add support
+once the integration has been measured live on Linux, macOS and Windows.
 
 ## Compatibility across upgrades
 
@@ -41,7 +43,7 @@ integration has been measured live on Linux, macOS and Windows.
 - **Hook outputs.** Preserve the documented decision encoding for Claude Code and Codex CLI on
   Linux, macOS and Windows, including the exit status and output channels each client uses for
   allow and deny. Keep the client's valid allow fallback and the hook's internal deadline for
-  failures described by D3. The same contract applies to an integration from the 1.x release that
+  failures described by D3. The same contract applies to an integration from the release that
   adds it to the supported list. On Claude Code and Codex CLI, the hook denies an edit on a
   pre-edit claim refusal of `lost` when it verifies the conversation and the per-occurrence
   `tool_use_id` as specified in D3 rule 8. This includes a parent call ID for a Codex patch
@@ -56,7 +58,8 @@ integration has been measured live on Linux, macOS and Windows.
   Pinned wake uses the OS account's configuration. See the [deployment guide](deploy.md).
 - **Command line.** Keep documented commands, flags and exit statuses, and the JSON output of
   `iris status --json`. Text meant for people can change.
-- **Database upgrades.** Start the upgrade to 1.0.0 from the version named in its release notes.
+- **Database upgrades.** Start the upgrade to 1.0.0 from the version named in its release notes;
+  each later release's notes name its tested upgrade and rollback pair.
   On documented upgrade paths the hub applies pending migrations in order. It preserves durable
   state subject to documented retention rules and migration exceptions. SQLite tables are internal.
   See [retention and restore](deploy.md#retention-and-restore-adr-006).
@@ -72,7 +75,7 @@ restores against pinned historical builds, and each release pair still needs its
 
 ## Rollback in release notes
 
-Each 1.x release's notes name the exact rollback target and its image digest, the schema
+Each 1.x and 2.x release's notes name the exact rollback target and its image digest, the schema
 versions before and after the upgrade, and which procedure to use.
 
 - **Image-only rollback.** Use this procedure only if the migration files match and the previous
