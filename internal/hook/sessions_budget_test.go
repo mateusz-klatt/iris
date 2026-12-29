@@ -1555,7 +1555,7 @@ func TestNonClaimCallersAndSuccessionOffKeep50msBudget(t *testing.T) {
 				release()
 			}
 		})
-		_, _, _, _, _, err = s.AdvanceShimEvidence(t.Context(), "claude", "shim-50ms", prior, child, 0, 0, false)
+		_, _, _, _, _, err = advanceHookSuccessor(s, t.Context(), "claude", "shim-50ms", prior, child, 0, 0, false)
 		if !errors.Is(err, failSessionsLock) {
 			t.Fatalf("AdvanceShimEvidence = %v, want failSessionsLock", err)
 		}

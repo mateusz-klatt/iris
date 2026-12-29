@@ -185,7 +185,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			if r.All {
 				v, err = t.everyAgent()
 			} else {
-				v, err = t.agents(r.RepositoryID)
+				v, err = t.agents(r.RepositoryID, true)
 			}
 			out = map[string]any{"agents": v}
 		case "agents_page":
@@ -217,6 +217,9 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			out, err = t.autoClaimScope(r)
 		case "hooks_seen":
 			out, err = t.hooksSeen(r.Host, r.Platform)
+			if err == nil && r.ShowWake {
+				err = t.addDoctorWake(r, out)
+			}
 		case "forget":
 			out, err = t.forget(r)
 		case "merge_outside":

@@ -106,7 +106,8 @@ func inspectDocument(path string, body []byte) Inspection {
 	}
 	result.Slot0, result.Slot1 = d.quota(0), d.quota(1)
 	result.BinaryPath, result.BinaryVersion, result.ClientVersion, result.CheckedMS = d.Binary.Path, d.Binary.Version, d.Binary.ClientVersion, d.Binary.CheckedMS
-	if d.LastFailure != nil {
+	// Older runners recorded systemError as a preflight blocker.
+	if d.LastFailure != nil && d.LastFailure.Detail != "Codex thread reports a failed turn" {
 		result.FailureMS = d.LastFailure.AtMS
 		result.FailureReason = inspectionFailureReason(d.LastFailure.Detail)
 	}

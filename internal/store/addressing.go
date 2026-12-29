@@ -124,15 +124,19 @@ func (t *transaction) contact(r Request) (map[string]any, error) {
 // does within a repository, plus the repository it belongs to.
 func (t *transaction) everyAgent() ([]map[string]any, error) {
 	visible, args := t.scope.sql("a.repository_id", false)
-	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.repository_id,COALESCE(r.name,''),COALESCE(e.state,'offline') FROM Agent a JOIN Repository r ON r.id=a.repository_id LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.client<>'human' AND a.retired_ms IS NULL AND `+visible+` ORDER BY r.name,a.name`, args...)
+	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.repository_id,COALESCE(r.name,''),COALESCE(e.state,'offline'),COALESCE(e.id,''),COALESCE(e.hook_seen_ms,0),e.recovery_deadline IS NULL,`+expectsSuccessorWakeReport+` FROM Agent a JOIN Repository r ON r.id=a.repository_id LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.client<>'human' AND a.retired_ms IS NULL AND `+visible+` ORDER BY r.name,a.name`, args...)
 	if err != nil {
 		return nil, err
 	}
 	out := []map[string]any{}
 	for rows.Next() {
-		var id, name, client, repo, repoName, state string
-		rows.Scan(&id, &name, &client, &repo, &repoName, &state)
-		out = append(out, map[string]any{"id": id, "name": name, "client": client, "repository_id": repo, "repository": repoName, "state": state})
+		var id, name, client, repo, repoName, state, ex string
+		var hookSeen int64
+		var wakeLive, expectsReport bool
+		rows.Scan(&id, &name, &client, &repo, &repoName, &state, &ex, &hookSeen, &wakeLive, &expectsReport)
+		row := map[string]any{"id": id, "name": name, "client": client, "repository_id": repo, "repository": repoName, "state": state}
+		t.addPeerWake(row, client, state, ex, hookSeen, wakeLive, expectsReport)
+		out = append(out, row)
 	}
 	err = rows.Err()
 	_ = rows.Close()

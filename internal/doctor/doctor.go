@@ -273,7 +273,9 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 	res.KimiWake = kimiWakeReport(opt.Layout, opt.Now())
 	var seen map[string]string // nil when doctor could not ask the hub
 	if probe.up && probe.tokenOK {
-		seen = lastHooks(ctx, hubURL, token, res.Report.Host, opt.HTTP)
+		observed := lastHooks(ctx, hubURL, token, res.Report.Host, opt.HTTP)
+		seen = observed.Clients
+		res.Wake = append(res.Wake, hubWakeLines(observed.Wake)...)
 		for i := range res.Report.Clients {
 			res.Report.Clients[i].LastHookAt = seen[res.Report.Clients[i].Client]
 		}
@@ -1252,19 +1254,22 @@ func describeVersion(version string, err error) string {
 // lastHooks asks the hub when each client's hooks on host last reached it: a session a hook
 // registered, an automatic claim or a shell reconcile, never a heartbeat (gap review C4). A
 // hub that cannot say, being older, unreachable or refusing, leaves every client unknown.
-func lastHooks(ctx context.Context, base, token, host string, hc *http.Client) map[string]string {
-	res, err := hubRequest(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v1/hooks/seen?"+url.Values{"host": {host}, "platform": {runtime.GOOS}}.Encode(), token, nil, hc)
+type hostWakeObservation struct {
+	Clients map[string]string               `json:"clients"`
+	Wake    map[string]hubclient.WakeReason `json:"wake"`
+}
+
+func lastHooks(ctx context.Context, base, token, host string, hc *http.Client) hostWakeObservation {
+	res, err := hubRequest(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v1/hooks/seen?"+url.Values{"host": {host}, "platform": {runtime.GOOS}, "wake": {"1"}}.Encode(), token, nil, hc)
 	if err != nil {
-		return nil
+		return hostWakeObservation{}
 	}
 	defer func() { _ = res.Body.Close() }()
-	var out struct {
-		Clients map[string]string `json:"clients"`
-	}
+	var out hostWakeObservation
 	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&out) != nil {
-		return nil
+		return hostWakeObservation{}
 	}
-	return out.Clients
+	return out
 }
 
 // repositoryPolicyLines reports ADR 003's case warning and ADR 037's claim scope

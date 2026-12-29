@@ -41,7 +41,7 @@ func TestAdvanceShimEvidenceWindowsHeldExecutionVetoesWithoutSleep(t *testing.T)
 		t.Fatal(err)
 	}
 	held := holdSessionFile(t, path)
-	admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+	admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	assertShimVeto(t, admitted, veto, observed, err)
 	if len(pauses) != 0 {
 		t.Fatalf("optional rename slept: %v", pauses)
@@ -53,7 +53,7 @@ func TestAdvanceShimEvidenceWindowsHeldExecutionVetoesWithoutSleep(t *testing.T)
 	if err := held.Close(); err != nil {
 		t.Fatal(err)
 	}
-	admitted, veto, observed, _, _, err = s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+	admitted, veto, observed, _, _, err = advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	if !admitted || veto || observed || err != nil {
 		t.Fatalf("retry after close = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 	}
@@ -76,7 +76,7 @@ func TestAdvanceShimEvidenceWindowsHeldGenerationStillAdmits(t *testing.T) {
 	hash := s.memory.name(shimClient, shimSession)
 	held := holdSessionFile(t, hash)
 	defer func() { _ = held.Close() }()
-	admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+	admitted, veto, observed, _, _, err := advanceHookSuccessor(s, t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	if !admitted || veto || !observed || err != nil {
 		t.Fatalf("held generation = admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 	}

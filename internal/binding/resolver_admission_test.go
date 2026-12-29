@@ -205,6 +205,7 @@ func TestOptedCodexRootRequiresPublishedShimChildLineage(t *testing.T) {
 	r.Hub.HTTP = h.srv.Client()
 	recordResolverRequests(r.Hub.HTTP, &requests)
 	r.Host, r.Evidence, r.SuccessionEnabled, r.Grace = req.Host, sessions, enableResolverSuccession, 0
+	r.Ancestor = nil // The hook and shim have no process evidence in this fixture.
 	r.ParentAlive = func() bool { return true }
 	writeRecord := func(record sessionproof.Record) {
 		t.Helper()

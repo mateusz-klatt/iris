@@ -395,6 +395,7 @@ func decode(w http.ResponseWriter, r *http.Request) (store.Request, error) {
 		req.Attention = q.Get("attention") == "1" // ADR 017: an events read that wants the block
 		req.Host = q.Get("host")
 		req.Platform = q.Get("platform")
+		req.ShowWake = q.Get("wake") == "1"
 		req.Q = q.Get("q")
 		req.Before = q.Get("before")
 		var err error

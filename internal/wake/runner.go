@@ -8,6 +8,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/binding"
 	"github.com/mateusz-klatt/iris/internal/hook"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
 // Runner belongs to one MCP child. Its durable guard belongs to the session, so
@@ -20,6 +21,7 @@ type Runner struct {
 	commands      nativeCommands
 	clientVersion func() string
 	observe       func(string)
+	report        func(binding.WakeTarget, hubclient.WakeReason)
 	now           func() time.Time
 	targetPoll    time.Duration
 	settle        time.Duration
@@ -37,7 +39,7 @@ func New(resolver *binding.Resolver, sessions *hook.Sessions, clientVersion func
 func newRunner(resolver *binding.Resolver, sessions *hook.Sessions, clientVersion func() string, observe func(string), commands nativeCommands) *Runner {
 	return &Runner{
 		resolver: resolver, source: hubSource{client: resolver.Hub}, sessions: sessions,
-		commands: commands, clientVersion: clientVersion, observe: observe,
+		commands: commands, clientVersion: clientVersion, observe: observe, report: resolver.ReportWake,
 		now: time.Now, targetPoll: time.Second, settle: 10 * time.Second,
 		filePoll: 15 * time.Second, reconnectBase: time.Second, reconnectMax: 30 * time.Second,
 	}
@@ -161,8 +163,14 @@ func (r *Runner) runTarget(ctx context.Context, target binding.WakeTarget) {
 		case <-ready:
 			if pending.fileWait {
 				pending = r.pollTargetFile(ctx, target, store)
+				if !pending.fileWait {
+					e.reason = hubclient.WakeReady
+				}
 			} else {
 				pending.result(e.step(ctx))
+			}
+			if r.report != nil {
+				r.report(target, e.reason)
 			}
 		}
 	}

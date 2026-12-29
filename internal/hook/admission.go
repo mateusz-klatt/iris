@@ -49,6 +49,7 @@ type registrationAttempt struct {
 	executionID    string
 	admittedGen    int
 	retryRecord    sessionproof.Record
+	hookAncestor   int
 	classification hubclient.Classification
 	preSnap        sessionproof.Snapshot
 }
@@ -319,6 +320,7 @@ func (a *registrationAttempt) admitReply(ctx context.Context, sess hubclient.Ses
 		return false, checkedErr
 	}
 
+	a.hookAncestor = 0
 	if hubclient.SuccessionProofCapable(sess.Capabilities) {
 		cand := sess.Candidate()
 		cls, classErr := cand.Classify()
@@ -350,6 +352,7 @@ func (a *registrationAttempt) admitReply(ctx context.Context, sess hubclient.Ses
 			}
 		}
 		a.classification = cls
+		a.hookAncestor = sess.HookAncestorGeneration
 	}
 
 	if a.endedFloor > 0 && sess.Generation <= a.endedFloor {
@@ -463,7 +466,15 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	)
 	shimChild := a.classification.Kind == hubclient.CandidateShimSuccession
 	prior := sessionproof.Pair{Generation: a.classification.PriorGeneration, ExecutionID: a.classification.PriorExecutionID}
-	repair := shimChild && exactPredecessor(a.preSnap, prior) && a.retryRecord == a.preSnap.Record
+	pair, exact := a.preSnap.ExactPair()
+	repair := shimChild && exact && pair == prior && a.retryRecord == a.preSnap.Record
+	oldest := prior.Generation
+	if repair && a.retryRecord.Origin == sessionproof.OriginShim {
+		repair = a.hookAncestor > 0 && a.hookAncestor < prior.Generation
+		if repair {
+			oldest = a.hookAncestor
+		}
+	}
 	if a.classification.Kind != "" && (!shimChild || repair) {
 		wantExec = sessionproof.Record{
 			Version:     sessionproof.FormatVersion,
@@ -523,7 +534,7 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	case endErr != nil:
 		endedState = sessionproof.FileDamaged
 		a.damaged = true
-	case !expired && ended > 0:
+	case ended > 0 && (!expired || (repair && a.retryRecord.Origin == sessionproof.OriginShim)):
 		endedState = sessionproof.FileValid
 		a.endedFloor = max(a.endedFloor, ended)
 		a.confirmedEnd = true
@@ -587,7 +598,7 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 
 	if shimChild {
 		// SessionEnd also deletes the exact record, so check its marker before the record.
-		if prior.Generation <= a.endedFloor {
+		if oldest <= a.endedFloor {
 			a.state.observe(endedProof(endedPath).Error())
 			a.recordLocalVeto()
 			return false, errEndedGeneration

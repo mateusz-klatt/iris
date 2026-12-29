@@ -23,6 +23,10 @@ type SessionRequest struct {
 	Generation int    `json:"generation"`
 	// RetryGeneration is the remembered inclusive floor for a generation-zero retry.
 	RetryGeneration int `json:"retry_generation,omitempty"`
+	// A hook repairing a lost shim reply sends the exact shim record it would replace.
+	PriorGeneration        int    `json:"prior_generation,omitempty"`
+	PriorExecutionID       string `json:"prior_execution_id,omitempty"`
+	PriorShimPredecessorID string `json:"prior_shim_predecessor_id,omitempty"`
 	// EndedThrough is the strict floor imposed by the local SessionEnd marker.
 	EndedThrough     int    `json:"ended_through,omitempty"`
 	Client           string `json:"client"`
@@ -49,15 +53,17 @@ func (r SessionRequest) omitSessionLists() bool { return r.OmitSessionLists }
 
 // SessionResponse is the registration result.
 type SessionResponse struct {
-	ExecutionID  string  `json:"execution_id"`
-	Generation   int     `json:"generation"`
-	Handle       string  `json:"handle"`
-	RepositoryID string  `json:"repository_id"`
-	Agent        Agent   `json:"agent"`
-	SessionID    string  `json:"session_id,omitempty"`
-	LeaseMS      int64   `json:"lease_ms"`
-	Peers        []Peer  `json:"peers"`
-	Claims       []Claim `json:"claims"`
+	// HookAncestorGeneration is present on a proven succession from a hookless predecessor.
+	HookAncestorGeneration int     `json:"hook_ancestor_generation,omitempty"`
+	ExecutionID            string  `json:"execution_id"`
+	Generation             int     `json:"generation"`
+	Handle                 string  `json:"handle"`
+	RepositoryID           string  `json:"repository_id"`
+	Agent                  Agent   `json:"agent"`
+	SessionID              string  `json:"session_id,omitempty"`
+	LeaseMS                int64   `json:"lease_ms"`
+	Peers                  []Peer  `json:"peers"`
+	Claims                 []Claim `json:"claims"`
 	// Resources is empty when the hub knows no name, and from an older hub.
 	Resources     []Resource `json:"resources,omitempty"`
 	PeersOmitted  int        `json:"peers_omitted,omitempty"`
@@ -119,13 +125,27 @@ type Agent struct {
 	Name string `json:"name"`
 }
 
+// WakeReason reports a Codex wake blocker or an unknown state.
+type WakeReason string
+
+const (
+	WakeWaitingForHook WakeReason = "waiting_for_hook"
+	WakeLastTurnFailed WakeReason = "last_turn_failed"
+	WakeOff            WakeReason = "off"
+	WakeEarlierOpen    WakeReason = "earlier_wake_open"
+	WakeUnknown        WakeReason = "unknown"
+	// WakeReady is sent by the shim to clear a reason without losing the observation.
+	WakeReady WakeReason = "ready"
+)
+
 // Peer is another agent on the same repository.
 type Peer struct {
-	Name     string `json:"name"`
-	Client   string `json:"client"`
-	State    string `json:"state"`
-	Worktree string `json:"worktree"`
-	Branch   string `json:"branch"`
+	Wake     WakeReason `json:"wake,omitempty"`
+	Name     string     `json:"name"`
+	Client   string     `json:"client"`
+	State    string     `json:"state"`
+	Worktree string     `json:"worktree"`
+	Branch   string     `json:"branch"`
 }
 
 // Claim is a live claim returned with the session.
@@ -312,6 +332,11 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// TemporaryFailure reports an HTTP rate limit or server failure.
+func (e *Error) TemporaryFailure() bool {
+	return e.status == http.StatusTooManyRequests || e.status >= http.StatusInternalServerError
+}
 
 // HighestGeneration reads the restore floor from a registration conflict. Keep the JSON
 // number intact so fractional values and integers that overflow cannot become proof.

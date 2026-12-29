@@ -79,7 +79,54 @@ func (t *transaction) checkProcessSuperseded(prev execution) error {
 	return nil
 }
 
-// succeed creates one new generation from exact local proof of a lost hook-registered Execution,
+// successionPredecessor checks the exact lost row. A shim record must name
+// its own predecessor and supply the positive process tuple for every hop.
+func (t *transaction) successionPredecessor(prev execution, r Request) (execution, error) {
+	if prev.State != "lost" || (prev.HookSeenMS <= 0 && r.PriorShimPredecessorID == "") {
+		return execution{}, fail("lost", "succession requires the newest lost Execution and exact proof")
+	}
+	if prev.Generation <= r.EndedThrough {
+		return execution{}, endedThroughRefusal("succession requires proof above the ended generation")
+	}
+	if r.PriorShimPredecessorID == "" {
+		return prev, nil
+	}
+	if !isHooklessSuccessionChild(prev) || prev.PriorExecutionID.String != r.PriorShimPredecessorID ||
+		r.ClientPID <= 0 || r.ClientPIDStartMS <= 0 || prev.PID != r.ClientPID || prev.PIDStart != r.ClientPIDStartMS {
+		return execution{}, fail("lost", "hookless succession requires the same client process and exact shim record")
+	}
+	return t.successionHookAncestor(prev, r.EndedThrough)
+}
+
+// verifyHookRepair proves the chain before a registering hook can replace the
+// lost shim predecessor's local record. Run it before a hook can change the
+// active row's process identity or mark hook reachability.
+func (t *transaction) verifyHookRepair(child execution, r Request) (int64, error) {
+	if child.Generation-1 != r.PriorGeneration || child.PriorExecutionID.String != r.PriorExecutionID ||
+		r.RetryGeneration != r.PriorGeneration {
+		return 0, fail("lost", "hook retry does not match the shim predecessor")
+	}
+	prev, err := scanExecution(t.row(executionSelect+"WHERE e.id=?", r.PriorExecutionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fail("lost", "the shim predecessor is missing")
+	}
+	if err != nil {
+		return 0, err
+	}
+	if prev.Generation != r.PriorGeneration || !sameSuccessionIdentity(prev, child) {
+		return 0, fail("lost", "hook retry does not match the shim lineage")
+	}
+	ancestor, err := t.successionPredecessor(prev, r)
+	if err != nil {
+		return 0, err
+	}
+	if err := t.checkProcessSuperseded(ancestor); err != nil {
+		return 0, err
+	}
+	return ancestor.Generation, nil
+}
+
+// succeed creates one new generation from exact local proof of a lost Execution,
 // or replays an already-committed live G+1 child Execution derived from that exact predecessor
 // without renewing its lease, granting claims, marking hook reachability, or emitting events.
 func (t *transaction) succeed(r Request) (map[string]any, error) {
@@ -115,16 +162,17 @@ func (t *transaction) succeed(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if latest.Generation != r.PriorGeneration || latest.ID != r.PriorExecutionID || latest.HookSeenMS == 0 || latest.State != "lost" {
-		return nil, fail("lost", "succession requires the newest lost hook-registered Execution and exact proof")
+	if latest.Generation != r.PriorGeneration || latest.ID != r.PriorExecutionID {
+		return nil, fail("lost", "succession requires the newest lost Execution and exact proof")
 	}
-	if r.EndedThrough > 0 && latest.Generation <= r.EndedThrough {
-		return nil, endedThroughRefusal("succession requires proof above the ended generation")
+	ancestor, err := t.successionPredecessor(latest, r)
+	if err != nil {
+		return nil, err
 	}
 	if err := t.checkSuccessionProcess(latest, r); err != nil {
 		return nil, err
 	}
-	if err := t.checkProcessSuperseded(latest); err != nil {
+	if err := t.checkProcessSuperseded(ancestor); err != nil {
 		return nil, err
 	}
 	var busy int
@@ -155,22 +203,20 @@ func (t *transaction) succeed(r Request) (map[string]any, error) {
 	}
 	t.generationChanged(latest, current, r)
 	t.generationChange.Proof = "shim_succession"
-	return t.sessionResponse(current, 60000, true, r.OmitSessionLists)
+	return t.successionResponse(current, 60000, r, ancestor)
 }
 
 func (t *transaction) replaySuccession(latest execution, r Request) (map[string]any, error) {
 	prev, err := scanExecution(t.row(executionSelect+"WHERE e.host_id=? AND e.client=? AND e.session_id=? AND e.id=? AND e.generation=?", r.Host, r.Client, r.SessionID, r.PriorExecutionID, r.PriorGeneration))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fail("lost", "succession requires the newest lost hook-registered Execution and exact proof")
+		return nil, fail("lost", "succession requires the newest lost Execution and exact proof")
 	}
 	if err != nil {
 		return nil, err
 	}
-	if prev.HookSeenMS == 0 || prev.State != "lost" {
-		return nil, fail("lost", "succession requires the newest lost hook-registered Execution and exact proof")
-	}
-	if r.EndedThrough > 0 && prev.Generation <= r.EndedThrough {
-		return nil, endedThroughRefusal("succession requires proof above the ended generation")
+	ancestor, err := t.successionPredecessor(prev, r)
+	if err != nil {
+		return nil, err
 	}
 	if !latest.PriorExecutionID.Valid || latest.PriorExecutionID.String != prev.ID {
 		return nil, fail("lost", "child Execution does not descend from this predecessor")
@@ -192,7 +238,10 @@ func (t *transaction) replaySuccession(latest execution, r Request) (map[string]
 	if err := t.checkSuccessionProcess(latest, r); err != nil {
 		return nil, err
 	}
-	if err := t.checkProcessSuperseded(prev); err != nil {
+	if r.PriorShimPredecessorID != "" && !sameSuccessionIdentity(prev, latest) {
+		return nil, fail("lost", "the child changed identity after hookless succession")
+	}
+	if err := t.checkProcessSuperseded(ancestor); err != nil {
 		return nil, err
 	}
 	remaining := latest.Deadline - t.s.clock.Tick()
@@ -200,5 +249,13 @@ func (t *transaction) replaySuccession(latest execution, r Request) (map[string]
 		return nil, fail("lost", "child Execution is no longer live; reattach the session")
 	}
 	t.replayed = true
-	return t.sessionResponse(latest, remaining, true, r.OmitSessionLists)
+	return t.successionResponse(latest, remaining, r, ancestor)
+}
+
+func (t *transaction) successionResponse(child execution, lease int64, r Request, ancestor execution) (map[string]any, error) {
+	reply, err := t.sessionResponse(child, lease, true, r.OmitSessionLists)
+	if err == nil && r.PriorShimPredecessorID != "" {
+		reply["hook_ancestor_generation"] = ancestor.Generation
+	}
+	return reply, err
 }

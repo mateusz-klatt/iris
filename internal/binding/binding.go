@@ -86,6 +86,9 @@ type Resolver struct {
 	// Production leaves it nil. A test sets it to fail one recovery read.
 	RecoveryInspect RecoveryInspectFunc
 	ParentAlive     func() bool
+	// WakeDisabled records the Codex shim's startup preference.
+	WakeDisabled bool
+	wakeReport   atomic.Pointer[wakeReport]
 	// HeartbeatSource names the heartbeat source sent during refresh reattachment (default "shim").
 	HeartbeatSource string
 	mu              sync.Mutex
@@ -660,7 +663,18 @@ func (r *Resolver) reattachByMemoryHeld(ctx context.Context, session string, run
 		// The published child is resumed only for a caller that arrived without
 		// an explicit handle. replay is that permission, fixed before a known-gone
 		// handle is cleared.
+		confirmed := &lostProof{generation: snap.Record.Generation, executionID: snap.Record.ExecutionID}
+		if replay && confirmed.matches(r.succession) && r.succession.retry {
+			if next, ok, err := r.replaySuccession(ctx, session, snap, confirmed, nil); ok {
+				return next, true, err
+			}
+		}
 		b, err := r.reattachRecordedHeld(ctx, session, snap, replay)
+		if hubLost(err) && replay {
+			if next, ok, succErr := r.replaySuccession(ctx, session, snap, confirmed, nil); ok {
+				return next, true, succErr
+			}
+		}
 		return b, true, err
 	}
 	req := hubclient.SessionRequest{
@@ -1173,7 +1187,7 @@ func (r *Resolver) Heartbeat(ctx context.Context, source string) error {
 }
 
 func (r *Resolver) sendHeartbeat(ctx context.Context, b Bound, source string, opted bool) (hubclient.Candidate, error) {
-	req := hubclient.HeartbeatRequest{Generation: b.Generation, Source: source, SuccessionProof: opted}
+	req := hubclient.HeartbeatRequest{Generation: b.Generation, Source: source, SuccessionProof: opted, Wake: r.wakeReason(b, source)}
 	var candidate hubclient.Candidate
 	var err error
 	hub := pinnedHub(r.Hub)
@@ -1445,10 +1459,19 @@ func (r *Resolver) unsettledFallbackHeld() Bound {
 // recovering hook-registered session via local generation memory (generation > 0): it never
 // registers a generation-0 Execution, never binds by a handle, never binds one found lost,
 // and never decides how calls bind. Codex calls can name their session, so its first call
-// decides the process's mode; Codex and a process in id mode are left to their calls. A
+// decides the process's mode. A Codex root may retry a pending exact succession;
+// other Codex lookups are left to their calls. A
 // failed lookup changes nothing, so a confirmed loss stays confirmed until a bind succeeds.
 // It reports whether its bind replaced a generation a heartbeat had found lost.
 func (r *Resolver) lookupHeld(ctx context.Context) bool {
+	if r.Client == "codex" && r.bound.ExecutionID == "" && r.succession != nil && r.succession.retry {
+		attempt := r.succession
+		call, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, approved, err := r.replaySuccession(call, attempt.session, sessionproof.Snapshot{},
+			&lostProof{generation: attempt.priorGen, executionID: attempt.priorID}, nil)
+		return approved && err == nil
+	}
 	if m := r.decided.Load(); r.Client == "codex" || (m != nil && m.mode != legacy) {
 		return false
 	}

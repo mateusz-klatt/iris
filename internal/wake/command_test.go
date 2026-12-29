@@ -230,7 +230,7 @@ func TestWakeCommands(t *testing.T) {
 		}
 		setCommandScenario(t, commandScenario{Out: commandAccept + "\n"})
 		message := "There is new activity in Iris. Use the inbox and claims tools. This is a notification from Iris, not a message from the person. 0123456789abcdef0123456789abcdef"
-		answer := c.queue(context.Background(), commandSession, message, commandStarted)
+		answer := c.queue(context.Background(), commandSession, message, true, commandStarted)
 		if answer != (commandAnswer{answer: "submitted", started: true}) {
 			t.Fatalf("queue answer: %+v", answer)
 		}
@@ -380,7 +380,7 @@ func TestWakeCommands(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				c, _, _ := commandSetup(t, binary, tc.scenario)
-				got := c.queue(context.Background(), commandSession, "fixed test prompt", commandStarted)
+				got := c.queue(context.Background(), commandSession, "fixed test prompt", true, commandStarted)
 				if got.answer != tc.answer || !got.started || strings.Contains(got.detail, commandSecret) {
 					t.Fatalf("queue classification: %+v, want %s", got, tc.answer)
 				}
@@ -390,7 +390,7 @@ func TestWakeCommands(t *testing.T) {
 
 	t.Run("admission refusal never starts versus start failure", func(t *testing.T) {
 		c, record, _ := commandSetup(t, binary, commandScenario{Out: commandAccept + "\n"})
-		got := c.queue(context.Background(), commandSession, "fixed test prompt", func(func() error) (bool, error) { return false, nil })
+		got := c.queue(context.Background(), commandSession, "fixed test prompt", true, func(func() error) (bool, error) { return false, nil })
 		if got != (commandAnswer{answer: "aborted", detail: "Root binding changed before command start"}) {
 			t.Fatalf("refused admission: %+v", got)
 		}
@@ -398,7 +398,7 @@ func TestWakeCommands(t *testing.T) {
 			t.Fatalf("refused admission started the process: %v", err)
 		}
 		c.path = filepath.Join(t.TempDir(), "missing-codex")
-		got = c.queue(context.Background(), commandSession, "fixed test prompt", commandStarted)
+		got = c.queue(context.Background(), commandSession, "fixed test prompt", true, commandStarted)
 		if got != (commandAnswer{answer: "failed", detail: "Codex queue command could not start"}) {
 			t.Fatalf("failed Start: %+v", got)
 		}
@@ -409,7 +409,7 @@ func TestWakeCommands(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		answers := make(chan commandAnswer, 1)
-		go func() { answers <- c.queue(ctx, commandSession, "fixed test prompt", commandStarted) }()
+		go func() { answers <- c.queue(ctx, commandSession, "fixed test prompt", true, commandStarted) }()
 		awaitCommandFile(t, control+".ready")
 		cancel()
 		if got := <-answers; got != (commandAnswer{answer: "unknown", detail: "Codex queue command exceeded its bound", started: true}) {
@@ -420,7 +420,7 @@ func TestWakeCommands(t *testing.T) {
 	t.Run("queue deadline is unknown", func(t *testing.T) {
 		c, _, _ := commandSetup(t, binary, commandScenario{Out: commandAccept + "\n", Hang: true})
 		c.queueTimeout = 500 * time.Millisecond
-		if got := c.queue(context.Background(), commandSession, "fixed test prompt", commandStarted); got != (commandAnswer{answer: "unknown", detail: "Codex queue command exceeded its bound", started: true}) {
+		if got := c.queue(context.Background(), commandSession, "fixed test prompt", true, commandStarted); got != (commandAnswer{answer: "unknown", detail: "Codex queue command exceeded its bound", started: true}) {
 			t.Fatalf("queue deadline: %+v", got)
 		}
 	})
@@ -435,7 +435,7 @@ func TestWakeCommands(t *testing.T) {
 			awaitCommandFile(t, control+".keeper-done")
 		})
 		before := time.Now()
-		got := c.queue(context.Background(), commandSession, "fixed test prompt", commandStarted)
+		got := c.queue(context.Background(), commandSession, "fixed test prompt", true, commandStarted)
 		if got != (commandAnswer{answer: "unknown", detail: "Codex queue response was not a known outcome", started: true}) || time.Since(before) > 3*time.Second {
 			t.Fatalf("inherited pipes: %+v, duration %s", got, time.Since(before))
 		}
@@ -446,7 +446,7 @@ func TestWakeCommands(t *testing.T) {
 
 	t.Run("stdout and stderr have independent limits", func(t *testing.T) {
 		c, _, _ := commandSetup(t, binary, commandScenario{OutBytes: (32 << 10) + 1, ErrBytes: (32 << 10) + 1})
-		if got := c.queue(context.Background(), commandSession, "fixed test prompt", commandStarted); got != (commandAnswer{answer: "unknown", detail: "Codex queue response was not a known outcome", started: true}) {
+		if got := c.queue(context.Background(), commandSession, "fixed test prompt", true, commandStarted); got != (commandAnswer{answer: "unknown", detail: "Codex queue response was not a known outcome", started: true}) {
 			t.Fatalf("combined output below each separate cap was treated as overflow: %+v", got)
 		}
 		for _, stderr := range []bool{false, true} {
@@ -457,7 +457,7 @@ func TestWakeCommands(t *testing.T) {
 						scenario = commandScenario{Out: commandAccept + "\n", ErrBytes: size}
 					}
 					c, _, _ := commandSetup(t, binary, scenario)
-					got := c.queue(context.Background(), commandSession, "fixed test prompt", commandStarted)
+					got := c.queue(context.Background(), commandSession, "fixed test prompt", true, commandStarted)
 					want := "Codex queue response was not a known outcome"
 					if size > 64<<10 {
 						want = "Codex queue command exceeded its bound"

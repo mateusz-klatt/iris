@@ -62,9 +62,9 @@ type countingPublisher struct {
 	returnEnded              int
 }
 
-func (p *countingPublisher) AdvanceShimEvidence(_ context.Context, _, _ string, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (bool, bool, bool, int, int, error) {
+func (p *countingPublisher) AdvanceShimEvidence(_ context.Context, _, _ string, prior sessionproof.Record, child sessionproof.Pair, genFloor, endedFloor, _ int, hookWinner bool) (bool, bool, bool, int, int, error) {
 	p.calls++
-	p.lastPrior, p.lastChild = prior, child
+	p.lastPrior, p.lastChild = prior.Pair(), child
 	p.lastHook = hookWinner
 	p.lastGenFloor, p.lastEndedFloor = genFloor, endedFloor
 	if p.err != nil {
@@ -227,7 +227,7 @@ type filePublisher struct {
 	calls    int
 }
 
-func (p *filePublisher) AdvanceShimEvidence(_ context.Context, _, _ string, prior, child sessionproof.Pair, _, _ int, hookWinner bool) (bool, bool, bool, int, int, error) {
+func (p *filePublisher) AdvanceShimEvidence(_ context.Context, _, _ string, prior sessionproof.Record, child sessionproof.Pair, _, _, _ int, hookWinner bool) (bool, bool, bool, int, int, error) {
 	p.calls++
 	record := sessionproof.Record{
 		Version: sessionproof.FormatVersion, Origin: sessionproof.OriginShim,

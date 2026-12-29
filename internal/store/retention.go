@@ -24,11 +24,16 @@ const (
 	expireConsoleOperations = `DELETE FROM ConsoleOperation WHERE retry_ms<?`
 )
 
-// heirNeedsIt says that x is the lost Execution that a live session continues. A client that never got
-// the answer to its succession sends the same proof again, and the hub checks it against x (ADR 039).
-// It refuses a predecessor that ended or lies in another repository, so those are not needed.
-const heirNeedsIt = `(x.state='lost' AND EXISTS (SELECT 1 FROM Execution c
-  WHERE c.prior_execution_id=x.id AND c.state='active' AND c.repository_id=x.repository_id))`
+// Keep a direct predecessor for reply replay, and any earlier shim evidence
+// needed by an active descendant. Recovering rows are active until expiry.
+const heirNeedsIt = `(x.state='lost' AND (
+ EXISTS (SELECT 1 FROM Execution c WHERE c.prior_execution_id=x.id AND c.state='active' AND c.repository_id=x.repository_id)
+ OR EXISTS (WITH RECURSIVE heirs(id,state) AS (
+   SELECT x.id,x.state UNION ALL
+   SELECT c.id,c.state FROM heirs h JOIN Execution p ON p.id=h.id
+   JOIN Execution c ON ` + shimLineageLink + `
+   WHERE c.state='active' OR (c.state='lost' AND c.hook_seen_ms=0)
+ ) SELECT 1 FROM heirs WHERE state='active')))`
 
 // An Execution is history while mail, a claim or another Execution names it, so it stays.
 //

@@ -374,3 +374,19 @@ func TestCheckResponseSkipReason(t *testing.T) {
 		})
 	}
 }
+
+func TestTemporaryFailureKeepsTheHTTPStatusOfAStructuredError(t *testing.T) {
+	for _, status := range []int{http.StatusConflict, http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"test refusal"}}`))
+		}))
+		client := &Client{Config: staticConfig{url: s.URL}}
+		_, err := client.Succeed(t.Context(), SucceedRequest{})
+		s.Close()
+		var result *Error
+		if !errors.As(err, &result) || result.TemporaryFailure() != (status != http.StatusConflict) {
+			t.Fatalf("status %d classified the answer incorrectly: %v", status, err)
+		}
+	}
+}

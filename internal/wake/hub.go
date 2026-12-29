@@ -19,7 +19,10 @@ import (
 // cursor or occupying the session's monitor slot. Its caller owns retry and reconnect policy.
 type hubSource struct{ client *hubclient.Client }
 
-func (s hubSource) HookSeen(ctx context.Context, target binding.WakeTarget) (bool, error) {
+func (s hubSource) WakeAllowed(ctx context.Context, target binding.WakeTarget) (bool, error) {
+	if target.Successor.Generation > 0 {
+		return target.ConfirmSuccessorWake(ctx, s.client)
+	}
 	var out struct {
 		binding.Bound
 		HookSeen bool `json:"hook_seen"`

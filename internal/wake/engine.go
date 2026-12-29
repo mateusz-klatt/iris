@@ -32,6 +32,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 	// clears it.
 	last := e.condition
 	e.condition = ""
+	e.reason = hubclient.WakeReady
 	session, valid := canonicalTargetSession(e.target)
 	if !valid || !e.current(ctx) {
 		return stepResult{}
@@ -41,25 +42,31 @@ func (e *engine) step(ctx context.Context) stepResult {
 		return e.fileFailure(err)
 	}
 	if before.Document.outstanding() != nil {
+		e.reason = hubclient.WakeEarlierOpen
 		return e.waitFile()
 	}
 	if !e.hookSeen {
 		call, cancel := context.WithTimeout(ctx, 5*time.Second)
-		seen, err := e.source.HookSeen(call, e.target)
+		seen, err := e.source.WakeAllowed(call, e.target)
 		cancel()
 		if err != nil {
+			e.reason = hubclient.WakeUnknown
+			if e.target.Successor.Generation > 0 && hubclient.IsCode(err, "lost") {
+				e.reason = hubclient.WakeWaitingForHook
+			}
 			e.note(failedHookCheck)
 			return e.after(30 * time.Second)
 		}
 		if !seen {
 			// No command ran and none failed: the hub has no hook report from this
 			// execution and generation yet, so the session is not eligible for a wake.
+			e.reason = hubclient.WakeWaitingForHook
 			e.note(observedHooksUnseen)
 			return e.after(30 * time.Second)
 		}
-		e.hookSeen = true
+		e.hookSeen = e.target.Successor.Generation == 0
 	}
-	next, current, id, result, eligible := e.candidate(ctx, before)
+	_, current, _, result, eligible := e.candidate(ctx, before)
 	if !eligible {
 		return result
 	}
@@ -89,21 +96,26 @@ func (e *engine) step(ctx context.Context) stepResult {
 		return e.preflightFailure(current, info, detail, failedIdleCheck)
 	}
 	// A busy turn may have fetched its mail or emitted a hook note while the
-	// daemon check ran. Only a new authoritative read after verified idle may
+	// daemon check ran. Only a new authoritative read after verified native status may
 	// decide what is still untold, against a fresh complete file snapshot.
 	before, err = e.store.snapshot()
 	if err != nil {
 		return e.fileFailure(err)
 	}
 	if before.Document.outstanding() != nil {
+		e.reason = hubclient.WakeEarlierOpen
 		return e.waitFile()
 	}
-	next, current, id, result, eligible = e.candidate(ctx, before)
+	next, current, id, result, eligible := e.candidate(ctx, before)
 	if !eligible {
 		return result
 	}
+	noRetry := detail == codexSystemError
+	if noRetry && nativeQuota(next) > 0 {
+		return stepResult{}
+	}
 	at := e.now().UnixMilli()
-	a := attempt{ID: attemptID(), Kind: "queue", Stream: id.Stream, Cursor: id.Cursor, Slot: 0, StartedMS: at, Token: attemptID()}
+	a := attempt{ID: attemptID(), Kind: "queue", Stream: id.Stream, Cursor: id.Cursor, Slot: 0, StartedMS: at, Token: attemptID(), NoRetry: noRetry}
 	a.Message = promptFor(a.Token)
 	if init, ok := e.commands.(scanInitializer); ok {
 		a.Scan = init.initialScan(session)
@@ -114,6 +126,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 	if err != nil {
 		if published.Published {
 			if mergeErr := e.merge(published.ID, "aborted", "Wake reservation was not ready for command start"); mergeErr != nil {
+				e.reason = hubclient.WakeEarlierOpen
 				e.note("wake_unknown")
 				return e.waitFile()
 			}
@@ -122,20 +135,26 @@ func (e *engine) step(ctx context.Context) stepResult {
 	}
 	if !e.current(ctx) {
 		if err := e.merge(a.ID, "aborted", "Root binding changed before command start"); err != nil {
+			e.reason = hubclient.WakeEarlierOpen
 			e.note("wake_unknown")
 			return e.waitFile()
 		}
 		return stepResult{}
 	}
-	answer := e.commands.queue(ctx, session, a.Message, func(start func() error) (bool, error) {
+	answer := e.commands.queue(ctx, session, a.Message, e.target.Successor.Generation == 0 && !noRetry, func(start func() error) (bool, error) {
 		return e.resolver.StartIfPrimary(e.target, start)
 	})
 	if err := e.merge(a.ID, answer.answer, answer.detail); err != nil {
+		e.reason = hubclient.WakeEarlierOpen
 		e.note("wake_unknown")
 		return e.waitFile()
 	}
 	switch answer.answer {
 	case "aborted":
+		if e.target.Successor.Generation > 0 {
+			e.reason = hubclient.WakeUnknown
+			return e.after(30 * time.Second)
+		}
 		switch answer.detail {
 		case antigravityActive:
 			return e.recheck(last, abortedSessionActive, 15*time.Second)
@@ -144,11 +163,16 @@ func (e *engine) step(ctx context.Context) stepResult {
 		}
 		return stepResult{}
 	case "failed":
+		e.reason = hubclient.WakeUnknown
 		e.note(failedQueue)
+		if a.NoRetry {
+			return stepResult{}
+		}
 		return e.failedRetry(next)
 	case "unknown":
 		e.note("wake_unknown")
 	}
+	e.reason = hubclient.WakeEarlierOpen
 	return e.waitFile()
 }
 
@@ -174,6 +198,7 @@ func (e *engine) preflightFailure(current stateSnapshot, info binaryInfo, detail
 	if _, err := e.store.publish(current, next); err != nil {
 		return e.fileFailure(err)
 	}
+	e.reason = hubclient.WakeUnknown
 	e.note(reason)
 	return e.after(60 * time.Second)
 }
@@ -185,6 +210,7 @@ func (e *engine) candidate(ctx context.Context, before stateSnapshot) (document,
 	read, err := e.source.Attention(call, e.target, e.cursor, e.stream)
 	cancel()
 	if err != nil {
+		e.reason = hubclient.WakeUnknown
 		e.note(failedAttentionRead)
 		return document{}, stateSnapshot{}, hubclient.Identity{}, e.after(30 * time.Second), false
 	}
@@ -201,6 +227,7 @@ func (e *engine) candidate(ctx context.Context, before stateSnapshot) (document,
 	id := read.Attention.Identity
 	if !id.Known || read.Stream == "" || read.HighWater < 0 ||
 		(id.Pending && (id.Stream != read.Stream || id.Cursor <= 0 || id.Cursor > read.HighWater)) {
+		e.reason = hubclient.WakeUnknown
 		e.note("wake_invalid_state")
 		return document{}, stateSnapshot{}, hubclient.Identity{}, e.after(30 * time.Second), false
 	}
@@ -283,6 +310,7 @@ func (e *engine) waitFile() stepResult {
 }
 
 func (e *engine) fileFailure(err error) stepResult {
+	e.reason = hubclient.WakeUnknown
 	if errors.Is(err, errStateUnusable) {
 		e.note("wake_invalid_state")
 		return e.waitFile()

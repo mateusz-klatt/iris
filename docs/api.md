@@ -253,10 +253,20 @@ worktree, branch, parent and repository-wide claim scope. Callers send any local
 `ended_through`; prior proof at or below it is refused with `409 lost` and
 `error.details.reason:"ended_through"`.
 
+For a hookless shim predecessor, send `prior_shim_predecessor_id` from its local exact
+record and a positive `client_pid` and `client_pid_start_ms`. The hub verifies the
+[proof for a hookless successor](adr/039-session-succession-client-admission.md#proof-for-a-hookless-successor)
+and adds `hook_ancestor_generation` to a successful create or replay response. The
+shim uses that generation to recheck the local end floor during publication. A
+registering hook can send the same three predecessor fields on its D9 retry to
+repair a lost reply. The hub checks the chain before attaching that hook to the
+shim child. An ancestor at or below `ended_through` returns the same
+`details.reason:"ended_through"` as an immediate predecessor at that floor.
+
 In one writer transaction, the hub checks the newest retained Execution for `(host, client, session_id)`:
 - **Create `G+1`:** when `G` has `Generation == prior_generation`, `id == prior_execution_id`,
-  `state == "lost"`, `hook_seen_ms > 0`, matching process identity (when sent or required by
-  `single_session`), no newer `#417` hook session superseding a single-session or top-level Claude
+  `state == "lost"`, its own hook evidence or proven shim ancestry, matching process identity
+  (when sent or required by `single_session`), no newer `#417` hook session superseding a single-session or top-level Claude
   process, and no active Execution already holding the mailbox, the hub inserts `G+1` with
   `prior_execution_id = ex_G`, `creation_source = "shim"`, `creation_proof = "shim_succession"`,
   `heartbeat_mode = 1`, zero claims, `hook_seen_ms = 0`, `lease_ms: 60000`, emits one `changed`
@@ -265,9 +275,9 @@ In one writer transaction, the hub checks the newest retained Execution for `(ho
   exists with `prior_execution_id == prior_execution_id` and eligible creation provenance—either shim
   succession (`creation_source = "shim"` and `creation_proof = "shim_succession"`) or an eligible
   registering hook (`creation_source = "hook"` with `hook_seen_ms > 0`); ordinary `mcp`, `watch`,
-  `legacy`, or generation-zero `shim` registrations are refused—`G` is `lost` and hook-registered,
-  both satisfy process checks, no `#417` supersession occurred, `ended_through` is strictly below `G`
-  (and thus `G+1`), and `G+1` is still `active` in the current boot epoch with
+  `legacy`, or generation-zero `shim` registrations are refused—`G` is `lost` with hook
+  evidence or proven shim ancestry, both satisfy process checks, no `#417` supersession
+  occurred, and `G+1` is still `active` in the current boot epoch with
   `recovery_deadline IS NULL` and a strictly positive remaining lease (`lease_ms > 0`), the hub
   returns that exact recorded `G+1` child with remaining `lease_ms` and performs no session or
   domain DB writes (bearer authentication for a named host token still counts `last_used_ms` and
@@ -316,7 +326,8 @@ or `unbound`, `ambiguous`, or `lost` for an explicit Execution that is unusable.
 Kimi's native wake stays disarmed. Binding only looks up a usable Execution; it does not reattach
 one. A lookup by session id excludes recovering Executions, so Codex id mode without a cached
 binding answers `unbound` during recovery. `hook_seen` says whether any hook has reached the hub
-for that Execution; Codex and Kimi wake require it to be true. When `"succession_proof":true` is set,
+for that Execution. Ordinary Codex wake and Kimi wake require that hook evidence.
+When `"succession_proof":true` is set,
 `prior_execution_id`, `creation_source`, and `creation_proof` are explicit JSON strings or JSON
 `null` (when absent on initial or pre-migration-029 rows).
 
@@ -325,6 +336,11 @@ A matching live hookless shim-succession child (`creation_source:"shim"`,
 handle lookup) unless the request sets `"succession_proof":true`. Non-hook registration on
 `/v1/sessions` and `/v1/sessions/outside` refuses attaching to or replacing a hookless succession
 child even after expiry and predecessor pruning, until a genuine hook registers and sets `hook_seen`.
+
+For a hookless Codex wake, include `host`, `client`, `session_id`, `execution` and
+`"succession_proof":true`, plus `wake_successor` with the exact `generation`,
+`prior_execution_id`, `client_pid`, `client_pid_start_ms` and any `ended_through`.
+Only `"match":"wake_successor"` in the reply confirms the hub proof.
 
 A request with `session_id` and the client process (`client_pid` and `client_pid_start_ms`)
 looks both up together (ADR 030). Every one of `client`, `host`, `session_id`, `client_pid` and
@@ -1026,8 +1042,9 @@ The Codex wake runner always sends its positive binding's `generation` to both
 only on authoritative events reads; socket frames are triggers to read, never delivery proof.
 
 Codex enables the runner by default; `iris mcp --client codex --wake=false` disables it.
-Before admission, the local MCP child requires the exact thread's verified native idle status
-through Codex's public app-server proxy, then obtains fresh attention and told state. Active,
+Before admission, the local MCP child verifies `idle` or `systemError` for the
+exact thread through Codex's public app-server proxy, then obtains fresh attention
+and told state. A `systemError` wake has one queue attempt without resume. Active,
 unloaded, unavailable or unknown native state defers without quota use. Preflight failure
 retries first ask authoritative attention again and stop when no wake is needed. The runner
 creates no automatic ten-minute second wake for the same identity; prompt-hook reminders are

@@ -14,6 +14,7 @@ import (
 )
 
 const codexActive = "Codex thread is active"
+const codexSystemError = "systemError"
 
 // The proxy is a byte bridge to the daemon selected by the inherited Codex
 // environment. It neither starts a daemon nor resumes or subscribes to a thread.
@@ -74,10 +75,14 @@ func (c *commands) idle(ctx context.Context, session string) (bool, string) {
 	case <-ctx.Done():
 		return false, "Codex status proxy exceeded its bound or failed"
 	}
-	if status == "active" {
+	switch status {
+	case "active":
 		return false, codexActive
+	case codexSystemError:
+		return true, codexSystemError
+	default:
+		return true, ""
 	}
-	return true, ""
 }
 
 // proxyStream retains bytes buffered past the HTTP upgrade. Closing it also
@@ -134,10 +139,13 @@ func readIdle(ctx context.Context, conn *websocket.Conn, session string) (string
 	if err := json.Unmarshal(result, &reply); err != nil {
 		return "", err
 	}
-	if reply.Thread.ID != session || (reply.Thread.Status.Type != "idle" && reply.Thread.Status.Type != "active") {
-		return "", errors.New("thread status is unavailable")
+	if reply.Thread.ID == session {
+		switch reply.Thread.Status.Type {
+		case "idle", "active", codexSystemError:
+			return reply.Thread.Status.Type, nil
+		}
 	}
-	return reply.Thread.Status.Type, nil
+	return "", errors.New("thread status is unavailable")
 }
 
 func proxyCall(ctx context.Context, conn *websocket.Conn, id int, method string, params map[string]any) (json.RawMessage, error) {

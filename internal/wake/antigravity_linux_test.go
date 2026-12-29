@@ -165,7 +165,7 @@ func TestAntigravityWakeSurvivesInPlaceUpdateViaDeletedDescriptor(t *testing.T) 
 
 	// queue() must execute the old deleted image via /proc/self/fd/3 and never invoke the decoy.
 	const wakeMsg = "Iris wake after in-place update"
-	ans := cmds.queue(context.Background(), convID, wakeMsg, func(start func() error) (bool, error) {
+	ans := cmds.queue(context.Background(), convID, wakeMsg, true, func(start func() error) (bool, error) {
 		err := start()
 		return err == nil, err
 	})
@@ -283,7 +283,7 @@ func TestAntigravityWakeDeletedDescriptorStartFailureClosesFD(t *testing.T) {
 	var startErr error
 	hubclient.HTTPClient().CloseIdleConnections()
 	beforeFDs := openFDCount(t)
-	failAns := cmds.queue(context.Background(), convID, "Iris wake after in-place update", func(start func() error) (bool, error) {
+	failAns := cmds.queue(context.Background(), convID, "Iris wake after in-place update", true, func(start func() error) (bool, error) {
 		startErr = start()
 		return startErr == nil, startErr
 	})

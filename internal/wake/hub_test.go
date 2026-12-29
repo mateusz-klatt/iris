@@ -76,7 +76,7 @@ func TestHubSourceHookSeenRequiresTheExactPositiveGeneration(t *testing.T) {
 				}
 				_, _ = w.Write([]byte(tc.response))
 			}))
-			seen, err := source.HookSeen(t.Context(), hubAdapterTarget())
+			seen, err := source.WakeAllowed(t.Context(), hubAdapterTarget())
 			if err != nil || seen != tc.seen {
 				t.Fatalf("hook evidence = %v, %v; want %v", seen, err, tc.seen)
 			}
@@ -132,7 +132,7 @@ func TestHubSourceJSONReadsPreserveFailuresWithoutPositiveEvidence(t *testing.T)
 				}
 				_, _ = w.Write([]byte(response))
 			}))
-			seen, bindErr := source.HookSeen(t.Context(), hubAdapterTarget())
+			seen, bindErr := source.WakeAllowed(t.Context(), hubAdapterTarget())
 			attention, readErr := source.Attention(t.Context(), hubAdapterTarget(), 0, "")
 			if seen || bindErr == nil || readErr == nil || attention != (attentionRead{}) {
 				t.Fatalf("failed read returned positive state: %v, %v, %+v, %v", seen, bindErr, attention, readErr)
@@ -256,7 +256,7 @@ func TestHubSourceNeverFollowsRedirectsOrLeaksAuthentication(t *testing.T) {
 		assertHubAdapterAuth(t, r)
 		http.Redirect(w, r, sink.URL, http.StatusTemporaryRedirect)
 	}))
-	_, bindErr := source.HookSeen(t.Context(), hubAdapterTarget())
+	_, bindErr := source.WakeAllowed(t.Context(), hubAdapterTarget())
 	_, readErr := source.Attention(t.Context(), hubAdapterTarget(), 0, "")
 	_, dialErr := source.Connect(t.Context(), hubAdapterTarget(), 0, "")
 	if bindErr == nil || bindErr.Error() != hubclient.ErrRedirect.Error() || readErr == nil || readErr.Error() != hubclient.ErrRedirect.Error() || dialErr == nil || dialErr.Error() != hubclient.ErrRedirect.Error() || destination.Load() != 0 {
@@ -354,5 +354,27 @@ func TestHubSourceReadRejectsMalformedAndOversizedFrames(t *testing.T) {
 				t.Fatalf("unusable frame escaped its bound or parser: %+v, %v", frame, err)
 			}
 		})
+	}
+}
+
+func TestOlderHubCannotConfirmASuccessorWake(t *testing.T) {
+	target := hubAdapterTarget()
+	target.Successor = hubclient.WakeProof{Generation: 7, PriorExecutionID: "previous", PID: 40, StartMS: 200}
+	target.Bound.Class = hubclient.Classification{Kind: hubclient.CandidateShimSuccession, PriorGeneration: 6,
+		PriorExecutionID: "previous", CreationSource: "shim", CreationProof: "shim_succession"}
+	source := hubAdapterSource(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req hubclient.BindRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path != "/v1/bind" || !req.SuccessionProof || req.Execution != "execution" ||
+			req.WakeSuccessor == nil || *req.WakeSuccessor != target.Successor {
+			t.Errorf("successor proof request: %+v", req)
+		}
+		// This is an ordinary classified reply from an old hub which ignores wake_successor.
+		_, _ = w.Write([]byte(`{"execution_id":"execution","session_id":"session","generation":7,"creation_source":"shim","creation_proof":"shim_succession","prior_execution_id":"previous","hook_seen":false}`))
+	}))
+	if ok, err := source.WakeAllowed(t.Context(), target); ok || err != nil {
+		t.Fatalf("old hub supplied wake proof: %v %v", ok, err)
 	}
 }

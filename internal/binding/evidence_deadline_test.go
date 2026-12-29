@@ -31,8 +31,8 @@ func (e *scriptedEvidence) ObserveRefusal(string, string, string, bool) {
 	e.refused.Add(1)
 }
 
-func (e *scriptedEvidence) AdvanceShimEvidence(ctx context.Context, client, session string, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error) {
-	return e.advance(ctx, client, session, prior, child, genFloor, endedFloor, hookWinner)
+func (e *scriptedEvidence) AdvanceShimEvidence(ctx context.Context, client, session string, prior sessionproof.Record, child sessionproof.Pair, genFloor, endedFloor, _ int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error) {
+	return e.advance(ctx, client, session, prior.Pair(), child, genFloor, endedFloor, hookWinner)
 }
 
 func assertEvidenceTimeoutErr(t *testing.T, err error) {

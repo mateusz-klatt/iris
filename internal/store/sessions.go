@@ -14,31 +14,35 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
 // Request contains the version-one wire fields. Unknown client metadata is ignored.
 type Request struct {
-	CommonDir                string            `json:"common_dir"`
-	Status                   map[string]string `json:"status"`
-	Scope                    *ShellScope       `json:"scope,omitempty"`
-	StagedVerified           bool              `json:"staged_verified,omitempty"`
-	StagedChanged            []string          `json:"staged_changed,omitempty"`
-	ReplyTo                  string            `json:"reply_to"`
-	Q                        string            `json:"q"`
-	Sort                     string            `json:"sort,omitempty"`
-	Agent                    string            `json:"agent"`
-	DryRun                   bool              `json:"dry_run"`
-	Before                   string            `json:"before"`
-	CheckedAt                string            `json:"checked_at"`
-	Platform                 string            `json:"platform,omitempty"`
-	Clients                  []map[string]any  `json:"clients"`
-	CurrentDamagedEndMarkers *int              `json:"current_damaged_end_markers,omitempty"`
-	EndMarkerScanIncomplete  *bool             `json:"end_marker_scan_incomplete,omitempty"`
-	Client                   string            `json:"client"`
-	SessionID                string            `json:"session_id"`
-	Host                     string            `json:"host"`
-	Cwd                      string            `json:"cwd"`
-	Worktree                 string            `json:"worktree"`
+	WakeSuccessor            *hubclient.WakeProof `json:"wake_successor,omitempty"`
+	CommonDir                string               `json:"common_dir"`
+	Status                   map[string]string    `json:"status"`
+	Scope                    *ShellScope          `json:"scope,omitempty"`
+	StagedVerified           bool                 `json:"staged_verified,omitempty"`
+	StagedChanged            []string             `json:"staged_changed,omitempty"`
+	ReplyTo                  string               `json:"reply_to"`
+	Q                        string               `json:"q"`
+	Sort                     string               `json:"sort,omitempty"`
+	Agent                    string               `json:"agent"`
+	DryRun                   bool                 `json:"dry_run"`
+	Before                   string               `json:"before"`
+	CheckedAt                string               `json:"checked_at"`
+	Wake                     hubclient.WakeReason `json:"wake,omitempty"`
+	ShowWake                 bool                 `json:"-"`
+	Platform                 string               `json:"platform,omitempty"`
+	Clients                  []map[string]any     `json:"clients"`
+	CurrentDamagedEndMarkers *int                 `json:"current_damaged_end_markers,omitempty"`
+	EndMarkerScanIncomplete  *bool                `json:"end_marker_scan_incomplete,omitempty"`
+	Client                   string               `json:"client"`
+	SessionID                string               `json:"session_id"`
+	Host                     string               `json:"host"`
+	Cwd                      string               `json:"cwd"`
+	Worktree                 string               `json:"worktree"`
 	// WorktreeID names the worktree root by device and inode; another path to the same
 	// directory is made the first path this host named for it (D6).
 	WorktreeID string `json:"worktree_id"`
@@ -166,8 +170,9 @@ type Request struct {
 	// not prove ownership of a recovering Execution.
 	RetryGeneration int64 `json:"retry_generation,omitempty"`
 	// PriorGeneration and PriorExecutionID are the exact proof required by post-window succession.
-	PriorGeneration  int64  `json:"prior_generation,omitempty"`
-	PriorExecutionID string `json:"prior_execution_id,omitempty"`
+	PriorGeneration        int64  `json:"prior_generation,omitempty"`
+	PriorExecutionID       string `json:"prior_execution_id,omitempty"`
+	PriorShimPredecessorID string `json:"prior_shim_predecessor_id,omitempty"`
 	// EndedThrough refuses registration or succession at or below a generation the client ended locally.
 	EndedThrough int64 `json:"ended_through,omitempty"`
 	// SuccessionProof opts a session, combined shell, bind, or heartbeat request into the stage 1b
@@ -719,6 +724,14 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 				}
 			}
 		}
+		var hookAncestor int64
+		if r.Source == "hook" && r.SuccessionProof && r.Generation == 0 && r.PriorShimPredecessorID != "" &&
+			e.CreationSource.String == "shim" && e.CreationProof.String == "shim_succession" {
+			hookAncestor, err = t.verifyHookRepair(e, r)
+			if err != nil {
+				return nil, err
+			}
+		}
 		// A hook reports the checkout of the event it saw, which can be another repository: a
 		// submodule, or another project the agent ran a command in. Its root and aliases describe
 		// that checkout, not this Execution's, so they are checked and learned only from the
@@ -756,7 +769,11 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 		if r.Source == "hook" {
 			e.HookSeenMS = t.s.clock.Now().UnixMilli()
 		}
-		return t.sessionResponse(e, lease, r.SuccessionProof, r.OmitSessionLists)
+		out, err := t.sessionResponse(e, lease, r.SuccessionProof, r.OmitSessionLists)
+		if hookAncestor > 0 && err == nil {
+			out["hook_ancestor_generation"] = hookAncestor
+		}
+		return out, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -875,7 +892,7 @@ func (t *transaction) sessionResponse(e execution, lease int64, classified, omit
 	out["handle"] = e.ID
 	out["lease_ms"] = lease
 	if !omitLists {
-		peers, err := t.agents(e.Repo)
+		peers, err := t.agents(e.Repo, false)
 		if err != nil {
 			return nil, err
 		}
@@ -903,6 +920,9 @@ func (t *transaction) sessionResponse(e execution, lease int64, classified, omit
 	return out, nil
 }
 func (t *transaction) bind(r Request) (map[string]any, error) {
+	if r.WakeSuccessor != nil {
+		return t.bindWakeSuccessor(r)
+	}
 	if r.Execution != "" {
 		e, err := t.live(r.Execution, 0)
 		if err != nil {
@@ -1003,6 +1023,7 @@ func (t *transaction) heartbeat(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+		t.reportWake(e, r)
 		return t.sessionResponse(e, lease, r.SuccessionProof, r.OmitSessionLists)
 	}
 	if e, err = t.live(r.ExecutionID, r.Generation); err != nil {
@@ -1030,6 +1051,7 @@ func (t *transaction) heartbeat(r Request) (map[string]any, error) {
 		out = bound(e)
 	}
 	out["lease_ms"] = lease
+	t.reportWake(e, r)
 	return out, err
 }
 func (t *transaction) end(r Request) (map[string]any, error) {
@@ -1156,17 +1178,23 @@ func (t *transaction) settleDuplicate(delivery, message, kept, execution string)
 	}
 	return nil
 }
-func (t *transaction) agents(repo string) ([]map[string]any, error) {
-	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline') FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.repository_id=? AND a.retired_ms IS NULL ORDER BY a.name`, repo)
+func (t *transaction) agents(repo string, showWake bool) ([]map[string]any, error) {
+	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.id,''),COALESCE(e.hook_seen_ms,0),e.recovery_deadline IS NULL,`+expectsSuccessorWakeReport+` FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.repository_id=? AND a.retired_ms IS NULL ORDER BY a.name`, repo)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	out := []map[string]any{}
 	for rows.Next() {
-		var a, n, c, w, b, s string
-		rows.Scan(&a, &n, &c, &w, &b, &s)
-		out = append(out, map[string]any{"id": a, "name": n, "client": c, "worktree": w, "branch": b, "state": s})
+		var a, n, c, w, b, s, ex string
+		var hookSeen int64
+		var wakeLive, expectsReport bool
+		rows.Scan(&a, &n, &c, &w, &b, &s, &ex, &hookSeen, &wakeLive, &expectsReport)
+		row := map[string]any{"id": a, "name": n, "client": c, "worktree": w, "branch": b, "state": s}
+		if showWake {
+			t.addPeerWake(row, c, s, ex, hookSeen, wakeLive, expectsReport)
+		}
+		out = append(out, row)
 	}
 	return out, rows.Err()
 }

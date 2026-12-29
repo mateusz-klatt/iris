@@ -508,7 +508,7 @@ func (c *antigravityCommands) initialScan(session string) *hook.AntigravityScanC
 	}
 }
 
-func (c *antigravityCommands) queue(ctx context.Context, session, message string, start func(func() error) (bool, error)) commandAnswer {
+func (c *antigravityCommands) queue(ctx context.Context, session, message string, _ bool, start func(func() error) (bool, error)) commandAnswer {
 	ctx, cancel := context.WithTimeout(ctx, c.queueTimeout)
 	defer cancel()
 	out, errs := &limitedOutput{limit: 64 << 10}, &limitedOutput{limit: 64 << 10}

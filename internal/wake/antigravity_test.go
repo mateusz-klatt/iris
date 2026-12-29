@@ -1143,7 +1143,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 		t.Fatalf("initialScan without FileID = %+v", cur)
 	}
 	// Final admission when conv is not idle -> aborted with antigravityActive.
-	ans := cmds.queue(context.Background(), convID, "msg", func(start func() error) (bool, error) {
+	ans := cmds.queue(context.Background(), convID, "msg", true, func(start func() error) (bool, error) {
 		err := start()
 		return err == nil, err
 	})
@@ -1165,7 +1165,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 	// Final admission when executable disappeared -> aborted with antigravityExeUnavailable,
 	// or antigravityExeDeleted when deleted-exe fallback failed.
 	cmds.executable = func(int, int64) (*proc.ProcessExecutable, error) { return nil, proc.ErrNotFound }
-	ans = cmds.queue(context.Background(), convID, "msg", func(start func() error) (bool, error) {
+	ans = cmds.queue(context.Background(), convID, "msg", true, func(start func() error) (bool, error) {
 		err := start()
 		return err == nil, err
 	})
@@ -1173,7 +1173,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 		t.Fatalf("missing exe final admission = %+v", ans)
 	}
 	cmds.executable = func(int, int64) (*proc.ProcessExecutable, error) { return nil, proc.ErrExecutableDeleted }
-	ans = cmds.queue(context.Background(), convID, "msg", func(start func() error) (bool, error) {
+	ans = cmds.queue(context.Background(), convID, "msg", true, func(start func() error) (bool, error) {
 		err := start()
 		return err == nil, err
 	})
@@ -1215,7 +1215,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 	}
 	canceled = false
 	tr2 := &antigravityTargetResolver{base: boundRes, alive: func() bool { return false }, cancel: func() { canceled = true }}
-	ans = cmds.queue(context.Background(), convID, "msg", func(start func() error) (bool, error) {
+	ans = cmds.queue(context.Background(), convID, "msg", true, func(start func() error) (bool, error) {
 		return tr2.StartIfPrimary(target, start)
 	})
 	if ans.answer != "aborted" || !canceled {
@@ -1227,7 +1227,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 	cmds.executable = func(int, int64) (*proc.ProcessExecutable, error) {
 		return &proc.ProcessExecutable{Path: filepath.Join(t.TempDir(), "missing-agy")}, nil
 	}
-	ans = cmds.queue(context.Background(), convID, "msg", func(start func() error) (bool, error) {
+	ans = cmds.queue(context.Background(), convID, "msg", true, func(start func() error) (bool, error) {
 		err := start()
 		return err == nil, err
 	})
@@ -1237,7 +1237,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 	cmds.executable = func(int, int64) (*proc.ProcessExecutable, error) {
 		return &proc.ProcessExecutable{Path: filepath.Join(t.TempDir(), "missing-agy (deleted)"), Deleted: true}, nil
 	}
-	ans = cmds.queue(context.Background(), convID, "msg", func(start func() error) (bool, error) {
+	ans = cmds.queue(context.Background(), convID, "msg", true, func(start func() error) (bool, error) {
 		err := start()
 		return err == nil, err
 	})
@@ -1252,7 +1252,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 	h.mu.Lock()
 	h.nextResp = func(fakeLSRequest) fakeLSResponse { return fakeLSResponse{SleepMS: 250} }
 	h.mu.Unlock()
-	ans = cmds.queue(context.Background(), convID, "msg", func(start func() error) (bool, error) {
+	ans = cmds.queue(context.Background(), convID, "msg", true, func(start func() error) (bool, error) {
 		err := start()
 		return err == nil, err
 	})
@@ -1360,7 +1360,7 @@ func (f *fakeEngineResolver) StartIfPrimary(_ binding.WakeTarget, start func() e
 
 type fakeEngineSource struct{}
 
-func (*fakeEngineSource) HookSeen(context.Context, binding.WakeTarget) (bool, error) {
+func (*fakeEngineSource) WakeAllowed(context.Context, binding.WakeTarget) (bool, error) {
 	return true, nil
 }
 func (*fakeEngineSource) Attention(context.Context, binding.WakeTarget, int64, string) (attentionRead, error) {
@@ -1389,6 +1389,6 @@ func (f *fakeAgyEngineCmds) idle(context.Context, string) (bool, string) {
 func (f *fakeAgyEngineCmds) initialScan(string) *hook.AntigravityScanCursor {
 	return &hook.AntigravityScanCursor{TranscriptPath: "/t", FileID: "f1", ScannedOffset: 10}
 }
-func (f *fakeAgyEngineCmds) queue(context.Context, string, string, func(func() error) (bool, error)) commandAnswer {
+func (f *fakeAgyEngineCmds) queue(context.Context, string, string, bool, func(func() error) (bool, error)) commandAnswer {
 	return f.queueAns
 }

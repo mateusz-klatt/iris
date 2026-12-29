@@ -3,6 +3,7 @@ package binding
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -16,9 +17,12 @@ type successionAttempt struct {
 	session       string
 	priorGen      int
 	priorID       string
+	priorShimID   string
 	maxGenFloor   int
 	maxEndedFloor int
 	tried         bool
+	retry         bool
+	refusal       error
 	// childID is the G+1 execution this attempt already expects. childHook says
 	// that execution's installed record is an OriginHook record rather than OriginShim.
 	childID   string
@@ -41,7 +45,7 @@ func (p *lostProof) matches(attempt *successionAttempt) bool {
 // leaves the M2d recovery path unchanged, so a build without the shim CAS never
 // calls POST /v1/sessions/succeed/exact.
 type ShimPublisher interface {
-	AdvanceShimEvidence(ctx context.Context, client, session string, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error)
+	AdvanceShimEvidence(ctx context.Context, client, session string, prior sessionproof.Record, child sessionproof.Pair, genFloor, endedFloor, ancestorGeneration int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error)
 }
 
 func (r *Resolver) shimPublisher() ShimPublisher {
@@ -101,6 +105,9 @@ func successionTuple(client string, ancestor proc.Ancestor, single bool) (pid, s
 func successionTupleMatches(req hubclient.SucceedRequest, client string, ancestor proc.Ancestor) bool {
 	single := proc.SingleSession(ancestor, client)
 	pid, start, ok := successionTuple(client, ancestor, single)
+	if req.PriorShimPredecessorID != "" && (!ok || !sameClientProcess(ancestor, client)) {
+		return false
+	}
 	if !ok {
 		return req.ClientPID == 0 && req.ClientPIDStartMS == 0 && !req.SingleSession
 	}
@@ -121,30 +128,19 @@ func (r *Resolver) prepareSuccession(ctx context.Context, session string, snap s
 		attempt = nil
 	}
 	if attempt == nil {
-		// A confirmed loss may pin only that execution's own hook record.
-		// A newer healthy record is not this loss, so it is not an attempt and not retired.
-		if confirmed != nil {
-			if !snapShowsExact(snap, confirmed.generation, confirmed.executionID) {
-				return nil, nil
-			}
-			attempt = &successionAttempt{
-				session:       session,
-				priorGen:      confirmed.generation,
-				priorID:       confirmed.executionID,
-				maxGenFloor:   floor,
-				maxEndedFloor: ended,
-			}
-		} else {
-			if snap.RecordState != sessionproof.FileValid || snap.Record.Origin != sessionproof.OriginHook {
-				return nil, nil
-			}
-			attempt = &successionAttempt{
-				session:       session,
-				priorGen:      snap.Record.Generation,
-				priorID:       snap.Record.ExecutionID,
-				maxGenFloor:   floor,
-				maxEndedFloor: ended,
-			}
+		record := snap.Record
+		// A confirmed loss may pin only that Execution's own record.
+		if snap.RecordState != sessionproof.FileValid || record.Validate() != nil ||
+			confirmed != nil && (confirmed.executionID != record.ExecutionID || confirmed.generation != record.Generation) {
+			return nil, nil
+		}
+		attempt = &successionAttempt{
+			session:       session,
+			priorGen:      record.Generation,
+			priorID:       record.ExecutionID,
+			priorShimID:   record.PriorExecutionID,
+			maxGenFloor:   floor,
+			maxEndedFloor: ended,
 		}
 		r.succession = attempt
 	} else {
@@ -166,13 +162,17 @@ func (r *Resolver) prepareSuccession(ctx context.Context, session string, snap s
 	return attempt, nil
 }
 
-// snapShowsExact reports whether the fresh snapshot still holds the hook record
-// of one exact pair. A generation file alone is not that proof.
-func snapShowsExact(snap sessionproof.Snapshot, generation int, executionID string) bool {
-	record := snap.Record
-	return executionID != "" && snap.RecordState == sessionproof.FileValid && record.Origin == sessionproof.OriginHook &&
-		record.Generation == generation && record.ExecutionID == executionID &&
-		record.PriorGeneration == 0 && record.PriorExecutionID == ""
+func (a *successionAttempt) priorRecord() sessionproof.Record {
+	record := sessionproof.Record{
+		Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+		Generation: a.priorGen, ExecutionID: a.priorID,
+	}
+	if a.priorShimID != "" {
+		record.Origin = sessionproof.OriginShim
+		record.PriorGeneration = a.priorGen - 1
+		record.PriorExecutionID = a.priorShimID
+	}
+	return record
 }
 
 // dispatchReady is the check before every succeed request. The fresh snapshot
@@ -180,7 +180,7 @@ func snapShowsExact(snap sessionproof.Snapshot, generation int, executionID stri
 // A pruned exact record with only the predecessor's generation file left does
 // not send another succeed.
 func dispatchReady(snap sessionproof.Snapshot, attempt *successionAttempt) bool {
-	if snapShowsExact(snap, attempt.priorGen, attempt.priorID) {
+	if snap.RecordState == sessionproof.FileValid && snap.Record == attempt.priorRecord() {
 		return true
 	}
 	return publishedSuccessor(snap, attempt)
@@ -223,10 +223,10 @@ func rememberExpectedChild(attempt *successionAttempt, expect *Bound) {
 }
 
 func successorOf(snap sessionproof.Snapshot, discovered Bound) bool {
-	if snap.RecordState != sessionproof.FileValid || snap.Record.Origin != sessionproof.OriginHook {
+	record := snap.Record
+	if snap.RecordState != sessionproof.FileValid || record.Validate() != nil {
 		return false
 	}
-	record := snap.Record
 	if discovered.Generation != record.Generation+1 || discovered.SessionID == "" {
 		return false
 	}
@@ -240,16 +240,20 @@ func successorOf(snap sessionproof.Snapshot, discovered Bound) bool {
 
 func (r *Resolver) successionRequest(attempt *successionAttempt) hubclient.SucceedRequest {
 	req := hubclient.SucceedRequest{
-		Client:           r.Client,
-		Host:             r.Host,
-		SessionID:        attempt.session,
-		Source:           "shim",
-		PriorGeneration:  attempt.priorGen,
-		PriorExecutionID: attempt.priorID,
-		EndedThrough:     attempt.maxEndedFloor,
-		OmitSessionLists: true,
+		Client:                 r.Client,
+		Host:                   r.Host,
+		SessionID:              attempt.session,
+		Source:                 "shim",
+		PriorGeneration:        attempt.priorGen,
+		PriorExecutionID:       attempt.priorID,
+		PriorShimPredecessorID: attempt.priorShimID,
+		EndedThrough:           attempt.maxEndedFloor,
+		OmitSessionLists:       true,
 	}
 	ancestor := r.ancestor()
+	if req.PriorShimPredecessorID != "" && !sameClientProcess(ancestor, r.Client) {
+		return req
+	}
 	single := proc.SingleSession(ancestor, r.Client)
 	pid, start, ok := successionTuple(r.Client, ancestor, single)
 	if ok {
@@ -311,15 +315,30 @@ func (r *Resolver) replaySuccession(ctx context.Context, session string, hint se
 		}
 		return Bound{}, true, errGenerationFloor
 	}
+	if attempt.refusal != nil {
+		return Bound{}, true, attempt.refusal
+	}
 	if !dispatchReady(snap, attempt) {
 		return Bound{}, false, nil
 	}
 	req := r.successionRequest(attempt)
+	if req.PriorShimPredecessorID != "" && (req.ClientPID == 0 || req.ClientPIDStartMS == 0) {
+		return Bound{}, true, errGenerationFloor
+	}
 	attempt.tried = true
 	resp, err := r.Hub.Succeed(ctx, req)
 	if err != nil {
-		return Bound{}, true, r.successionRefusal(err, attempt, confirmed)
+		retry := uncertainSuccession(err)
+		err = r.successionRefusal(err, attempt, confirmed)
+		if attempt.priorShimID != "" {
+			attempt.retry = retry
+			if !attempt.retry {
+				attempt.refusal = err
+			}
+		}
+		return Bound{}, true, err
 	}
+	attempt.retry = false
 	if !r.successionEligible(ctx, session) {
 		if confirmed.matches(attempt) {
 			r.notePredecessorLost(attempt)
@@ -352,7 +371,14 @@ func (r *Resolver) replaySuccession(ctx context.Context, session string, hint se
 	// A failed publication still has to recognise this child on the next dispatch.
 	attempt.childID = bound.ExecutionID
 	attempt.childHook = hookWinner
-	if err := r.admitSuccessionReply(ctx, attempt, bound, hookWinner, snap); err != nil {
+	ancestorGeneration := attempt.priorGen
+	if attempt.priorShimID != "" {
+		ancestorGeneration = resp.HookAncestorGeneration
+		if ancestorGeneration <= attempt.maxEndedFloor || ancestorGeneration >= attempt.priorGen {
+			return Bound{}, true, errInvalidCandidate
+		}
+	}
+	if err := r.admitSuccessionReply(ctx, attempt, bound, hookWinner, snap, ancestorGeneration); err != nil {
 		if confirmed.matches(attempt) {
 			r.notePredecessorLost(attempt)
 		}
@@ -360,14 +386,13 @@ func (r *Resolver) replaySuccession(ctx context.Context, session string, hint se
 	}
 	r.keepHeld(bound)
 	r.notePredecessorLost(attempt)
-	// A completed attempt must not be reused. A later loss of the admitted child,
-	// once that child is itself a hook-registered predecessor, starts a new one.
+	// A later loss pins a new attempt to the admitted child's own record.
 	r.succession = nil
 	return bound, true, nil
 }
 
 // admitDiscoveredChild publishes a bind reply that is already the immediate
-// child of the local hook record. replay is the original caller's permission.
+// child of the local exact record. replay is the original caller's permission.
 // A lookup, an explicit handle and a watch call pass false and send nothing.
 func (r *Resolver) admitDiscoveredChild(ctx context.Context, session string, discovered Bound, before sessionproof.Snapshot, replay bool) (Bound, bool, error) {
 	if !replay || !successorOf(before, discovered) {
@@ -403,11 +428,9 @@ func classifyExactReply(attempt *successionAttempt, resp hubclient.SessionRespon
 	return bound, hookWinner, nil
 }
 
-func (r *Resolver) admitSuccessionReply(ctx context.Context, attempt *successionAttempt, bound Bound, hookWinner bool, before sessionproof.Snapshot) error {
+func (r *Resolver) admitSuccessionReply(ctx context.Context, attempt *successionAttempt, bound Bound, hookWinner bool, before sessionproof.Snapshot, ancestorGeneration int) error {
 	admitted, veto, _, genFloor, endedFloor, pubErr := r.shimPublisher().AdvanceShimEvidence(ctx, r.Client, attempt.session,
-		sessionproof.Pair{Generation: attempt.priorGen, ExecutionID: attempt.priorID},
-		boundPair(bound),
-		attempt.maxGenFloor, attempt.maxEndedFloor, hookWinner)
+		attempt.priorRecord(), boundPair(bound), attempt.maxGenFloor, attempt.maxEndedFloor, ancestorGeneration, hookWinner)
 	// A veto still observed the files under the lock. The next attempt has to
 	// keep those floors after the files themselves are pruned.
 	if genFloor > attempt.maxGenFloor {
@@ -417,6 +440,9 @@ func (r *Resolver) admitSuccessionReply(ctx context.Context, attempt *succession
 		attempt.maxEndedFloor = endedFloor
 	}
 	if isEvidenceDeadline(pubErr) {
+		// The hub already has a child. Replay can recover the same reply when
+		// a hookless predecessor cannot otherwise reattach.
+		attempt.retry = attempt.priorShimID != ""
 		return errEvidenceTimeout
 	}
 	if pubErr != nil || veto || !admitted {
@@ -448,6 +474,19 @@ func (r *Resolver) successionRefusal(err error, attempt *successionAttempt, conf
 		r.notePredecessorLost(attempt)
 	}
 	return err
+}
+
+func uncertainSuccession(err error) bool {
+	var status *hubclient.StatusError
+	var refusal *hubclient.Error
+	switch {
+	case errors.As(err, &status):
+		return status.Code == http.StatusTooManyRequests || status.Code >= http.StatusInternalServerError
+	case errors.As(err, &refusal):
+		return refusal.TemporaryFailure()
+	default:
+		return true
+	}
 }
 
 func errorHasEndedThrough(err error) bool {
@@ -534,7 +573,7 @@ func (r *Resolver) retireConfirmed(session string, confirmed *lostProof) {
 // hookLossProof is the exact hook execution whose generation a D9 registration just
 // reported lost. A later snapshot of another execution is not this proof.
 func hookLossProof(snap sessionproof.Snapshot, generation int) *lostProof {
-	if !snapShowsExact(snap, generation, snap.Record.ExecutionID) {
+	if snap.RecordState != sessionproof.FileValid || snap.Record.Origin != sessionproof.OriginHook || snap.Record.Generation != generation {
 		return nil
 	}
 	return &lostProof{generation: snap.Record.Generation, executionID: snap.Record.ExecutionID}

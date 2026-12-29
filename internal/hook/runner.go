@@ -19,6 +19,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/guard"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
 // DefaultDeadline is the internal limit from D3. Client timeouts are set longer.
@@ -745,6 +746,11 @@ func (r Runner) registerWithAttempt(ctx context.Context, state *runState, ev Eve
 			req.EndedThrough = max(attempt.endedFloor, endedThrough)
 			req.RetryGeneration = max(req.RetryGeneration, req.EndedThrough)
 			attempt.retryRecord = attempt.preSnap.Record
+			if record := attempt.retryRecord; record.Origin == sessionproof.OriginShim {
+				req.PriorGeneration = record.Generation
+				req.PriorExecutionID = record.ExecutionID
+				req.PriorShimPredecessorID = record.PriorExecutionID
+			}
 			sess, err = send(ctx, req)
 			if hubclient.IsCode(err, "unauthorized") {
 				return hubclient.SessionResponse{}, attempt, err

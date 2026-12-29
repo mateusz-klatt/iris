@@ -18,8 +18,9 @@ type nativeCommands interface {
 	// check gives the failure detail, empty when the binary is usable, and whether the
 	// failure is that the binary's version differs from the client's.
 	check(context.Context, string) (binaryInfo, string, bool)
+	// idle returns a queue admission and its status marker, or a fixed deferral reason.
 	idle(context.Context, string) (bool, string)
-	queue(context.Context, string, string, func(func() error) (bool, error)) commandAnswer
+	queue(context.Context, string, string, bool, func(func() error) (bool, error)) commandAnswer
 }
 
 type scanInitializer interface {
@@ -44,7 +45,7 @@ type eventConnection interface {
 }
 
 type wakeSource interface {
-	HookSeen(context.Context, binding.WakeTarget) (bool, error)
+	WakeAllowed(context.Context, binding.WakeTarget) (bool, error)
 	Attention(context.Context, binding.WakeTarget, int64, string) (attentionRead, error)
 	Connect(context.Context, binding.WakeTarget, int64, string) (eventConnection, error)
 }
@@ -67,6 +68,7 @@ type engine struct {
 	now           func() time.Time
 	observe       func(string)
 	filePoll      time.Duration
+	reason        hubclient.WakeReason
 	hookSeen      bool
 	cursor        int64
 	stream        string
