@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,7 @@ func checkSearchOrder(t *testing.T, s *Store, p Principal, op, order string, wan
 
 func TestRepositorySearchPages(t *testing.T) {
 	s, a, ao, b, bo := crossRepo(t)
+	s.setRepositorySearchReads(true)
 	c, co := thirdReadRepository(t, s, "third")
 	_, other := thirdReadRepository(t, s, "fourth")
 	clock := s.clock.(*fakeClock)
@@ -129,8 +131,38 @@ func TestRepositorySearchPages(t *testing.T) {
 	checkSearchPage(t, s, p, "ui_threads", r, root, y)
 }
 
+func TestRepositorySearchToYou(t *testing.T) {
+	f := newPersonFixture(t)
+	f.s.setRepositorySearchReads(true)
+	send := func(key, recipient string) map[string]any {
+		t.Helper()
+		f.s.clock.(*fakeClock).advance(time.Millisecond)
+		return f.mail(t, f.writer, Request{RepositoryID: f.repoA, Key: key, People: []string{recipient}, Body: "quartz"})
+	}
+	first := send("first", f.reader.ID)
+	second := send("second", f.reader.ID)
+	other := send("other", f.operator.ID)
+	buildReadyRepositorySearch(t, f.s, f.repoA)
+	hit := func(m map[string]any) repositorySearchHit {
+		return repositorySearchHit{m["message_id"].(string), m["thread_id"].(string), "quartz"}
+	}
+	p := readConsolePrincipal(t, f.s, f.reader)
+	r := Request{Q: "quartz", Limit: 3}
+	checkSearchPage(t, f.s, p, "ui_threads", r, hit(other), hit(second), hit(first))
+	r.ToYou, r.Unread, r.Limit = true, true, 1
+	r.Before = checkSearchPage(t, f.s, p, "ui_threads", r, hit(second), hit(first))
+	// Reading the anchor between requests must not skip the next unread thread.
+	f.read(t, f.reader, second, f.repoA)
+	checkSearchPage(t, f.s, p, "ui_threads", r, hit(first))
+	r.Before, r.RepositoryID = "", f.repoA
+	checkSearchPage(t, f.s, p, "ui_threads", r, hit(first))
+	r.Unread = false
+	checkSearchPage(t, f.s, p, "ui_threads", r, hit(second), hit(first))
+}
+
 func TestRepositorySearchFollowsMailboxHandover(t *testing.T) {
 	s, _, _ := testStore(t)
+	s.setRepositorySearchReads(true)
 	sender, origin := thirdReadRepository(t, s, "sender")
 	_, first := session(t, s, 9)
 	fallback, stray := mcpFallback(t, s, 4242)
@@ -201,6 +233,7 @@ func TestRepositorySearchFollowsMailboxHandover(t *testing.T) {
 
 func TestRepositorySearchPagesAfterMerge(t *testing.T) {
 	s, clock, _ := testStore(t)
+	s.setRepositorySearchReads(true)
 	a, ao, b, bo := mergeSplit(t, s)
 	left, right := ao["repository_id"].(string), bo["repository_id"].(string)
 	x := sendSearchHit(t, s, a, agentName(ao), "original")
@@ -211,20 +244,26 @@ func TestRepositorySearchPagesAfterMerge(t *testing.T) {
 	buildReadyRepositorySearch(t, s, left)
 	buildReadyRepositorySearch(t, s, right)
 	call(t, s, "merge", mergeRequest(right, left, false))
-	buildReadyRepositorySearch(t, s, left)
 	// Merging requires grants to be absent on both repositories.
 	reader := createTestConsoleAccount(t, s, "Merged reader", "member")
 	giveReadGrant(t, s, reader, left, "ro")
 	p := readConsolePrincipal(t, s, reader)
+	// A merged catalog must be rebuilt before the member can search it.
+	for _, op := range []string{"ui_message_search", "ui_threads"} {
+		_, err := s.CallConsole(t.Context(), p, op, Request{Q: "quartz"})
+		consoleError(t, err, "unavailable")
+	}
+	buildReadyRepositorySearch(t, s, left)
 	for _, op := range []string{"ui_message_search", "ui_threads"} {
 		checkSearchOrder(t, s, p, op, "", []repositorySearchHit{z, y, x})
 	}
 }
 
-// Compare raw postings with the shared index restricted to one repository.
-// This covers both a backfill and later writes before console routing changes.
+// Compare member excerpts and raw postings with the shared index restricted
+// to one repository, for both a backfill and later writes.
 func TestRepositorySearchExcerpts(t *testing.T) {
 	s, a, ao, b, bo := crossRepo(t)
+	s.setRepositorySearchReads(true)
 	_, co := thirdReadRepository(t, s, "third")
 	repo := ao["repository_id"].(string)
 	historySend(t, s, a, agentName(bo), "before", "", "Résumé", "amber café")
@@ -243,6 +282,14 @@ func TestRepositorySearchExcerpts(t *testing.T) {
 	want := page["results"].([]map[string]any)
 	if len(want) != 4 {
 		t.Fatalf("shared search returned %d results, want 4", len(want))
+	}
+
+	reader := createTestConsoleAccount(t, s, "Excerpt reader", "member")
+	giveReadGrant(t, s, reader, repo, "ro")
+	member := readConsolePrincipal(t, s, reader)
+	scoped := accountRead(t, s, member, "ui_message_search", Request{Q: "amber"})
+	if !reflect.DeepEqual(scoped, page) {
+		t.Fatalf("member excerpts = %#v, operator for the same repository = %#v", scoped, page)
 	}
 
 	table, _ := repositorySearchNames(index)
@@ -276,6 +323,7 @@ func TestRepositorySearchExcerpts(t *testing.T) {
 // another. Only the question matches, and only the reply names the reviewer.
 func TestRepositorySearchParticipantInAnotherRepository(t *testing.T) {
 	s, writer, writers, _, reviewers := crossRepo(t)
+	s.setRepositorySearchReads(true)
 	relay, bridge := thirdReadRepository(t, s, "bridge")
 	left, right := writers["repository_id"].(string), reviewers["repository_id"].(string)
 	clock := s.clock.(*fakeClock)
