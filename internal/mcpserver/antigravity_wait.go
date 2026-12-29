@@ -67,6 +67,7 @@ type antigravityWaiter struct {
 	mu           sync.Mutex
 	activeSeq    uint64
 	activeCancel context.CancelFunc
+	activeOwner  hook.AntigravityWaiterOwner
 	lastWoken    map[string]hubclient.Identity
 }
 
@@ -104,13 +105,23 @@ func newAntigravityWaiter(cfg AntigravityWaitConfig) *antigravityWaiter {
 	}
 }
 
-func (w *antigravityWaiter) activate(cancel context.CancelFunc) (uint64, context.CancelFunc) {
+func (w *antigravityWaiter) incumbent() (hook.AntigravityWaiterOwner, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.activeOwner, w.activeCancel != nil
+}
+
+func (w *antigravityWaiter) activate(cancel context.CancelFunc, owner hook.AntigravityWaiterOwner, allowReplace bool) (uint64, context.CancelFunc, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !allowReplace && w.activeCancel != nil {
+		return 0, nil, false
+	}
 	prev := w.activeCancel
 	w.activeSeq++
 	w.activeCancel = cancel
-	return w.activeSeq, prev
+	w.activeOwner = owner
+	return w.activeSeq, prev, true
 }
 
 func (w *antigravityWaiter) deactivate(seq uint64) {
@@ -118,6 +129,7 @@ func (w *antigravityWaiter) deactivate(seq uint64) {
 	defer w.mu.Unlock()
 	if w.activeSeq == seq {
 		w.activeCancel = nil
+		w.activeOwner = hook.AntigravityWaiterOwner{}
 	}
 }
 
@@ -208,12 +220,12 @@ func (w *antigravityWaiter) sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (w *antigravityWaiter) resolveOwner(meta mcp.Meta) (owner hook.AntigravityWaiterOwner, anc proc.Ancestor, hasAnc bool, duplicate bool, cleanup func()) {
+func (w *antigravityWaiter) resolveOwner(meta mcp.Meta) (owner hook.AntigravityWaiterOwner, anc proc.Ancestor, hasAnc bool, duplicate bool, publishErr error, cleanup func()) {
 	convID, _ := meta["antigravity.google/conversation_id"].(string)
 	cleanup = func() {}
 	if w.cfg.ConfigDir == "" {
 		owner.SessionID = convID
-		return owner, proc.Ancestor{}, false, false, cleanup
+		return owner, proc.Ancestor{}, false, false, nil, cleanup
 	}
 	if w.cfg.Ancestor != nil {
 		if a, err := w.cfg.Ancestor(); err == nil && a.PID > 0 && a.StartMS > 0 && proc.SingleSession(a, "antigravity") {
@@ -225,7 +237,7 @@ func (w *antigravityWaiter) resolveOwner(meta mcp.Meta) (owner hook.AntigravityW
 	}
 	owner.SessionID = convID
 	if convID == "" {
-		return owner, anc, hasAnc, false, cleanup
+		return owner, anc, hasAnc, false, nil, cleanup
 	}
 	if snap, ok := w.cfg.Lookup(w.cfg.SelfPID()); ok {
 		owner = hook.AntigravityWaiterOwner{
@@ -238,13 +250,15 @@ func (w *antigravityWaiter) resolveOwner(meta mcp.Meta) (owner hook.AntigravityW
 		}
 		already, err := publishAntigravityWaiter(w.cfg.ConfigDir, owner, w.cfg.Lookup)
 		if err == nil && already {
-			return owner, anc, hasAnc, true, cleanup
+			return owner, anc, hasAnc, true, nil, cleanup
 		}
 		if err == nil {
 			cleanup = func() { _ = hook.ClearAntigravityWaiter(w.cfg.ConfigDir, owner) }
+		} else {
+			publishErr = err
 		}
 	}
-	return owner, anc, hasAnc, false, cleanup
+	return owner, anc, hasAnc, false, publishErr, cleanup
 }
 
 func (w *antigravityWaiter) wakeDisabled() bool {
@@ -283,12 +297,17 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 
 	runCtx, runCancel := context.WithCancel(waitCtx)
 	w.setupMu.Lock()
+	if runCtx.Err() != nil {
+		w.setupMu.Unlock()
+		runCancel()
+		return w.contextResult(ctx, waitCtx)
+	}
 	if w.isNonRoot(meta) {
 		w.setupMu.Unlock()
 		runCancel()
 		return waitNotRootResult(), nil
 	}
-	owner, anc, hasAnc, duplicate, cleanup := w.resolveOwner(meta)
+	owner, anc, hasAnc, duplicate, publishErr, cleanup := w.resolveOwner(meta)
 	if duplicate {
 		notRoot := w.isNonRoot(meta)
 		w.setupMu.Unlock()
@@ -298,8 +317,22 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		}
 		return waitDuplicateResult(), nil
 	}
-	seq, prevCancel := w.activate(runCancel)
+	if runCtx.Err() != nil {
+		if prevOwner, hasPrev := w.incumbent(); hasPrev && publishErr == nil && prevOwner.WaitID != "" && prevOwner.SessionID == owner.SessionID {
+			_, _ = publishAntigravityWaiter(w.cfg.ConfigDir, prevOwner, w.cfg.Lookup)
+		} else {
+			cleanup()
+		}
+		w.setupMu.Unlock()
+		runCancel()
+		return w.contextResult(ctx, waitCtx)
+	}
+	seq, prevCancel, accepted := w.activate(runCancel, owner, publishErr == nil)
 	w.setupMu.Unlock()
+	if !accepted {
+		runCancel()
+		return waitDuplicateResult(), nil
+	}
 	if prevCancel != nil {
 		prevCancel()
 	}
@@ -345,9 +378,6 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 	for {
 		if w.wakeDisabled() {
 			return waitStoppedResult(), nil
-		}
-		if runCtx.Err() != nil {
-			return w.contextResult(ctx, waitCtx)
 		}
 		if currentExec != "" && !resolver.Lost() {
 			hbCtx, hbCancel := context.WithTimeout(runCtx, w.cfg.RPCTimeout)

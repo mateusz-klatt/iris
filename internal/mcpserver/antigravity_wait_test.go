@@ -1402,7 +1402,7 @@ func TestAntigravityWaitIgnoresNonRootConversation(t *testing.T) {
 		Timeout:   time.Second,
 	})
 	rootCanceled := false
-	w.activate(func() { rootCanceled = true })
+	w.activate(func() { rootCanceled = true }, hook.AntigravityWaiterOwner{}, true)
 
 	raw, err := w.Wait(t.Context(), nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-sub"})
 	if err != nil {
@@ -1501,11 +1501,23 @@ func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testi
 	}))
 	defer srv.Close()
 
+	waitSignal := func(ch <-chan struct{}, label string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", label)
+		}
+	}
+
 	origPublish := publishAntigravityWaiter
 	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
 
 	aEntered := make(chan struct{}, 1)
 	aRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseA := func() { releaseOnce.Do(func() { close(aRelease) }) }
+	t.Cleanup(releaseA)
 	publishAntigravityWaiter = func(dir string, owner hook.AntigravityWaiterOwner, l func(int) (proc.Snapshot, bool)) (bool, error) {
 		if owner.SessionID == "conv-a" {
 			aEntered <- struct{}{}
@@ -1538,7 +1550,7 @@ func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testi
 		}
 		aDone <- raw.(map[string]any)
 	}()
-	<-aEntered
+	waitSignal(aEntered, "A entering publishAntigravityWaiter")
 	seedSession("conv-b")
 	r := testResolver(srv.URL, srv.Client())
 	r.Ancestor = func() (proc.Ancestor, error) { return anc, nil }
@@ -1553,8 +1565,8 @@ func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testi
 		}
 		bDone <- raw.(map[string]any)
 	}()
-	<-bStarted
-	close(aRelease)
+	waitSignal(bStarted, "B starting")
+	releaseA()
 
 	select {
 	case aRes := <-aDone:
@@ -1564,7 +1576,7 @@ func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testi
 	case <-time.After(5 * time.Second):
 		t.Fatal("stale wait A did not finish")
 	}
-	<-wsReady
+	waitSignal(wsReady, "B websocket ready")
 	select {
 	case early := <-bDone:
 		t.Fatalf("accepted wait B was cancelled prematurely: %+v", early)
@@ -1586,9 +1598,10 @@ func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testi
 	// 2. Directly prove A never invokes prevCancel when rejected after a root change (no B competing).
 	seedSession("conv-a")
 	aRelease = make(chan struct{})
+	releaseOnce = sync.Once{}
 	var prevCanceled atomic.Int32
 	a2Done := make(chan map[string]any, 1)
-	w.activate(func() { prevCanceled.Add(1) })
+	w.activate(func() { prevCanceled.Add(1) }, hook.AntigravityWaiterOwner{}, true)
 	go func() {
 		raw, err := w.Wait(t.Context(), nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-a"})
 		if err != nil {
@@ -1597,9 +1610,9 @@ func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testi
 		}
 		a2Done <- raw.(map[string]any)
 	}()
-	<-aEntered
+	waitSignal(aEntered, "A2 entering publishAntigravityWaiter")
 	seedSession("conv-b")
-	close(aRelease)
+	releaseA()
 	select {
 	case a2Res := <-a2Done:
 		if a2Res["stopped"] != true {
@@ -1610,6 +1623,237 @@ func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testi
 	}
 	if prevCanceled.Load() != 0 {
 		t.Fatalf("stale wait A2 cancelled prior waiter %d times, want 0", prevCanceled.Load())
+	}
+}
+
+func TestAntigravityWaitQueuedCancellationAndPublishFailurePreserveIncumbent(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(configDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	anc := proc.Ancestor{PID: 550, StartMS: 5500, Name: "agy"}
+	lookup := func(pid int) (proc.Snapshot, bool) {
+		switch pid {
+		case 550:
+			return proc.Snapshot{PID: 550, StartMS: 5500}, true
+		case 560:
+			return proc.Snapshot{PID: 560, StartMS: 5600}, true
+		default:
+			return proc.Snapshot{}, false
+		}
+	}
+	wsReady := make(chan struct{}, 4)
+	frameCh := make(chan string, 4)
+	var hasMail atomic.Bool
+	var cursor atomic.Int64
+	cursor.Store(1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-q","generation":1,"repository_id":"rp-1"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-q","generation":1}`))
+		case "/v1/events":
+			var id any
+			unread := 0
+			if hasMail.Load() {
+				c := cursor.Load()
+				id = map[string]any{"stream": "st-q", "cursor": c}
+				unread = 1
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-q",
+				"high_water": cursor.Load(),
+				"attention":  map[string]any{"unread": unread, "available": 0, "high_water": cursor.Load(), "identity": id},
+			})
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			select {
+			case wsReady <- struct{}{}:
+			default:
+			}
+			for {
+				select {
+				case <-req.Context().Done():
+					return
+				case f := <-frameCh:
+					_ = c.Write(req.Context(), websocket.MessageText, []byte(f))
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	origPublish := publishAntigravityWaiter
+	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
+
+	var (
+		mu          sync.Mutex
+		published   []hook.AntigravityWaiterOwner
+		failPublish bool
+		cancelOnPub context.CancelFunc
+	)
+	publishAntigravityWaiter = func(dir string, owner hook.AntigravityWaiterOwner, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		mu.Lock()
+		fail := failPublish
+		cancelFn := cancelOnPub
+		cancelOnPub = nil
+		mu.Unlock()
+		if fail {
+			return false, errors.New("lock unavailable")
+		}
+		already, err := origPublish(dir, owner, l)
+		if err == nil && !already {
+			mu.Lock()
+			published = append(published, owner)
+			mu.Unlock()
+		}
+		if cancelFn != nil {
+			cancelFn()
+		}
+		return already, err
+	}
+
+	newRes := func() *binding.Resolver {
+		r := testResolver(srv.URL, srv.Client())
+		r.Ancestor = func() (proc.Ancestor, error) { return anc, nil }
+		return r
+	}
+	w := newAntigravityWaiter(AntigravityWaitConfig{
+		ConfigDir:     configDir,
+		Ancestor:      func() (proc.Ancestor, error) { return anc, nil },
+		Lookup:        lookup,
+		SelfPID:       func() int { return 560 },
+		Timeout:       5 * time.Second,
+		CheckInterval: 15 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    20 * time.Millisecond,
+	})
+
+	// 1. Start incumbent A on conv-q.
+	aDone := make(chan map[string]any, 1)
+	go func() {
+		raw, err := w.Wait(t.Context(), newRes(), "", mcp.Meta{"antigravity.google/conversation_id": "conv-q"})
+		if err != nil {
+			t.Errorf("incumbent A error: %v", err)
+			return
+		}
+		aDone <- raw.(map[string]any)
+	}()
+	select {
+	case <-wsReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for incumbent A websocket")
+	}
+	mu.Lock()
+	ownerA := published[0]
+	mu.Unlock()
+
+	// 2. Cancel B while queued on setupMu: B never publishes and never displaces A.
+	ctxB, cancelB := context.WithCancel(t.Context())
+	w.setupMu.Lock()
+	bErrCh := make(chan error, 1)
+	go func() {
+		_, err := w.Wait(ctxB, newRes(), "", mcp.Meta{"antigravity.google/conversation_id": "conv-q"})
+		bErrCh <- err
+	}()
+	cancelB()
+	w.setupMu.Unlock()
+	if err := <-bErrCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("queued canceled B err = %v, want context.Canceled", err)
+	}
+	mu.Lock()
+	pubCount := len(published)
+	mu.Unlock()
+	if pubCount != 1 {
+		t.Fatalf("queued canceled B published %d extra record(s), want 0", pubCount-1)
+	}
+
+	// 3. Cancel C right after C wrote a replacement WaitID: C restores A's record and leaves A active.
+	ctxC, cancelC := context.WithCancel(t.Context())
+	mu.Lock()
+	cancelOnPub = cancelC
+	mu.Unlock()
+	if _, err := w.Wait(ctxC, newRes(), "", mcp.Meta{"antigravity.google/conversation_id": "conv-q"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("post-publish canceled C err = %v, want context.Canceled", err)
+	}
+	mu.Lock()
+	ownerC := published[1]
+	restored := published[2]
+	mu.Unlock()
+	if restored.WaitID != ownerA.WaitID || ownerC.WaitID == ownerA.WaitID {
+		t.Fatalf("expected C to restore ownerA WaitID %q after writing %q, got %q", ownerA.WaitID, ownerC.WaitID, restored.WaitID)
+	}
+	// Verify A still owns the persisted record (cannot be cleared or displaced by C).
+	if claimed, err := hook.ClaimAntigravityWaitWake(configDir, ownerC, "st-q", 1, 1, lookup); err != nil || claimed {
+		t.Fatalf("canceled C still owned persisted waiter: claimed=%t err=%v", claimed, err)
+	}
+
+	// 4. Publication error while A is active returns duplicate without displacing A.
+	mu.Lock()
+	failPublish = true
+	mu.Unlock()
+	rawD, err := w.Wait(t.Context(), newRes(), "", mcp.Meta{"antigravity.google/conversation_id": "conv-q"})
+	if err != nil {
+		t.Fatalf("publish-error D err: %v", err)
+	}
+	if dMap := rawD.(map[string]any); dMap["duplicate"] != true {
+		t.Fatalf("publish-error D with active incumbent = %+v, want duplicate=true", dMap)
+	}
+	select {
+	case early := <-aDone:
+		t.Fatalf("incumbent A exited early: %+v", early)
+	default:
+	}
+
+	// Deliver mail to prove incumbent A survived all three rejected replacements.
+	hasMail.Store(true)
+	cursor.Store(2)
+	frameCh <- `{"stream":"st-q","cursor":2,"kind":"inbox_changed"}`
+	select {
+	case aRes := <-aDone:
+		if aRes["attention"] != true {
+			t.Fatalf("incumbent A = %+v, want attention=true", aRes)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("incumbent A did not wake on mail")
+	}
+
+	// 5. Post-publish cancellation with no incumbent cleans up the orphaned record.
+	mu.Lock()
+	failPublish = false
+	ctxE, cancelE := context.WithCancel(t.Context())
+	cancelOnPub = cancelE
+	mu.Unlock()
+	if _, err := w.Wait(ctxE, newRes(), "", mcp.Meta{"antigravity.google/conversation_id": "conv-q"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("no-incumbent canceled E err = %v, want context.Canceled", err)
+	}
+	mu.Lock()
+	ownerE := published[len(published)-1]
+	mu.Unlock()
+	otherOwner := hook.AntigravityWaiterOwner{AgyPID: 550, AgyStartMS: 5500, MCPPID: 560, MCPStartMS: 5600, SessionID: "conv-q", WaitID: "other"}
+	if ownerE.WaitID == "" {
+		t.Fatal("expected E to have published before cancellation")
+	}
+	if claimed, err := hook.ClaimAntigravityWaitWake(configDir, otherOwner, "st-q", 3, 3, lookup); err != nil || !claimed {
+		t.Fatalf("expected E's record to be cleaned up so another owner can claim, got claimed=%t err=%v", claimed, err)
+	}
+
+	// 6. Publication error with no active incumbent preserves degraded waiting and wakes on mail.
+	mu.Lock()
+	failPublish = true
+	cursor.Store(4)
+	mu.Unlock()
+	rawF, err := w.Wait(t.Context(), newRes(), "", mcp.Meta{"antigravity.google/conversation_id": "conv-q"})
+	if err != nil {
+		t.Fatalf("degraded F err: %v", err)
+	}
+	if fMap := rawF.(map[string]any); fMap["attention"] != true {
+		t.Fatalf("degraded F = %+v, want attention=true", fMap)
 	}
 }
 
