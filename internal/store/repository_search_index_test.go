@@ -60,6 +60,9 @@ func TestRepositorySearchIndexBuildsExistingMailInBatches(t *testing.T) {
 	newMail := call(t, s, "messages", sendTo(sender, "garden-update", "New thyme cuttings", agentName(agent)))["message_id"].(string)
 	assertRepositorySearchHits(t, s, id, "cuttings", newMail)
 	build(252, true)
+	if again := build(252, true); again != id {
+		t.Fatalf("rebuilding a ready repository changed its catalog ID from %d to %d", id, again)
+	}
 	assertRepositorySearchIntegrity(t, s, id)
 }
 
@@ -173,6 +176,42 @@ func TestRepositorySearchIndexRebuildsDestinationAfterMerge(t *testing.T) {
 	merged := buildReadyRepositorySearch(t, s, into)
 	assertRepositorySearchHits(t, s, merged, "orchard", first, second, shared)
 	assertRepositorySearchIntegrity(t, s, merged)
+}
+
+func TestRepositorySearchIndexDropsForgottenRepository(t *testing.T) {
+	s, discarded, discardInfo, retained, retainInfo := crossRepo(t)
+	discardRepo, retainRepo := discardInfo["repository_id"].(string), retainInfo["repository_id"].(string)
+	removed := call(t, s, "messages", sendTo(discarded, "old-recipe", "Bread recipe from the old kitchen", agentName(retainInfo)))["message_id"].(string)
+	shared := call(t, s, "messages", sendTo(retained, "shared-recipe", "Bread recipe shared with the old kitchen", agentName(discardInfo)))["message_id"].(string)
+	own := call(t, s, "messages", sendTo(retained, "own-recipe", "Bread recipe for tomorrow", agentName(retainInfo)))["message_id"].(string)
+	discardIndex := buildReadyRepositorySearch(t, s, discardRepo)
+	retainIndex := buildReadyRepositorySearch(t, s, retainRepo)
+	assertRepositorySearchHits(t, s, discardIndex, "bread", removed, shared)
+	assertRepositorySearchHits(t, s, retainIndex, "bread", removed, shared, own)
+
+	table, view := repositorySearchNames(discardIndex)
+	const objects = "SELECT COUNT(*) FROM sqlite_schema WHERE name IN (?,?) OR name GLOB ?"
+	if n := count(t, s, objects, table, view, table+"_*"); n < 3 {
+		t.Fatalf("index has %d schema objects, want its table, view and shadow tables", n)
+	}
+
+	call(t, s, "end", discarded)
+	call(t, s, "forget", Request{RepositoryID: discardRepo})
+	if n := count(t, s, "SELECT COUNT(*) FROM RepositorySearchIndex WHERE repository_id=?", discardRepo); n != 0 {
+		t.Fatalf("forgotten repository still has %d search catalog entries", n)
+	}
+	if n := count(t, s, objects, table, view, table+"_*"); n != 0 {
+		t.Fatalf("forgotten repository still has %d search schema objects", n)
+	}
+	if n := count(t, s, "SELECT COUNT(*) FROM Message WHERE id=?", removed); n != 0 {
+		t.Fatalf("forgotten repository's message still has %d durable rows", n)
+	}
+	if id, ready := testRepositorySearchCatalog(t, s, retainRepo); id != retainIndex || !ready {
+		t.Fatalf("retained repository index = %d, ready %t, want %d and ready", id, ready, retainIndex)
+	}
+	assertMessageScope(t, s.db, shared, retainRepo)
+	assertRepositorySearchHits(t, s, retainIndex, "bread", shared, own)
+	assertRepositorySearchIntegrity(t, s, retainIndex)
 }
 
 func buildReadyRepositorySearch(t *testing.T, s *Store, repo string) int64 {
