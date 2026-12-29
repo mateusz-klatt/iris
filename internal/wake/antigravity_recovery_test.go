@@ -17,6 +17,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/binding"
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
@@ -165,7 +166,23 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			}
 			// Keep the separate attention worker's HookSeen probe outside this recovery trace.
 			opts.settle = time.Minute
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
+			// Maintain checks the parent before each heartbeat. Pause that check
+			// across the restart instead of holding the bind response past the
+			// client's five-second deadline on a slow filesystem.
+			var restarting atomic.Bool
+			ready := make(chan struct{})
+			lookupProcess := opts.lookup
+			opts.lookup = func(pid int) (proc.Snapshot, bool) {
+				if restarting.Load() {
+					select {
+					case <-ready:
+					case <-ctx.Done():
+						return proc.Snapshot{}, false
+					}
+				}
+				return lookupProcess(pid)
+			}
 			done := make(chan error, 1)
 			go func() { done <- runAntigravity(ctx, opts) }()
 			var reopened *store.Store
@@ -184,6 +201,8 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			// least one such repeat before it registers.
 			expectAfter := func(retried *exchange, want exchange) chan struct{} {
 				t.Helper()
+				// Bound each wait for a request independently of SQLite reopen time.
+				deadline := time.After(10 * time.Second)
 				excused := 0
 				for {
 					select {
@@ -218,7 +237,7 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 							}
 						}
 						return reply.release
-					case <-ctx.Done():
+					case <-deadline:
 						t.Fatalf("timed out waiting for %+v", want)
 						return nil
 					}
@@ -239,6 +258,8 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			}
 			lookup := exchange{http.MethodPost, "/v1/bind", bindBody, http.StatusOK}
 			release := expect(lookup)
+			restarting.Store(true)
+			close(release)
 			if tc.changed {
 				request.ClientPIDStartMS++
 				if _, err := h.store.Call(t.Context(), "sessions", request); err != nil {
@@ -254,7 +275,7 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			active.Store(hub.New(reopened, "secret-hub-token", hosts))
-			close(release)
+			close(ready)
 			if tc.opted {
 				refused := beat
 				refused.status = http.StatusConflict
