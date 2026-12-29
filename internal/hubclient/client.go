@@ -483,6 +483,9 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	slurp, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
 	if timings != nil {
 		timings.endRead()
+		if err == nil {
+			timings.resumeLocal()
+		}
 	}
 	if err != nil {
 		// Reading the body also parses a chunked answer's trailers, whose error quotes a

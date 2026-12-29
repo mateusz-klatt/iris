@@ -2,6 +2,7 @@ package hubclient
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptrace"
 	"sync"
@@ -37,7 +38,9 @@ var spanNames = [spanCount]string{
 
 // RequestTimings describes where a failed or late hook spent its time, in whole
 // milliseconds. A phase that never began is nil and omitted from JSON; a phase
-// that began and finished in less than a millisecond is 0.
+// that began and finished in less than a millisecond is 0. Once a response body
+// finishes reading, phase returns to local and local_ms accumulates all time
+// outside hub requests.
 type RequestTimings struct {
 	Phase       string `json:"phase,omitempty"`
 	Attempt     int    `json:"attempt,omitempty"`
@@ -65,23 +68,28 @@ func TimingsFromContext(ctx context.Context) *Timings {
 
 type phaseSpan struct {
 	started bool
-	active  bool
+	active  int
 	start   time.Time
 	total   time.Duration
 }
 
 func (s *phaseSpan) begin(now time.Time) {
-	if !s.active {
+	if s.active == 0 {
 		s.started = true
-		s.active = true
 		s.start = now
 	}
+	s.active++
 }
 
-func (s *phaseSpan) finish(now time.Time) {
-	if s.active {
-		s.total += now.Sub(s.start)
-		s.active = false
+func (s *phaseSpan) finish(now time.Time, all bool) {
+	if s.active > 0 {
+		if all {
+			s.active = 1
+		}
+		s.active--
+		if s.active == 0 {
+			s.total += now.Sub(s.start)
+		}
 	}
 }
 
@@ -90,56 +98,76 @@ func (s *phaseSpan) ms(now time.Time) (*int64, bool) {
 		return nil, false
 	}
 	d := s.total
-	if s.active {
+	if s.active > 0 {
 		d += now.Sub(s.start)
 	}
 	v := d.Milliseconds()
-	return &v, s.active
+	return &v, s.active > 0
 }
 
 type attemptTrace struct {
-	index int
-	mu    sync.Mutex
-	last  string
-	spans [spanCount]phaseSpan
+	index         int
+	clock         func() time.Time
+	mu            sync.Mutex
+	last          string
+	firstByteDone bool
+	spans         [spanCount]phaseSpan
 }
 
-func newAttemptTrace(index int) *attemptTrace {
-	return &attemptTrace{index: index}
+func newAttemptTrace(index int, clock func() time.Time) *attemptTrace {
+	return &attemptTrace{index: index, clock: clock}
 }
 
 func (a *attemptTrace) begin(id int) {
-	now := time.Now()
 	a.mu.Lock()
-	a.spans[id].begin(now)
+	a.spans[id].begin(a.clock())
 	a.last = spanNames[id]
 	a.mu.Unlock()
 }
 
-func (a *attemptTrace) finish(id int) {
-	now := time.Now()
+func (a *attemptTrace) finish(id int, all bool) {
 	a.mu.Lock()
-	a.spans[id].finish(now)
+	a.spans[id].finish(a.clock(), all)
+	a.mu.Unlock()
+}
+
+func (a *attemptTrace) wroteRequest(info httptrace.WroteRequestInfo) {
+	a.mu.Lock()
+	if info.Err == nil && !a.firstByteDone {
+		a.spans[spanFirstByte].begin(a.clock())
+		a.last = PhaseFirstByte
+	}
+	a.mu.Unlock()
+}
+
+func (a *attemptTrace) gotFirstResponseByte() {
+	a.mu.Lock()
+	a.firstByteDone = true
+	a.spans[spanFirstByte].started = true
+	a.spans[spanFirstByte].finish(a.clock(), false)
+	a.last = PhaseFirstByte
 	a.mu.Unlock()
 }
 
 func (a *attemptTrace) withTrace(ctx context.Context) context.Context {
 	trace := &httptrace.ClientTrace{
 		DNSStart:             func(httptrace.DNSStartInfo) { a.begin(spanDNS) },
-		DNSDone:              func(httptrace.DNSDoneInfo) { a.finish(spanDNS) },
+		DNSDone:              func(httptrace.DNSDoneInfo) { a.finish(spanDNS, false) },
 		ConnectStart:         func(string, string) { a.begin(spanConnect) },
-		ConnectDone:          func(string, string, error) { a.finish(spanConnect) },
+		ConnectDone:          func(_, _ string, err error) { a.finish(spanConnect, err == nil) },
 		TLSHandshakeStart:    func() { a.begin(spanTLS) },
-		TLSHandshakeDone:     func(_, err error) { a.finish(spanTLS) },
-		WroteRequest:         func(httptrace.WroteRequestInfo) { a.begin(spanFirstByte) },
-		GotFirstResponseByte: func() { a.finish(spanFirstByte) },
+		TLSHandshakeDone:     func(tls.ConnectionState, error) { a.finish(spanTLS, false) },
+		WroteRequest:         a.wroteRequest,
+		GotFirstResponseByte: a.gotFirstResponseByte,
 	}
 	return httptrace.WithClientTrace(ctx, trace)
 }
 
-func (a *attemptTrace) snapshot(now time.Time) RequestTimings {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+func (a *attemptTrace) trySnapshot() (RequestTimings, bool) {
+	if !a.mu.TryLock() {
+		return RequestTimings{}, false
+	}
+	now := a.clock()
 	out := RequestTimings{Attempt: a.index}
 	var active string
 	for id, name := range spanNames {
@@ -168,13 +196,16 @@ func (a *attemptTrace) snapshot(now time.Time) RequestTimings {
 	default:
 		out.Phase = PhaseLocal
 	}
-	return out
+	a.mu.Unlock()
+	return out, true
 }
 
 // Timings tracks local preparation and per-attempt HTTP phases for one hook run.
 // All callbacks can fire concurrently or after RoundTrip returns, so each
-// attempt holds its own mutex and Snapshot never waits for any callback or I/O.
+// attempt holds its own mutex and Snapshot uses TryLock so it never waits for
+// any callback, lookup, handshake, or I/O.
 type Timings struct {
+	clock  func() time.Time
 	mu     sync.Mutex
 	local  phaseSpan
 	first  *attemptTrace
@@ -183,25 +214,37 @@ type Timings struct {
 
 // NewTimings starts measuring the local phase immediately.
 func NewTimings() *Timings {
-	t := &Timings{}
-	t.local.begin(time.Now())
+	return newTimingsWithClock(time.Now)
+}
+
+func newTimingsWithClock(clock func() time.Time) *Timings {
+	t := &Timings{clock: clock}
+	t.local.begin(clock())
 	return t
 }
 
-// BeginRequest closes the initial local phase (once) and resets per-request
-// attempt state so the snapshot reflects the failing request.
+// BeginRequest closes the current local phase and resets per-request attempt
+// state so that, when a second request follows the first (such as a shell
+// reconcile fallback), timings describes the last request started while
+// local_ms accumulates all time outside hub requests.
 func (t *Timings) BeginRequest() {
-	now := time.Now()
 	t.mu.Lock()
-	t.local.finish(now)
+	t.local.finish(t.clock(), false)
 	t.first = nil
 	t.winner = nil
 	t.mu.Unlock()
 }
 
+// resumeLocal resumes the local phase after a response body finishes reading.
+func (t *Timings) resumeLocal() {
+	t.mu.Lock()
+	t.local.begin(t.clock())
+	t.mu.Unlock()
+}
+
 // StartAttempt creates a fresh attempt trace with 1-based attempt number.
 func (t *Timings) StartAttempt(index int) *attemptTrace {
-	a := newAttemptTrace(index)
+	a := newAttemptTrace(index, t.clock)
 	t.mu.Lock()
 	if index == 1 {
 		t.first = a
@@ -217,41 +260,51 @@ func (t *Timings) SelectWinner(a *attemptTrace) {
 	t.mu.Unlock()
 }
 
-func (t *Timings) selected() *attemptTrace {
-	t.mu.Lock()
-	a := t.winner
-	if a == nil {
-		a = t.first
+func (t *Timings) selectedLocked() *attemptTrace {
+	if t.winner != nil {
+		return t.winner
 	}
-	t.mu.Unlock()
-	return a
+	return t.first
 }
 
 // beginRead starts timing response body reading on the selected attempt.
 func (t *Timings) beginRead() {
-	t.selected().begin(spanRead)
+	t.mu.Lock()
+	a := t.selectedLocked()
+	t.mu.Unlock()
+	a.begin(spanRead)
 }
 
 // endRead finishes timing response body reading on the selected attempt.
 func (t *Timings) endRead() {
-	t.selected().finish(spanRead)
+	t.mu.Lock()
+	a := t.selectedLocked()
+	t.mu.Unlock()
+	a.finish(spanRead, false)
 }
 
-// Snapshot returns a copy of the timings without blocking on any callback.
+// Snapshot returns a copy of the timings without blocking on any lock or
+// callback. If a required lock is currently held, Snapshot returns nil so a
+// late hook never waits on its own diagnosis.
 func (t *Timings) Snapshot() *RequestTimings {
-	now := time.Now()
-	t.mu.Lock()
-	localMS, _ := t.local.ms(now)
-	selected := t.winner
-	if selected == nil {
-		selected = t.first
+	if !t.mu.TryLock() {
+		return nil
 	}
+	now := t.clock()
+	localMS, localActive := t.local.ms(now)
+	selected := t.selectedLocked()
 	t.mu.Unlock()
 	if selected == nil {
 		return &RequestTimings{Phase: PhaseLocal, LocalMS: localMS}
 	}
-	out := selected.snapshot(now)
+	out, ok := selected.trySnapshot()
+	if !ok {
+		return nil
+	}
 	out.LocalMS = localMS
+	if localActive {
+		out.Phase = PhaseLocal
+	}
 	return &out
 }
 

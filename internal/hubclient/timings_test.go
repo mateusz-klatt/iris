@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,20 +16,83 @@ import (
 	"time"
 )
 
-func TestRequestTimingsJSONDistinguishesStartedZeroFromOmitted(t *testing.T) {
-	timings := NewTimings()
+func TestRequestTimingsControlledClockAndEdgeCases(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Unix(100, 0)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	timings := newTimingsWithClock(clock)
+	snap := timings.Snapshot()
+	if snap.Phase != PhaseLocal || snap.LocalMS == nil || *snap.LocalMS != 0 {
+		t.Fatalf("initial local snapshot = %+v", snap)
+	}
+
+	advance(7 * time.Millisecond)
 	timings.BeginRequest()
 	a := timings.StartAttempt(1)
-	a.begin(spanConnect)
-	a.finish(spanConnect)
-	// Duplicate begin/finish calls are harmless no-ops.
-	a.begin(spanConnect)
-	a.begin(spanConnect)
-	a.finish(spanConnect)
-	a.finish(spanConnect)
 	timings.SelectWinner(a)
 
-	snap := timings.Snapshot()
+	// Started span finishing at 0 ms stays present as 0.
+	a.begin(spanDNS)
+	a.finish(spanDNS, false)
+	snap = timings.Snapshot()
+	if snap.DNSMS == nil || *snap.DNSMS != 0 || snap.LocalMS == nil || *snap.LocalMS != 7 {
+		t.Fatalf("zero dns snapshot = %+v", snap)
+	}
+
+	// Overlapping dial attempts: failing dial A leaves span active until dial B ends.
+	a.begin(spanConnect)
+	advance(5 * time.Millisecond)
+	a.begin(spanConnect)
+	advance(3 * time.Millisecond)
+	a.finish(spanConnect, false)
+	snap = timings.Snapshot()
+	if snap.Phase != PhaseConnect || snap.ConnectMS == nil || *snap.ConnectMS != 8 {
+		t.Fatalf("overlapping connect snapshot = %+v", snap)
+	}
+	advance(4 * time.Millisecond)
+	a.finish(spanConnect, false)
+	// Extra finish when idle is a no-op.
+	a.finish(spanConnect, false)
+	snap = timings.Snapshot()
+	if snap.ConnectMS == nil || *snap.ConnectMS != 12 {
+		t.Fatalf("finished connect snapshot = %+v", snap)
+	}
+
+	// Overlapping dial attempts: winning dial C closes the span immediately.
+	a.begin(spanConnect)
+	a.begin(spanConnect)
+	advance(6 * time.Millisecond)
+	a.finish(spanConnect, true)
+	advance(10 * time.Millisecond)
+	a.finish(spanConnect, false)
+	snap = timings.Snapshot()
+	if snap.ConnectMS == nil || *snap.ConnectMS != 18 {
+		t.Fatalf("winning connect snapshot = %+v", snap)
+	}
+
+	// Failed WroteRequest is ignored; early GotFirstResponseByte records 0 and blocks late start.
+	a.wroteRequest(httptrace.WroteRequestInfo{Err: errors.New("write failed")})
+	if timings.Snapshot().FirstByteMS != nil {
+		t.Fatalf("failed write must not start first_byte: %+v", timings.Snapshot())
+	}
+	a.gotFirstResponseByte()
+	advance(50 * time.Millisecond)
+	a.wroteRequest(httptrace.WroteRequestInfo{})
+	snap = timings.Snapshot()
+	if snap.Phase != PhaseFirstByte || snap.FirstByteMS == nil || *snap.FirstByteMS != 0 {
+		t.Fatalf("early first_byte snapshot = %+v", snap)
+	}
+
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		t.Fatal(err)
@@ -37,20 +101,40 @@ func TestRequestTimingsJSONDistinguishesStartedZeroFromOmitted(t *testing.T) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if fields["phase"] != PhaseConnect || fields["attempt"] != float64(1) {
+	if fields["phase"] != PhaseFirstByte || fields["attempt"] != float64(1) {
 		t.Fatalf("unexpected phase/attempt: %s", raw)
 	}
-	if _, ok := fields["local_ms"]; !ok {
-		t.Fatalf("expected started local_ms in %s", raw)
+	if fields["local_ms"] != float64(7) || fields["dns_ms"] != float64(0) || fields["connect_ms"] != float64(18) || fields["first_byte_ms"] != float64(0) {
+		t.Fatalf("unexpected durations in %s", raw)
 	}
-	if _, ok := fields["connect_ms"]; !ok {
-		t.Fatalf("expected started connect_ms (0 is kept) in %s", raw)
-	}
-	for _, omitted := range []string{"dns_ms", "tls_ms", "first_byte_ms", "read_ms"} {
+	for _, omitted := range []string{"tls_ms", "read_ms"} {
 		if _, ok := fields[omitted]; ok {
 			t.Fatalf("unstarted %s must be omitted from %s", omitted, raw)
 		}
 	}
+
+	// Resuming local work returns phase to local and accumulates time outside requests.
+	timings.resumeLocal()
+	advance(11 * time.Millisecond)
+	snap = timings.Snapshot()
+	if snap.Phase != PhaseLocal || snap.LocalMS == nil || *snap.LocalMS != 18 {
+		t.Fatalf("resumed local snapshot = %+v", snap)
+	}
+
+	// TryLock returns nil immediately if either lock is held.
+	timings.mu.Lock()
+	if got := timings.Snapshot(); got != nil {
+		timings.mu.Unlock()
+		t.Fatalf("expected nil snapshot under timings lock, got %+v", got)
+	}
+	timings.mu.Unlock()
+
+	a.mu.Lock()
+	if got := timings.Snapshot(); got != nil {
+		a.mu.Unlock()
+		t.Fatalf("expected nil snapshot under attempt lock, got %+v", got)
+	}
+	a.mu.Unlock()
 }
 
 func TestRequestTimingsLocalOnlyAndNoHTTPPhaseFallback(t *testing.T) {
@@ -77,9 +161,12 @@ func TestRequestTimingsLocalOnlyAndNoHTTPPhaseFallback(t *testing.T) {
 
 func TestRequestTimingsStallInEachPhase(t *testing.T) {
 	t.Run("dns", func(t *testing.T) {
+		entered := make(chan struct{})
+		var once sync.Once
 		resolver := &net.Resolver{
 			PreferGo: true,
 			Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				once.Do(func() { close(entered) })
 				<-ctx.Done()
 				return nil, ctx.Err()
 			},
@@ -89,9 +176,20 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		defer tr.CloseIdleConnections()
 		c := &Client{Config: staticConfig{url: "https://stalled.invalid:1"}, HTTP: &http.Client{Transport: tr}}
 		timings := NewTimings()
-		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 40*time.Millisecond)
-		defer cancel()
-		_ = c.Do(ctx, http.MethodGet, "/v1/status", nil, nil)
+		ctx, cancel := context.WithCancel(WithTimings(t.Context(), timings))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = c.Do(ctx, http.MethodGet, "/v1/status", nil, nil)
+		}()
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			cancel()
+			t.Fatal("timed out waiting for dns lookup")
+		}
+		cancel()
+		<-done
 		snap := timings.Snapshot()
 		if snap.Phase != PhaseDNS || snap.DNSMS == nil || snap.ConnectMS != nil || snap.TLSMS != nil || snap.FirstByteMS != nil || snap.ReadMS != nil {
 			t.Fatalf("dns snapshot = %+v", snap)
@@ -99,18 +197,38 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 	})
 
 	t.Run("connect", func(t *testing.T) {
+		entered := make(chan struct{})
 		tr := &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				trace := httptrace.ContextClientTrace(ctx)
+				if trace != nil && trace.ConnectStart != nil {
+					trace.ConnectStart(network, addr)
+				}
+				close(entered)
 				<-ctx.Done()
+				if trace != nil && trace.ConnectDone != nil {
+					trace.ConnectDone(network, addr, ctx.Err())
+				}
 				return nil, ctx.Err()
 			},
 		}
 		defer tr.CloseIdleConnections()
 		c := &Client{Config: staticConfig{url: "http://127.0.0.1:1"}, HTTP: &http.Client{Transport: tr}}
 		timings := NewTimings()
-		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 40*time.Millisecond)
-		defer cancel()
-		_ = c.Do(ctx, http.MethodGet, "/v1/status", nil, nil)
+		ctx, cancel := context.WithCancel(WithTimings(t.Context(), timings))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = c.Do(ctx, http.MethodGet, "/v1/status", nil, nil)
+		}()
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			cancel()
+			t.Fatal("timed out waiting for connect start")
+		}
+		cancel()
+		<-done
 		snap := timings.Snapshot()
 		if snap.Phase != PhaseConnect || snap.ConnectMS == nil || snap.TLSMS != nil || snap.FirstByteMS != nil || snap.ReadMS != nil {
 			t.Fatalf("connect snapshot = %+v", snap)
@@ -122,8 +240,8 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = ln.Close() }()
 		release := make(chan struct{})
+		defer func() { _ = ln.Close() }()
 		defer close(release)
 		go func() {
 			conn, err := ln.Accept()
@@ -144,9 +262,29 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		}
 	})
 
+	t.Run("tls completes", func(t *testing.T) {
+		release := make(chan struct{})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}))
+		defer srv.Close()
+		defer close(release)
+		c := &Client{Config: staticConfig{url: srv.URL}, HTTP: srv.Client()}
+		timings := NewTimings()
+		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 80*time.Millisecond)
+		defer cancel()
+		_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
+		snap := timings.Snapshot()
+		if snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.TLSMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
+			t.Fatalf("tls completes snapshot = %+v", snap)
+		}
+	})
+
 	t.Run("first_byte", func(t *testing.T) {
 		release := make(chan struct{})
-		defer close(release)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-release:
@@ -154,6 +292,7 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 			}
 		}))
 		defer srv.Close()
+		defer close(release)
 		c := &Client{Config: staticConfig{url: srv.URL}, HTTP: srv.Client()}
 		timings := NewTimings()
 		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 60*time.Millisecond)
@@ -167,7 +306,6 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 
 	t.Run("read", func(t *testing.T) {
 		release := make(chan struct{})
-		defer close(release)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
@@ -181,6 +319,7 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 			}
 		}))
 		defer srv.Close()
+		defer close(release)
 		c := &Client{Config: staticConfig{url: srv.URL}, HTTP: srv.Client()}
 		timings := NewTimings()
 		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 80*time.Millisecond)
@@ -221,7 +360,6 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 
 	t.Run("backup winning body read reports attempt 2", func(t *testing.T) {
 		release := make(chan struct{})
-		defer close(release)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"partial":`))
@@ -234,6 +372,7 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 			}
 		}))
 		defer srv.Close()
+		defer close(release)
 		var calls atomic.Int32
 		h := hedge{
 			primary: tripFunc(stalled),
@@ -254,7 +393,7 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 		}
 	})
 
-	t.Run("sentOnce uses attempt 1", func(t *testing.T) {
+	t.Run("sentOnce returns to local after reading answer", func(t *testing.T) {
 		h := hedge{
 			primary: tripFunc(func(r *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: 502, Body: io.NopCloser(strings.NewReader("bad")), Header: http.Header{}}, nil
@@ -272,7 +411,7 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 			t.Fatal("expected 502 error")
 		}
 		snap := timings.Snapshot()
-		if snap.Attempt != 1 || snap.Phase != PhaseRead || snap.ReadMS == nil {
+		if snap.Attempt != 1 || snap.Phase != PhaseLocal || snap.ReadMS == nil {
 			t.Fatalf("sentOnce snapshot = %+v", snap)
 		}
 	})
@@ -290,7 +429,7 @@ func TestRequestTimingsConcurrentCallbacksDoNotRaceOrBlock(t *testing.T) {
 			span := id % spanCount
 			a.begin(span)
 			_ = timings.Snapshot()
-			a.finish(span)
+			a.finish(span, false)
 		}(i)
 	}
 	wg.Wait()

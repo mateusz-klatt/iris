@@ -216,12 +216,18 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    on, no switch; a hook that finishes in time writes nothing new): `phase` (`local`, `dns`,
    `connect`, `tls`, `first_byte`, or `read`), `attempt` (the 1-based hedged attempt that answered,
    or `1` when none did), and whole-millisecond durations (`local_ms`, `dns_ms`, `connect_ms`,
-   `tls_ms`, `first_byte_ms`, `read_ms`). `local_ms` covers local work and git before the first hub
-   request; `net/http/httptrace` provides the HTTP phases (`first_byte_ms` starts when the request
-   is written and ends at the first response byte; `read_ms` covers reading the response body). A
-   phase that never began is omitted, whereas a phase that began and finished in less than a
-   millisecond is `0`. Callbacks are tracked per attempt under a lock, and on timeout the snapshot
-   is taken immediately without waiting for any callback, lookup, or handshake. The object contains
+   `tls_ms`, `first_byte_ms`, `read_ms`). `local_ms` covers all time outside hub requests (before
+   the first request, between requests, and after a completed answer is read);
+   `net/http/httptrace` provides the HTTP phases (`connect` counts overlapping dial attempts so it
+   starts at the first attempt and ends when a connection succeeds or the last attempt fails;
+   `first_byte_ms` starts when the request is written without error and ends at the first response
+   byte; `read_ms` covers reading the response body). Once a response body finishes reading, `phase`
+   returns to `local`. If a hook makes a second hub request (such as a shell reconcile fallback),
+   `timings` describes the last request started while `local_ms` still covers all time outside
+   requests. A phase that never began is omitted, whereas a phase that began and finished in less
+   than a millisecond is `0`. Callbacks are tracked per attempt under a lock, and on timeout the
+   snapshot uses `TryLock` so it returns immediately without waiting for any callback, lookup, or
+   handshake (omitting `timings` if a lock is held). The object contains
    only fixed words and numbers (never URLs, paths, commands, names, or external error text). These
    phases show where the time went, not why (for example, `connect_ms` cannot distinguish packet
    loss from a slow peer, and `first_byte_ms` cannot distinguish CPU contention from a database
