@@ -1655,7 +1655,7 @@ describe("Iris operator console", () => {
     const user = userEvent.setup({ delay: null });
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     let searchCalls = 0;
-    const seen: api.ThreadsQuery[] = [];
+    const seen: api.ThreadQuery[] = [];
     vi.spyOn(api, "listThreads").mockImplementation(async (params) => {
       if (params.q === "needle") {
         seen.push(params);
@@ -1720,7 +1720,7 @@ describe("Iris operator console", () => {
     const user = userEvent.setup({ delay: null });
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     let searchCalls = 0;
-    const seen: api.ThreadsQuery[] = [];
+    const seen: api.ThreadQuery[] = [];
     vi.spyOn(api, "listThreads").mockImplementation(async (params) => {
       if (params.q === "rollout") {
         seen.push(params);
