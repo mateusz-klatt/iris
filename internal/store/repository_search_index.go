@@ -39,7 +39,17 @@ func (s *Store) buildRepositorySearchBatch(ctx context.Context, repo string) (bo
 			return err
 		}
 		if ready {
-			return nil
+			var hasPending bool
+			if err = t.row(`SELECT EXISTS(SELECT 1 FROM MessageScope WHERE repository_id=? AND search_indexed=0)`, repo).Scan(&hasPending); err != nil {
+				return err
+			}
+			if !hasPending {
+				return nil
+			}
+			// A ready catalog with unindexed rows is inconsistent: retire this
+			// catalog so the next batch rebuilds it cleanly from scratch.
+			ready = false
+			return t.retireMergedRepositorySearchIndexes(repo, repo)
 		}
 		ready, err = t.fillRepositorySearchBatch(repo, id)
 		return err
