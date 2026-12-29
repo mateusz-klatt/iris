@@ -110,6 +110,7 @@ type attemptTrace struct {
 	clock         func() time.Time
 	mu            sync.Mutex
 	last          string
+	connected     bool
 	firstByteDone bool
 	spans         [spanCount]phaseSpan
 }
@@ -128,6 +129,24 @@ func (a *attemptTrace) begin(id int) {
 func (a *attemptTrace) finish(id int, all bool) {
 	a.mu.Lock()
 	a.spans[id].finish(a.clock(), all)
+	a.mu.Unlock()
+}
+
+func (a *attemptTrace) connectStart(string, string) {
+	a.mu.Lock()
+	if !a.connected {
+		a.spans[spanConnect].begin(a.clock())
+		a.last = PhaseConnect
+	}
+	a.mu.Unlock()
+}
+
+func (a *attemptTrace) connectDone(_, _ string, err error) {
+	a.mu.Lock()
+	if err == nil {
+		a.connected = true
+	}
+	a.spans[spanConnect].finish(a.clock(), err == nil)
 	a.mu.Unlock()
 }
 
@@ -153,8 +172,8 @@ func (a *attemptTrace) withTrace(ctx context.Context) context.Context {
 	trace := &httptrace.ClientTrace{
 		DNSStart:             func(httptrace.DNSStartInfo) { a.begin(spanDNS) },
 		DNSDone:              func(httptrace.DNSDoneInfo) { a.finish(spanDNS, false) },
-		ConnectStart:         func(string, string) { a.begin(spanConnect) },
-		ConnectDone:          func(_, _ string, err error) { a.finish(spanConnect, err == nil) },
+		ConnectStart:         a.connectStart,
+		ConnectDone:          a.connectDone,
 		TLSHandshakeStart:    func() { a.begin(spanTLS) },
 		TLSHandshakeDone:     func(tls.ConnectionState, error) { a.finish(spanTLS, false) },
 		WroteRequest:         a.wroteRequest,

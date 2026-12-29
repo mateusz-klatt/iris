@@ -50,31 +50,36 @@ func TestRequestTimingsControlledClockAndEdgeCases(t *testing.T) {
 	}
 
 	// Overlapping dial attempts: failing dial A leaves span active until dial B ends.
-	a.begin(spanConnect)
+	dialErr := errors.New("dial failed")
+	a.connectStart("tcp", "127.0.0.1:1")
 	advance(5 * time.Millisecond)
-	a.begin(spanConnect)
+	a.connectStart("tcp", "[::1]:1")
 	advance(3 * time.Millisecond)
-	a.finish(spanConnect, false)
+	a.connectDone("tcp", "127.0.0.1:1", dialErr)
 	snap = timings.Snapshot()
 	if snap.Phase != PhaseConnect || snap.ConnectMS == nil || *snap.ConnectMS != 8 {
 		t.Fatalf("overlapping connect snapshot = %+v", snap)
 	}
 	advance(4 * time.Millisecond)
-	a.finish(spanConnect, false)
+	a.connectDone("tcp", "[::1]:1", dialErr)
 	// Extra finish when idle is a no-op.
-	a.finish(spanConnect, false)
+	a.connectDone("tcp", "[::1]:1", dialErr)
 	snap = timings.Snapshot()
 	if snap.ConnectMS == nil || *snap.ConnectMS != 12 {
 		t.Fatalf("finished connect snapshot = %+v", snap)
 	}
 
-	// Overlapping dial attempts: winning dial C closes the span immediately.
-	a.begin(spanConnect)
-	a.begin(spanConnect)
+	// Overlapping dial attempts: winning dial C closes the span immediately, and
+	// a late dial E starting before cancellation must not reopen connect.
+	a.connectStart("tcp", "127.0.0.1:1")
+	a.connectStart("tcp", "[::1]:1")
 	advance(6 * time.Millisecond)
-	a.finish(spanConnect, true)
-	advance(10 * time.Millisecond)
-	a.finish(spanConnect, false)
+	a.connectDone("tcp", "127.0.0.1:1", nil)
+	advance(5 * time.Millisecond)
+	a.connectStart("tcp", "127.0.0.2:1")
+	advance(5 * time.Millisecond)
+	a.connectDone("tcp", "127.0.0.2:1", dialErr)
+	a.connectDone("tcp", "[::1]:1", dialErr)
 	snap = timings.Snapshot()
 	if snap.ConnectMS == nil || *snap.ConnectMS != 18 {
 		t.Fatalf("winning connect snapshot = %+v", snap)
@@ -188,10 +193,11 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 			cancel()
 			t.Fatal("timed out waiting for dns lookup")
 		}
+		// Snapshot while Dial is blocked so DNSDone cannot hold the attempt lock.
+		snap := timings.Snapshot()
 		cancel()
 		<-done
-		snap := timings.Snapshot()
-		if snap.Phase != PhaseDNS || snap.DNSMS == nil || snap.ConnectMS != nil || snap.TLSMS != nil || snap.FirstByteMS != nil || snap.ReadMS != nil {
+		if snap == nil || snap.Phase != PhaseDNS || snap.DNSMS == nil || snap.ConnectMS != nil || snap.TLSMS != nil || snap.FirstByteMS != nil || snap.ReadMS != nil {
 			t.Fatalf("dns snapshot = %+v", snap)
 		}
 	})
@@ -227,10 +233,11 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 			cancel()
 			t.Fatal("timed out waiting for connect start")
 		}
+		// Snapshot while DialContext is blocked so ConnectDone cannot hold the attempt lock.
+		snap := timings.Snapshot()
 		cancel()
 		<-done
-		snap := timings.Snapshot()
-		if snap.Phase != PhaseConnect || snap.ConnectMS == nil || snap.TLSMS != nil || snap.FirstByteMS != nil || snap.ReadMS != nil {
+		if snap == nil || snap.Phase != PhaseConnect || snap.ConnectMS == nil || snap.TLSMS != nil || snap.FirstByteMS != nil || snap.ReadMS != nil {
 			t.Fatalf("connect snapshot = %+v", snap)
 		}
 	})

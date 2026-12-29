@@ -32,6 +32,53 @@ type loggedFailure struct {
 	rawTimings json.RawMessage
 }
 
+// phaseWaitHub wraps a real *hubclient.Client and closes reached once the
+// request's own Timings tracker records wantPhase (for example PhaseFirstByte).
+type phaseWaitHub struct {
+	*hubclient.Client
+	wantPhase string
+	reached   chan struct{}
+	once      sync.Once
+}
+
+func (h *phaseWaitHub) watchPhase(ctx context.Context) func() {
+	done := make(chan struct{})
+	go func() {
+		tm := hubclient.TimingsFromContext(ctx)
+		if tm == nil {
+			return
+		}
+		t := time.NewTicker(time.Millisecond)
+		defer t.Stop()
+		for {
+			if s := tm.Snapshot(); s != nil && s.Phase == h.wantPhase {
+				h.once.Do(func() { close(h.reached) })
+				return
+			}
+			select {
+			case <-t.C:
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
+func (h *phaseWaitHub) RegisterSession(ctx context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+	stop := h.watchPhase(ctx)
+	defer stop()
+	return h.Client.RegisterSession(ctx, req)
+}
+
+func (h *phaseWaitHub) ReconcileSession(ctx context.Context, req hubclient.ShellSessionRequest) (hubclient.ShellResponse, error) {
+	stop := h.watchPhase(ctx)
+	defer stop()
+	return h.Client.ReconcileSession(ctx, req)
+}
+
 func readLoggedFailures(t *testing.T, dir string) []loggedFailure {
 	t.Helper()
 	raw, err := os.ReadFile(failurePath(filepath.Join(dir, "token")))
@@ -139,7 +186,7 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		if len(entries) != 1 || entries[0].Timings == nil {
 			t.Fatalf("expected 1 entry with timings, got %+v", entries)
 		}
-		assertRawTimingsClean(t, entries[0].rawTimings, token, "secret-token", root, context.DeadlineExceeded.Error())
+		assertRawTimingsClean(t, entries[0].rawTimings, token, "secret-token", root, "hook deadline exceeded")
 		tm := entries[0].Timings
 		if tm.Phase != hubclient.PhaseLocal || tm.LocalMS == nil || tm.DNSMS != nil || tm.ConnectMS != nil || tm.TLSMS != nil || tm.FirstByteMS != nil || tm.ReadMS != nil {
 			t.Fatalf("unexpected local timings: %+v", tm)
@@ -148,10 +195,7 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 
 	t.Run("hub timeout records HTTP phase without leaking external text", func(t *testing.T) {
 		release := make(chan struct{})
-		entered := make(chan struct{})
-		var once sync.Once
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			once.Do(func() { close(entered) })
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -168,28 +212,28 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		root := t.TempDir()
 		logged := make(chan struct{})
 		runDone := make(chan struct{})
+		reached := make(chan struct{})
 		stopFire := make(chan struct{})
 		defer close(stopFire)
 		fire := make(chan time.Time, 1)
 		go func() {
 			select {
-			case <-entered:
-			case <-stopFire:
-				return
-			}
-			select {
-			case <-time.After(15 * time.Millisecond):
+			case <-reached:
 				fire <- time.Now()
 			case <-stopFire:
 			}
 		}()
-		client := &hubclient.Client{
-			Config: hubclient.EnvConfig{
-				FlagHubURL:    srv.URL,
-				FlagTokenFile: token,
-				Getenv:        func(string) string { return "" },
-			}.Load(),
-			HTTP: srv.Client(),
+		hub := &phaseWaitHub{
+			Client: &hubclient.Client{
+				Config: hubclient.EnvConfig{
+					FlagHubURL:    srv.URL,
+					FlagTokenFile: token,
+					Getenv:        func(string) string { return "" },
+				}.Load(),
+				HTTP: srv.Client(),
+			},
+			wantPhase: hubclient.PhaseFirstByte,
+			reached:   reached,
 		}
 		r := Runner{
 			ClientName: "claude",
@@ -205,7 +249,7 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 				return gitinfo.Repo{Worktree: root, RootCommit: "abc", Branch: "main"}, nil
 			},
 			Host:        func() string { return "test-host" },
-			Hub:         client,
+			Hub:         hub,
 			after:       func(time.Duration) <-chan time.Time { return fire },
 			logged:      func() { close(logged) },
 			runFinished: runDone,
@@ -213,8 +257,9 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		out := r.Run()
 		assertAllow(t, ClientClaude, out)
 		for name, ch := range map[string]chan struct{}{
-			"failure log":  logged,
-			"run finished": runDone,
+			"first_byte trace": reached,
+			"failure log":      logged,
+			"run finished":     runDone,
 		} {
 			select {
 			case <-ch:
@@ -226,20 +271,20 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		if len(entries) != 1 || entries[0].Timings == nil {
 			t.Fatalf("expected 1 entry with timings, got %+v", entries)
 		}
+		if entries[0].Error != "hook deadline exceeded" {
+			t.Fatalf("got error=%q, want %q", entries[0].Error, "hook deadline exceeded")
+		}
 		tm := entries[0].Timings
 		if tm.Phase != hubclient.PhaseFirstByte || tm.Attempt != 1 || tm.ConnectMS == nil || tm.FirstByteMS == nil || tm.ReadMS != nil {
 			t.Fatalf("unexpected first_byte timings: %+v", tm)
 		}
-		assertRawTimingsClean(t, entries[0].rawTimings, srv.URL, token, "secret-token-value", root, "v1/sessions", context.DeadlineExceeded.Error())
+		assertRawTimingsClean(t, entries[0].rawTimings, srv.URL, token, "secret-token-value", root, "v1/sessions", "hook deadline exceeded", context.DeadlineExceeded.Error())
 	})
 
-	runShellTimeout := func(t *testing.T, shellDeadline time.Duration, fireOuterOnEnter bool, wantErr string) {
+	runShellTimeout := func(t *testing.T, shellDeadline time.Duration, fireOuterOnWrite bool, wantErr string) {
 		t.Helper()
 		release := make(chan struct{})
-		entered := make(chan struct{})
-		var once sync.Once
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			once.Do(func() { close(entered) })
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -257,24 +302,45 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		logged := make(chan struct{})
 		shellDone := make(chan struct{})
 		runDone := make(chan struct{})
+		reached := make(chan struct{})
 		var afterFn func(time.Duration) <-chan time.Time
-		if fireOuterOnEnter {
+		var settlingFn func(bool)
+		releaseSettle := make(chan struct{})
+		var settleOnce sync.Once
+		unblockSettle := func() { settleOnce.Do(func() { close(releaseSettle) }) }
+		defer unblockSettle()
+		if fireOuterOnWrite {
+			stopFire := make(chan struct{})
+			defer close(stopFire)
 			fire := make(chan time.Time, 1)
 			go func() {
-				<-entered
-				fire <- time.Now()
+				select {
+				case <-reached:
+					fire <- time.Now()
+				case <-stopFire:
+				}
 			}()
 			afterFn = func(time.Duration) <-chan time.Time { return fire }
+			// Hold shell settlement until Run captures the outer deadline.
+			settlingFn = func(first bool) {
+				if first {
+					<-releaseSettle
+				}
+			}
 		} else {
 			afterFn = func(time.Duration) <-chan time.Time { return nil }
 		}
-		client := &hubclient.Client{
-			Config: hubclient.EnvConfig{
-				FlagHubURL:    srv.URL,
-				FlagTokenFile: token,
-				Getenv:        func(string) string { return "" },
-			}.Load(),
-			HTTP: hubclient.HedgedClient(),
+		hub := &phaseWaitHub{
+			Client: &hubclient.Client{
+				Config: hubclient.EnvConfig{
+					FlagHubURL:    srv.URL,
+					FlagTokenFile: token,
+					Getenv:        func(string) string { return "" },
+				}.Load(),
+				HTTP: hubclient.HedgedClient(),
+			},
+			wantPhase: hubclient.PhaseFirstByte,
+			reached:   reached,
 		}
 		r := Runner{
 			ClientName: "claude",
@@ -294,20 +360,22 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 				return map[string]string{}, nil
 			},
 			Host:          func() string { return "test-host" },
-			Hub:           client,
+			Hub:           hub,
 			ShellDeadline: shellDeadline,
 			after:         afterFn,
+			settling:      settlingFn,
 			logged:        func() { close(logged) },
 			shellFinished: shellDone,
 			runFinished:   runDone,
 		}
 		out := r.Run()
+		unblockSettle()
 		assertAllow(t, ClientClaude, out)
 		for name, ch := range map[string]chan struct{}{
-			"server entry":   entered,
-			"failure log":    logged,
-			"shell finished": shellDone,
-			"run finished":   runDone,
+			"first_byte trace": reached,
+			"failure log":      logged,
+			"shell finished":   shellDone,
+			"run finished":     runDone,
 		} {
 			select {
 			case <-ch:
@@ -326,7 +394,7 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 		if tm.Phase != hubclient.PhaseFirstByte || tm.Attempt != 1 || tm.LocalMS == nil || *tm.LocalMS < 25 || tm.ConnectMS == nil || tm.FirstByteMS == nil || tm.ReadMS != nil {
 			t.Fatalf("unexpected shell first_byte timings: %+v", tm)
 		}
-		assertRawTimingsClean(t, entries[0].rawTimings, srv.URL, token, "secret-token-value", root, "v1/shell", wantErr)
+		assertRawTimingsClean(t, entries[0].rawTimings, srv.URL, token, "secret-token-value", root, "v1/shell", wantErr, context.DeadlineExceeded.Error())
 	}
 
 	t.Run("shell budget expires before outer deadline", func(t *testing.T) {
@@ -334,6 +402,6 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 	})
 
 	t.Run("outer deadline expires before shell budget", func(t *testing.T) {
-		runShellTimeout(t, 1200*time.Millisecond, true, context.DeadlineExceeded.Error())
+		runShellTimeout(t, 1200*time.Millisecond, true, "hook deadline exceeded")
 	})
 }
