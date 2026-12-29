@@ -60,24 +60,34 @@ func TestCompatMessageScopeAcrossV194Rollback(t *testing.T) {
 	runOlder("seed")
 	s := openCurrent()
 	assertMessageScopeCompatContents(t, s, h.Before)
+	sender, _ := messageScopeCompatPeer(t, s, "origin", "sender", 1)
+	recipient, info := messageScopeCompatPeer(t, s, "recipient", "reader", 1)
+	ackOnly(t, s, recipient)
+	h.CurrentAcknowledged = call(t, s, "messages", sendTo(sender, "pre-rollback-ack", "acknowledged before downgrade", agentName(info)))["message_id"].(string)
+	ackOnly(t, s, recipient)
+	h.CurrentPending = call(t, s, "messages", sendTo(sender, "pre-rollback-pending", "queued before downgrade", agentName(info)))["message_id"].(string)
+	call(t, s, "claim", claimRequest(sender, "pre-rollback-claim", "before-rollback.txt", "exact"))
+	assertMessageScopeCompatContents(t, s, h.Before, h.CurrentAcknowledged, h.CurrentPending)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	runOlder("rollback")
 	s = openCurrent()
-	assertMessageScopeCompatContents(t, s, h.Before, h.Acknowledged, h.Pending)
+	assertMessageScopeCompatContents(t, s, h.Before, h.CurrentAcknowledged, h.CurrentPending, h.Acknowledged, h.Pending)
 
 	if n := rowCount(t, s, `SELECT COUNT(*) FROM Ack a JOIN Delivery d ON d.id=a.delivery_id
- WHERE d.message_id IN (?,?)`, h.Before, h.Acknowledged); n != 2 {
-		t.Fatalf("retained acknowledgments = %d, want 2", n)
+ WHERE d.message_id IN (?,?,?,?)`, h.Before, h.CurrentAcknowledged, h.CurrentPending, h.Acknowledged); n != 4 {
+		t.Fatalf("retained acknowledgments = %d, want 4", n)
 	}
-	if n := rowCount(t, s, "SELECT COUNT(*) FROM Claim WHERE path='work.txt'"); n != 1 {
-		t.Fatalf("retained claim records = %d, want 1", n)
+	sender, _ = messageScopeCompatPeer(t, s, "origin", "sender", 1)
+	if n := rowCount(t, s, `SELECT COUNT(*) FROM Claim WHERE execution_id=? AND revoked_ms IS NULL
+ AND path IN ('before-rollback.txt','work.txt')`, sender.ExecutionID); n != 2 {
+		t.Fatalf("recovered live claims = %d, want 2", n)
 	}
 	if n := rowCount(t, s, "SELECT COUNT(*) FROM Message WHERE id=?", h.Forgotten); n != 0 {
 		t.Fatalf("discarded message still has %d rows", n)
 	}
-	recipient, _ := messageScopeCompatPeer(t, s, "recipient", 1)
+	recipient, _ = messageScopeCompatPeer(t, s, "recipient", "reader", 1)
 	inbox := call(t, s, "inbox", recipient)["deliveries"].([]map[string]any)
 	if len(inbox) != 1 || inbox[0]["message_id"] != h.Pending || inbox[0]["body"] != "queued on v1.9.4" {
 		t.Fatalf("pending inbox on return = %v, want the queued v1.9.4 message", inbox)
