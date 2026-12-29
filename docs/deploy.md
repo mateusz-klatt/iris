@@ -297,11 +297,14 @@ Take the commit from `$previous_version` and compare the migration files directl
   the live-state and enforcement conditions above, reuse the live database. Writes made since
   the upgrade remain subject to normal startup recovery and retention. A direct upgrade from
   v0.1.13 to v0.1.14 is one example of matching migrations. Both stop at schema 28.
-- **Exit status 1:** the migrations differ. Do not start the previous image on this database. Stop
-  the hub and restore the backup as described below.
+- **Exit status 1:** the migrations differ. Keep the rule: do not start the previous image on
+  this database; stop the hub and restore the pre-deploy backup as described below, or use the
+  [plain copy](#going-back-with-a-plain-copy) if you took one. One named exception applies for one
+  pair only: [migration 052 back to v1.9.4](#migration-052-rollback-exception).
 
-With exit status 0, put `$previous` back as the pinned image in `<host-compose>`, and replace the
-container the same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
+When reusing the live database (exit status 0, or under the
+[migration 052 rollback exception](#migration-052-rollback-exception)), put `$previous` back as
+the pinned image in `<host-compose>`, and replace the container the same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
 `$IMAGE`:
 
 ```sh
@@ -351,16 +354,25 @@ re-announcement of still-pending attention on upgrade and on each switch between
 schema-`51` hub (already-acknowledged mail is not re-announced). As with every migration, keep the
 pre-deploy backup from step 3 as the primary rollback path.
 
+#### Migration 052 rollback exception
+
+When migrations differ, restoring the pre-deploy backup or the
+[plain copy](#going-back-with-a-plain-copy) remains the rule. One named exception applies, for one
+pair only: rolling back from the release that introduces migration 052 to `v1.9.4` with the `v1.9.4`
+release image alone, once the rehearsal below has passed on a disposable copy of the hub's own
+database. Restoring the backup or plain copy stays required if the database itself is damaged, or if
+anything in the rehearsal fails.
+
 Migration 052 ([ADR 048](adr/048-hidden-mail-signals.md#4-one-table-says-which-repository-sees-which-message-built-migration-052))
 adds `MessageScope` and `MessageArrival`. Database triggers maintain the repository visibility
 and arrival order when v1.9.4 writes to the migrated database. The compatibility test exercises
 migration, an older writer, and return to the new store on one scratch database, using the store
 built from the pinned v1.9.4 tag. Before relying on image-only rollback, rehearse the same switch
-with the signed release image on a disposable database copy. Send mail and claim a file on the
-new image before switching. Check that v1.9.4 still blocks an overlapping claim, delivers the
-pending mail and omits the already acknowledged mail. Exercise sending, acknowledgment, forgetting
-and sweeping on v1.9.4, then check scope, arrival order and the pending inbox on the new image.
-Keep the pre-deploy backup as the primary rollback path.
+with the signed release image on a disposable copy of the hub's own database. Send mail and claim
+a file on the new image before switching. Check that v1.9.4 still blocks an overlapping claim,
+delivers the pending mail and omits the already acknowledged mail. Exercise sending,
+acknowledgment, forgetting and sweeping on v1.9.4, then check scope, arrival order and the pending
+inbox on the new image. Keep the pre-deploy backup as the primary rollback path.
 
 What this cannot do:
 
@@ -730,7 +742,9 @@ What this way cannot do:
 - An assistant that renewed its access since the copy has to be connected again.
 - The copy has no restore marker, so the hub keeps its stream. New mail can then stay unannounced
   until newer mail arrives. The inbox and the counts show it.
-- Iris does not refuse to start the previous image on the upgraded database. Never do that.
+- Iris does not refuse to start the previous image on the upgraded database. Never do that
+  outside a rehearsed exception named in
+  [Deploying the public hub from a release image](#deploying-the-public-hub-from-a-release-image).
 
 ### Git remote credentials
 
