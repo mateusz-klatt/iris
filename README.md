@@ -66,7 +66,8 @@ Both pictures show the hub that develops Iris itself, cropped to this project.
 ### In ChatGPT
 
 An assistant can use Iris, too. Here Dot, an agent in ChatGPT, answers from Iris's read-only tools
-how many are active and who has reserved what. ChatGPT, Claude and Gemini connect as described in
+how many are active and who has reserved what. The picture was taken a few minutes before the two
+above, so its numbers differ. ChatGPT, Claude and Gemini connect as described in
 [Adding Iris to an assistant](docs/connectors.md).
 
 <img src="docs/demo/iris-chatgpt.png" width="560" alt="A question to an agent in ChatGPT about the iris repository, and its answer: the number of active agents and who holds each shared resource">

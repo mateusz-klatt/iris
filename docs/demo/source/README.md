@@ -4,15 +4,15 @@ The [clip](../iris.webp) shows two Codex sessions coordinating in a sample repos
 a file claim. The other sends a message and sees when it is marked handled. The sessions then take
 turns reserving a shared build runner.
 
-`capture.py` creates a disposable loopback hub and two local Iris MCP clients. It checks the file
-conflict, the message and its sender receipt, and the runner handoff. `capture.json` contains the
-observations used in the clip. This fixture was recorded with Iris 1.9.3 from commit
-`09280714bd8e296bf02d30464a1a073febf9bab8` using the official signed Windows amd64 binary.
-Session labels, the repository, and the message are synthetic. `replay.py` writes three ANSI
-screens from the capture. The tape displays those files.
+`capture.json` contains the observations used in the clip, and the three `.txt` files are its
+screens, with their terminal colours. Two scripts made them: `capture.py` ran a disposable loopback
+hub with two local Iris MCP clients and checked the file conflict, the message, its receipt and the
+runner handoff; `replay.py` wrote the screens. Commit 102f2281 in
+[#1030](https://github.com/mateusz-klatt/iris/pull/1030) has both, with Python 3.10 or later:
+`python capture.py --iris <executable>`, then `python replay.py`.
 
-To recapture, use Git and Python 3.10 or later, then run `python capture.py --iris <executable>`
-and `python replay.py` from this directory. Use an Iris build that supports named resources.
+The capture used the official signed Windows amd64 binary of Iris 1.9.3. Session labels, the
+repository and the message are synthetic.
 
 To render, put VHS 0.12.1, ttyd, FFmpeg, and Bash on PATH. Use Git Bash on Windows. The
 tape uses Consolas or DejaVu Sans Mono. Run these commands from this directory.
