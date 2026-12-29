@@ -184,6 +184,10 @@ func TestAFailedSweepIsReportedButAStoppedOneIsNot(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.RunSweeps(ctx, time.Millisecond, log); close(done) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for strings.Count(log.String(), "retention sweep failed") < 2 {
 		if time.Now().After(deadline) {
