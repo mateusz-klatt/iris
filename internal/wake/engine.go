@@ -66,7 +66,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 		}
 		e.hookSeen = e.target.Successor.Generation == 0
 	}
-	next, current, id, result, eligible := e.candidate(ctx, before)
+	_, current, _, result, eligible := e.candidate(ctx, before)
 	if !eligible {
 		return result
 	}
@@ -106,7 +106,7 @@ func (e *engine) step(ctx context.Context) stepResult {
 		e.reason = hubclient.WakeEarlierOpen
 		return e.waitFile()
 	}
-	next, current, id, result, eligible = e.candidate(ctx, before)
+	next, current, id, result, eligible := e.candidate(ctx, before)
 	if !eligible {
 		return result
 	}
