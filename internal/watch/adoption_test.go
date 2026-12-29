@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,7 +25,9 @@ func (f adoptionRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { 
 // Keeping an unconfirmed fallback alive must not pin a monitor to its old socket:
 // the hook's mailbox needs attention even while every handover attempt fails.
 func TestAMonitorFollowsAdoptionBeforeHandoverIsConfirmed(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Match the package's other full-hub monitor tests (e.g. cursor_test.go, reconnect_test.go):
+	// a slow runner with multi-second heartbeats can exceed 10 s across setup, adoption and reconnect.
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	s, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
 	if err != nil {
@@ -32,12 +35,15 @@ func TestAMonitorFollowsAdoptionBeforeHandoverIsConfirmed(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	var ends atomic.Int32
+	var endOnce sync.Once
+	endFailed := make(chan struct{})
 	server := httptest.NewUnstartedServer(nil)
 	real := hub.New(s, "token", []string{server.Listener.Addr().String()})
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/end") {
 			ends.Add(1)
 			http.Error(w, "handover unavailable", http.StatusServiceUnavailable)
+			endOnce.Do(func() { close(endFailed) })
 			return
 		}
 		real.ServeHTTP(w, r)
@@ -94,12 +100,18 @@ func TestAMonitorFollowsAdoptionBeforeHandoverIsConfirmed(t *testing.T) {
 	target := hook["execution_id"].(string)
 	sender := call("sessions", store.Request{Client: "codex", Host: "host", SessionID: "sender", Cwd: resolver.CWD})
 	call("messages", store.Request{ExecutionID: sender["execution_id"].(string), Generation: 1, Key: "target-mail", To: []string{hook["agent"].(map[string]any)["name"].(string)}, Body: "mail for the hook"})
+	maintainCtx, stopMaintain := context.WithCancel(run)
 	maintained := make(chan struct{})
 	go func() {
 		defer close(maintained)
-		resolver.Maintain(run, "watch", 20*time.Millisecond, func() bool { return true }, func() { t.Error("live parent was stopped") })
+		resolver.Maintain(maintainCtx, "watch", 50*time.Millisecond, func() bool { return true }, func() { t.Error("live parent was stopped") })
 	}()
-	defer func() { stop(); <-maintained }()
+	defer func() { stopMaintain(); <-maintained }()
+	select {
+	case <-endFailed:
+	case <-ctx.Done():
+		t.Fatalf("handover was never attempted: %d attempts, output %q", ends.Load(), output.String())
+	}
 	select {
 	case ex := <-opened:
 		if ex != target {
@@ -113,6 +125,9 @@ func TestAMonitorFollowsAdoptionBeforeHandoverIsConfirmed(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("adopted mailbox was not announced: %q", output.String())
 	}
+	// Stop maintenance once adoption and announcement are observed so shutdown does not race extra ticks.
+	stopMaintain()
+	<-maintained
 	if got := output.String(); got != "Iris: 1 new message. Use the inbox tool.\n" {
 		t.Fatalf("adoption emitted unrelated transitions or missed mail: %q", got)
 	}
