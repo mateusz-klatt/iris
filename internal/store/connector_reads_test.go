@@ -575,7 +575,7 @@ func TestCanceledConnectorProjectionReturnsNoPartialData(t *testing.T) {
 		req       Request
 	}{
 		{"ui_overview", "FROM Repository r WHERE", Request{ConnectorIdentityOnly: true}},
-		{"ui_thread", "SELECT COUNT(*) FROM Message m WHERE m.thread_id=", Request{Key: "unknown"}},
+		{"ui_thread", " WHERE m.thread_id=?", Request{Key: "unknown"}},
 	} {
 		ctx, cancel := context.WithCancel(t.Context())
 		tracer.setQueryHook(func(q string) {

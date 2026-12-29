@@ -253,7 +253,7 @@ func classifyTraceSQL(q string) string {
 		return "expire_console_sessions"
 	}
 	switch {
-	case strings.HasPrefix(q, "SELECT m.thread_id,COUNT(*) FROM Message m JOIN Delivery d"):
+	case strings.HasPrefix(q, "SELECT m.thread_id,COUNT(*) FROM ") && strings.Contains(q, " JOIN Delivery d ON d.message_id=m.id"):
 		return "threads_unread_query"
 	case strings.HasPrefix(q, "SELECT m.thread_id,"):
 		return "threads_main_query"

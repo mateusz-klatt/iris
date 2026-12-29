@@ -115,7 +115,11 @@ an index on `(repository_id, created_ms, message_id)` and one on `(repository_id
 
 Every read that a member's or connector's thread search does today over a whole thread or mailbox uses
 it: the thread's count, date, unread number, subject, participants, authors and matching message, the page
-cursor, the filter by participant, and opening a thread.
+cursor, the filter by participant, and opening a thread. Scope first selects message IDs from the
+reader's repositories. Each message contributes once, even when several repositories expose it.
+Recent arrivals then order those IDs by the current `Message.rowid` before limiting the window.
+This preserves insertion order across clock changes. The unscoped operator keeps the bounded
+reverse rowid walk.
 
 ### 5. Members and connectors: one search index for each repository
 

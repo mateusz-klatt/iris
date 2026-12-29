@@ -324,10 +324,8 @@ func TestThreadsSplitPreservesVariantsTitlesParticipantsAuthorsUnreadAndCursor(t
 	}
 }
 
-// The participant filter shows a reader the threads of one participant's own mail, sent or received,
-// and reads nothing but that mail. Reading every message and every delivery first made the console's
-// default view, mail with "human", take a third of a second. Received mail comes from a list of the
-// mailboxes that the reader may see, so access is asked for once and not for every delivery (#778).
+// The participant filter uses participant indexes for the unscoped operator and repository scope
+// indexes for the member. Each view retains its author and recipient rules.
 func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 	tr := &sqlTracer{}
 	s, err := openDatabase(t.TempDir()+"/participant.db", newSyncFakeClock(time.Unix(1800000000, 0)), registerTraceDriver(tr))
@@ -395,10 +393,14 @@ func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 						t.Errorf("%s of %s for the %s reads a whole table:\n%s", name, c.agent, c.reader.Role, plan)
 					}
 				}
-				for _, own := range []string{"execution_agent (agent_id=?)", "(sender_execution_id=?)", "(recipient_agent_id=?)\nLIST SUBQUERY "} {
-					if !strings.Contains(plan, own) {
-						t.Errorf("%s of %s for the %s does not start at the participant, no %q:\n%s", name, c.agent, c.reader.Role, own, plan)
+				if c.reader.Role == "operator" {
+					for _, own := range []string{"execution_agent (agent_id=?)", "(sender_execution_id=?)", "(recipient_agent_id=?)\nLIST SUBQUERY "} {
+						if !strings.Contains(plan, own) {
+							t.Errorf("%s of %s does not start at the participant, no %q:\n%s", name, c.agent, own, plan)
+						}
 					}
+				} else if !strings.Contains(plan, "message_scope_time") && !strings.Contains(plan, "message_scope_thread") {
+					t.Errorf("%s of %s does not seek the member's message scopes:\n%s", name, c.agent, plan)
 				}
 			}
 			if filtered != 1 {

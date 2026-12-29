@@ -345,37 +345,12 @@ func assertLastSentIsOneMessageRead(t *testing.T, s *Store) {
 	}
 }
 
-// The arrival window is a reverse rowid read of a fixed number of messages,
-// then a join of that page. EXPLAIN QUERY PLAN only says SCAN for that walk.
-// The bytecode starts at the last row and stops after the limit, so it does
-// not sort the table and does not read every message. An operator predicate
-// is true, with no delivery scan beside it.
+// An unscoped operator's arrival window walks a fixed number of rowids before joining
+// the sender information. EXPLAIN QUERY PLAN shows SCAN for that bounded reverse walk.
 func TestRecentVisibleMailPlanIsABoundedRowidRead(t *testing.T) {
 	s, _, _ := testStore(t)
-	_, joined := session(t, s, 1)
-	repo := joined["repository_id"].(string)
-	q := recentVisibleMailQuery("1=1", "1=1")
+	q := recentVisibleMailQuery("1=1", "Message picked")
 	assertBoundedRowidWindow(t, s, q, []any{recentVisibleMailLimit})
-	if strings.Contains(q, "OR EXISTS") {
-		t.Fatalf("operator recent mail still has a redundant delivery predicate: %s", q)
-	}
-
-	member := createTestConsoleAccount(t, s, "Plan member", "member")
-	giveReadGrant(t, s, member, repo, "ro")
-	var memberSQL string
-	var memberArgs []any
-	if err := s.transact(context.Background(), func(tx *transaction) error {
-		tx.console = &member
-		visible, visibleArgs := tx.recentMailVisibleSQL()
-		senderScope, senderArgs := tx.repositoryVisibleSQL("a.repository_id")
-		memberSQL = recentVisibleMailQuery(senderScope, visible)
-		memberArgs = append(append(append([]any{}, senderArgs...), senderArgs...), senderArgs...)
-		memberArgs = append(append(memberArgs, visibleArgs...), recentVisibleMailLimit)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	assertBoundedRowidWindow(t, s, memberSQL, memberArgs)
 }
 
 func assertBoundedRowidWindow(t *testing.T, s *Store, query string, args []any) {
