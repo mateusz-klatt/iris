@@ -264,6 +264,260 @@ func TestRepositorySearchReadsMergeChunksAndTrimLongSnippets(t *testing.T) {
 	}
 }
 
+type hiddenMailTestBench struct {
+	s               *Store
+	clock           *fakeClock
+	path            string
+	tr              *sqlTracer
+	repoShared      string
+	repoB           string
+	hidRepo         string
+	hidBusyExecID   string
+	hidAgentID      string
+	visShared1Agent string
+	visBAgent       string
+	sharedOlder     string
+	sharedNewest    string
+	sharedRootID    string
+	unopenedThread  string
+	unopenedRootID  string
+	sharedBrowser   Principal
+	sharedConnector Principal
+	hiddenSeq       int
+}
+
+func newHiddenMailTestBench(t *testing.T) *hiddenMailTestBench {
+	t.Helper()
+	f := newConnectorFixture(t)
+	s, clock, path := f.s, f.clock, f.file
+	tr := traceConnectorReads(t, f)
+
+	visShared1, visShared1Info := session(t, s, 1)
+	visShared2, _ := session(t, s, 2)
+	repoShared := visShared1Info["repository_id"].(string)
+	if repoShared != f.repo {
+		t.Fatalf("fixture repo = %s, want %s", f.repo, repoShared)
+	}
+
+	visB, visBInfo := thirdReadRepository(t, s, "vis-b")
+	repoB := visBInfo["repository_id"].(string)
+
+	hidBusy, hidBusyInfo := thirdReadRepository(t, s, "hid-busy")
+	hidRepo := hidBusyInfo["repository_id"].(string)
+	hidQuietOut := call(t, s, "sessions", Request{
+		Client: "claude", Host: "home", SessionID: "hid-quiet-sess",
+		Cwd: "/work/hid-busy-2", Worktree: "/work/hid-busy-2",
+		RemoteURL: "https://example.invalid/hid-busy.git", RootCommit: "hid-busy", Source: "hook",
+	})
+
+	grantNamed(t, s, f.account, repoB, "ro")
+	sharedBrowser := f.person
+	sharedConnector := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
+
+	// Seed repoB so searches fan out across two non-empty granted repository
+	// indexes while skipping hidRepo.
+	call(t, s, "messages", sendTo(visB, "vis-b-seed", "visibleterm repobseed", agentName(visBInfo)))
+	clock.advance(time.Millisecond)
+
+	sharedOlderOut := call(t, s, "messages", sendTo(visShared2, "vis-shared-older", "visibleterm older", agentName(hidQuietOut)))
+	sharedOlder := sharedOlderOut["thread_id"].(string)
+	clock.advance(time.Millisecond)
+
+	sharedNewestOut := call(t, s, "messages", sendTo(visShared1, "vis-shared-newest", "visibleterm newest", agentName(hidBusyInfo)))
+	sharedNewest := sharedNewestOut["thread_id"].(string)
+	sharedRootID := sharedNewestOut["message_id"].(string)
+	clock.advance(time.Millisecond)
+	if sharedOlder == sharedNewest {
+		t.Fatal("expected distinct visible threads")
+	}
+
+	unopenedOut := call(t, s, "messages", sendTo(hidBusy, "hid-unopened-root", "hiddenunopenedroot seed", agentName(hidBusyInfo)))
+	unopenedThread := unopenedOut["thread_id"].(string)
+	unopenedRootID := unopenedOut["message_id"].(string)
+	clock.advance(time.Millisecond)
+
+	return &hiddenMailTestBench{
+		s:               s,
+		clock:           clock,
+		path:            path,
+		tr:              tr,
+		repoShared:      repoShared,
+		repoB:           repoB,
+		hidRepo:         hidRepo,
+		hidBusyExecID:   hidBusy.ExecutionID,
+		hidAgentID:      hidBusyInfo["agent"].(map[string]any)["id"].(string),
+		visShared1Agent: agentName(visShared1Info),
+		visBAgent:       agentName(visBInfo),
+		sharedOlder:     sharedOlder,
+		sharedNewest:    sharedNewest,
+		sharedRootID:    sharedRootID,
+		unopenedThread:  unopenedThread,
+		unopenedRootID:  unopenedRootID,
+		sharedBrowser:   sharedBrowser,
+		sharedConnector: sharedConnector,
+	}
+}
+
+// addHiddenPairs inserts n standalone hidden threads and n hidden replies in a
+// single two-statement SQLite transaction (firing MessageArrival, MessageScope,
+// and MessageSearch triggers identically to individual sends without 2*n commits)
+// and builds all repository search indexes to ready.
+func (b *hiddenMailTestBench) addHiddenPairs(t *testing.T, n int, repliesInVisibleThread bool) {
+	t.Helper()
+	replyThread, replyParent := b.unopenedThread, b.unopenedRootID
+	if repliesInVisibleThread {
+		replyThread, replyParent = b.sharedNewest, b.sharedRootID
+	}
+	type msgSeed struct {
+		ID      string `json:"id"`
+		DelivID string `json:"d"`
+		Body    string `json:"b"`
+		At      int64  `json:"at"`
+		Thread  string `json:"th"`
+		ReplyTo string `json:"rt"`
+	}
+	rows := make([]msgSeed, 0, 2*n)
+	for range n {
+		b.hiddenSeq++
+		rows = append(rows, msgSeed{
+			ID:      id("ms_"),
+			DelivID: id("dl_"),
+			Body:    fmt.Sprintf("hiddenrepoword payload %d", b.hiddenSeq),
+			At:      b.clock.Now().UnixMilli(),
+			Thread:  "",
+			ReplyTo: "",
+		})
+		rows[len(rows)-1].Thread = rows[len(rows)-1].ID
+		b.clock.advance(time.Millisecond)
+
+		rows = append(rows, msgSeed{
+			ID:      id("ms_"),
+			DelivID: id("dl_"),
+			Body:    fmt.Sprintf("hiddenreplyword reply %d", b.hiddenSeq),
+			At:      b.clock.Now().UnixMilli(),
+			Thread:  replyThread,
+			ReplyTo: replyParent,
+		})
+		b.clock.advance(time.Millisecond)
+	}
+	rawJSON, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = b.s.transact(t.Context(), func(tx *transaction) error {
+		if _, err := tx.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to)
+ SELECT json_extract(value,'$.id'),?,'subject',json_extract(value,'$.b'),json_extract(value,'$.at'),?,json_extract(value,'$.th'),NULLIF(json_extract(value,'$.rt'),'')
+ FROM json_each(?)`, b.hidBusyExecID, b.hidRepo, string(rawJSON)); err != nil {
+			return err
+		}
+		_, err := tx.exec(`INSERT INTO Delivery(id,message_id,recipient_agent_id,attention)
+ SELECT json_extract(value,'$.d'),json_extract(value,'$.id'),?,1
+ FROM json_each(?)`, b.hidAgentID, string(rawJSON))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []string{b.repoShared, b.repoB, b.hidRepo} {
+		for {
+			ready, err := b.s.buildRepositorySearchBatch(t.Context(), r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ready {
+				break
+			}
+		}
+	}
+	b.s.setRepositorySearchReads(true)
+}
+
+func (b *hiddenMailTestBench) measureAll(t *testing.T) map[string]int {
+	t.Helper()
+	measure := func(p Principal, op string, req Request) (map[string]any, int) {
+		replay, err := sql.Open("sqlite", b.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = replay.Close() }()
+		replay.SetMaxOpenConns(1)
+		if _, err = replay.Exec("SELECT COUNT(*) FROM sqlite_schema"); err != nil {
+			t.Fatal(err)
+		}
+		b.tr.reset(true)
+		out, err := b.s.CallAuthorized(t.Context(), p, op, req)
+		if err != nil {
+			t.Fatalf("%s(%+v): %v", op, req, err)
+		}
+		stmts := b.tr.snapshot()
+		b.tr.reset(false)
+		return out, statementPages(t, replay, stmts)
+	}
+
+	pages := map[string]int{}
+	for _, actor := range []struct {
+		name    string
+		browser bool
+		p       Principal
+	}{
+		{"member", true, b.sharedBrowser},
+		{"connector", false, b.sharedConnector},
+	} {
+		_, pages[actor.name+"/overview"] = measure(actor.p, "ui_overview", Request{})
+		if actor.browser {
+			_, pages[actor.name+"/overview_compact"] = measure(actor.p, "ui_overview", Request{Compact: true})
+		}
+
+		th1, th1Pages := measure(actor.p, "ui_threads", Request{Limit: 1})
+		thNext := th1["next"].(string)
+		if thNext != b.sharedNewest {
+			t.Fatalf("%s page 1 cursor = %q, want %q", actor.name, thNext, b.sharedNewest)
+		}
+		pages[actor.name+"/threads_page1"] = th1Pages
+		th2, th2Pages := measure(actor.p, "ui_threads", Request{Limit: 1, Before: thNext})
+		if th2["threads"].([]map[string]any)[0]["id"] != b.sharedOlder {
+			t.Fatalf("%s unexpected page 2 thread", actor.name)
+		}
+		pages[actor.name+"/threads_page2_before"] = th2Pages
+
+		msg1, msg1Pages := measure(actor.p, "ui_message_search", Request{Q: "visibleterm", Limit: 1})
+		pages[actor.name+"/msg_search_page1"] = msg1Pages
+		_, pages[actor.name+"/msg_search_page2_before"] = measure(actor.p, "ui_message_search", Request{Q: "visibleterm", Limit: 1, Before: msg1["next"].(string)})
+
+		opened, openPages := measure(actor.p, "ui_thread", Request{Key: b.sharedNewest})
+		if len(opened["messages"].([]map[string]any)) != 1 {
+			t.Fatalf("%s unexpected visible message count in opened thread", actor.name)
+		}
+		pages[actor.name+"/open_thread"] = openPages
+
+		partList, partPages := measure(actor.p, "ui_threads", Request{Agent: b.visShared1Agent})
+		if len(partList["threads"].([]map[string]any)) != 1 {
+			t.Fatalf("%s unexpected participant thread count", actor.name)
+		}
+		pages[actor.name+"/threads_participant"] = partPages
+
+		for _, searchOp := range []string{"ui_message_search", "ui_threads"} {
+			for _, agentFilter := range []string{"", b.visBAgent} {
+				_, nowhere := measure(actor.p, searchOp, Request{Q: "nowherewordxyz", Agent: agentFilter})
+				outRepo, hidRepoPages := measure(actor.p, searchOp, Request{Q: "hiddenrepoword", Agent: agentFilter})
+				outReply, hidReplyPages := measure(actor.p, searchOp, Request{Q: "hiddenreplyword", Agent: agentFilter})
+				key := "results"
+				if searchOp == "ui_threads" {
+					key = "threads"
+				}
+				if len(outRepo[key].([]map[string]any)) != 0 || len(outReply[key].([]map[string]any)) != 0 {
+					t.Fatalf("%s %s(agent=%q) leaked hidden search hits", actor.name, searchOp, agentFilter)
+				}
+				if hidRepoPages != nowhere || hidReplyPages != nowhere {
+					t.Fatalf("%s %s(agent=%q) page touches: nowhere=%d hidden_repo=%d hidden_reply=%d",
+						actor.name, searchOp, agentFilter, nowhere, hidRepoPages, hidReplyPages)
+				}
+				pages[fmt.Sprintf("%s/%s_absent_%s", actor.name, searchOp, agentFilter)] = nowhere
+			}
+		}
+	}
+	return pages
+}
+
 // TestMemberReadsAndSearchesDoNotDependOnHiddenMail verifies ADR 048 Test 1 for
 // a member browser session and a member connector across two deterministic
 // databases of identical size, IDs, and B-tree depth:
@@ -283,163 +537,10 @@ func TestMemberReadsAndSearchesDoNotDependOnHiddenMail(t *testing.T) {
 	buildAndMeasure := func(repliesInVisibleThread bool) map[string]int {
 		t.Helper()
 		rand.Reader = randv2.NewChaCha8([32]byte{0x67, 0x60, 0x48, 0x01})
-
-		f := newConnectorFixture(t)
-		s, clock, path := f.s, f.clock, f.file
-		defer func() { _ = s.Close() }()
-		tr := traceConnectorReads(t, f)
-
-		visShared1, visShared1Info := session(t, s, 1)
-		visShared2, _ := session(t, s, 2)
-		repoShared := visShared1Info["repository_id"].(string)
-		if repoShared != f.repo {
-			t.Fatalf("fixture repo = %s, want %s", f.repo, repoShared)
-		}
-
-		visB, visBInfo := thirdReadRepository(t, s, "vis-b")
-		repoB := visBInfo["repository_id"].(string)
-
-		hidBusy, hidBusyInfo := thirdReadRepository(t, s, "hid-busy")
-		hidRepo := hidBusyInfo["repository_id"].(string)
-		hidQuietOut := call(t, s, "sessions", Request{
-			Client: "claude", Host: "home", SessionID: "hid-quiet-sess",
-			Cwd: "/work/hid-busy-2", Worktree: "/work/hid-busy-2",
-			RemoteURL: "https://example.invalid/hid-busy.git", RootCommit: "hid-busy", Source: "hook",
-		})
-
-		grantNamed(t, s, f.account, repoB, "ro")
-		sharedBrowser := f.person
-		sharedConnector := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
-
-		// Seed repoB so searches fan out across two non-empty granted repository
-		// indexes while skipping hidRepo.
-		call(t, s, "messages", sendTo(visB, "vis-b-seed", "visibleterm repobseed", agentName(visBInfo)))
-		clock.advance(time.Millisecond)
-
-		sharedOlderOut := call(t, s, "messages", sendTo(visShared2, "vis-shared-older", "visibleterm older", agentName(hidQuietOut)))
-		sharedOlder := sharedOlderOut["thread_id"].(string)
-		clock.advance(time.Millisecond)
-
-		sharedNewestOut := call(t, s, "messages", sendTo(visShared1, "vis-shared-newest", "visibleterm newest", agentName(hidBusyInfo)))
-		sharedNewest := sharedNewestOut["thread_id"].(string)
-		sharedRootID := sharedNewestOut["message_id"].(string)
-		clock.advance(time.Millisecond)
-		if sharedOlder == sharedNewest {
-			t.Fatal("expected distinct visible threads")
-		}
-
-		unopenedOut := call(t, s, "messages", sendTo(hidBusy, "hid-unopened-root", "hiddenunopenedroot seed", agentName(hidBusyInfo)))
-		unopenedRootID := unopenedOut["message_id"].(string)
-		clock.advance(time.Millisecond)
-
-		replyParent := unopenedRootID
-		if repliesInVisibleThread {
-			replyParent = sharedRootID
-		}
-		for i := 1; i <= 1800; i++ {
-			call(t, s, "messages", sendTo(hidBusy, fmt.Sprintf("hid-mail-%d", i), fmt.Sprintf("hiddenrepoword payload %d", i), agentName(hidBusyInfo)))
-			clock.advance(time.Millisecond)
-			rep := sendTo(hidBusy, fmt.Sprintf("hid-reply-%d", i), fmt.Sprintf("hiddenreplyword reply %d", i), agentName(hidBusyInfo))
-			rep.ReplyTo = replyParent
-			call(t, s, "messages", rep)
-			clock.advance(time.Millisecond)
-		}
-		for _, r := range []string{repoShared, repoB, hidRepo} {
-			for {
-				ready, err := s.buildRepositorySearchBatch(t.Context(), r)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if ready {
-					break
-				}
-			}
-		}
-		s.setRepositorySearchReads(true)
-
-		measure := func(p Principal, op string, req Request) (map[string]any, int) {
-			replay, err := sql.Open("sqlite", path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = replay.Close() }()
-			replay.SetMaxOpenConns(1)
-			if _, err = replay.Exec("SELECT COUNT(*) FROM sqlite_schema"); err != nil {
-				t.Fatal(err)
-			}
-			tr.reset(true)
-			out, err := s.CallAuthorized(t.Context(), p, op, req)
-			if err != nil {
-				t.Fatalf("%s(%+v): %v", op, req, err)
-			}
-			stmts := tr.snapshot()
-			tr.reset(false)
-			return out, statementPages(t, replay, stmts)
-		}
-
-		pages := map[string]int{}
-		for _, actor := range []struct {
-			name    string
-			browser bool
-			p       Principal
-		}{
-			{"member", true, sharedBrowser},
-			{"connector", false, sharedConnector},
-		} {
-			_, pages[actor.name+"/overview"] = measure(actor.p, "ui_overview", Request{})
-			if actor.browser {
-				_, pages[actor.name+"/overview_compact"] = measure(actor.p, "ui_overview", Request{Compact: true})
-			}
-
-			th1, th1Pages := measure(actor.p, "ui_threads", Request{Limit: 1})
-			thNext := th1["next"].(string)
-			if thNext != sharedNewest {
-				t.Fatalf("%s page 1 cursor = %q, want %q", actor.name, thNext, sharedNewest)
-			}
-			pages[actor.name+"/threads_page1"] = th1Pages
-			th2, th2Pages := measure(actor.p, "ui_threads", Request{Limit: 1, Before: thNext})
-			if th2["threads"].([]map[string]any)[0]["id"] != sharedOlder {
-				t.Fatalf("%s unexpected page 2 thread", actor.name)
-			}
-			pages[actor.name+"/threads_page2_before"] = th2Pages
-
-			msg1, msg1Pages := measure(actor.p, "ui_message_search", Request{Q: "visibleterm", Limit: 1})
-			pages[actor.name+"/msg_search_page1"] = msg1Pages
-			_, pages[actor.name+"/msg_search_page2_before"] = measure(actor.p, "ui_message_search", Request{Q: "visibleterm", Limit: 1, Before: msg1["next"].(string)})
-
-			opened, openPages := measure(actor.p, "ui_thread", Request{Key: sharedNewest})
-			if len(opened["messages"].([]map[string]any)) != 1 {
-				t.Fatalf("%s unexpected visible message count in opened thread", actor.name)
-			}
-			pages[actor.name+"/open_thread"] = openPages
-
-			partList, partPages := measure(actor.p, "ui_threads", Request{Agent: agentName(visShared1Info)})
-			if len(partList["threads"].([]map[string]any)) != 1 {
-				t.Fatalf("%s unexpected participant thread count", actor.name)
-			}
-			pages[actor.name+"/threads_participant"] = partPages
-
-			for _, searchOp := range []string{"ui_message_search", "ui_threads"} {
-				for _, agentFilter := range []string{"", agentName(visBInfo)} {
-					_, nowhere := measure(actor.p, searchOp, Request{Q: "nowherewordxyz", Agent: agentFilter})
-					outRepo, hidRepoPages := measure(actor.p, searchOp, Request{Q: "hiddenrepoword", Agent: agentFilter})
-					outReply, hidReplyPages := measure(actor.p, searchOp, Request{Q: "hiddenreplyword", Agent: agentFilter})
-					key := "results"
-					if searchOp == "ui_threads" {
-						key = "threads"
-					}
-					if len(outRepo[key].([]map[string]any)) != 0 || len(outReply[key].([]map[string]any)) != 0 {
-						t.Fatalf("%s %s(agent=%q) leaked hidden search hits", actor.name, searchOp, agentFilter)
-					}
-					if hidRepoPages != nowhere || hidReplyPages != nowhere {
-						t.Fatalf("%s %s(agent=%q) page touches: nowhere=%d hidden_repo=%d hidden_reply=%d",
-							actor.name, searchOp, agentFilter, nowhere, hidRepoPages, hidReplyPages)
-					}
-					pages[fmt.Sprintf("%s/%s_absent_%s", actor.name, searchOp, agentFilter)] = nowhere
-				}
-			}
-		}
-		return pages
+		bench := newHiddenMailTestBench(t)
+		defer func() { _ = bench.s.Close() }()
+		bench.addHiddenPairs(t, 1800, repliesInVisibleThread)
+		return bench.measureAll(t)
 	}
 
 	inOpenedThread := buildAndMeasure(true)
@@ -448,6 +549,33 @@ func TestMemberReadsAndSearchesDoNotDependOnHiddenMail(t *testing.T) {
 	for k, want := range inUnopenedHiddenThread {
 		if got := inOpenedThread[k]; got != want {
 			t.Errorf("%s read %d DB pages with 1,800 hidden replies in opened thread, want %d (equal-size DB with replies in unopened hidden thread)", k, got, want)
+		}
+	}
+}
+
+// TestMemberReadsAndSearchesStayBoundedAsHiddenMailGrows complements the
+// equal-size strict comparison by growing hidden mail and hidden replies inside
+// the opened visible thread by +3,000 messages (+1,500 standalone hidden
+// threads and +1,500 hidden replies) and checking that every measured read and
+// search adds at most O(log N) shared B-tree depth pages (<= 30 pages), never
+// scanning all mail on the hub.
+func TestMemberReadsAndSearchesStayBoundedAsHiddenMailGrows(t *testing.T) {
+	origRand := rand.Reader
+	t.Cleanup(func() { rand.Reader = origRand })
+	rand.Reader = randv2.NewChaCha8([32]byte{0x67, 0x60, 0x48, 0x02})
+
+	bench := newHiddenMailTestBench(t)
+	defer func() { _ = bench.s.Close() }()
+
+	bench.addHiddenPairs(t, 300, true)
+	baseline := bench.measureAll(t)
+
+	bench.addHiddenPairs(t, 1500, true)
+	afterGrowth := bench.measureAll(t)
+
+	for k, want := range baseline {
+		if got := afterGrowth[k]; got > want+30 {
+			t.Errorf("%s read %d DB pages after +3,000 hidden messages/replies, baseline was %d", k, got, want)
 		}
 	}
 }
