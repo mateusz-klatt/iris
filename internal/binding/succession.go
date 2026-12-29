@@ -330,11 +330,11 @@ func (r *Resolver) replaySuccession(ctx context.Context, session string, hint se
 	if err != nil {
 		retry := uncertainSuccession(err)
 		err = r.successionRefusal(err, attempt, confirmed)
-		if attempt.priorShimID != "" {
+		if r.canRetrySuccession(attempt) {
 			attempt.retry = retry
-			if !attempt.retry {
-				attempt.refusal = err
-			}
+		}
+		if attempt.priorShimID != "" && !retry {
+			attempt.refusal = err
 		}
 		return Bound{}, true, err
 	}
@@ -441,17 +441,24 @@ func (r *Resolver) admitSuccessionReply(ctx context.Context, attempt *succession
 	}
 	if isEvidenceDeadline(pubErr) {
 		// The hub already has a child. Replay can recover the same reply when
-		// a hookless predecessor cannot otherwise reattach.
-		attempt.retry = attempt.priorShimID != ""
+		// a hookless predecessor or an idle Codex session cannot otherwise reattach.
+		attempt.retry = r.canRetrySuccession(attempt)
 		return errEvidenceTimeout
 	}
 	if pubErr != nil || veto || !admitted {
 		return errGenerationFloor
 	}
 	if err := r.admitHeld(ctx, bound, true, true, before); err != nil {
+		if errors.Is(err, errEvidenceTimeout) {
+			attempt.retry = r.canRetrySuccession(attempt)
+		}
 		return err
 	}
 	return nil
+}
+
+func (r *Resolver) canRetrySuccession(attempt *successionAttempt) bool {
+	return attempt.priorShimID != "" || r.Client == "codex"
 }
 
 func boundPair(bound Bound) sessionproof.Pair {

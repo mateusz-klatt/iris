@@ -371,8 +371,10 @@ predecessor. Retention keeps the links a live or recovering descendant needs and
 applies ordinary history retention once no such descendant needs them.
 
 After an uncertain reply, including HTTP 429 or 5xx, or a timeout while publishing
-a successful reply, the same shim may retry the pinned request on its next lookup
-or tick. A definite refusal ends that attempt. A registering hook that
+or admitting a successful reply, the same shim may retry the pinned request on its
+next lookup or tick (for Codex, on the first replacement as well as chained ones).
+A definite refusal clears that retry and, for a hookless predecessor, ends the
+attempt. A registering hook that
 still has the shim predecessor's record can repair a dropped reply. Its D9 retry
 carries that exact record and process. The hub checks the same chain before
 recording the hook, and the locked publication checks the returned ancestor
