@@ -110,6 +110,96 @@ func TestAnIndexWithoutSubmodulesIsListedOnce(t *testing.T) {
 	}
 }
 
+// The cached no-submodules name identifies an index generation by all its fields.
+func TestAChangeToAnyIndexFieldInvalidatesTheNoSubmodulesName(t *testing.T) {
+	original := gitinfo.IndexID{File: "1:2", Size: 100, Modified: 3, Changed: 4, Tail: [32]byte{9}}
+	file, size, modified, changed, checksum := original, original, original, original, original
+	file.File = "1:3"
+	size.Size++
+	modified.Modified++
+	changed.Changed++
+	checksum.Tail[31] = 8
+	for _, tc := range []struct {
+		name  string
+		index gitinfo.IndexID
+	}{
+		{"matching generation", original},
+		{"new file", file},
+		{"new size", size},
+		{"new modification time", modified},
+		{"new change time", changed},
+		{"new checksum", checksum},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScopeFixture(t)
+			f.warm()
+			f.reduced(time.Minute)
+			b, _ := f.breaker()
+			b.NoSubmodules = indexName(original)
+			setTestBreaker(t, f.m, f.key(), b)
+			f.r.IndexID = func(string) (gitinfo.IndexID, error) { return tc.index, nil }
+			f.r.Gitlinks = func(context.Context, string) ([]string, error) {
+				f.hub.note("gitlinks")
+				return []string{"lib"}, nil
+			}
+
+			out, state := f.run(f.quickGit(nil), time.Hour)
+			if stage, err := state.snapshot(); err != nil || !isAllow(out) {
+				t.Fatalf("%s: %v: %s", stage, err, out.Stdout)
+			}
+			want := []string{"gitlinks", "status reduced", "scoped one-call"}
+			if tc.index == original {
+				want = []string{"status full", "one-call"}
+			}
+			if calls := f.hub.calls(); !slices.Equal(calls, want) {
+				t.Fatalf("calls %v, want %v", calls, want)
+			}
+		})
+	}
+}
+
+// A hook whose index already has a no-submodules name runs full directly, even when its
+// waiting note would otherwise make the hook before a command book a recovery try.
+func TestAMatchingNoSubmodulesNameSkipsAnOverdueBooking(t *testing.T) {
+	f := newScopeFixture(t)
+	f.warm()
+	f.reduced(time.Minute)
+	index := gitinfo.IndexID{File: "1:2", Size: 4}
+	f.r.IndexID = func(string) (gitinfo.IndexID, error) { return index, nil }
+	f.r.Gitlinks = func(context.Context, string) ([]string, error) {
+		f.hub.note("gitlinks")
+		return nil, nil
+	}
+	b, _ := f.breaker()
+	b.NoSubmodules = indexName(index)
+	setTestBreaker(t, f.m, f.key(), b)
+	f.at(f.now().Add(time.Minute))
+	due := f.now()
+	f.m.NoteFullDue(f.key(), b, due)
+	f.at(due.Add(breakerCap + time.Second))
+	waiting, ok := f.breaker()
+	if !ok || waiting.WaitingMS != due.UnixMilli() || !waiting.insteadAt(f.now()) {
+		t.Fatalf("setup did not record an overdue recovery: %+v", waiting)
+	}
+
+	quick := f.quickGit(nil)
+	out, state := f.run(func(ctx context.Context, root string, scope gitinfo.Scope, attempt *gitinfo.Attempt) (map[string]string, error) {
+		if got, ok := f.m.Breaker(f.key()); !ok || got != b {
+			t.Errorf("breaker at git start: %+v, want unchanged %+v", got, b)
+		}
+		return quick(ctx, root, scope, attempt)
+	}, time.Hour)
+	if stage, err := state.snapshot(); err != nil || !isAllow(out) {
+		t.Fatalf("%s: %v: %s", stage, err, out.Stdout)
+	}
+	if calls := f.hub.calls(); !slices.Equal(calls, []string{"status full", "one-call"}) {
+		t.Fatalf("calls %v, want full status without listing gitlinks", calls)
+	}
+	if got, ok := f.breaker(); !ok || got.Scope != scopeFull || got.NoSubmodules != b.NoSubmodules {
+		t.Fatalf("breaker after full status: %+v, want full with index %q", got, b.NoSubmodules)
+	}
+}
+
 // A try that finishes in a worktree with submodules leaves no index named as one without
 // (ADR 018).
 func TestATryThatFinishesNamesNoIndex(t *testing.T) {
