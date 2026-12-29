@@ -118,7 +118,8 @@ docker run -d --name iris --network host --restart unless-stopped -v iris-data:/
 
 Put HTTPS in front of `127.0.0.1:7878` for other computers; Iris refuses a non-loopback
 address without TLS ([Deployment](docs/deploy.md), [connectors](docs/deploy.md#remote-connectors)).
-Create the first operator once in your terminal, then restart ([setup](docs/console-activation.md)):
+Create the first operator once in your terminal (`/private/password` holds a new password,
+readable only by you; delete it afterwards), then restart ([setup](docs/console-activation.md)):
 
 ```sh
 docker exec -i -e IRIS_HUB_URL=http://127.0.0.1:7878 iris \
@@ -126,8 +127,8 @@ docker exec -i -e IRIS_HUB_URL=http://127.0.0.1:7878 iris \
 docker restart iris
 ```
 
-Sign in and open **Account** (**Add a computer** or **Assistants you added**). Put the `iris`
-binary on `PATH` on each machine and run `iris setup --hub https://<hub> --enroll`.
+Sign in and open **Account** (**Add a computer** makes a one-time code, or **Add an assistant**).
+Put `iris` on `PATH` and run `iris setup --hub https://<hub> --enroll`, which asks for that code.
 
 ## Installing
 
