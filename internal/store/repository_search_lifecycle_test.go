@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -595,13 +596,18 @@ func TestBuildRepositorySearchHealsReadyCatalogWithPendingRow(t *testing.T) {
 	})
 
 	// RunRepositorySearchBuilder must heal the inconsistent catalog without
-	// spinning, retire the old FTS objects, and leave no pending work behind.
+	// spinning, retire the old FTS objects, and execute only the retirement and
+	// reconstruction writer transactions.
 	ctx, cancel := context.WithCancel(t.Context())
+	var writes atomic.Int64
+	builderCtx := WithLockObserver(ctx, func(time.Duration, time.Duration) {
+		writes.Add(1)
+	})
 	var logBuf strings.Builder
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.RunRepositorySearchBuilder(ctx, 5*time.Millisecond, &logBuf)
+		s.RunRepositorySearchBuilder(builderCtx, 5*time.Millisecond, &logBuf)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -621,15 +627,11 @@ func TestBuildRepositorySearchHealsReadyCatalogWithPendingRow(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	txAtRest := s.transactions.Load()
-	time.Sleep(25 * time.Millisecond)
-	if after := s.transactions.Load(); after != txAtRest {
-		cancel()
-		<-done
-		t.Fatalf("builder did not come to rest after healing: transactions rose from %d to %d", txAtRest, after)
-	}
 	cancel()
 	<-done
+	if got := writes.Load(); got != 2 {
+		t.Fatalf("builder writer transactions = %d, want 2 (retire + rebuild)", got)
+	}
 	if logBuf.Len() != 0 {
 		t.Fatalf("unexpected builder fault log while healing ready catalog: %q", logBuf.String())
 	}
