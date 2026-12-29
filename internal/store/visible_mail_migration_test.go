@@ -29,8 +29,8 @@ var removeDuplicateCopySchema = removeVoteSchema + removeDuplicateCopyOnly
 //go:embed testdata/remove-duplicate-copy.sql
 var removeDuplicateCopyOnly string
 
-// removeVoteSchema undoes migration 048 and, before it, 049, 050 and 051. The historical-driver
-// tests of other packages read testdata/remove-votes.sql directly, so all four live there.
+// removeVoteSchema undoes migration 048 and the newer objects that depend on it. The
+// historical-driver tests of other packages read testdata/remove-votes.sql directly.
 //
 //go:embed testdata/remove-votes.sql
 var removeVoteSchema string
@@ -48,8 +48,15 @@ DROP TRIGGER IF EXISTS delivery_ack_delete;
 ALTER TABLE Delivery DROP COLUMN acked;
 `
 
-// removeEventNumbersSchema undoes the event-numbers migration alone (ADR 048).
-const removeEventNumbersSchema = `DROP TABLE IF EXISTS FeatureEpoch;
+// The capture triggers depend on FeatureEpoch, which this older fixture lacks.
+const removeRepositorySearchCapture = `DROP TRIGGER IF EXISTS repository_search_scope_insert;
+DROP TRIGGER IF EXISTS repository_search_scope_delete;
+DROP TRIGGER IF EXISTS repository_search_message_delete;
+DROP TRIGGER IF EXISTS repository_search_message_update;
+`
+
+// removeEventNumbersSchema undoes the event-numbers migration and its dependent triggers.
+const removeEventNumbersSchema = removeRepositorySearchCapture + `DROP TABLE IF EXISTS FeatureEpoch;
 DROP INDEX IF EXISTS event_agent_seq;
 ALTER TABLE Event DROP COLUMN agent_seq;
 ALTER TABLE Agent DROP COLUMN pruned_through;

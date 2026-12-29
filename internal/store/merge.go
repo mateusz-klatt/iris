@@ -174,6 +174,11 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 	if _, err = t.exec("DELETE FROM Repository WHERE id=?", from); err != nil {
 		return nil, err
 	}
+	if t.s.repositorySearchActive {
+		if err = t.invalidateRepositorySearchIndex(into); err != nil {
+			return nil, err
+		}
+	}
 	return out, t.event("", "", "changed", "")
 }
 

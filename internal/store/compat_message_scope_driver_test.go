@@ -14,6 +14,7 @@ const messageScopeCompatHandoverEnv = "IRIS_COMPAT_MESSAGE_SCOPE_HANDOVER"
 type messageScopeCompatHandover struct {
 	Database            string
 	WallMS              int64
+	CurrentSchema       int
 	Before              string
 	CurrentAcknowledged string
 	CurrentPending      string
@@ -52,12 +53,12 @@ func TestCompatMessageScopeDriver(t *testing.T) {
 		_, recipient := messageScopeCompatPeer(t, s, "recipient", "reader", 0)
 		h.Before = call(t, s, "messages", sendTo(sender, "before", "before migration", agentName(recipient)))["message_id"].(string)
 	} else {
-		assertMessageScopeCompatSchema(t, s, 52)
+		assertMessageScopeCompatSchema(t, s, h.CurrentSchema)
 		sender, origin := messageScopeCompatPeer(t, s, "origin", "sender", 1)
 		recipient, info := messageScopeCompatPeer(t, s, "recipient", "reader", 1)
 		inbox := call(t, s, "inbox", recipient)["deliveries"].([]map[string]any)
 		if len(inbox) != 1 || inbox[0]["message_id"] != h.CurrentPending || inbox[0]["body"] != "queued before downgrade" {
-			t.Fatalf("inbox on v1.9.4 = %v, want only the queued message from schema 52", inbox)
+			t.Fatalf("inbox on v1.9.4 = %v, want only the queued message from schema %d", inbox, h.CurrentSchema)
 		}
 		ack := recipient
 		ack.Key, ack.Attempt = inbox[0]["id"].(string), inbox[0]["attempt"].(int64)
