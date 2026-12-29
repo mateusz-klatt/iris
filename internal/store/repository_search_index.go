@@ -79,13 +79,13 @@ func (t *transaction) createRepositorySearchIndex(repo string) (int64, error) {
 		return 0, err
 	}
 	table, view := repositorySearchNames(id)
-	if _, err := t.exec(`CREATE VIEW ` + view + ` AS
+	if _, err := t.execQuiet(`CREATE VIEW ` + view + ` AS
  SELECT sc.arrival_seq,m.subject,m.body FROM MessageScope sc
  CROSS JOIN Message m ON m.id=sc.message_id
  WHERE sc.repository_id=(SELECT repository_id FROM RepositorySearchIndex WHERE id=` + strconv.FormatInt(id, 10) + `)`); err != nil {
 		return 0, err
 	}
-	if _, err := t.exec(`CREATE VIRTUAL TABLE ` + table + ` USING fts5(subject,body,content='` + view + `',content_rowid='arrival_seq')`); err != nil {
+	if _, err := t.execQuiet(`CREATE VIRTUAL TABLE ` + table + ` USING fts5(subject,body,content='` + view + `',content_rowid='arrival_seq')`); err != nil {
 		return 0, err
 	}
 	return id, nil
@@ -98,13 +98,13 @@ const repositorySearchPendingSQL = `SELECT arrival_seq FROM MessageScope
 
 func (t *transaction) fillRepositorySearchBatch(repo string, id int64) (bool, error) {
 	table, _ := repositorySearchNames(id)
-	if _, err := t.exec(`INSERT INTO `+table+`(rowid,subject,body)
+	if _, err := t.execQuiet(`INSERT INTO `+table+`(rowid,subject,body)
  SELECT pending.arrival_seq,m.subject,m.body FROM (`+repositorySearchPendingSQL+`) pending
  CROSS JOIN MessageArrival arrival ON arrival.seq=pending.arrival_seq
  CROSS JOIN Message m ON m.id=arrival.message_id`, repo, repositorySearchBatchSize); err != nil {
 		return false, err
 	}
-	if _, err := t.exec(`UPDATE MessageScope SET search_indexed=1 WHERE repository_id=?
+	if _, err := t.execQuiet(`UPDATE MessageScope SET search_indexed=1 WHERE repository_id=?
  AND arrival_seq IN (`+repositorySearchPendingSQL+`)`, repo, repo, repositorySearchBatchSize); err != nil {
 		return false, err
 	}
@@ -150,13 +150,13 @@ func (t *transaction) flushRepositorySearch() error {
 			return err
 		}
 	}
-	_, err = t.exec(`DELETE FROM RepositorySearchChange; DELETE FROM RepositorySearchDrop`)
+	_, err = t.execQuiet(`DELETE FROM RepositorySearchChange; DELETE FROM RepositorySearchDrop`)
 	return err
 }
 
 func (t *transaction) dropRepositorySearchIndex(id int64) error {
 	table, view := repositorySearchNames(id)
-	_, err := t.exec(`DROP TABLE IF EXISTS ` + table + `; DROP VIEW IF EXISTS ` + view)
+	_, err := t.execQuiet(`DROP TABLE IF EXISTS ` + table + `; DROP VIEW IF EXISTS ` + view)
 	return err
 }
 
@@ -164,26 +164,26 @@ func (t *transaction) dropRepositorySearchIndex(id int64) error {
 // destination for a fresh build. The writer drops the retired FTS objects before
 // publishing either operation.
 func (t *transaction) invalidateRepositorySearchIndex(repo string) error {
-	if _, err := t.exec(`DELETE FROM RepositorySearchIndex WHERE repository_id=?`, repo); err != nil {
+	if _, err := t.execQuiet(`DELETE FROM RepositorySearchIndex WHERE repository_id=?`, repo); err != nil {
 		return err
 	}
-	_, err := t.exec(`UPDATE MessageScope SET search_indexed=0 WHERE repository_id=? AND search_indexed=1`, repo)
+	_, err := t.execQuiet(`UPDATE MessageScope SET search_indexed=0 WHERE repository_id=? AND search_indexed=1`, repo)
 	return err
 }
 
 func (t *transaction) updateRepositorySearchIndex(id int64) error {
 	table, view := repositorySearchNames(id)
-	if _, err := t.exec(`INSERT INTO `+table+`(`+table+`,rowid,subject,body)
+	if _, err := t.execQuiet(`INSERT INTO `+table+`(`+table+`,rowid,subject,body)
  SELECT 'delete',arrival_seq,old_subject,old_body FROM RepositorySearchChange
  WHERE index_id=? AND old_subject IS NOT NULL`, id); err != nil {
 		return err
 	}
-	if _, err := t.exec(`INSERT INTO `+table+`(rowid,subject,body)
+	if _, err := t.execQuiet(`INSERT INTO `+table+`(rowid,subject,body)
  SELECT m.arrival_seq,m.subject,m.body FROM RepositorySearchChange c
  CROSS JOIN `+view+` m ON m.arrival_seq=c.arrival_seq WHERE c.index_id=?`, id); err != nil {
 		return err
 	}
-	_, err := t.exec(`UPDATE MessageScope SET search_indexed=1
+	_, err := t.execQuiet(`UPDATE MessageScope SET search_indexed=1
  WHERE repository_id=(SELECT repository_id FROM RepositorySearchIndex WHERE id=?)
  AND arrival_seq IN (SELECT arrival_seq FROM RepositorySearchChange WHERE index_id=?)`, id, id)
 	return err

@@ -33,9 +33,15 @@ func TestRepositorySearchIndexBuildsExistingMailInBatches(t *testing.T) {
 
 	build := func(rows int, wantReady bool) int64 {
 		t.Helper()
+		changes := s.Changes()
 		ready, err := s.buildRepositorySearchBatch(t.Context(), repo)
 		if err != nil || ready != wantReady {
 			t.Fatalf("build with %d indexed rows = %t, %v, want %t", rows, ready, err, wantReady)
+		}
+		select {
+		case <-changes:
+			t.Fatal("repository index build woke mail streams")
+		default:
 		}
 		id, storedReady := testRepositorySearchCatalog(t, s, repo)
 		if storedReady != wantReady {
