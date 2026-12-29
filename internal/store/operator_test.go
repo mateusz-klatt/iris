@@ -97,7 +97,7 @@ func TestOperatorMailThreadsAndOverview(t *testing.T) {
 	if call(t, s, "ui_events", Request{})["cursor"].(int64) == 0 {
 		t.Fatal("no UI events")
 	}
-	err := s.transact(context.Background(), func(tx *transaction) error { _, err := tx.operator("unknown", Request{}); return err })
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error { _, err := tx.operator("unknown", Request{}); return err })
 	if err == nil || err.Error() != "unknown operator operation" {
 		t.Fatal(err)
 	}

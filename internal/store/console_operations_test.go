@@ -49,7 +49,7 @@ func stagedConsoleSend(tx *transaction, account ConsoleAccount, key string, requ
 func acceptedConsoleSend(t *testing.T, s *Store, account ConsoleAccount, key string, request consoleMessageRequest) consoleSendResult {
 	t.Helper()
 	var result consoleSendResult
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		var err error
 		result, err = stagedConsoleSend(tx, account, key, request, true)
 		return err
@@ -63,7 +63,7 @@ func acceptedConsoleSend(t *testing.T, s *Store, account ConsoleAccount, key str
 func lookupConsoleOperation(t *testing.T, s *Store, account, key, operation string, r consoleMessageRequest) (*consoleOperation, error) {
 	t.Helper()
 	var saved *consoleOperation
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		var err error
 		saved, err = tx.consoleOperation(account, key, operation, r)
 		return err
@@ -144,7 +144,7 @@ func TestLegacyConsoleRetriesNeverBecomeAccountRetries(t *testing.T) {
 	if saved, err := lookupConsoleOperation(t, s, a.ID, "legacy", "send", r); err != nil || saved != nil {
 		t.Fatal("legacy shared cache was attributed to an account", err)
 	}
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		return tx.rememberConsoleOperation(a.ID, "legacy", "send", r, consoleSendResult{MessageID: legacy["message_id"].(string)})
 	})
 	assertConsoleError(t, err, "conflict")
@@ -163,7 +163,7 @@ func TestConsoleRetryTombstonesSurviveDeletedResultsAndExpireAfterADay(t *testin
 			a := operationAccount(t, s, "author")
 			r := consoleMessageRequest{RepositoryID: repo, To: []string{recipient}, Body: "accepted"}
 			out := acceptedConsoleSend(t, s, a, "retained", r)
-			if err := s.transact(context.Background(), func(tx *transaction) error {
+			if err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 				switch deleted {
 				case "message":
 					if _, err := tx.exec("DELETE FROM Delivery WHERE message_id=?", out.MessageID); err != nil {
@@ -226,7 +226,7 @@ func TestConsoleRetryStorageRefusesMissingIdentityAndCorruptResults(t *testing.T
 	for _, invalid := range []struct{ account, key, operation string }{{"", "saved", "send"}, {a.ID, "", "send"}, {a.ID, "saved", ""}} {
 		_, err := lookupConsoleOperation(t, s, invalid.account, invalid.key, invalid.operation, r)
 		assertConsoleError(t, err, "bad_request")
-		err = s.transact(context.Background(), func(tx *transaction) error {
+		err = s.transact(context.Background(), "test_write", func(tx *transaction) error {
 			return tx.rememberConsoleOperation(invalid.account, invalid.key, invalid.operation, r, consoleSendResult{})
 		})
 		assertConsoleError(t, err, "bad_request")

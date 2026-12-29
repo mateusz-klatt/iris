@@ -30,7 +30,7 @@ func (s *Store) AddHostToken(ctx context.Context, name, host string) (string, er
 // an independent credential with fresh usage and observation metadata.
 func (s *Store) addToken(ctx context.Context, name, host string) (string, error) {
 	var token string
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "add_token", func(t *transaction) error {
 		if host == "" && t.s.hostTokensEnforced {
 			return fail("bad_request", "A host ID is required. Use iris token add --host-id ID NAME.")
 		}
@@ -65,7 +65,7 @@ WHERE HostToken.revoked_ms IS NOT NULL`, name, digest[:], s.clock.Now().UnixMill
 func (s *Store) ListTokens(ctx context.Context) ([]map[string]any, error) {
 	s.storeTokenUses(ctx)
 	var out []map[string]any
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "list_tokens", func(t *transaction) error {
 		var err error
 		out, err = t.listTokens()
 		return err
@@ -168,7 +168,7 @@ FROM HostToken WHERE digest=? AND revoked_ms IS NULL`, p.CredentialDigest).Scan(
 // closes its streams.
 func (s *Store) RevokeToken(ctx context.Context, name string) (string, error) {
 	var digest string
-	err := s.transact(ctx, func(t *transaction) (err error) {
+	err := s.transact(ctx, "revoke_token", func(t *transaction) (err error) {
 		digest, err = t.revokeToken(name)
 		return err
 	})
@@ -198,7 +198,7 @@ func (t *transaction) revokeToken(name string) (string, error) {
 func (s *Store) RevokedTokenName(ctx context.Context, token string) (string, bool) {
 	digest := sha256.Sum256([]byte(token))
 	var name string
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "revoked_token_name", func(t *transaction) error {
 		return t.row("SELECT name FROM HostToken WHERE digest=? AND revoked_ms IS NOT NULL", digest[:]).Scan(&name)
 	})
 	return name, err == nil

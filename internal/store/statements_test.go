@@ -426,7 +426,7 @@ func TestCanceledRequestKeepsTheWriter(t *testing.T) {
 	const settings = "SELECT f.foreign_keys||' '||y.synchronous||' '||b.timeout||' '||m.temp_store FROM pragma_foreign_keys f,pragma_synchronous y,pragma_busy_timeout b,pragma_temp_store m"
 	const count = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<?) SELECT max(n) FROM c"
 	request := func(ctx context.Context, limit int) (state string, err error) {
-		err = s.transact(ctx, func(tx *transaction) error {
+		err = s.transact(ctx, "test_write", func(tx *transaction) error {
 			if err := tx.row(settings).Scan(&state); err != nil {
 				return err
 			}

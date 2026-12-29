@@ -59,5 +59,5 @@ func (t *transaction) saveClocks() error {
 // SaveClocks saves both clocks when the hub stops. Without it the next start resumes them as after
 // a crash, which loses the time counted since the last sweep or record.
 func (s *Store) SaveClocks(ctx context.Context) error {
-	return s.transact(ctx, (*transaction).saveClocks)
+	return s.transact(ctx, "save_clocks", (*transaction).saveClocks)
 }

@@ -25,17 +25,24 @@ type storageFault struct {
 	at, count int
 	discover  bool
 	trace     []string
-	onCommit  func() // runs with mu held, so it must not use the database
+	// Hooks run with mu held and must not use the database.
+	onBegin, onCommit, onRollback func()
 }
 
 func (f *storageFault) step(label string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if label == "ROLLBACK" {
+		if f.onRollback != nil {
+			f.onRollback()
+		}
 		return nil
 	}
 	f.count++
 	f.trace = append(f.trace, label)
+	if label == "BEGIN IMMEDIATE" && f.onBegin != nil {
+		f.onBegin()
+	}
 	if label == "COMMIT" && f.onCommit != nil {
 		f.onCommit()
 	}

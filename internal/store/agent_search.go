@@ -66,7 +66,7 @@ func (s *Store) callAgentHistory(ctx context.Context, operation string, raw Requ
 	// Step 1 (ADR 048 decision 3): verify authorization, run stall-credit/expiry, check
 	// Execution liveness, validate cursor syntax, and record legacy bearer usage in a short
 	// write transaction before releasing Store.mu for the mail scan.
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, callWriteOperation(operation), func(t *transaction) error {
 		principal, authorized := ctx.Value(authorizationKey{}).(Principal)
 		if authorized {
 			if err := t.authorize(principal, operation, r); err != nil {

@@ -92,7 +92,7 @@ func TestConsoleAssignmentMigrationFromPopulatedVersion19PreservesHistory(t *tes
 	}
 	// Exercise migration 020 itself. Opening through the current store would
 	// also apply 024 and remove the ledger whose original contract this test checks.
-	if err := s.transact(t.Context(), func(tx *transaction) error {
+	if err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		_, err := tx.exec(consoleAssignmentImportSchema)
 		return err
 	}); err != nil {

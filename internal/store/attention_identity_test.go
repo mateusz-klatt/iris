@@ -13,7 +13,7 @@ import (
 func attentionOf(t *testing.T, s *Store, r Request) map[string]any {
 	t.Helper()
 	var out map[string]any
-	if err := s.transact(context.Background(), func(tx *transaction) error {
+	if err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		e, err := tx.live(r.ExecutionID, r.Generation)
 		if err != nil {
 			return err

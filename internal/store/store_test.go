@@ -410,7 +410,7 @@ func TestRollbackAndLock(t *testing.T) {
 		t.Fatal("second hub acquired lock")
 	}
 	a, _ := session(t, s, 1)
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		if _, err := tx.exec("INSERT INTO Message(id,sender_execution_id,subject,body,created_ms) VALUES('rolled-back',?,'s','b',1)", a.ExecutionID); err != nil {
 			return err
 		}
@@ -459,7 +459,7 @@ func TestEventsCursorPrivacyReset(t *testing.T) {
 	req.After = 1
 	call(t, s, "events", req)
 	var stored int64
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		return tx.row("SELECT seq FROM Cursor WHERE consumer_id=?", b.ExecutionID+":watch").Scan(&stored)
 	})
 	if err != nil || stored != number(rest[1]["cursor"]) {
@@ -596,7 +596,7 @@ func TestCrashRecovery(t *testing.T) {
 		msg.To = []string{b["agent"].(map[string]any)["name"].(string)}
 		msg.Body = "durable"
 		call(t, s, "messages", msg)
-		_ = s.transact(context.Background(), func(tx *transaction) error {
+		_ = s.transact(context.Background(), "test_write", func(tx *transaction) error {
 			if _, err := tx.exec("INSERT INTO Message(id,sender_execution_id,subject,body,created_ms) VALUES('uncommitted',?,'subject','tail',1)", a.ExecutionID); err != nil {
 				os.Exit(21)
 			}
@@ -641,7 +641,7 @@ func TestOutboxNotificationFollowsCommit(t *testing.T) {
 	a, out := session(t, s, 1)
 	agent := out["agent"].(map[string]any)["id"].(string)
 	changed := s.Changes()
-	err := s.transact(context.Background(), func(tx *transaction) error {
+	err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		if err := tx.event(agent, a.ExecutionID, "inbox_changed", "test"); err != nil {
 			return err
 		}
@@ -663,7 +663,7 @@ func TestOutboxNotificationFollowsCommit(t *testing.T) {
 	if len(call(t, s, "events", a)["events"].([]map[string]any)) != 0 {
 		t.Fatal("rolled-back event exposed")
 	}
-	if err = s.transact(context.Background(), func(tx *transaction) error { return tx.event(agent, a.ExecutionID, "inbox_changed", "committed") }); err != nil {
+	if err = s.transact(context.Background(), "test_write", func(tx *transaction) error { return tx.event(agent, a.ExecutionID, "inbox_changed", "committed") }); err != nil {
 		t.Fatal(err)
 	}
 	select {

@@ -240,7 +240,7 @@ func (s *Store) SetRepositoryPolicy(ctx context.Context, repo, casePolicy, actio
 	if action != "deny" && action != "ask" && action != "warn" {
 		return fail("bad_request", "invalid conflict action")
 	}
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "set_repository_policy", func(t *transaction) error {
 		old, _, err := t.policy(repo)
 		if err != nil {
 			return err

@@ -17,7 +17,7 @@ func (s *Store) SetObservationHost(ctx context.Context, name string, host *strin
 		}
 		value = *host
 	}
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "set_observation_host", func(t *transaction) error {
 		var legacy bool
 		err := t.row(`SELECT host_id IS NULL AND revoked_ms IS NULL FROM HostToken WHERE name=?`, name).Scan(&legacy)
 		if err != nil {

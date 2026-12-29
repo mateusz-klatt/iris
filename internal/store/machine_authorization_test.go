@@ -107,7 +107,7 @@ func TestMachineMailboxAttributionAndHandover(t *testing.T) {
 	}
 	// The console's terminal human actor belongs to its separate authority.
 	humanID := "operator_" + senderInfo["repository_id"].(string)
-	if err := s.transact(ctx, func(tx *transaction) error {
+	if err := s.transact(ctx, "test_write", func(tx *transaction) error {
 		_, err := tx.operatorSender(senderInfo["repository_id"].(string))
 		return err
 	}); err != nil {

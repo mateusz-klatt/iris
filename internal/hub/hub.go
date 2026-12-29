@@ -142,6 +142,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 			h.logger().Printf("session lease expired: execution=%s heartbeat_mode=%t renewal_age_ms=%d overdue_ms=%d expire_gap_ms=%d",
 				expiry.ExecutionID, expiry.HeartbeatMode, expiry.RenewalAgeMS, expiry.OverdueMS, expiry.ExpireGapMS)
 		})
+		s.SetSlowWriteObserver(h.logSlowWrite)
 	}
 	h.ticketChanged = make(chan struct{})
 	for _, host := range allowedHosts {
@@ -511,6 +512,12 @@ const (
 	heartbeatBudget = 30 * time.Second
 	slowHeartbeat   = 2 * time.Second
 )
+
+func (h *Hub) logSlowWrite(timing store.SlowWrite) {
+	h.logger().Printf("write slow: operation=%s lock_wait_ms=%d held_ms=%d begin_ms=%d body_ms=%d commit_ms=%d error=%t",
+		timing.Operation, timing.Wait.Milliseconds(), timing.Held.Milliseconds(), timing.Begin.Milliseconds(),
+		timing.Body.Milliseconds(), timing.Commit.Milliseconds(), timing.Failed)
+}
 
 func (h *Hub) heartbeat(ctx context.Context, req store.Request) (map[string]any, error) {
 	// A client that stops waiting should not undo an authenticated renewal.

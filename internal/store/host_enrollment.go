@@ -72,7 +72,7 @@ func (s *Store) CreateHostEnrollment(ctx context.Context, p Principal, before Co
 	}
 	code, digest := connectorToken()
 	e := HostEnrollment{ID: id("he_"), HostID: shortID("h_"), Label: label}
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "create_host_enrollment", func(t *transaction) error {
 		account, err := t.connectorPerson(p)
 		if err != nil {
 			return err
@@ -120,7 +120,7 @@ func (s *Store) RedeemHostEnrollment(ctx context.Context, code string) (hostID, 
 		return "", "", err
 	}
 	token, tokenDigest := connectorToken()
-	err = s.transact(ctx, func(t *transaction) error {
+	err = s.transact(ctx, "redeem_host_enrollment", func(t *transaction) error {
 		now, err := t.persistConnectorClock()
 		if err != nil {
 			return err
@@ -219,7 +219,7 @@ func (t *transaction) pendingEnrollments(account string) ([]HostEnrollment, erro
 // RevokeOwnHost removes one of the signed-in person's computers, as RevokeToken does for the hub's
 // owner. A token of anyone else, one without an owner and one already revoked are unknown to them.
 func (s *Store) RevokeOwnHost(ctx context.Context, p Principal, name string) (digest string, err error) {
-	err = s.transact(ctx, func(t *transaction) error {
+	err = s.transact(ctx, "revoke_own_host", func(t *transaction) error {
 		account, err := t.connectorPerson(p)
 		if err != nil {
 			return err
@@ -242,7 +242,7 @@ func (s *Store) RevokeOwnHost(ctx context.Context, p Principal, name string) (di
 // CancelHostEnrollment deletes one of the signed-in person's codes that no computer has used, expired
 // or not. A used one is unknown: an answer that it was cancelled would hide the computer it added.
 func (s *Store) CancelHostEnrollment(ctx context.Context, p Principal, enrollmentID string) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "cancel_host_enrollment", func(t *transaction) error {
 		account, err := t.connectorPerson(p)
 		if err != nil {
 			return err

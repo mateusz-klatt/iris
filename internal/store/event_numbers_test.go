@@ -284,7 +284,7 @@ func TestEventNumberStatementErrorsRollBackCleanly(t *testing.T) {
 	call(t, s, "messages", mailTo(a, "m", agentName(ao)))
 
 	// eventAt missing agent_id fails cleanly via RETURNING ErrNoRows.
-	if err := s.transact(context.Background(), func(tx *transaction) error {
+	if err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		return tx.eventAt("ag_missing", "", "inbox_changed", "dl_x", "", "")
 	}); err == nil {
 		t.Fatal("expected error for missing agent_id in eventAt")
@@ -311,7 +311,7 @@ func TestEventNumberStatementErrorsRollBackCleanly(t *testing.T) {
 	if _, err := s.db.Exec("CREATE TRIGGER fail_repair BEFORE UPDATE ON Event BEGIN SELECT RAISE(ABORT,'boom'); END"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.transact(context.Background(), func(tx *transaction) error {
+	if err := s.transact(context.Background(), "test_write", func(tx *transaction) error {
 		return tx.repairEventNumbers()
 	}); err == nil {
 		t.Fatal("expected repairEventNumbers failure")

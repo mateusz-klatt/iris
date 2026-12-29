@@ -89,7 +89,7 @@ func searchFixture(ctx context.Context, s *Store, c searchMeasureConfig) (any, e
 		return nil, err
 	}
 	out := map[string]any{"messages": files, "repos": repos, "deliveries": deliveries, "bytes": pageSize * pages}
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "test_write", func(t *transaction) error {
 		if _, err := t.exec(`CREATE TABLE MeasureRepo(n INTEGER PRIMARY KEY,repo TEXT UNIQUE NOT NULL)`); err != nil {
 			return err
 		}

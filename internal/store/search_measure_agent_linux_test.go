@@ -93,7 +93,7 @@ func measureAgentSeries(ctx context.Context, width int) ([]any, error) {
 	for _, n := range []int{100, 1000, 5000, 20000} {
 		for inserted < n {
 			upper := min(inserted+250, n)
-			err := s.transact(ctx, func(t *transaction) error {
+			err := s.transact(ctx, "test_write", func(t *transaction) error {
 				if _, err := t.exec(`WITH RECURSIVE seq(i) AS (SELECT ? UNION ALL SELECT i+1 FROM seq WHERE i<?)
      INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id)
      SELECT 'm'||i,'e',?,?,i,'r','t' FROM seq`, inserted+1, upper, agentMeasureSubject, body); err != nil {

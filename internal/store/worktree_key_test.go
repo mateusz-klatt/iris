@@ -81,7 +81,7 @@ func TestWorktreeDisplayPathsKeepSpellingAndFoldOnlyWindows(t *testing.T) {
 func TestWorktreeIdentityStaysWithTheDirectory(t *testing.T) {
 	s, _, _ := testStore(t)
 	var first, second, otherHost, moved, missing string
-	err := s.transact(t.Context(), func(tx *transaction) error {
+	err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		var err error
 		first, err = tx.ensureWorktreeKey("host", "dev:1")
 		if err != nil {
@@ -190,7 +190,7 @@ func TestWorktreeIdentityStaysWithTheDirectory(t *testing.T) {
 func TestAStorageFailureDoesNotPublishAWorktreeKey(t *testing.T) {
 	s, _, file := testStore(t)
 	var kept string
-	if err := s.transact(t.Context(), func(tx *transaction) error {
+	if err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		var err error
 		kept, err = tx.ensureWorktreeKey("host", "dev:kept")
 		return err
@@ -199,7 +199,7 @@ func TestAStorageFailureDoesNotPublishAWorktreeKey(t *testing.T) {
 	}
 	fault := installFaultDriver(t, s, file)
 	invoke := func() error {
-		return s.transact(t.Context(), func(tx *transaction) error {
+		return s.transact(t.Context(), "test_write", func(tx *transaction) error {
 			if _, err := tx.ensureWorktreeKey("host", "dev:new"); err != nil {
 				return err
 			}
@@ -234,7 +234,7 @@ func TestAStorageFailureDoesNotPublishAWorktreeKey(t *testing.T) {
 	}
 	fault.at, fault.count = 0, 0
 	var minted string
-	if err := s.transact(t.Context(), func(tx *transaction) error {
+	if err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		var err error
 		minted, err = tx.ensureWorktreeKey("host", "dev:new")
 		if err != nil {

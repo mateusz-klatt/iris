@@ -1042,6 +1042,15 @@ over 2 s logs `heartbeat slow` with writer wait and total renewal time; on succe
 names the Execution. These times distinguish a long interval between expiry runs from
 renewals spending time in the hub. They cannot establish why a heartbeat never arrived.
 
+A transaction that holds the writer for more than 500 ms emits one `write slow` line after
+unlock. It names a fixed operation and reports `lock_wait_ms`, `held_ms`, `begin_ms`, `body_ms`,
+`commit_ms` and a boolean `error`. Begin includes getting a connection from the pool. Body
+includes lease expiry and the search index flush. Commit measures the SQL `COMMIT` call alone.
+Held time also includes post-commit publication and connection cleanup, so the three timings
+can add up to less than `held_ms`. Time spent waiting alone triggers no line. The diagnostic
+contains no identifiers, paths or error text, and it locates elapsed time without identifying
+its cause.
+
 Changes from the reference schema:
 
 1. Delivery has a recipient, and a message can have several.

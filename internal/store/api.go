@@ -28,7 +28,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 	var out map[string]any
 	var refused *Error
 	var change *GenerationChange
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, callWriteOperation(operation), func(t *transaction) error {
 		r, changed := raw.withoutRemoteCredentials()
 		if changed {
 			t.legacyRemoteRequest = &raw
@@ -599,7 +599,7 @@ func (t *transaction) events(r Request) (map[string]any, error) {
 // PruneEvents removes an acknowledged retention prefix. Reconnecting clients get a
 // reset and consistent snapshot when their cursor precedes this prefix.
 func (s *Store) PruneEvents(ctx context.Context, through int64) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "prune_events", func(t *transaction) error {
 		if _, err := t.exec(prunePrefixMarksSQL, through); err != nil {
 			return err
 		}

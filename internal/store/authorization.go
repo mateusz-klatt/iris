@@ -121,7 +121,7 @@ func (t *transaction) consoleAction(actor, target, operation string) error {
 // input cannot choose another account, a global role, or repository permissions.
 func (s *Store) EditConsoleProfile(ctx context.Context, p Principal, revision int64, display, ui, correspondence string) (ConsoleAccount, error) {
 	var account ConsoleAccount
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "edit_console_profile", func(t *transaction) error {
 		if err := t.authorize(p, "ui_profile", Request{}); err != nil {
 			return err
 		}
@@ -139,7 +139,7 @@ func (s *Store) EditConsoleProfile(ctx context.Context, p Principal, revision in
 // with grant replacement and revocation. Owner provisioning has a separate path.
 func (s *Store) ChangeConsoleAccess(ctx context.Context, p Principal, target string, revision int64, role string, disabled bool, grants []ConsoleGrant) (ConsoleAccessAccount, error) {
 	var account ConsoleAccessAccount
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "change_console_access", func(t *transaction) error {
 		if err := t.authorize(p, "ui_access", Request{}); err != nil {
 			return err
 		}

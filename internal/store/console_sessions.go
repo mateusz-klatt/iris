@@ -87,7 +87,7 @@ func (s *Store) IssueConsoleSession(ctx context.Context, before ConsoleAccount, 
 		return ConsoleAccount{}, fail("bad_request", "invalid console session material")
 	}
 	var account ConsoleAccount
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "issue_console_session", func(t *transaction) error {
 		var err error
 		account, err = t.consoleSnapshot(before)
 		if err != nil {
@@ -123,7 +123,7 @@ func (s *Store) IssueConsoleSession(ctx context.Context, before ConsoleAccount, 
 // DeleteConsoleSession logs out an active session. An absent, expired or revoked
 // session changes no state, so a same-origin stale-cookie retry is harmless.
 func (s *Store) DeleteConsoleSession(ctx context.Context, digest []byte) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "delete_console_session", func(t *transaction) error {
 		session, err := t.consoleSession(digest)
 		if err != nil {
 			var domain *Error
@@ -175,7 +175,7 @@ func (s *Store) ChangeConsolePassword(ctx context.Context, p Principal, before C
 	if !consoleNewHash(hash) {
 		return fail("bad_request", "unsupported new password record")
 	}
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "change_console_password", func(t *transaction) error {
 		if err := t.authorize(p, "ui_profile", Request{}); err != nil {
 			return err
 		}
@@ -212,7 +212,7 @@ func (s *Store) RecoverConsoleOperator(ctx context.Context, before ConsoleAccoun
 		return ConsoleAccount{}, fail("bad_request", "unsupported new password record")
 	}
 	var account ConsoleAccount
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "recover_console_operator", func(t *transaction) error {
 		current, err := t.consoleSnapshot(before)
 		if err != nil {
 			return err
@@ -236,7 +236,7 @@ func (s *Store) RecoverConsoleOperator(ctx context.Context, before ConsoleAccoun
 // admit must only queue a frame without blocking; network I/O happens after this
 // returns successfully. A frame admitted before revocation may be in transit.
 func (s *Store) AdmitConsoleFrame(ctx context.Context, p Principal, admit func(map[string]any) error) error {
-	return s.transact(ctx, func(t *transaction) error {
+	return s.transact(ctx, "admit_console_frame", func(t *transaction) error {
 		if err := t.authorize(p, "ui_events", Request{}); err != nil {
 			return err
 		}

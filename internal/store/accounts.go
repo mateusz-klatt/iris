@@ -114,7 +114,7 @@ func (s *Store) createConsoleAccountWithActivation(ctx context.Context, input Co
 	accountID := id("ca_")
 	var account ConsoleAccount
 	prepareKey := false
-	err = s.transact(ctx, func(t *transaction) error {
+	err = s.transact(ctx, "create_console_account", func(t *transaction) error {
 		if keyMissing != nil {
 			var hasAccounts bool
 			if err := t.row("SELECT EXISTS(SELECT 1 FROM ConsoleAccount)").Scan(&hasAccounts); err != nil {
@@ -159,7 +159,7 @@ func (t *transaction) consoleAccount(column, value string) (ConsoleAccount, erro
 
 func (s *Store) GetConsoleAccount(ctx context.Context, accountID string) (ConsoleAccount, error) {
 	var account ConsoleAccount
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "get_console_account", func(t *transaction) error {
 		var err error
 		account, err = t.consoleAccount("id", accountID)
 		return err
@@ -173,7 +173,7 @@ func (s *Store) LookupConsoleAccount(ctx context.Context, username string) (Cons
 		return ConsoleAccount{}, fail("bad_request", "invalid console username")
 	}
 	var account ConsoleAccount
-	err = s.transact(ctx, func(t *transaction) error {
+	err = s.transact(ctx, "lookup_console_account", func(t *transaction) error {
 		var err error
 		account, err = t.consoleAccount("login_key", key)
 		return err
@@ -185,7 +185,7 @@ func (s *Store) LookupConsoleAccount(ctx context.Context, username string) (Cons
 // EditConsoleProfile, which selects the actor from the validated session.
 func (s *Store) UpdateConsoleProfile(ctx context.Context, accountID string, expectedRevision int64, display, ui, correspondence string) (ConsoleAccount, error) {
 	var account ConsoleAccount
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "update_console_profile", func(t *transaction) error {
 		var err error
 		account, err = t.updateConsoleProfile(accountID, expectedRevision, display, ui, correspondence)
 		return err
@@ -241,7 +241,7 @@ func (s *Store) ReplaceConsoleAccess(ctx context.Context, accountID string, expe
 		return ConsoleAccount{}, err
 	}
 	var account ConsoleAccount
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "replace_console_access", func(t *transaction) error {
 		var err error
 		account, err = t.replaceConsoleAccess(accountID, expectedRevision, role, disabled, grants)
 		return err
@@ -307,7 +307,7 @@ func (t *transaction) replaceConsoleAccess(accountID string, expectedRevision in
 // contract; console operations authorize through CallConsole instead.
 func (s *Store) ConsoleRepositoryMode(ctx context.Context, accountID, repositoryID string) (string, error) {
 	mode := ""
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "console_repository_mode", func(t *transaction) error {
 		return t.row(`SELECT COALESCE((SELECT g.mode FROM ConsoleRepositoryAccess g JOIN ConsoleAccount a ON a.id=g.account_id
  WHERE a.id=? AND a.disabled=0 AND a.role='member' AND g.repository_id=? AND g.mode IN ('ro','rw')),'')`, accountID, repositoryID).Scan(&mode)
 	})

@@ -1229,7 +1229,7 @@ func (s *Store) readThread(ctx context.Context, r Request) (map[string]any, erro
 	cursor := readCursor{created: math.MinInt64}
 	var lastCreated sql.NullInt64
 	for {
-		err := s.transact(ctx, func(t *transaction) error {
+		err := s.transact(ctx, "ui_read", func(t *transaction) error {
 			if authorized {
 				if err := t.authorize(principal, "ui_read", r); err != nil {
 					return err

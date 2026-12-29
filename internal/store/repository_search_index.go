@@ -20,7 +20,7 @@ func repositorySearchNames(id int64) (table, view string) {
 // buildRepositorySearchBatch builds at most one batch on the existing writer.
 func (s *Store) buildRepositorySearchBatch(ctx context.Context, repo string) (bool, error) {
 	var ready bool
-	err := s.transact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, "build_repository_search", func(t *transaction) error {
 		var id int64
 		err := t.row(`SELECT id,ready FROM RepositorySearchIndex WHERE repository_id=?`, repo).Scan(&id, &ready)
 		if errors.Is(err, sql.ErrNoRows) {
