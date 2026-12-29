@@ -242,6 +242,7 @@ const translation = {
     search: "Kërko në mesazhe",
     messageSearchResults: "Rezultatet e kërkimit",
     emptyMessageSearch: "Nuk u gjet asnjë mesazh që përputhet me kërkimin.",
+    searchPreparing: "Kërkimi po përgatitet. Provoni përsëri pas një çasti.",
     olderMessageResults: "Rezultate më të vjetra",
     moreMessageResults: "Më shumë tema që përputhen",
     searchSort: "Rendit",

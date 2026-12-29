@@ -130,6 +130,11 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 	if r.DryRun {
 		return out, nil
 	}
+	if t.s.repositorySearchActive {
+		if err = t.retireMergedRepositorySearchIndexes(from, into); err != nil {
+			return nil, err
+		}
+	}
 	if outside {
 		// A context holds no coordination state, so the folder's waits and shell baselines go
 		// rather than move (ADR 034).

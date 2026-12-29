@@ -131,22 +131,31 @@ bounded reverse rowid walk.
 
 ### 5. Members and connectors: one search index for each repository
 
-- Each repository gets its own FTS5 table over the messages in its scope, at its first message and named
-  by a number. All of them use `Message` as their content, so only the index is stored again, not the
-  text.
+- Each repository gets its own FTS5 table when its builder first runs. A numeric catalog ID names the
+  FTS table and its external-content view. The view selects the repository's `MessageScope` rows
+  and reads their text from `Message`. FTS uses `MessageArrival.seq` as its row key.
+- Each writer batch adds up to 250 pending scope rows. The synthetic measurement chose this limit
+  to bound writer hold time. Indexed markers and postings commit together. Once the catalog exists,
+  a foreground write also maintains its index, including arrivals during the build.
 - A search runs on the index of each repository that the account may read. It merges the results by time
   and message ID, and takes a message that two repositories see only once. It never opens the index of
   another repository.
 - Members still get results by time, not by relevance. Scores from different indexes don't compare.
-- **Whatever removes a scope row removes its index entry first,** while the message's text still exists,
-  because FTS5 needs that text. This covers `forget` of a message, `forget` of an agent that received
-  mail, and a handover to another repository. Each scope row says whether it is indexed, because removing
-  an entry that isn't there can damage an FTS5 index.
+- **Every removal captures the original terms before the scope or message is deleted.** The writer
+  applies FTS removals before any insertions for the changed index, within the same transaction.
+  This covers `forget`, delivery changes during handover, and changes of repository membership.
+  Each scope row records whether it has a posting. The queue retains the first copy of old text
+  until the writer drains it. A deferred foreign key makes a commit with an undrained queue fail.
 - **A search checks each hit against `MessageScope`,** so an entry that was left behind never
   shows a message from outside the repository.
-- **A merge** drops the source's index and adds its messages to the destination's.
+- **A merge** drops the source's index and retires the destination's previous index. A new build
+  indexes the combined destination scope.
 
 Operators see all mail, so they keep the shared index and relevance.
+
+Startup reconciles the feature epoch and restore marker in one transaction, a background
+builder drains pending batches without waking mail streams, and member and connector searches
+route exclusively through ready per-repository indexes.
 
 ### Upgrade, rollback and return
 
@@ -187,7 +196,12 @@ Operators see all mail, so they keep the shared index and relevance.
 - **Equal time.** All callers share one process, disk and cache. A patient caller may still learn that the
   hub is busy. The promise is that the work of a search doesn't depend on what hidden mail says.
 - **The size of the hub.** The message table and the database grow with everybody's mail.
+- **Shared tree depth.** The depth of a shared B-tree depends on all mail, hidden mail too, so a lookup
+  can cost a page more.
 - **Mail that a caller may see.** A member can search everything in a repository that they may read.
+- **Deleted index pages.** Forgetting a message removes it from search, but remains of single
+  words can stay in old FTS5 index pages, the WAL and retained backups until FTS5 merges its pages
+  or the backup is deleted, so `forget` is not physical erasure.
 - **Operators and the owner** see all mail, so nothing is hidden from them.
 - **One session as two agents (resolved in slice 2, migration `051`).** The second slice derives a
   per-agent UUIDv8 stream ID from `(hub stream, agent id)`. Moving a session to another agent

@@ -68,6 +68,9 @@ func TestRetiredMailboxKeepsHistoricalMailAndRejectsNewAddresses(t *testing.T) {
 	if len(thread) != 2 || thread[0]["sender"] != label || thread[0]["repository_id"] != nil || len(thread[1]["recipients"].([]map[string]any)) != 0 {
 		t.Fatalf("retirement changed the recipient repository's console envelope: %v", thread)
 	}
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	threads := consoleCall(t, s, view, "ui_threads", Request{RepositoryID: peerRepo, Q: "outgoing"})["threads"].([]map[string]any)
 	if len(threads) != 1 || threads[0]["id"] != threadID || !slices.Contains(threads[0]["participants"].([]string), label) {
 		t.Fatalf("console search lost the retired participant: %v", threads)

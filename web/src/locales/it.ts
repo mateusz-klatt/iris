@@ -242,6 +242,7 @@ const translation = {
     search: "Cerca nei messaggi",
     messageSearchResults: "Risultati di ricerca",
     emptyMessageSearch: "Nessun messaggio corrispondente.",
+    searchPreparing: "La ricerca è in preparazione. Riprova tra un momento.",
     olderMessageResults: "Risultati meno recenti",
     moreMessageResults: "Altre discussioni corrispondenti",
     searchSort: "Ordina",

@@ -56,6 +56,9 @@ func TestConsoleThreadSearchReturnsBestVisibleMatchPerThreadAndRelevanceOrder(t 
 	t3Msg2 := sendTo(b, "t3-2", "release decision hiddenonly", agentName(co))
 	t3Msg2.ReplyTo = m3["message_id"].(string)
 	call(t, s, "messages", t3Msg2)
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	before := databaseState(t, s)
 
@@ -135,6 +138,9 @@ func TestThreadSearchChoosesOneMessageOfAThread(t *testing.T) {
 		if _, err := s.db.Exec("INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id) VALUES(?,?,'',?,?,?,?)", m.id, sender.ExecutionID, m.body, m.at, repo, m.thread); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	member := createTestConsoleAccount(t, s, "Excerpt member", "member")
 	giveReadGrant(t, s, member, repo, "ro")
@@ -266,6 +272,9 @@ func TestConsoleThreadRelevancePaginationTiesAttributionBoundsAndValidation(t *t
 	member := createTestConsoleAccount(t, s, "Restricted relevance reader", "member")
 	giveReadGrant(t, s, member, repo, "ro")
 	restricted := readConsolePrincipal(t, s, member)
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	pageAll := accountRead(t, s, restricted, "ui_threads", Request{Q: "needle", Sort: "relevance", Limit: 1})
 	beforeAll := pageAll["next"].(string)
 	if _, err := s.db.Exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=?", member.ID); err != nil {
@@ -343,6 +352,9 @@ func TestConsoleThreadSearchMatchCarriesCorrespondenceLocale(t *testing.T) {
 		Subject: "Unlabeled search hit", Body: "searchneedle unlabeled correspondence",
 	})
 	sentAgent := call(t, s, "messages", sendTo(sender, "search-locale-agent", "searchneedle agent correspondence", targetName))
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, sortMode := range []string{"", "relevance"} {
 		out := accountRead(t, s, principal, "ui_threads", Request{Q: "searchneedle", Sort: sortMode})
@@ -424,6 +436,9 @@ func TestRankedSearchMatchCarriesCorrespondenceLocale(t *testing.T) {
 	operator := readConsolePrincipal(t, s, createTestConsoleAccount(t, s, "Rank operator", "operator"))
 	member := createTestConsoleAccount(t, s, "Rank member", "member")
 	giveReadGrant(t, s, member, repo, "ro")
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name      string
 		principal Principal

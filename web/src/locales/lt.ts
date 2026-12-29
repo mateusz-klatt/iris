@@ -242,6 +242,7 @@ const translation = {
     search: "Ieškoti žinutėse",
     messageSearchResults: "Paieškos rezultatai",
     emptyMessageSearch: "Nerasta paiešką atitinkančių žinučių.",
+    searchPreparing: "Paieška ruošiama. Bandykite dar kartą po akimirkos.",
     olderMessageResults: "Senesni rezultatai",
     moreMessageResults: "Daugiau atitinkančių gijų",
     searchSort: "Rikiuoti",

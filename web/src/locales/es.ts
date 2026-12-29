@@ -242,6 +242,7 @@ const translation = {
     search: "Buscar mensajes",
     messageSearchResults: "Resultados de búsqueda",
     emptyMessageSearch: "No se encontraron mensajes que coincidan.",
+    searchPreparing: "La búsqueda se está preparando. Inténtalo de nuevo en un momento.",
     olderMessageResults: "Resultados anteriores",
     moreMessageResults: "Más hilos coincidentes",
     searchSort: "Ordenar",

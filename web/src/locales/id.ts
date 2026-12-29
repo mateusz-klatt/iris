@@ -242,6 +242,7 @@ const translation = {
     search: "Cari pesan",
     messageSearchResults: "Hasil pencarian",
     emptyMessageSearch: "Tidak ada pesan yang cocok.",
+    searchPreparing: "Pencarian sedang disiapkan. Coba lagi sebentar lagi.",
     olderMessageResults: "Hasil yang lebih lama",
     moreMessageResults: "Lebih banyak utas yang cocok",
     searchSort: "Urutkan",

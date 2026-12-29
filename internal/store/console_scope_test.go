@@ -62,6 +62,9 @@ func TestConsoleMemberQueriesHideOtherMessageEnvelopesBeforeSelection(t *testing
 	own := sendTo(a, "another-thread", "Own repository message", agentName(ao))
 	own.Subject = "Own title"
 	another := call(t, s, "messages", own)
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	thread := accountRead(t, s, principal, "ui_thread", Request{Key: hidden["thread_id"].(string)})
 	messages := thread["messages"].([]map[string]any)
 	if len(messages) != 1 || messages[0]["id"] != visible["message_id"] || messages[0]["sender"] != agentName(co) || messages[0]["repository_id"] != nil {
@@ -248,6 +251,11 @@ func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
 				filter = Request{Key: accepted.MessageID}
 			case "ui_votes":
 				filter = Request{RepositoryID: target}
+			}
+			if operation == "ui_threads" || operation == "ui_message_search" {
+				if err := s.BuildRepositorySearch(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			invoke := func() error {
 				_, err := s.CallConsole(context.Background(), principal, operation, filter)

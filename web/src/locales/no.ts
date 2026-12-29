@@ -242,6 +242,7 @@ const translation = {
     search: "Søk i meldinger",
     messageSearchResults: "Søkeresultater",
     emptyMessageSearch: "Ingen meldinger samsvarer med søket.",
+    searchPreparing: "Søket klargjøres. Prøv igjen om et øyeblikk.",
     olderMessageResults: "Eldre treff",
     moreMessageResults: "Flere samsvarende tråder",
     searchSort: "Sorter",

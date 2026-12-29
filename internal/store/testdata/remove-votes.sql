@@ -1,3 +1,7 @@
+DROP TRIGGER IF EXISTS repository_search_scope_insert;
+DROP TRIGGER IF EXISTS repository_search_scope_delete;
+DROP TRIGGER IF EXISTS repository_search_message_delete;
+DROP TRIGGER IF EXISTS repository_search_message_update;
 DROP TABLE IF EXISTS FeatureEpoch;
 DROP INDEX IF EXISTS event_agent_seq;
 ALTER TABLE Event DROP COLUMN agent_seq;

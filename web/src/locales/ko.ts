@@ -242,6 +242,7 @@ const translation = {
     search: "메시지 검색",
     messageSearchResults: "검색 결과",
     emptyMessageSearch: "검색 조건과 일치하는 메시지가 없습니다.",
+    searchPreparing: "검색을 준비하고 있습니다. 잠시 후 다시 시도하세요.",
     olderMessageResults: "더 오래된 결과",
     moreMessageResults: "일치하는 스레드 더 보기",
     searchSort: "정렬",

@@ -242,6 +242,7 @@ const translation = {
     search: "संदेश खोजें",
     messageSearchResults: "खोज के नतीजे",
     emptyMessageSearch: "खोज से मेल खाने वाले कोई संदेश नहीं मिले।",
+    searchPreparing: "खोज तैयार की जा रही है। थोड़ी देर में फिर प्रयास करें।",
     olderMessageResults: "पुराने नतीजे",
     moreMessageResults: "और मेल खाने वाले थ्रेड",
     searchSort: "क्रम",

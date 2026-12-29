@@ -349,6 +349,9 @@ func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 	operator := createTestConsoleAccount(t, s, "Operator", "operator")
 	member := createTestConsoleAccount(t, s, "Member", "member")
 	giveReadGrant(t, s, member, aRepo, "ro")
+	if err := s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, c := range []struct {
 		reader ConsoleAccount

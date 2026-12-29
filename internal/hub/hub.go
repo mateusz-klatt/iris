@@ -585,6 +585,8 @@ func errorStatus(code string) int {
 		status = http.StatusTooManyRequests
 	case "too_large":
 		status = http.StatusRequestEntityTooLarge
+	case "unavailable":
+		status = http.StatusServiceUnavailable
 	}
 	return status
 }

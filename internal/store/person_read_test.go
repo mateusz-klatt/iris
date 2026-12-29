@@ -50,6 +50,9 @@ func TestNamedPeopleAreShownOnlyToWhoeverCouldListThem(t *testing.T) {
 	stranger := createTestConsoleAccount(t, f.s, "Igor", "member")
 	grantNamed(t, f.s, stranger, f.repoA, "ro")
 	mixed := f.mail(t, f.writer, Request{RepositoryID: f.repoA, Key: "mixed", To: []string{f.agentB}, People: []string{f.reader.ID, both.ID, f.writer.ID}, Body: "needle"})
+	if err := f.s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	check := func(account ConsoleAccount, want string) {
 		t.Helper()
 		for way, got := range personShown(t, f.s, account, mixed) {
@@ -119,6 +122,9 @@ func TestAConnectorReadsItsOwnPersonsMailAndNoOtherPeople(t *testing.T) {
 	other := createTestConsoleAccount(t, f.s, "Olga", "operator")
 	sent := consoleCall(t, f.s, f.person, "ui_mail", Request{RepositoryID: f.repo, Key: "k", People: []string{f.account.ID, other.ID}, Subject: "s", Body: "needle"})
 	elsewhere := consoleCall(t, f.s, f.person, "ui_mail", Request{RepositoryID: f.repo, Key: "other", People: []string{other.ID}, Subject: "s", Body: "needle"})
+	if err := f.s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	for operation, r := range map[string]Request{"ui_thread": {Key: sent["thread_id"].(string)}, "ui_threads": {}, "ui_receipts": {Key: sent["message_id"].(string)}, "ui_message_search": {Q: "needle"}, "ui_overview": {}} {
 		out, err := f.s.CallAuthorized(t.Context(), p, operation, r)
 		if err != nil {
@@ -165,6 +171,9 @@ func TestThreadsToYouListOnlyMailNamingTheReader(t *testing.T) {
 	// A reply to others brings its thread to the top, and adds nothing that is to the reader.
 	f.mail(t, f.writer, Request{RepositoryID: f.repoA, Key: "reply", To: []string{f.agentA}, People: []string{f.operator.ID}, Body: "needle", ReplyTo: mine[0]})
 	f.read(t, f.reader, map[string]any{"thread_id": mine[1], "message_id": mine[1]}, "")
+	if err := f.s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	list := func(account ConsoleAccount, r Request) []string {
 		t.Helper()

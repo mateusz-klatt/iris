@@ -242,6 +242,7 @@ const translation = {
     search: "Mesajlarda ara",
     messageSearchResults: "Arama sonuçları",
     emptyMessageSearch: "Eşleşen mesaj bulunamadı.",
+    searchPreparing: "Arama hazırlanıyor. Biraz sonra tekrar deneyin.",
     olderMessageResults: "Daha eski sonuçlar",
     moreMessageResults: "Daha fazla eşleşen konu",
     searchSort: "Sırala",
