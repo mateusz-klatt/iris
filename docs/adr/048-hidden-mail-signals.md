@@ -278,9 +278,11 @@ had at most one CPU and a low CPU share on a host with about 5% idle CPU.
 | Clean restart or marked restore startup | Startup time was not reported for those cases. |
 | Longest writer lock hold for one batch | Not measured on the production copy. The synthetic 250-row prototype on WSL ext4 reached 42.9 ms. [Synthetic report](https://github.com/mateusz-klatt/iris/issues/676#issuecomment-8190800464) |
 
-A message between two repositories is indexed three times, counting the shared index. The
-release notes record the signed source and rollback image digests separately from the CI
-rehearsal artifact. Apply the exact-pair conditions in the
+A message between two repositories is indexed three times, counting the shared index.
+The rehearsal used the CI image for #1050. The source prepared for the separately built signed
+release (`daa4dc89`) has the same migration `052` and `053` files. The release notes record the
+signed `v1.9.4` rollback image digest, and the deployment record names the digest of the new
+image. Apply the exact-pair conditions in the
 [deployment runbook](../deploy.md#migration-053-rollback-exception).
 
 ## Open questions

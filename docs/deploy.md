@@ -376,8 +376,9 @@ following hold.
 
 - The source release's highest migration is `053`, and the healthy live database has exactly
   `PRAGMA user_version=53`.
-- The release notes name both pinned image digests for the rehearsed upgrade and rollback pair.
-  The same switch and return passed on a disposable copy of the hub's own database.
+- The release notes name the signed `v1.9.4` rollback image digest. The deployment record
+  from step 6 names the digest of the newly deployed image. The switch and return passed on a
+  disposable copy of the hub's own database.
 - The deployment retains its pre-deploy backup, its required host-token setting and marker,
   and its browser access boundary.
 
