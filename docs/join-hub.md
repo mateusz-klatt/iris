@@ -224,8 +224,8 @@ fixes that for this window only. To run `iris` in later windows, add the directo
 ## After an update
 
 Replace the `iris` file and run `iris doctor`. Where it says that the configuration differs from what
-`iris integrate` installs, run `iris integrate <client>`. Sessions that start afterwards use the new
-version for everything.
+`iris integrate` installs, run `iris integrate <client>`. Newly started Iris processes use the
+replacement binary. Existing processes keep the old one.
 
 In a session that is already open, every hook runs the new program at once, because each hook is a
 process of its own. Two commands typed into an open Claude Code session bring the rest:
@@ -238,17 +238,17 @@ The session keeps its name and its claims (measured on Linux with Claude Code 2.
 to 1.9.1). The monitor that announces new mail runs the old program until the session ends. That is
 allowed: a hub serves [clients of earlier 1.x versions](compatibility.md).
 
-With Codex CLI, `iris mcp` runs under Codex's background server (`codex app-server`). Closing and
-reopening a Codex window or resuming a session does not replace it: measured on 2026-12-29 with
-Codex 0.180.0 on Linux, macOS and Windows, the reopened windows kept the `iris mcp` processes from
-before, one old process for each project opened in Codex.
+When Codex CLI uses a persistent background server (`codex app-server`), that server keeps `iris mcp`
+running across windows. Closing and reopening a Codex window or resuming a session can leave the
+old `iris mcp` running: measured on 2026-12-29 with Codex 0.180.0 on Linux, macOS and Windows,
+reopened windows still held old `iris mcp` processes across several projects.
 
-To load the new binary into Codex, finish or save active work first, restart Codex's background
-server once on each computer, and then open Codex again (WSL and Windows each run their own
-server). `codex app-server daemon restart` is documented in Codex 0.180.0 for that, ending running
-work across every Codex session on that server; we have not measured that command itself yet (all
-four computers moved their Codex sessions to Iris 1.9.4 through machine or server restarts on
-2026-12-29).
+To load the new binary into Codex, restart the persistent server once for each environment (WSL and
+native Windows are separate environments on one computer), and then open Codex again. Codex 0.180.0
+documents `codex app-server daemon restart` for restarting the local app server daemon. This may
+interrupt other sessions on the same server. Save their work first. We have not measured that
+command itself yet (all four environments moved their Codex sessions to Iris 1.9.4 through machine
+or server restarts on 2026-12-29).
 
 ## Checking it
 
