@@ -300,7 +300,8 @@ Take the commit from `$previous_version` and compare the migration files directl
 - **Exit status 1:** the migrations differ. Keep the rule: do not start the previous image on
   this database; stop the hub and restore the pre-deploy backup as described below, or use the
   [plain copy](#going-back-with-a-plain-copy) if you took one. One named exception applies for one
-  pair only: [migration 052 back to v1.9.4](#migration-052-rollback-exception).
+  pair only (a source release ending at migration 052 with `PRAGMA user_version=52` back to `v1.9.4`):
+  [migration 052 rollback exception](#migration-052-rollback-exception).
 
 When reusing the live database (exit status 0, or under the
 [migration 052 rollback exception](#migration-052-rollback-exception)), put `$previous` back as
@@ -358,10 +359,13 @@ pre-deploy backup from step 3 as the primary rollback path.
 
 When migrations differ, restoring the pre-deploy backup or the
 [plain copy](#going-back-with-a-plain-copy) remains the rule. One named exception applies, for one
-pair only: rolling back from the release that introduces migration 052 to `v1.9.4` with the `v1.9.4`
-release image alone, once the rehearsal below has passed on a disposable copy of the hub's own
-database. Restoring the backup or plain copy stays required if the database itself is damaged, or if
-anything in the rehearsal fails.
+pair only: rolling back from a source release whose highest migration is `052` and whose database
+has `PRAGMA user_version=52` to the signed `v1.9.4` release image alone, once the rehearsal below
+has passed on a disposable copy of the hub's own database (before publishing, name the exact source
+release and image digest from that rehearsal, and keep the host-bound-token, browser-boundary, and
+pre-deploy-backup checks above). Restoring the backup or plain copy stays required if the database
+itself is damaged, if anything in the rehearsal fails, or if the source release includes any
+migration beyond `052` (such as `053`) or `PRAGMA user_version` is above `52`.
 
 Migration 052 ([ADR 048](adr/048-hidden-mail-signals.md#4-one-table-says-which-repository-sees-which-message-built-migration-052))
 adds `MessageScope` and `MessageArrival`. Database triggers maintain the repository visibility
