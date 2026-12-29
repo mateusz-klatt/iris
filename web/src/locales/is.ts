@@ -242,6 +242,7 @@ const translation = {
     search: "Leita í skilaboðum",
     messageSearchResults: "Leitarniðurstöður",
     emptyMessageSearch: "Engin skilaboð passa við leitina.",
+    searchPreparing: "Verið er að undirbúa leitina. Reyndu aftur eftir augnablik.",
     olderMessageResults: "Eldri niðurstöður",
     moreMessageResults: "Fleiri samsvarandi þræðir",
     searchSort: "Raða",

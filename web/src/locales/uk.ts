@@ -242,6 +242,7 @@ const translation = {
     search: "Пошук у повідомленнях",
     messageSearchResults: "Результати пошуку",
     emptyMessageSearch: "Відповідних повідомлень не знайдено.",
+    searchPreparing: "Пошук готується. Спробуйте ще раз за мить.",
     olderMessageResults: "Старіші результати",
     moreMessageResults: "Більше відповідних гілок",
     searchSort: "Сортувати",

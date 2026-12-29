@@ -242,6 +242,7 @@ const translation = {
     search: "မက်ဆေ့ချ်များတွင် ရှာရန်",
     messageSearchResults: "ရှာဖွေမှုရလဒ်များ",
     emptyMessageSearch: "ရှာဖွေမှုနှင့် ကိုက်ညီသော မက်ဆေ့ချ် မရှိပါ။",
+    searchPreparing: "ရှာဖွေမှုကို ပြင်ဆင်နေပါသည်။ ခဏအကြာတွင် ပြန်လည်ကြိုးစားပါ။",
     olderMessageResults: "ပိုဟောင်းသော ရလဒ်များ",
     moreMessageResults: "ကိုက်ညီသော စကားဝိုင်းများ ထပ်ကြည့်ရန်",
     searchSort: "စီရန်",

@@ -242,6 +242,7 @@ const translation = {
     search: "Pretraži poruke",
     messageSearchResults: "Rezultati pretraživanja",
     emptyMessageSearch: "Nema odgovarajućih poruka.",
+    searchPreparing: "Pretraživanje se priprema. Pokušajte ponovno za trenutak.",
     olderMessageResults: "Stariji rezultati",
     moreMessageResults: "Više odgovarajućih niti",
     searchSort: "Poredaj",

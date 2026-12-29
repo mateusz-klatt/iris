@@ -242,6 +242,7 @@ const translation = {
     search: "Maghanap sa mga mensahe",
     messageSearchResults: "Mga resulta ng paghahanap",
     emptyMessageSearch: "Walang mensaheng tumutugma sa paghahanap.",
+    searchPreparing: "Inihahanda ang paghahanap. Subukan muli pagkalipas ng ilang sandali.",
     olderMessageResults: "Mas lumang mga resulta",
     moreMessageResults: "Higit pang mga tumutugmang thread",
     searchSort: "Ayusin",

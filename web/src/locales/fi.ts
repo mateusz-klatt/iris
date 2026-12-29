@@ -242,6 +242,7 @@ const translation = {
     search: "Hae viesteistä",
     messageSearchResults: "Hakutulokset",
     emptyMessageSearch: "Hakua vastaavia viestejä ei löytynyt.",
+    searchPreparing: "Hakua valmistellaan. Yritä hetken kuluttua uudelleen.",
     olderMessageResults: "Vanhemmat hakutulokset",
     moreMessageResults: "Lisää vastaavia ketjuja",
     searchSort: "Järjestys",

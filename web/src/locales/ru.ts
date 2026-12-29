@@ -242,6 +242,7 @@ const translation = {
     search: "Поиск по сообщениям",
     messageSearchResults: "Результаты поиска",
     emptyMessageSearch: "Подходящих сообщений нет.",
+    searchPreparing: "Поиск подготавливается. Попробуйте ещё раз через минуту.",
     olderMessageResults: "Более ранние результаты",
     moreMessageResults: "Больше подходящих цепочек",
     searchSort: "Сортировка",

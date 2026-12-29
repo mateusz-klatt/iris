@@ -242,6 +242,7 @@ const translation = {
     search: "Tìm trong tin nhắn",
     messageSearchResults: "Kết quả tìm kiếm",
     emptyMessageSearch: "Không tìm thấy tin nhắn phù hợp.",
+    searchPreparing: "Tìm kiếm đang được chuẩn bị. Hãy thử lại sau giây lát.",
     olderMessageResults: "Kết quả cũ hơn",
     moreMessageResults: "Thêm chuỗi thư phù hợp",
     searchSort: "Sắp xếp",

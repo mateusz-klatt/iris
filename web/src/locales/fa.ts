@@ -242,6 +242,7 @@ const translation = {
     search: "جست‌وجو در پیام‌ها",
     messageSearchResults: "نتایج جست‌وجو",
     emptyMessageSearch: "هیچ پیام منطبقی پیدا نشد.",
+    searchPreparing: "جستجو در حال آماده‌سازی است. چند لحظه دیگر دوباره تلاش کنید.",
     olderMessageResults: "نتایج قدیمی‌تر",
     moreMessageResults: "رشته‌های منطبق بیشتر",
     searchSort: "مرتب‌سازی",

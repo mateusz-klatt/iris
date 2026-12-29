@@ -242,6 +242,7 @@ const translation = {
     search: "Keresés az üzenetekben",
     messageSearchResults: "Keresési találatok",
     emptyMessageSearch: "Nincs a keresésnek megfelelő üzenet.",
+    searchPreparing: "A keresés előkészítése folyamatban van. Próbáld újra egy pillanat múlva.",
     olderMessageResults: "Régebbi találatok",
     moreMessageResults: "További egyező szálak",
     searchSort: "Rendezés",

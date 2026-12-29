@@ -242,6 +242,7 @@ const translation = {
     search: "Søg i beskeder",
     messageSearchResults: "Søgeresultater",
     emptyMessageSearch: "Ingen matchende beskeder.",
+    searchPreparing: "Søgningen gøres klar. Prøv igen om et øjeblik.",
     olderMessageResults: "Ældre resultater",
     moreMessageResults: "Flere matchende tråde",
     searchSort: "Sorter",

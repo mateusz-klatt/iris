@@ -242,6 +242,7 @@ const translation = {
     search: "Αναζήτηση μηνυμάτων",
     messageSearchResults: "Αποτελέσματα αναζήτησης",
     emptyMessageSearch: "Δεν βρέθηκαν μηνύματα που να ταιριάζουν.",
+    searchPreparing: "Η αναζήτηση προετοιμάζεται. Δοκιμάστε ξανά σε λίγο.",
     olderMessageResults: "Παλαιότερα αποτελέσματα",
     moreMessageResults: "Περισσότερα νήματα που ταιριάζουν",
     searchSort: "Ταξινόμηση",

@@ -1651,6 +1651,156 @@ describe("Iris operator console", () => {
     expect(screen.getByRole("button", { name: /Fresh thread/ })).toBeVisible();
   });
 
+  it("clears an empty search result on 503 and retries the exact same filters", async () => {
+    const user = userEvent.setup({ delay: null });
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    let searchCalls = 0;
+    const seen: api.ThreadsQuery[] = [];
+    vi.spyOn(api, "listThreads").mockImplementation(async (params) => {
+      if (params.q === "needle") {
+        seen.push(params);
+        searchCalls++;
+        if (searchCalls <= 2) {
+          return { threads: [] };
+        }
+        if (searchCalls === 3) {
+          throw new api.ApiError(503);
+        }
+        return {
+          threads: [{
+            ...threadsPage.threads[0]!,
+            id: "ms_recovered",
+            subject: "Recovered match",
+            match: { message_id: "msg_1", snippet: "needle", created_at: "2026-12-29T10:00:00Z", sender: "claude-host" },
+          }],
+        };
+      }
+      return threadsPage;
+    });
+    render(
+      <App
+        refreshGap={0}
+        connect={(frame, status) => {
+          onFrame = frame;
+          status?.("live");
+          return () => undefined;
+        }}
+      />,
+    );
+    await screen.findByRole("button", { name: /Rollout check/ });
+    await user.click(screen.getByRole("button", { name: "All activity" }));
+    await user.selectOptions(within(screen.getByRole("region", { name: "Threads" })).getByRole("combobox", { name: "Repository" }), "rp_iris");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Agent" }), "claude-host");
+    const search = screen.getByRole("searchbox", { name: "Search mail" });
+    await user.type(search, "needle");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(searchCalls).toBe(1));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort" }), "relevance");
+    await waitFor(() => expect(searchCalls).toBe(2));
+    expect(await screen.findByText("No matching messages.")).toBeVisible();
+
+    // Refresh same filters while search index returns 503.
+    await act(async () => {
+      onFrame?.({ cursor: 1, kind: "changed" });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Search is being prepared. Try again shortly.");
+    expect(screen.queryByText("No matching messages.")).toBeNull();
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(retry).toBeVisible();
+
+    await user.click(retry);
+    expect(await screen.findByRole("button", { name: /Recovered match/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(seen).toHaveLength(4);
+    expect(seen[3]).toEqual(seen[2]);
+    expect(seen[3]).toMatchObject({ repository_id: "rp_iris", agent: "claude-host", q: "needle", sort: "relevance" });
+  });
+
+  it("clears search hits on 503 and restores them after retry", async () => {
+    const user = userEvent.setup({ delay: null });
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    let searchCalls = 0;
+    const seen: api.ThreadsQuery[] = [];
+    vi.spyOn(api, "listThreads").mockImplementation(async (params) => {
+      if (params.q === "rollout") {
+        seen.push(params);
+        searchCalls++;
+        if (searchCalls === 2) {
+          throw new api.ApiError(503);
+        }
+        return {
+          threads: [{
+            ...threadsPage.threads[0]!,
+            id: "ms_hit",
+            subject: "Hit thread",
+          }],
+          next: "older-cursor",
+        };
+      }
+      return threadsPage;
+    });
+    render(
+      <App
+        refreshGap={0}
+        connect={(frame, status) => {
+          onFrame = frame;
+          status?.("live");
+          return () => undefined;
+        }}
+      />,
+    );
+    await screen.findByRole("button", { name: /Rollout check/ });
+    const search = screen.getByRole("searchbox", { name: "Search mail" });
+    await user.type(search, "rollout");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("button", { name: /Hit thread/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Older matches" })).toBeVisible();
+
+    await act(async () => {
+      onFrame?.({ cursor: 1, kind: "changed" });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Search is being prepared. Try again shortly.");
+    expect(screen.queryByRole("button", { name: /Hit thread/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Older matches" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: /Hit thread/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Older matches" })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(seen).toHaveLength(3);
+    expect(seen[2]).toEqual(seen[0]);
+  });
+
+  it("keeps the normal mailbox view and generic alert on 503", async () => {
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    let calls = 0;
+    vi.spyOn(api, "listThreads").mockImplementation(async () => {
+      calls++;
+      if (calls === 2) {
+        throw new api.ApiError(503);
+      }
+      return threadsPage;
+    });
+    render(
+      <App
+        refreshGap={0}
+        connect={(frame, status) => {
+          onFrame = frame;
+          status?.("live");
+          return () => undefined;
+        }}
+      />,
+    );
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+    await act(async () => {
+      onFrame?.({ cursor: 1, kind: "changed" });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    expect(screen.queryByText("Search is being prepared. Try again shortly.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Rollout check/ })).toBeVisible();
+  });
+
   it("filters threads by repository and agent", async () => {
     const user = userEvent.setup();
     server.use(

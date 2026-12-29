@@ -242,6 +242,7 @@ const translation = {
     search: "搜尋訊息",
     messageSearchResults: "搜尋結果",
     emptyMessageSearch: "沒有符合的訊息。",
+    searchPreparing: "正在準備搜尋。請稍後再試。",
     olderMessageResults: "較早的搜尋結果",
     moreMessageResults: "更多符合的討論串",
     searchSort: "排序",

@@ -242,6 +242,7 @@ const translation = {
     search: "搜索消息",
     messageSearchResults: "搜索结果",
     emptyMessageSearch: "没有匹配的消息。",
+    searchPreparing: "正在准备搜索。请稍后再试。",
     olderMessageResults: "更早的匹配结果",
     moreMessageResults: "更多匹配的主题",
     searchSort: "排序",

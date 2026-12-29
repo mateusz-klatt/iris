@@ -242,6 +242,7 @@ const translation = {
     search: "メッセージを検索",
     messageSearchResults: "検索結果",
     emptyMessageSearch: "一致するメッセージはありません。",
+    searchPreparing: "検索を準備しています。しばらくしてからもう一度お試しください。",
     olderMessageResults: "さらに古い結果",
     moreMessageResults: "さらに一致するスレッド",
     searchSort: "並び順",

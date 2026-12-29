@@ -242,6 +242,7 @@ const translation = {
     search: "Caută în mesaje",
     messageSearchResults: "Rezultatele căutării",
     emptyMessageSearch: "Niciun mesaj nu corespunde căutării.",
+    searchPreparing: "Căutarea se pregătește. Încearcă din nou peste un moment.",
     olderMessageResults: "Rezultate mai vechi",
     moreMessageResults: "Mai multe fire potrivite",
     searchSort: "Sortare",

@@ -242,6 +242,7 @@ const translation = {
     search: "Szukaj w wiadomościach",
     messageSearchResults: "Wyniki wyszukiwania",
     emptyMessageSearch: "Brak pasujących wiadomości.",
+    searchPreparing: "Wyszukiwanie jest przygotowywane. Spróbuj ponownie za chwilę.",
     olderMessageResults: "Starsze wyniki",
     moreMessageResults: "Więcej pasujących wątków",
     searchSort: "Sortuj",
