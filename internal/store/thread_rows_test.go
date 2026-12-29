@@ -182,7 +182,8 @@ func TestTheUnreadFilterKeepsWhatTheRowsShowAsUnread(t *testing.T) {
 	expectError(t, f.s, "ui_threads", Request{Unread: true}, "forbidden")
 }
 
-// Asking for the few unread threads among many reads the unread deliveries, and not every message.
+// Both thread views find unread deliveries by their indexes. Members then
+// look up message IDs in the repository scope they may read.
 func TestTheUnreadFilterStartsAtTheUnreadDeliveries(t *testing.T) {
 	tr := &sqlTracer{}
 	s, err := openDatabase(t.TempDir()+"/plans.db", newSyncFakeClock(time.Unix(1800000000, 0)), registerTraceDriver(tr))
@@ -208,11 +209,16 @@ func TestTheUnreadFilterStartsAtTheUnreadDeliveries(t *testing.T) {
 			}
 			plan := strings.Join(consoleExplainLines(t, s.db, statements[at].SQL, statements[at].Args), "\n") + "\n"
 			indexSeeks := strings.ReplaceAll(plan, " USING COVERING INDEX ", " USING INDEX ")
-			for _, want := range []string{
-				"SEARCH m USING INDEX message_thread (thread_id=?)",
+			wanted := []string{
 				"SEARCH pd USING INDEX person_delivery_account (account_id=? AND read_ms=?)",
 				"SEARCH d USING INDEX delivery_unacked_recipient (recipient_agent_id=?)",
-			} {
+			}
+			if name == "member" {
+				wanted = append(wanted, "SEARCH m USING INDEX sqlite_autoindex_Message_1 (id=?)", "SEARCH msg_scope USING INDEX message_scope_")
+			} else {
+				wanted = append(wanted, "SEARCH m USING INDEX message_thread (thread_id=?)")
+			}
+			for _, want := range wanted {
 				if !strings.Contains(indexSeeks, want) {
 					t.Errorf("%s, %s: no %q in\n%s", name, list, want, plan)
 				}

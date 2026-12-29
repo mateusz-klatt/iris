@@ -15,6 +15,7 @@ DROP TRIGGER IF EXISTS message_scope_delivery_update;
 DROP TRIGGER IF EXISTS message_scope_delivery_delete;
 DROP TRIGGER IF EXISTS message_scope_agent_move;
 DROP TABLE IF EXISTS MessageScope;
+DROP TABLE IF EXISTS MessageArrival;
 `
 
 func TestMessageScopeBackfillsSchema51(t *testing.T) {
@@ -119,8 +120,8 @@ func TestMessageScopeWritesAreAtomicAndReferencesCascade(t *testing.T) {
 		t.Fatalf("rollback left %d deliveries", n)
 	}
 
-	const copyScope = `INSERT INTO MessageScope(message_id,repository_id,thread_id,created_ms)
- SELECT id,?,thread_id,created_ms FROM Message WHERE id='message'`
+	const copyScope = `INSERT INTO MessageScope(message_id,repository_id,thread_id,created_ms,arrival_seq)
+ SELECT m.id,?,m.thread_id,m.created_ms,a.seq FROM Message m JOIN MessageArrival a ON a.message_id=m.id WHERE m.id='message'`
 	if _, err := s.db.Exec(copyScope, origin); err == nil {
 		t.Fatal("MessageScope accepted a duplicate message/repository pair")
 	}

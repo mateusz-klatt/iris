@@ -639,21 +639,35 @@ func (t *transaction) overviewView(compact bool) (map[string]any, error) {
 // carries. A burst larger than this between two refetches keeps only the newest.
 const recentVisibleMailLimit = 32
 
-// recentVisibleMailQuery picks the newest visible rowids first, then joins
-// those rows. Joining before the limit read every message, including its body,
-// and sorted that scan. seq is Message.rowid, which overview keeps from members. The human mailbox has no
-// sender_id: its agent id is not a tone key. Subject and body are never selected.
-func recentVisibleMailQuery(senderScope, source string) string {
-	return `SELECT m.id,m.thread_id,m.rowid,` + mailAgentLabel + `,CASE WHEN a.client<>'human' AND ` + senderScope + ` THEN a.id ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.label ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.tone ELSE '' END FROM (SELECT picked.id FROM ` + source + ` ORDER BY picked.rowid DESC LIMIT ?) chosen JOIN Message m ON m.id=chosen.id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`
+const recentOperatorWindowSQL = `SELECT id,rowid AS seq FROM Message ORDER BY rowid DESC LIMIT ?`
+
+// Each granted repository supplies at most one window from its arrival index.
+// The newest N distinct messages of the union must occur in those windows.
+const recentMemberWindowSQL = `SELECT DISTINCT json_extract(repo_window.value,'$[0]') AS id,json_extract(repo_window.value,'$[1]') AS seq
+ FROM ConsoleRepositoryAccess grants
+ CROSS JOIN json_each((
+  SELECT json_group_array(json_array(message_id,arrival_seq))
+  FROM (SELECT recent_scope.message_id,recent_scope.arrival_seq FROM MessageScope recent_scope
+   WHERE recent_scope.repository_id=grants.repository_id ORDER BY recent_scope.arrival_seq DESC LIMIT ?)
+ )) repo_window
+ WHERE grants.account_id=? AND grants.mode IN ('ro','rw')
+ ORDER BY seq DESC LIMIT ?`
+
+// Pick the newest visible IDs before fetching their senders. An operator keeps
+// the rowid in the response. A member's sequence is only used to order the
+// window. The human mailbox's ID is omitted because it has no tone key.
+func recentVisibleMailQuery(senderScope, window string) string {
+	return `SELECT m.id,m.thread_id,chosen.seq,` + mailAgentLabel + `,CASE WHEN a.client<>'human' AND ` + senderScope + ` THEN a.id ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.label ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.tone ELSE '' END FROM (` + window + `) chosen CROSS JOIN Message m ON m.id=chosen.id CROSS JOIN Execution e ON e.id=m.sender_execution_id CROSS JOIN Agent a ON a.id=e.agent_id`
 }
 
 func (t *transaction) recentVisibleMail(limit int) ([]map[string]any, error) {
-	source, sourceArgs := t.scopedMessageFrom("picked", "")
 	senderScope, senderArgs := t.repositoryVisibleSQL("a.repository_id")
-	q := recentVisibleMailQuery(senderScope, source)
-	args := append(append(append([]any{}, senderArgs...), senderArgs...), senderArgs...)
-	args = append(append(args, sourceArgs...), limit)
-	rows, err := t.rows(q, args...)
+	window, windowArgs := recentOperatorWindowSQL, []any{limit}
+	if t.console != nil && t.console.Role != "operator" {
+		window, windowArgs = recentMemberWindowSQL, []any{limit, t.console.ID, limit}
+	}
+	args := slices.Concat(senderArgs, senderArgs, senderArgs, windowArgs)
+	rows, err := t.rows(recentVisibleMailQuery(senderScope, window), args...)
 	if err != nil {
 		return nil, err
 	}

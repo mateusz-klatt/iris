@@ -105,7 +105,8 @@ until their request's deadline.
 
 `MessageScope` has a row for the repository that a message comes from and for each repository of its
 recipients. This is today's visibility rule, written down instead of worked out for each message. It has
-an index on `(repository_id, created_ms, message_id)` and one on `(repository_id, thread_id, created_ms)`.
+indexes on `(repository_id, created_ms, message_id)`, `(repository_id, thread_id, created_ms)`,
+and `(repository_id, arrival_seq DESC, message_id)`.
 
 - **Triggers keep it current,** so an older hub does too. They cover new messages and deliveries, a
   delivery handed to an agent of another repository, a repository merge and `forget`. Its references
@@ -113,13 +114,16 @@ an index on `(repository_id, created_ms, message_id)` and one on `(repository_id
 - **A repository's row goes** only when the message doesn't come from there and no other recipient is
   there.
 
-Every read that a member's or connector's thread search does today over a whole thread or mailbox uses
-it: the thread's count, date, unread number, subject, participants, authors and matching message, the page
-cursor, the filter by participant, and opening a thread. Scope first selects message IDs from the
-reader's repositories. Each message contributes once, even when several repositories expose it.
-Recent arrivals then order those IDs by the current `Message.rowid` before limiting the window.
-This preserves insertion order across clock changes. The unscoped operator keeps the bounded
-reverse rowid walk.
+Thread listing and detail start with the repositories the reader can access. The count, date, unread
+number, subject, participants, authors, page cursor and participant filter share that scope. Each
+message contributes once, even when several repositories expose it. The next slice covers the
+full-text lookup.
+
+`MessageArrival` assigns a persistent arrival sequence, starting in existing rowid order and
+advancing as messages are inserted. Each recent-mail window reads up to 32 entries from each granted
+repository in arrival order, then takes the newest 32 distinct messages. Clock changes leave that
+order intact. The sequence stays inside the hub for members. The unscoped operator keeps its
+bounded reverse rowid walk.
 
 ### 5. Members and connectors: one search index for each repository
 
