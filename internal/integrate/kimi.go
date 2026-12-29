@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/mateusz-klatt/iris/internal/kimiwake"
 )
 
@@ -150,48 +152,24 @@ func tomlCommand(file, event string) string {
 	if start < 0 || end < start {
 		return ""
 	}
-	body := file[start:end]
-	if !strings.Contains(body, `event = "`+event+`"`) {
+	var block map[string]any
+	if err := toml.Unmarshal([]byte(file[start:end]), &block); err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(body, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "command = ") {
+	hooks, _ := block["hooks"].([]any)
+	for _, hook := range hooks {
+		entry, _ := hook.(map[string]any)
+		if entry["event"] != event {
 			continue
 		}
-		if strings.Contains(line, "--event "+event) {
-			return unquoteTOML(strings.TrimPrefix(line, "command = "))
+		command, _ := entry["command"].(string)
+		words := strings.Fields(command)
+		for i := 1; i < len(words); i++ {
+			// Quotes around a shell wrapper can border either end of the argument pair.
+			if strings.Trim(words[i-1], `"'`) == "--event" && strings.Trim(words[i], `"'`) == event {
+				return command
+			}
 		}
 	}
 	return ""
-}
-
-func unquoteTOML(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
-		return ""
-	}
-	s = s[1 : len(s)-1]
-	var b strings.Builder
-	esc := false
-	for _, r := range s {
-		if esc {
-			switch r {
-			case 'n':
-				b.WriteByte('\n')
-			case 't':
-				b.WriteByte('\t')
-			default:
-				b.WriteRune(r)
-			}
-			esc = false
-			continue
-		}
-		if r == '\\' {
-			esc = true
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }

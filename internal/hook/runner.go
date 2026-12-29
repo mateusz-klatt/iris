@@ -83,6 +83,8 @@ type Runner struct {
 	PinnedConfigDir func() (string, error)
 	Deadline        time.Duration
 	profile         *hookProfile
+	// statIndex lets a test check the reduced reconcile without touching the filesystem.
+	statIndex func(string) (os.FileInfo, error)
 	// Memory keeps each session's generation between hook processes. Nil means a file
 	// beside the token.
 	Memory Memory
@@ -96,6 +98,8 @@ type Runner struct {
 	// means context.WithTimeout. Tests replace it so the budget runs out inside the stand-in
 	// that is slow on purpose, rather than wherever a loaded machine happens to be.
 	shellTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+	// shellStopper lets tests run a git stand-in that ignores its context and only exits on Stop.
+	shellStopper func(context.Context) (context.Context, interface{ Stop() })
 	// logAfter starts the failure log budget, as after starts the deadline. Tests that read the
 	// log pass one that never fires, so Run returns only once the entry is written.
 	logAfter func(time.Duration) <-chan time.Time

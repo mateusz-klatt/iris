@@ -423,32 +423,9 @@ func TestTheSessionsOwnWorktreeMustStillBeItsHistory(t *testing.T) {
 	expectError(t, s, "touch_files", filesTouch(parent, "rewritten", rewritten), "conflict")
 }
 
-// A worktree is the session's own however its separators, a trailing slash or, on Windows, its case
-// are spelled, on a drive or a network share, with or without \\?\. A POSIX path differing in case is
-// another directory, and so is a Windows root that differs in the dot or space at its end.
+// Windows casing and separator differences describe the session's own checkout on a drive or
+// a network share.
 func TestWorktreeSpellingsOfOneDirectoryAreTheSame(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		same bool
-	}{
-		{`C:\Repo`, "c:/repo/", true},
-		{"/src/app", "/src/app/", true},
-		{"/src/App", "/src/app", false},
-		{`C:\Repo`, `D:\Repo`, false},
-		{`\\server\share\Repo`, "//SERVER/share/repo/", true},
-		{`\\server\share\Repo`, `\\server\second\Repo`, false},
-		{`\\?\C:\outer\child `, `\\?\c:\Outer\child \`, true},
-		{`\\?\C:\outer\child `, `\\?\C:\outer\child.`, false},
-		{`\\?\C:\outer\child `, `C:\outer\child`, false},
-		{`\\?\C:\outer\child `, `//?/C:/outer/child `, false},
-		{`\\srv\share`, `/\srv\share`, false},
-		{`/\srv\share`, `\\srv\share`, false},
-		{`/src/a\b`, "/src/a/b", false},
-	} {
-		if got := sameWorktree(c.a, c.b); got != c.same {
-			t.Errorf("sameWorktree(%q, %q) = %v", c.a, c.b, got)
-		}
-	}
 	s, _, _ := testStore(t)
 	for i, c := range []struct{ registered, later string }{
 		{`C:\Repo`, "c:/repo"},

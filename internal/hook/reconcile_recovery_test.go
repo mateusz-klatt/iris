@@ -50,17 +50,20 @@ func TestShellReconciliationCarriesTheRecoveryProof(t *testing.T) {
 			t.Fatalf("reconciled %d: %s", *reconciled, out.Stdout)
 		}
 	})
-	t.Run("without proof, after", func(t *testing.T) {
-		hub, reconciled := newHub()
-		r, ev := shellRunner(hub, root)
-		ev.Kind = KindPostTool
-		state := &runState{}
-		out := r.reconcile(context.Background(), ev, state)
-		stage, err := state.snapshot()
-		if !strings.Contains(string(out.Stdout), "were not checked or claimed") || *reconciled != 0 || stage != "shell session" || !hubclient.IsCode(err, "lost") {
-			t.Fatalf("stage %q err %v reconciled %d: %s", stage, err, *reconciled, out.Stdout)
-		}
-	})
+	for _, kind := range []Kind{KindPostTool, KindPostToolFailure} {
+		t.Run("without proof or receipt, "+string(kind), func(t *testing.T) {
+			hub, reconciled := newHub()
+			r, ev := shellRunner(hub, root)
+			ev.Kind = kind
+			state := &runState{}
+			out := r.reconcile(context.Background(), ev, state)
+			stage, err := state.snapshot()
+			wantEvent := `"hookEventName":"` + claudeEventName(kind) + `"`
+			if out.Exit != 0 || denied(ClientClaude, out) || !strings.Contains(string(out.Stdout), wantEvent) || !strings.Contains(string(out.Stdout), "were not checked or claimed") || *reconciled != 0 || stage != "shell session" || !hubclient.IsCode(err, "lost") {
+				t.Fatalf("stage %q err %v reconciled %d: %s", stage, err, *reconciled, out.Stdout)
+			}
+		})
+	}
 }
 
 // Every way reconciliation fails open is recorded, at its own stage, for doctor (D3, rule 6).
@@ -182,5 +185,64 @@ func TestABudgetSpentBeforeTheReconcileRunsIsStillDegraded(t *testing.T) {
 		if !isAllow(out) || !(Failure{Stage: stage, Error: failureText(err)}).Degraded() {
 			t.Fatalf("stage %q err %v: %s", stage, err, out.Stdout)
 		}
+	}
+}
+
+func TestBeforeShellClearsSharedReceiptBeforeStartingItsBudget(t *testing.T) {
+	f := newScopeFixture(t)
+	f.r.recordShellWitness(t.Context(), f.ev, f.repo, "", "ex", 2, nil)
+	if _, ok := f.r.takeShellWitness(t.Context(), f.ev); !ok {
+		t.Fatal("could not seed the shared receipt")
+	}
+	f.r.shellFinished = make(chan struct{})
+	var receiptAtBudgetStart bool
+	f.r.shellTimeout = func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+		_, receiptAtBudgetStart = f.r.takeShellWitness(parent, f.ev)
+		ctx, cancel := handTimeout(parent, budget)
+		passDeadline(ctx)
+		return ctx, cancel
+	}
+	out, state := f.run(func(ctx context.Context, _ string, _ gitinfo.Scope, _ *gitinfo.Attempt) (map[string]string, error) {
+		return nil, ctx.Err()
+	}, time.Hour)
+	waitFor(t, f.r.shellFinished, "the spent shell worker to finish")
+	if stage, err := state.snapshot(); !isAllow(out) || failureText(err) != shellOverBudget {
+		t.Fatalf("output %+v, stage %q, err %v", out, stage, err)
+	}
+	if _, ok := f.r.takeShellWitness(t.Context(), f.ev); receiptAtBudgetStart || ok {
+		t.Fatal("a prior command's shared receipt survived the start of the shell budget")
+	}
+}
+
+func TestOuterDeadlineBeforeShellWorkerIsRecordedAsAFailure(t *testing.T) {
+	env := failureEnv(t)
+	deadline := make(chan time.Time)
+	release := make(chan struct{})
+	r := Runner{
+		ClientName: "claude",
+		EventName:  "PreToolUse",
+		Stdin:      strings.NewReader(`{"session_id":"s","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"true"}}`),
+		Getenv:     env,
+		Hub:        scriptHub{},
+		Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
+		after:      func(time.Duration) <-chan time.Time { return deadline },
+		logAfter:   never,
+		lockClock:  stands,
+		shellTimeout: func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+			close(deadline)
+			<-release
+			return handTimeout(parent, budget)
+		},
+		runFinished:   make(chan struct{}),
+		shellFinished: make(chan struct{}),
+	}
+	out := r.Run()
+	close(release)
+	waitFor(t, r.runFinished, "the outer worker to finish")
+	waitFor(t, r.shellFinished, "the shell worker to finish")
+
+	got := waitForFailure(t, env("IRIS_TOKEN_FILE"))
+	if !isAllow(out) || got.Stage != "shell repository" || got.Error != failureText(context.DeadlineExceeded) || got.Skipped() || got.Degraded() {
+		t.Fatalf("output %+v, recorded failure %+v", out, got)
 	}
 }

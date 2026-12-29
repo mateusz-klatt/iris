@@ -202,10 +202,10 @@ func (m fileMemory) SetBreaker(worktree string, b breaker) {
 	_ = m.write(m.breakerFile(worktree), string(raw))
 }
 
-func (s *shellRun) read() (gitinfo.Repo, time.Time) {
+func (s *shellRun) read() (gitinfo.Repo, time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.repo, s.full
+	return s.repo, s.full, s.fullPinned
 }
 
 func (s *shellRun) setNoSubmodules(index string) {
@@ -253,9 +253,8 @@ func (r Runner) gitOverride() bool {
 }
 
 // reducedDue is whether this reconcile runs reduced: nothing overrides git's repository, the
-// index exists, and the worktree's breaker says reduced at this moment. Reduced scope leaves nothing
-// out where there are no submodules, so an index that a hook has listed without finding one keeps
-// the reconcile full.
+// index exists, and either the receipt pins reduced scope or the breaker suggests it.
+// If the index was known to have no submodules, only a receipt can make us check again.
 //
 // Where a full status is due, a hook after a command notes since when. It then tries the status when
 // it has its answer, if there is time (tryFull). Once hooks have waited for that time for breakerCap,
@@ -263,7 +262,7 @@ func (r Runner) gitOverride() bool {
 // the status doesn't fit. Without it, a worktree whose reduced reconcile leaves no time for a try
 // would stay reduced for good. A hook after a command never does this: the hub compares only
 // snapshots of one scope, so it would claim nothing for that command.
-func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, state *runState, run *shellRun) bool {
+func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, pinned bool) bool {
 	m, ok := r.scopeMemory()
 	if !ok || r.gitOverride() || repo.GitDir == "" {
 		return false
@@ -271,15 +270,19 @@ func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, sta
 	// Without an index file there is no generation to read; git would take it as empty, and
 	// the reduced snapshot does not rest on that.
 	index := filepath.Join(repo.GitDir, "index")
-	if _, err := os.Stat(index); err != nil {
+	stat := r.statIndex
+	if stat == nil {
+		stat = os.Stat
+	}
+	if _, err := stat(index); err != nil {
 		return false
 	}
 	key := worktreeKey(repo)
 	b, _ := m.Breaker(key)
 	now := r.now()
 	switch {
-	case !b.reducedAt(now) || r.withoutSubmodules(b, index):
-		return false
+	case !b.reducedAt(now) || (!pinned && r.withoutSubmodules(b, index)):
+		return pinned
 	case !b.dueAt(now):
 		return true
 	case ev.Kind == KindPreTool:
@@ -287,7 +290,7 @@ func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, sta
 			return true
 		}
 		state.at("shell scope")
-		run.setFull(now)
+		run.setFull(now, false)
 		m.SetBreaker(key, b.booked(now))
 		return false
 	}
@@ -348,7 +351,7 @@ const tryReserve = 200 * time.Millisecond
 // due.
 func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Event, state *runState, run *shellRun) {
 	m, ok := r.scopeMemory()
-	repo, full := run.read()
+	repo, full, _ := run.read()
 	if !ok || !full.IsZero() || ev.Kind == KindPreTool {
 		return
 	}
@@ -391,7 +394,7 @@ func (r Runner) tryFull(parent, ctx context.Context, budget time.Duration, ev Ev
 // valid.
 func (r Runner) tripIfSlow(parent, ctx context.Context, budget time.Duration, state *runState, run *shellRun) {
 	stage, _ := state.snapshot()
-	repo, full := run.read()
+	repo, full, pinned := run.read()
 	listed := run.foundNoSubmodules()
 	a := &run.attempt
 	m, ok := r.scopeMemory()
@@ -402,6 +405,12 @@ func (r Runner) tripIfSlow(parent, ctx context.Context, budget time.Duration, st
 	key := worktreeKey(repo)
 	previous, _ := m.Breaker(key)
 	now := r.now()
+	// A receipt can require a full status before a recovery try is due. Its
+	// timeout leaves the existing cooldown in place. A full fallback after
+	// listing an index with no submodules was chosen independently of a full receipt.
+	if pinned && previous.reducedAt(now) && !previous.dueAt(now) {
+		return
+	}
 	// Both leave their cooldown before NextFullMS. A time after now comes from a clock that moved.
 	if at := previous.NextFullMS - previous.CooldownMS; full.UnixMilli() <= at && at <= now.UnixMilli() {
 		return
@@ -429,12 +438,13 @@ type scopedShellHub interface {
 	ReconcileScopedSession(context.Context, hubclient.ScopedSessionRequest) (hubclient.ShellResponse, error)
 }
 
-// shell reconciles a shell call with the hub: in reduced scope when the worktree's breaker says
-// so and the hub can be sent a reduced snapshot, otherwise in full scope.
+// shell takes a snapshot in the receipt's scope when available. Otherwise the breaker guides
+// the choice. The generation and exact Execution proof are checked before the request.
 // fromGit says that err came from git rather than the hub.
-func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun) (out hubclient.CheckResponse, fromGit bool, err error) {
-	call := r.newShellCall(ctx, state, ev)
-	if scoped, ok := hub.(scopedShellHub); ok && r.reducedDue(ctx, ev, repo, state, run) {
+func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, call shellCall) (out hubclient.CheckResponse, fromGit bool, err error) {
+	call.hasWitness = call.hasWitness && call.witness.matchesEvent(ev, repo)
+	if scoped, ok := hub.(scopedShellHub); ok && (!call.hasWitness || call.witness.ScopeKey != "") &&
+		r.reducedDue(ctx, ev, repo, state, run, call.hasWitness) {
 		return r.shellReduced(ctx, scoped, hub, ev, repo, state, run, call)
 	}
 	return r.shellFull(ctx, hub, ev, repo, state, run, call)
@@ -446,7 +456,7 @@ func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.
 // cannot be used or would leave nothing out, it goes on in full scope.
 func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shellHub, ev Event, repo gitinfo.Repo, state *runState, run *shellRun, call shellCall) (out hubclient.CheckResponse, fromGit bool, err error) {
 	m, _ := r.scopeMemory() // reducedDue found it
-	phase, attempt, witness, hasWitness := call.phase, call.attempt, call.witness, call.hasWitness
+	attempt := call.attempt
 	if !m.Capable(r.hubURL()) {
 		// Whether this hub takes a reduced snapshot is not known yet. One registration says,
 		// before anything is read; a worktree whose full status always times out learns it so.
@@ -491,29 +501,33 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 	// answers too_large, the snapshot is lost, and the reconcile fails open like any hub error.
 	scope := hubclient.Scope{Mode: "dirty", Submodules: set}
 	scopeKey := "dirty:" + strings.Join(set, "\x00")
+	if call.session == nil {
+		state.at("shell session")
+		out, err = r.reconcileScopedSession(ctx, state, hub, ev, repo, taken, scope, scopeKey, call)
+		if err == errShellNeedsRegistration {
+			registered, _, regErr := r.registerWithAttempt(ctx, state, ev, repo, "shell session", attempt)
+			if regErr != nil {
+				return out, false, regErr
+			}
+			call.session = &registered
+		}
+	}
 	if sess := call.session; sess != nil {
 		if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 			return out, false, admitErr
 		}
 		r.learnScope(sess.Capabilities)
-		req := reconcileRequest(sess.ExecutionID, sess.Generation, phase, taken, repo)
-		if phase == "after" {
-			staged := r.verifyStagedAfter(ctx, ev, repo, scopeKey, sess.ExecutionID, sess.Generation, taken, witness, hasWitness)
-			req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
-		}
+		kind, staged := r.shellEvidence(ctx, ev, repo, scopeKey, sess.ExecutionID, sess.Generation, taken, call)
+		req := reconcileRequest(sess.ExecutionID, sess.Generation, kind, taken, repo)
+		req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
 		state.at("shell reconcile")
 		out, err = hub.ReconcileScoped(ctx, hubclient.ScopedRequest{ReconcileRequest: req, Scope: scope})
 		if err == nil {
 			if err = checkEndedRegistration(state, ev, r.memory(), attempt.endedFloor, sess.Generation); err != nil {
 				return out, false, err
 			}
-			if phase == "before" {
-				r.recordShellWitness(ctx, ev, repo, scopeKey, sess.ExecutionID, sess.Generation, taken)
-			}
+			r.keepShellReceipt(ctx, ev, repo, scopeKey, *sess, taken)
 		}
-	} else {
-		state.at("shell session")
-		out, err = r.reconcileScopedSessionWithAttempt(ctx, state, hub, ev, repo, phase, taken, scope, scopeKey, attempt, witness, hasWitness)
 	}
 	switch {
 	case err == nil:
@@ -542,44 +556,16 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 }
 
 // reconcileScopedSession is the one-call form of a reduced snapshot.
-func (r Runner) reconcileScopedSession(ctx context.Context, state *runState, hub scopedShellHub, ev Event, repo gitinfo.Repo, phase string, snapshot map[string]string, scope hubclient.Scope) (hubclient.CheckResponse, error) {
-	return r.reconcileScopedSessionWithAttempt(ctx, state, hub, ev, repo, phase, snapshot, scope, "", nil, shellWitness{}, false)
-}
-
-func (r Runner) reconcileScopedSessionWithAttempt(ctx context.Context, state *runState, hub scopedShellHub, ev Event, repo gitinfo.Repo, phase string, snapshot map[string]string, scope hubclient.Scope, scopeKey string, attempt *registrationAttempt, witness shellWitness, hasWitness bool) (hubclient.CheckResponse, error) {
-	if attempt == nil {
-		attempt = r.newRegistrationAttempt(ctx, state, ev, "shell session")
-	}
-	sessionReq, hostErr := r.sessionReq(ev, repo)
-	generation, endedThrough, err := attempt.preInspect(ctx, 0)
+func (r Runner) reconcileScopedSession(ctx context.Context, state *runState, hub scopedShellHub, ev Event, repo gitinfo.Repo, snapshot map[string]string, scope hubclient.Scope, scopeKey string, call shellCall) (hubclient.CheckResponse, error) {
+	sessionReq, err := r.shellSessionRequest(ctx, ev, repo, scopeKey, snapshot, call)
 	if err != nil {
 		return hubclient.CheckResponse{}, err
 	}
-	if hostErr != nil {
-		return hubclient.CheckResponse{}, hostErr
-	}
-	req := hubclient.ScopedSessionRequest{
-		ShellSessionRequest: hubclient.ShellSessionRequest{SessionRequest: sessionReq, Kind: phase, Status: snapshot},
-		Scope:               scope,
-	}
-	req.SuccessionProof = attempt.successionEnabled
-	attempt.sentGen = generation
-	req.Generation = generation
-	req.EndedThrough = endedThrough
-	if req.Generation <= endedThrough {
-		req.Generation = 0
-	}
-	if req.Generation == 0 {
-		req.RetryGeneration = max(attempt.genFloor, endedThrough)
-	}
-	if phase == "after" {
-		staged := r.verifyStagedAfter(ctx, ev, repo, scopeKey, exactExecutionID(attempt), req.Generation, snapshot, witness, hasWitness)
-		req.StagedVerified, req.StagedChanged = staged.verified, staged.changed
-	}
-	res, err := hub.ReconcileScopedSession(ctx, req)
-	_, err = attempt.admitReply(ctx, res.Session, err, req.Generation == 0, false)
+	attempt := call.attempt
+	res, err := hub.ReconcileScopedSession(ctx, hubclient.ScopedSessionRequest{ShellSessionRequest: sessionReq, Scope: scope})
+	_, err = attempt.admitReply(ctx, res.Session, err, sessionReq.Generation == 0, false)
 	if !attempt.vetoed {
-		err = checkRestoreFloor(state, ev, attempt.mem, req.Generation, err)
+		err = checkRestoreFloor(state, ev, attempt.mem, sessionReq.Generation, err)
 	}
 	if err != nil {
 		return hubclient.CheckResponse{}, err
@@ -588,9 +574,7 @@ func (r Runner) reconcileScopedSessionWithAttempt(ctx context.Context, state *ru
 		return hubclient.CheckResponse{}, admitErr
 	}
 	r.answered(ctx, ev, res)
-	if phase == "before" {
-		r.recordShellWitness(ctx, ev, repo, scopeKey, res.Session.ExecutionID, res.Session.Generation, snapshot)
-	}
+	r.keepShellReceipt(ctx, ev, repo, scopeKey, res.Session, snapshot)
 	return res.CheckResponse, nil
 }
 

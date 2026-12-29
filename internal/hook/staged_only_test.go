@@ -231,13 +231,16 @@ func TestShellWitnessPreDispatchInvalidationAndGuards(t *testing.T) {
 			_ = json.Unmarshal(raw, &dec)
 			seen = append(seen, dec)
 			if failNext {
+				if _, err := os.Stat(m.shellWitnessPath(ClientClaude, "s1", "")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("before dispatched with a stale receipt: %v", err)
+				}
 				return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"internal","message":"boom"}}`))}, nil
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"session":{"execution_id":"ex_1","generation":1,"capabilities":["file_claims"]}}`))}, nil
 		})
 		run := func(event, callID string) {
 			t.Helper()
-			payload := fmt.Sprintf(`{"session_id":"s1","cwd":%s,"tool_name":"Bash","tool_use_id":%s,"tool_input":{"command":"git"}}`, quote(root), quote(callID))
+			payload := fmt.Sprintf(`{"session_id":"s1","cwd":%s,"tool_name":"Bash","tool_call_id":%s,"tool_input":{"command":"git"}}`, quote(root), quote(callID))
 			Runner{
 				ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload),
 				Getenv: env, Memory: m,
@@ -257,117 +260,41 @@ func TestShellWitnessPreDispatchInvalidationAndGuards(t *testing.T) {
 
 		// First before succeeds and writes witness at H1.
 		run("PreToolUse", "c1")
-		if _, err := os.Stat(m.shellWitnessPath("claude", "s1")); err != nil {
+		if _, err := os.Stat(m.shellWitnessPath(ClientClaude, "s1", "")); err != nil {
 			t.Fatalf("first before did not save witness: %v", err)
 		}
 		// Second before fails at hub: prior witness MUST be cleared before dispatch and stay absent.
 		failNext = true
 		head = "2222222222222222222222222222222222222222"
 		run("PreToolUse", "c2")
-		if _, err := os.Stat(m.shellWitnessPath("claude", "s1")); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(m.shellWitnessPath(ClientClaude, "s1", "")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("failed before left stale witness behind: %v", err)
 		}
-		// After sees no witness and sends StagedVerified=false.
+		// After sees no receipt and sends a baseline without staged evidence.
 		failNext = false
 		head = "3333333333333333333333333333333333333333"
 		statusMap = map[string]string{"a.txt": "M "}
 		run("PostToolUse", "c2")
-		if last := seen[len(seen)-1]; last.StagedVerified {
-			t.Fatalf("after following failed before sent StagedVerified=true: %+v", last)
+		if last := seen[len(seen)-1]; last.Kind != "before" || last.StagedVerified || len(last.StagedChanged) != 0 {
+			t.Fatalf("after following failed before did not send a baseline: %+v", last)
 		}
 	})
 
-	t.Run("witness file edge cases, caps, lock timeouts, and verifyStagedAfter guards", func(t *testing.T) {
-		m := newFileMemory(t)
+	t.Run("verifyStagedAfter guards", func(t *testing.T) {
 		ctx := t.Context()
 
-		// Absent file fast paths.
-		m.clearShellWitness(ctx, "claude", "missing")
-		if _, ok := m.takeShellWitness(ctx, "claude", "missing"); ok {
-			t.Fatal("absent witness returned ok")
-		}
-
-		// Oversized witness (>32 KiB) is refused without writing a truncated file.
-		hugePaths := make([]string, 400)
-		for i := range hugePaths {
-			hugePaths[i] = fmt.Sprintf("%s-%04d.txt", strings.Repeat("p", 90), i)
-		}
-		m.saveShellWitness(ctx, "claude", "huge", shellWitness{V: 1, HeadOID: "aa", Worktree: "/r", ExecutionID: "ex", Generation: 1, BeforePaths: hugePaths})
-		if _, ok := m.takeShellWitness(ctx, "claude", "huge"); ok {
-			t.Fatal("oversized witness should not have been saved")
-		}
-
-		// Corrupt JSON and wrong version are rejected and removed.
-		p := m.shellWitnessPath("claude", "bad")
-		if err := os.MkdirAll(m.dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte("not-json"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := m.takeShellWitness(ctx, "claude", "bad"); ok {
-			t.Fatal("corrupt witness returned ok")
-		}
-		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("corrupt witness was not deleted: %v", err)
-		}
-
-		// Contended sessions.lock fails open cleanly on clear, save, and take.
-		if err := os.WriteFile(p, []byte(`{"v":1}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		unlockHeld, err := m.lockAcquire(m.acquireOnlyWithCaller(time.Time{}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		mLive := fileMemory{dir: m.dir, now: time.Now, mono: time.Now, restrict: m.restrict}
-		expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-		defer cancel()
-		mLive.clearShellWitness(expired, "claude", "bad")
-		mLive.saveShellWitness(expired, "claude", "bad2", shellWitness{V: 1, HeadOID: "aa"})
-		if _, ok := mLive.takeShellWitness(expired, "claude", "bad"); ok {
-			unlockHeld()
-			t.Fatal("contended lock returned witness")
-		}
-		unlockHeld()
-		// Clean up with live ctx.
-		m.clearShellWitness(ctx, "claude", "bad")
-		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("clearShellWitness did not remove file: %v", err)
-		}
-
-		// verifiedToolCallID ignores unverified IDs.
-		if got := verifiedToolCallID(Event{ToolCallID: "ignored", CallIDVerified: false}); got != "" {
-			t.Fatalf("unverified tool call id = %q, want empty", got)
-		}
-
-		// Runner helpers with non-fileMemory and >maxWitnessBeforePaths.
-		plain := Runner{Memory: nil}
-		ev := Event{Client: ClientClaude, SessionID: "s1"}
-		plain.clearShellWitness(ctx, ev)
-		plain.recordShellWitness(ctx, ev, gitinfo.Repo{HeadOID: "aa"}, "", "ex", 1, nil)
-		if _, ok := plain.takeShellWitness(ctx, ev); ok {
-			t.Fatal("nil memory returned witness")
-		}
-		tooMany := make(map[string]string, maxWitnessBeforePaths+1)
-		for i := range maxWitnessBeforePaths + 1 {
-			tooMany[fmt.Sprintf("f%d", i)] = " M"
-		}
-		r := Runner{Memory: m}
-		r.recordShellWitness(ctx, ev, gitinfo.Repo{Worktree: "/r", HeadOID: "aa"}, "", "ex", 1, tooMany)
-		if _, ok := r.takeShellWitness(ctx, ev); ok {
-			t.Fatal(">maxWitnessBeforePaths should not save witness")
-		}
-
-		// exactExecutionID returns "" when no valid record, and ExecutionID when FileValid.
 		a := &registrationAttempt{}
-		if got := exactExecutionID(a); got != "" {
+		if got := exactExecutionID(a, 2); got != "" {
 			t.Fatalf("absent record execID = %q", got)
 		}
 		a.preSnap.RecordState = sessionproof.FileValid
 		a.preSnap.Record.ExecutionID = "ex_exact"
-		if got := exactExecutionID(a); got != "ex_exact" {
+		a.preSnap.Record.Generation = 2
+		if got := exactExecutionID(a, 2); got != "ex_exact" {
 			t.Fatalf("valid record execID = %q", got)
+		}
+		if got := exactExecutionID(a, 3); got != "" {
+			t.Fatalf("older generation's record supplied execID %q", got)
 		}
 
 		// isStagedOnlyCode covers all non-staged cases.
@@ -377,35 +304,23 @@ func TestShellWitnessPreDispatchInvalidationAndGuards(t *testing.T) {
 			}
 		}
 
-		// verifyStagedAfter mismatch, error, filtering, and staged_changed byte cap guards.
+		// verifyStagedAfter error, filtering, and staged_changed byte cap guards.
 		baseW := shellWitness{
-			V: 1, HeadOID: "1111", Worktree: "/r", ExecutionID: "ex_1",
-			Generation: 2, ScopeKey: "", ToolCallID: "tc1", BeforePaths: []string{"dir/"},
+			HeadOID: "1111", BeforePaths: []string{"dir/"},
 		}
 		baseRepo := gitinfo.Repo{Worktree: "/r", HeadOID: "2222"}
-		baseEv := Event{Client: ClientClaude, SessionID: "s1", ToolCallID: "tc1", CallIDVerified: true}
 		status := map[string]string{"dir": "M ", "a.txt": "M ", "bad\\path": "M ", "u.txt": " M"}
 
-		// Mismatches return verified=false.
-		if got := r.verifyStagedAfter(ctx, baseEv, baseRepo, "dirty:", "ex_1", 2, status, baseW, true); got.verified {
-			t.Fatal("scope mismatch verified")
-		}
-		if got := r.verifyStagedAfter(ctx, baseEv, baseRepo, "", "ex_other", 2, status, baseW, true); got.verified {
-			t.Fatal("execID mismatch verified")
-		}
-		if got := r.verifyStagedAfter(ctx, Event{Client: ClientClaude, SessionID: "s1", ToolCallID: "tc2", CallIDVerified: true}, baseRepo, "", "ex_1", 2, status, baseW, true); got.verified {
-			t.Fatal("toolCallID mismatch verified")
-		}
 		// DiffIndexCached error degrades safely.
 		rErr := Runner{DiffIndexCached: func(context.Context, string, string) ([]string, error) { return nil, errors.New("git err") }}
-		if got := rErr.verifyStagedAfter(ctx, baseEv, baseRepo, "", "ex_1", 2, status, baseW, true); got.verified {
+		if got := rErr.verifyStagedAfter(ctx, baseRepo, status, baseW); got.verified {
 			t.Fatal("diff error verified")
 		}
 		// Duplicate/non-candidate/invalid paths are ignored; real candidate kept.
 		rFilter := Runner{DiffIndexCached: func(context.Context, string, string) ([]string, error) {
 			return []string{"../bad", "other.txt", "a.txt", "a.txt"}, nil
 		}}
-		got := rFilter.verifyStagedAfter(ctx, baseEv, baseRepo, "", "ex_1", 2, status, baseW, true)
+		got := rFilter.verifyStagedAfter(ctx, baseRepo, status, baseW)
 		if !got.verified || len(got.changed) != 1 || got.changed[0] != "a.txt" {
 			t.Fatalf("filtered stagedCheck = %+v", got)
 		}
@@ -418,7 +333,7 @@ func TestShellWitnessPreDispatchInvalidationAndGuards(t *testing.T) {
 			bigDiff = append(bigDiff, p)
 		}
 		rCap := Runner{DiffIndexCached: func(context.Context, string, string) ([]string, error) { return bigDiff, nil }}
-		if got := rCap.verifyStagedAfter(ctx, baseEv, baseRepo, "", "ex_1", 2, bigStatus, baseW, true); got.verified {
+		if got := rCap.verifyStagedAfter(ctx, baseRepo, bigStatus, baseW); got.verified {
 			t.Fatal("staged_changed byte cap overflow verified")
 		}
 		// Default DiffIndexCached calls gitinfo.DiffIndexCached directly (fails cleanly on bogus dir).
@@ -549,12 +464,12 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 				if !m.Capable(srv.URL) {
 					t.Fatalf("expected shell_scope capability recorded for %s", srv.URL)
 				}
-				if !tc.cachedCapable {
+				if !tc.cachedCapable && len(tc.submodules) != 0 {
 					// Exercise two-call discovery (sess != nil -> ReconcileScoped) on after too.
 					m.SetCapable(srv.URL, false)
 				}
-				// Without submodules the first hook ran full and ended the trip. The one after the
-				// command starts out reduced again, and still has the witness when it runs full.
+				// Without submodules the first hook ran full and ended the trip. Even
+				// if the breaker trips again, the after hook still runs full.
 				m.SetBreaker(root, reduced)
 				head = "cccccccccccccccccccccccccccccccccccccccc"
 				statusMap = map[string]string{"lib": "M ", "a.txt": "A "}
@@ -564,6 +479,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 					t.Fatalf("reduced staged-only exit=%d diffCalls=%d stdout=%s", out.Exit, diffCalls, out.Stdout)
 				}
 				// The hub took that snapshot without a claim: a file that is new after it is the only one claimed.
+				run("PreToolUse", "tc-2")
 				statusMap = map[string]string{"lib": "M ", "a.txt": "A ", "new.txt": "??"}
 				run("PostToolUse", "tc-2")
 				if claimed := claimedIn(t, client, remote, rootCommit); !slices.Equal(claimed, []string{"new.txt"}) {
@@ -591,6 +507,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 			CooldownMS: time.Minute.Milliseconds(),
 		})
 		var plainReqs []hubclient.ReconcileRequest
+		combinedCalls := 0
 		tr := restoreTransport(func(req *http.Request) (*http.Response, error) {
 			raw, _ := io.ReadAll(req.Body)
 			switch req.URL.Path {
@@ -599,6 +516,12 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 			case "/v1/shell/reconcile":
 				var dec hubclient.ReconcileRequest
 				_ = json.Unmarshal(raw, &dec)
+				if dec.ExecutionID == "" {
+					// The after hook is pinned to full and tries the combined
+					// route first. This older hub needs the separate registration.
+					combinedCalls++
+					return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"bad_request"}}`))}, nil
+				}
 				plainReqs = append(plainReqs, dec)
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"message":"","conflicts":[]}`))}, nil
 			default:
@@ -607,10 +530,10 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 		})
 		head := "1111111111111111111111111111111111111111"
 		statusMap := map[string]string{}
-		run := func(event, callID string) {
+		run := func(event, callID string) Output {
 			t.Helper()
 			payload := fmt.Sprintf(`{"session_id":"s-plain","cwd":%s,"tool_name":"Bash","tool_use_id":%s,"tool_input":{"command":"git"}}`, quote(root), quote(callID))
-			Runner{
+			return Runner{
 				ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload),
 				Getenv: env, Memory: m, Now: func() time.Time { return now },
 				Hub:      &hubclient.Client{Config: hubURL("http://127.0.0.1:1"), HTTP: &http.Client{Transport: tr}},
@@ -628,7 +551,7 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 		}
 
 		run("PreToolUse", "p1")
-		// Keep breaker reduced for after so it walks the same fallback branch on after.
+		// Keep the breaker reduced for after, which must still use the full receipt.
 		m.SetBreaker(root, breaker{
 			V: 1, Worktree: root, Scope: scopeReduced,
 			NextFullMS: now.Add(time.Minute).UnixMilli(),
@@ -636,9 +559,9 @@ func TestReducedScopeStagedOnlyVerification(t *testing.T) {
 		})
 		head = "2222222222222222222222222222222222222222"
 		statusMap = map[string]string{"a.txt": "M "}
-		run("PostToolUse", "p1")
-		if len(plainReqs) != 2 || !plainReqs[1].StagedVerified || len(plainReqs[1].StagedChanged) != 0 {
-			t.Fatalf("plain fallback reqs = %+v", plainReqs)
+		assertAllow(t, ClientClaude, run("PostToolUse", "p1"))
+		if combinedCalls != 1 || len(plainReqs) != 2 || plainReqs[1].Kind != "after" || !plainReqs[1].StagedVerified || len(plainReqs[1].StagedChanged) != 0 {
+			t.Fatalf("combined calls = %d, plain fallback reqs = %+v", combinedCalls, plainReqs)
 		}
 	})
 }

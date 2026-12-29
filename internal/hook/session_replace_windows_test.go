@@ -41,6 +41,37 @@ func (h *sessionEndReplaceHub) EndExecution(_ context.Context, id string, genera
 	return nil
 }
 
+func TestShellReceiptTakeMissesWhenAnotherHandleCanRename(t *testing.T) {
+	m := newFileMemory(t)
+	ctx := t.Context()
+	w := shellWitness{
+		V: shellWitnessVersion, Client: ClientClaude, SessionID: "session", CallIDHash: digest("id"),
+		Worktree: "checkout", ExecutionID: "execution", Generation: 1,
+	}
+	m.saveShellWitness(ctx, w)
+	path, err := windows.UTF16PtrFromString(extendedWindowsPath(m.shellWitnessPath(w.Client, w.SessionID, w.CallIDHash)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		// A second rename could otherwise open this same object before the first
+		// one moves it, then rename it again through its already-open handle.
+		held, err := windows.CreateFile(path, windows.DELETE,
+			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+			nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = windows.CloseHandle(held) }()
+		if _, ok := m.takeShellWitness(ctx, w.Client, w.SessionID, w.CallIDHash); ok {
+			t.Fatal("take read the slot when it could not acquire exclusive rename access")
+		}
+	}()
+	if got, ok := m.takeShellWitness(ctx, w.Client, w.SessionID, w.CallIDHash); !ok || got.ExecutionID != w.ExecutionID {
+		t.Fatalf("take after sharing error = %+v, %v", got, ok)
+	}
+}
+
 func TestSessionEndReplacesMarkerWithReaderOpen(t *testing.T) {
 	m := newFileMemory(t)
 	m.Remember("claude", "s", 2)
