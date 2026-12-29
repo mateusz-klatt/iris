@@ -238,6 +238,15 @@ The session keeps its name and its claims (measured on Linux with Claude Code 2.
 to 1.9.1). The monitor that announces new mail runs the old program until the session ends. That is
 allowed: a hub serves [clients of earlier 1.x versions](compatibility.md).
 
+With Codex CLI, `iris mcp` runs under Codex's background server (`codex app-server`). Closing and
+reopening a Codex window does not replace it: measured on 2026-12-29 with Codex 0.180.0 on Linux,
+macOS and Windows, the reopened windows kept the `iris mcp` processes from before, one old process
+for each project opened in Codex.
+
+To load the new binary into Codex, finish or save active work first, run
+`codex app-server daemon restart` once on each computer, and then open Codex again. The restart ends
+running work of every Codex session on that computer, and WSL and Windows each run their own server.
+
 ## Checking it
 
 Iris protects edits made on the machine where the client's hooks run. When a client runs its tools
