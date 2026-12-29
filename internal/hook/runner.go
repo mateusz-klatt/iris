@@ -334,6 +334,9 @@ func (r Runner) Run() Output {
 		}
 	}
 	failureStage, failure = state.snapshot()
+	if receiptLoss := state.receiptLoss(); failure == nil && receiptLoss != "" {
+		failureStage, failure = stageShellReceipt, hookFailure(receiptLoss)
+	}
 	out.Stderr = append(out.Stderr, state.receiptLine()...)
 	observations = state.observations()
 	return out

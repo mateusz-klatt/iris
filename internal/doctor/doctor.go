@@ -592,6 +592,7 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 	entries = append(entries, seen...)
 	broken := map[string][]hook.Failure{}
 	degraded := map[string]int{}
+	lostReceipts := map[string]int{}
 	skipped := map[string]int{}
 	observed := map[string]map[string]int{}
 	reconcileSkipped := map[string]map[string]int{}
@@ -611,6 +612,10 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 		}
 		if entry.Degraded() {
 			degraded[name]++
+			continue
+		}
+		if entry.ShellReceiptLost() {
+			lostReceipts[name]++
 			continue
 		}
 		if entry.Skipped() {
@@ -716,6 +721,9 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 			row.Detail = joinDetail(row.Detail, fmt.Sprintf("%d shell reconciliations ran past their budget (%s, or %s for a hub on this machine) in 24 h, so those commands' changes went unclaimed; git status or the hub is slow here, as on a big or cold worktree, a loaded machine or a slow network", n, hook.RemoteReconcileDeadline, hook.ReconcileDeadline))
 		case n > 0:
 			row.Detail = joinDetail(row.Detail, fmt.Sprintf("degraded: %d shell reconciliation(s) ran past their budget in 24 h", n))
+		}
+		if k := lostReceipts[row.Client]; k > 0 {
+			row.Detail = joinDetail(row.Detail, fmt.Sprintf("%d shell receipt(s) could not be saved or read in 24 h; shell edits may have gone unclaimed", k))
 		}
 		if k := skipped[row.Client]; k > 0 {
 			row.Detail = joinDetail(row.Detail, fmt.Sprintf("skipped in 24 h: %d session-file operation(s), which may delay an attention note, a wake's consumption or the cleanup of session files; the hooks' allow or deny was unaffected", k))

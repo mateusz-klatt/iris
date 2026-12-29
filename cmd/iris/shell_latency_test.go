@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
@@ -194,19 +195,21 @@ func shellHooks(t *testing.T, binary, host string, delay time.Duration) {
 		slowest = max(slowest, run("PostToolUse", i))
 	}
 	// A reconcile past its budget fails open and says so here. What this test is about is the
-	// hub's share: a run out of budget while talking to the hub fails it. git status is this
-	// machine's share, and a slow one, as on a busy Windows runner, is the degraded case doctor
-	// already tolerates, so it is allowed here; every such call is one change that may go
-	// unclaimed.
-	gitSlow := 0
+	// hub's share: a run out of budget while talking to the hub fails it. A slow git status
+	// or a failed local receipt can account for a missing claim on a busy machine.
+	var gitSlow, receiptsLost int
 	if raw, err := os.ReadFile(filepath.Join(dir, "hook-failures.log")); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 			if line == "" {
 				continue
 			}
-			var entry struct{ Stage, Error string }
+			var entry hook.Failure
 			if json.Unmarshal([]byte(line), &entry) != nil {
 				t.Fatalf("an unreadable failure log:\n%s", raw)
+			}
+			if entry.ShellReceiptLost() {
+				receiptsLost++
+				continue
 			}
 			// On a loopback hub every overrun is this machine's: git status runs first and can
 			// use the budget up before the hub call, so the overrun shows at that call's stage.
@@ -217,17 +220,17 @@ func shellHooks(t *testing.T, binary, host string, delay time.Duration) {
 			gitSlow++
 		}
 	}
-	// A few slow git calls are noise; more would leave too few claims to prove anything.
-	if gitSlow > 2*calls/4 {
-		t.Fatalf("git status ran out of the budget in %d of %d shell hooks", gitSlow, 2*calls)
+	// A few recorded local failures are noise; more would leave too few claims to prove anything.
+	if gitSlow+receiptsLost > 2*calls/4 {
+		t.Fatalf("%d slow git status calls and %d lost receipts in %d shell hooks", gitSlow, receiptsLost, 2*calls)
 	}
 	// And the changes reached the hub as claims, rather than the hook answering without it.
 	status, err := s.Call(context.Background(), "status", store.Request{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := status["counts"].(map[string]int)["Claim"]; n < calls-gitSlow || n > calls {
-		t.Fatalf("%d claims for %d changed files, %d slow git status", n, calls, gitSlow)
+	if n := status["counts"].(map[string]int)["Claim"]; n < calls-gitSlow-receiptsLost || n > calls {
+		t.Fatalf("%d claims for %d changed files, %d slow git status calls and %d lost receipts", n, calls, gitSlow, receiptsLost)
 	}
-	t.Logf("shell hooks os=%s hub=%s delay=%s n=%d slowest=%s slow git status=%d", runtime.GOOS, host, delay, 2*calls, slowest, gitSlow)
+	t.Logf("shell hooks os=%s hub=%s delay=%s n=%d slowest=%s slow git status=%d lost receipts=%d", runtime.GOOS, host, delay, 2*calls, slowest, gitSlow, receiptsLost)
 }

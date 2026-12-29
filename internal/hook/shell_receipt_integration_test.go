@@ -238,6 +238,7 @@ func TestShellWithoutReceiptOnlySetsBaseline(t *testing.T) {
 		withCallID   bool
 		cancelBefore func(*Runner, <-chan struct{})
 		failure      string
+		receiptLoss  bool
 	}{
 		{
 			name: "before runs out of its shell budget",
@@ -263,6 +264,8 @@ func TestShellWithoutReceiptOnlySetsBaseline(t *testing.T) {
 			},
 			failure: failureText(context.DeadlineExceeded),
 		},
+		{name: "before cannot save the receipt", withCallID: true, failure: shellReceiptWriteFailed, receiptLoss: true},
+		{name: "after cannot decode the receipt it took", withCallID: true, failure: shellReceiptReadFailed, receiptLoss: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -337,13 +340,37 @@ func TestShellWithoutReceiptOnlySetsBaseline(t *testing.T) {
 				return list.Claims
 			}
 
+			run("PostToolUse", "without-before", nil)
 			run("PreToolUse", "first", nil)
 			run("PostToolUse", "first", nil)
 			write("editor.txt", "changed outside the shell\n")
+			memory := (Runner{Getenv: env}).withHubProfile().memory().(fileMemory)
+			receiptPath := memory.shellWitnessPath(ClientClaude, sessionID, digest("missed"))
+			if scenario.failure == shellReceiptWriteFailed {
+				publish := publishSessionFile
+				t.Cleanup(func() { publishSessionFile = publish })
+				publishSessionFile = func(from, to string, deadline time.Time, required bool, now func() time.Time, pause func(time.Duration)) error {
+					if to == receiptPath {
+						return os.ErrPermission
+					}
+					return publish(from, to, deadline, required, now, pause)
+				}
+			}
 			run("PreToolUse", "missed", scenario.cancelBefore)
+			if scenario.failure == shellReceiptReadFailed {
+				if _, err := os.Stat(receiptPath); err != nil {
+					t.Fatalf("pre hook did not save its receipt: %v", err)
+				}
+				if err := os.WriteFile(receiptPath, []byte("{broken"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario.receiptLoss {
+				write("unclaimed.txt", "written by the shell after its baseline\n")
+			}
 			run("PostToolUse", "missed", nil)
 			if got := claims(); len(got) != 0 {
-				t.Fatalf("a command that changed nothing claimed the editor's change: %+v", got)
+				t.Fatalf("a post hook without its receipt should only set the baseline: %+v", got)
 			}
 
 			// A post hook that only set a baseline left no receipt for a repeated event.
@@ -368,8 +395,8 @@ func TestShellWithoutReceiptOnlySetsBaseline(t *testing.T) {
 				t.Fatalf("the committed path should have been released: %+v", got)
 			}
 			failures, err := ReadRecentFailures(env("IRIS_TOKEN_FILE"), 10)
-			if err != nil || len(failures) != 1 || failures[0].Error != scenario.failure {
-				t.Fatalf("only the interrupted pre hook should have failed, with %q: %+v, %v", scenario.failure, failures, err)
+			if err != nil || len(failures) != 1 || failures[0].Error != scenario.failure || failures[0].ShellReceiptLost() != scenario.receiptLoss {
+				t.Fatalf("want one failure, %q: %+v, %v", scenario.failure, failures, err)
 			}
 		})
 	}

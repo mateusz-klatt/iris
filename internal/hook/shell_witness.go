@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/budget"
 	"github.com/mateusz-klatt/iris/internal/claimpath"
@@ -65,8 +68,8 @@ type stagedCheck struct {
 
 type shellWitnessMemory interface {
 	clearShellWitness(ctx context.Context, client Client, session, callIDHash string)
-	saveShellWitness(ctx context.Context, w shellWitness)
-	takeShellWitness(ctx context.Context, client Client, session, callIDHash string) (shellWitness, bool)
+	saveShellWitness(ctx context.Context, w shellWitness) error
+	takeShellWitness(ctx context.Context, client Client, session, callIDHash string) (shellWitness, bool, error)
 }
 
 func (m fileMemory) shellWitnessPath(client Client, session, callIDHash string) string {
@@ -85,54 +88,86 @@ func (m fileMemory) clearShellWitness(ctx context.Context, client Client, sessio
 	}
 }
 
-func (m fileMemory) saveShellWitness(ctx context.Context, w shellWitness) {
-	if ctx.Err() != nil {
-		return
+func (m fileMemory) saveShellWitness(ctx context.Context, w shellWitness) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	raw, _ := json.Marshal(w) // only strings, integers and []string
 	if len(raw) > maxWitnessBytes {
 		w.HeadOID, w.BeforePaths = "", nil
 		raw, _ = json.Marshal(w)
 	}
+	if len(raw) > maxShellReceiptBytes {
+		return errors.New("shell receipt exceeds its size limit")
+	}
 	mono, deadline := m.monoClock(), lockDeadlineFromCtx(ctx)
-	if len(raw) > maxShellReceiptBytes || m.directoryDeadline(mono, deadline) != nil {
-		return
+	if err := m.directoryDeadline(mono, deadline); err != nil {
+		return err
 	}
 	tmp, err := prepareSessionFileDeadline(m.dir, string(raw), m.restrict, mono, deadline)
 	if err != nil {
-		return
+		return err
 	}
 	p := m.shellWitnessPath(w.Client, w.SessionID, w.CallIDHash)
-	if publishSessionFile(tmp, p, deadline, false, mono, m.pause) != nil {
+	if err := publishSessionFile(tmp, p, deadline, false, mono, m.pause); err != nil {
 		_ = removeSessionFile(tmp)
+		return err
 	}
+	return nil
 }
 
-func (m fileMemory) takeShellWitness(ctx context.Context, client Client, session, callIDHash string) (shellWitness, bool) {
+// expectedShellReceiptError checks an ambiguous filesystem error only while the read
+// budget still permits it. A missing slot is normal, including after a duplicate post hook.
+func expectedShellReceiptError(path string, err error, expected bool, now func() time.Time, deadline time.Time) error {
+	if expected {
+		return err
+	}
+	if !errors.Is(err, os.ErrNotExist) && !deadlineExpired(now, deadline) {
+		if _, statErr := lstatSessionFile(path); statErr == nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m fileMemory) takeShellWitness(ctx context.Context, client Client, session, callIDHash string) (shellWitness, bool, error) {
 	if ctx.Err() != nil {
-		return shellWitness{}, false
+		return shellWitness{}, false, nil
 	}
 	mono, deadline := m.monoClock(), lockDeadlineFromCtx(ctx)
 	p := m.shellWitnessPath(client, session, callIDHash)
+	expected := false
 	if callIDHash != "" {
 		// Moving the slot makes only one after hook its owner. Sharing errors on
 		// Windows are a miss: no retry, and no read of a slot we did not take.
 		taken := filepath.Join(m.dir, "shell-taken-"+rand.Text())
-		if takeSessionFileDeadline(p, taken, deadline, mono) != nil {
-			return shellWitness{}, false
+		if err := takeSessionFileDeadline(p, taken, deadline, mono); err != nil {
+			return shellWitness{}, false, expectedShellReceiptError(p, err, false, mono, deadline)
 		}
 		defer func() { _ = removeSessionFile(taken) }()
-		p = taken
+		p, expected = taken, true
 	}
 	// A no-ID hook reads the shared slot without consuming it. The next before
 	// hook clears it; two overlapping commands can both read the latest receipt.
 	// Allow the writer's trailing newline; a read filling the bound is invalid.
-	raw, err := readRegularBoundedBytesDeadline(p, maxShellReceiptBytes+2, mono, deadline)
-	var w shellWitness
-	if err != nil || json.Unmarshal(raw, &w) != nil || w.V != shellWitnessVersion {
-		return shellWitness{}, false
+	raw, err := readRegularBoundedBytesWithOpenDeadline(p, maxShellReceiptBytes+2, mono, deadline, func(path string) (*os.File, error) {
+		f, err := generationFileOpen(path)
+		if err == nil {
+			expected = true
+		}
+		return f, err
+	})
+	if err != nil {
+		return shellWitness{}, false, expectedShellReceiptError(p, err, expected, mono, deadline)
 	}
-	return w, true
+	var w shellWitness
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return shellWitness{}, false, err
+	}
+	if w.V != shellWitnessVersion {
+		return shellWitness{}, false, nil
+	}
+	return w, true, nil
 }
 
 func shellCallIDHash(ev Event) string {
@@ -157,10 +192,13 @@ func (r Runner) clearShellWitness(ctx context.Context, ev Event) {
 	}
 }
 
-func (r Runner) recordShellWitness(ctx context.Context, ev Event, repo gitinfo.Repo, scopeKey, execID string, gen int, status map[string]string) {
+func (r Runner) recordShellWitness(ctx context.Context, ev Event, repo gitinfo.Repo, scopeKey, execID string, gen int, status map[string]string) error {
 	m, ok := r.memory().(shellWitnessMemory)
-	if !ok || gen <= 0 || execID == "" || ctx.Err() != nil {
-		return
+	if !ok || gen <= 0 || execID == "" {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	w := shellWitness{
 		V:           shellWitnessVersion,
@@ -181,14 +219,14 @@ func (r Runner) recordShellWitness(ctx context.Context, ev Event, repo gitinfo.R
 		}
 		sort.Strings(w.BeforePaths)
 	}
-	m.saveShellWitness(ctx, w)
+	return m.saveShellWitness(ctx, w)
 }
 
-func (r Runner) takeShellWitness(ctx context.Context, ev Event) (shellWitness, bool) {
+func (r Runner) takeShellWitness(ctx context.Context, ev Event) (shellWitness, bool, error) {
 	if m, ok := r.memory().(shellWitnessMemory); ok {
 		return m.takeShellWitness(ctx, ev.Client, ev.SessionID, shellCallIDHash(ev))
 	}
-	return shellWitness{}, false
+	return shellWitness{}, false, nil
 }
 
 func (r Runner) diffIndexCached(ctx context.Context, root, treeish string) ([]string, error) {

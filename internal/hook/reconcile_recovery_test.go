@@ -190,14 +190,16 @@ func TestABudgetSpentBeforeTheReconcileRunsIsStillDegraded(t *testing.T) {
 
 func TestBeforeShellClearsSharedReceiptBeforeStartingItsBudget(t *testing.T) {
 	f := newScopeFixture(t)
-	f.r.recordShellWitness(t.Context(), f.ev, f.repo, "", "ex", 2, nil)
-	if _, ok := f.r.takeShellWitness(t.Context(), f.ev); !ok {
+	if err := f.r.recordShellWitness(t.Context(), f.ev, f.repo, "", "ex", 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := f.r.takeShellWitness(t.Context(), f.ev); !ok {
 		t.Fatal("could not seed the shared receipt")
 	}
 	f.r.shellFinished = make(chan struct{})
 	var receiptAtBudgetStart bool
 	f.r.shellTimeout = func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
-		_, receiptAtBudgetStart = f.r.takeShellWitness(parent, f.ev)
+		_, receiptAtBudgetStart, _ = f.r.takeShellWitness(parent, f.ev)
 		ctx, cancel := handTimeout(parent, budget)
 		passDeadline(ctx)
 		return ctx, cancel
@@ -209,7 +211,7 @@ func TestBeforeShellClearsSharedReceiptBeforeStartingItsBudget(t *testing.T) {
 	if stage, err := state.snapshot(); !isAllow(out) || failureText(err) != shellOverBudget {
 		t.Fatalf("output %+v, stage %q, err %v", out, stage, err)
 	}
-	if _, ok := f.r.takeShellWitness(t.Context(), f.ev); receiptAtBudgetStart || ok {
+	if _, ok, _ := f.r.takeShellWitness(t.Context(), f.ev); receiptAtBudgetStart || ok {
 		t.Fatal("a prior command's shared receipt survived the start of the shell budget")
 	}
 }

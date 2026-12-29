@@ -586,7 +586,7 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 			if err = checkEndedRegistration(state, ev, r.memory(), attempt.endedFloor, sess.Generation); err != nil {
 				return out, false, err
 			}
-			r.keepShellReceipt(ctx, ev, repo, scopeKey, *sess, taken)
+			r.keepShellReceipt(ctx, state, ev, repo, scopeKey, *sess, taken)
 		}
 	}
 	switch {
@@ -633,7 +633,7 @@ func (r Runner) reconcileScopedSession(ctx context.Context, state *runState, hub
 	if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 		return hubclient.ShellResponse{}, admitErr
 	}
-	r.keepShellReceipt(ctx, ev, repo, scopeKey, res.Session, snapshot)
+	r.keepShellReceipt(ctx, state, ev, repo, scopeKey, res.Session, snapshot)
 	return res, nil
 }
 
