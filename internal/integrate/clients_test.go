@@ -128,6 +128,26 @@ func TestKimiCanaryReadsOnlyItsOwnBlock(t *testing.T) {
 		"no event":     wrapBlock("[[hooks]]\nevent = \"Stop\"\n"),
 		"no command":   wrapBlock("[[hooks]]\nevent = \"SessionStart\"\n"),
 		"not a string": wrapBlock("[[hooks]]\nevent = \"SessionStart\"\ncommand = bare --event SessionStart\n"),
+		"wrong table case": wrapBlock(`[[Hooks]]
+event = "SessionStart"
+command = "iris hook --event SessionStart"`),
+		"wrong event key case": wrapBlock(`[[hooks]]
+Event = "SessionStart"
+command = "iris hook --event SessionStart"`),
+		"wrong command key case": wrapBlock(`[[hooks]]
+event = "SessionStart"
+Command = "iris hook --event SessionStart"`),
+		"uppercase event cannot override lowercase": wrapBlock(`[[hooks]]
+event = "Stop"
+EVENT = "SessionStart"
+command = "iris hook --event SessionStart"`),
+		"swapped commands": wrapBlock(`[[hooks]]
+event = "SessionStart"
+command = "iris hook --client kimi --event Stop"
+
+[[hooks]]
+event = "Stop"
+command = "iris hook --client kimi --event SessionStart"`),
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -141,10 +161,43 @@ func TestKimiCanaryReadsOnlyItsOwnBlock(t *testing.T) {
 	}
 }
 
+func TestKimiReadsTheLowercaseEventBesideAnUppercaseKey(t *testing.T) {
+	const command = "iris hook --event SessionStart"
+	block := wrapBlock("[[hooks]]\nevent = \"SessionStart\"\nEVENT = \"Stop\"\ncommand = " + tomlString(command))
+	if got := tomlCommand(block, "SessionStart"); got != command {
+		t.Fatalf("command %q, want %q", got, command)
+	}
+}
+
 func TestTOMLStringsRoundTrip(t *testing.T) {
-	want := "a\tb\nc\"d\\e"
-	if got := unquoteTOML(tomlString(want)); got != want {
+	want := "a\tb\nc\"d\\e --event SessionStart"
+	block := wrapBlock("[[hooks]]\nevent = \"SessionStart\"\ncommand = " + tomlString(want))
+	if got := tomlCommand(block, "SessionStart"); got != want {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestKimiMatchesTheEventArgument(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		matches bool
+	}{
+		{"iris hook\t--event PostToolUse --client kimi", true},
+		{"sh -c 'iris hook --client kimi --event PostToolUse'", true},
+		{`cmd /c "iris hook --client kimi --event PostToolUse"`, true},
+		{"iris hook --client kimi --event PostToolUse || true", true},
+		{"iris hook --client kimi --event PostToolUseFailure", false},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			block := wrapBlock("[[hooks]]\nevent = \"PostToolUse\"\ncommand = " + tomlString(tc.command))
+			want := ""
+			if tc.matches {
+				want = tc.command
+			}
+			if got := tomlCommand(block, "PostToolUse"); got != want {
+				t.Fatalf("command %q, want %q", got, want)
+			}
+		})
 	}
 }
 

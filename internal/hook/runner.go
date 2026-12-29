@@ -83,6 +83,8 @@ type Runner struct {
 	PinnedConfigDir func() (string, error)
 	Deadline        time.Duration
 	profile         *hookProfile
+	// statIndex lets a test check the reduced reconcile without touching the filesystem.
+	statIndex func(string) (os.FileInfo, error)
 	// Memory keeps each session's generation between hook processes. Nil means a file
 	// beside the token.
 	Memory Memory

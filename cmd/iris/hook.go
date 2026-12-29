@@ -23,6 +23,9 @@ var hookShellDeadline time.Duration
 // A test's child hook replaces it when the test ends the budget itself.
 var hookShellTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 
+// hookStatus lets a test's child hook observe git starting while running the real status.
+var hookStatus func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error)
+
 // hookAfter, hookLogAfter, and hookConfigAfter replace hook.Runner's deadline, failure-log, and
 // failure-config waits in tests. Nil, as in every real hook, leaves each wait at time.After.
 var (
@@ -63,6 +66,7 @@ func runHookIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		Hub:           &hubclient.Client{Config: cfg, HTTP: hubclient.HedgedClient()},
 		Deadline:      deadline,
 		ShellDeadline: hookShellDeadline,
+		Status:        hookStatus,
 	}).WithTestWaits(hookAfter, hookLogAfter, hookConfigAfter).WithTestShellTimeout(hookShellTimeout).Run()
 	// An empty write can still wait for the descriptor's write lock.
 	if len(out.Stdout) != 0 {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"maps"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -35,14 +37,41 @@ func TestALateSubmoduleLeavesTheNextHookReduced(t *testing.T) {
 	if how := os.Getenv("IRIS_CHILD_HOW"); how != "" {
 		_ = os.Setenv("IRIS_HUB_URL", os.Getenv("IRIS_CHILD_HUB_URL"))
 		_ = os.Setenv("IRIS_TOKEN_FILE", os.Getenv("IRIS_CHILD_TOKEN_FILE"))
-		// The hook itself has no deadline here, and its shell budget is long. The test ends the budget of
-		// a late one, when it closes this connection.
+		// The hook itself has no deadline here, and its shell budget is long. The test ends the budget
+		// of a late one by closing the connection that the hook opens when its full status starts.
 		hookAfter = func(time.Duration) <-chan time.Time { return nil }
 		hookShellDeadline = lateBudget
 		if how == "late" {
-			conn, ended := connectPeer("hook"), make(chan struct{})
-			go func() { _, _ = io.Copy(io.Discard, conn); close(ended) }()
+			ended := make(chan struct{})
 			hookShellTimeout = endsWith(ended)
+			hookStatus = func(ctx context.Context, root string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+				if scope != gitinfo.FullScope {
+					return gitinfo.StatusScope(ctx, root, scope, a)
+				}
+				finished := make(chan struct{})
+				go func() {
+					poll := time.NewTicker(time.Millisecond)
+					defer poll.Stop()
+					for !a.Started() {
+						select {
+						case <-finished:
+							return
+						case <-poll.C:
+						}
+					}
+					// The parent waits for this acknowledgement and for the monitor before ending the budget.
+					conn := connectPeer("hook")
+					defer func() { _ = conn.Close() }()
+					_, _ = io.Copy(io.Discard, conn)
+					close(ended)
+				}()
+				entries, err := gitinfo.StatusScope(ctx, root, scope, a)
+				close(finished)
+				if !a.Started() {
+					_ = connectPeer("full status returned without starting git").Close()
+				}
+				return entries, err
+			}
 		}
 		os.Exit(runHook([]string{"--client", "claude", "--event", os.Getenv("IRIS_CHILD_EVENT")}))
 	}

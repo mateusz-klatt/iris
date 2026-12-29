@@ -271,7 +271,11 @@ func (r Runner) reducedDue(ctx context.Context, ev Event, repo gitinfo.Repo, sta
 	// Without an index file there is no generation to read; git would take it as empty, and
 	// the reduced snapshot does not rest on that.
 	index := filepath.Join(repo.GitDir, "index")
-	if _, err := os.Stat(index); err != nil {
+	stat := r.statIndex
+	if stat == nil {
+		stat = os.Stat
+	}
+	if _, err := stat(index); err != nil {
 		return false
 	}
 	key := worktreeKey(repo)

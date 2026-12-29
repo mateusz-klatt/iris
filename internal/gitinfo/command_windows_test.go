@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -21,10 +22,11 @@ import (
 // it could never leave again. Gits that other tests stopped don't count.
 func tieForTest(t *testing.T) {
 	t.Helper()
-	assign := assignToJob
+	assign, unfinished := assignToJob, tied.unfinished
 	t.Cleanup(func() {
 		_ = windows.CloseHandle(tied.job)
 		tied.job, assignToJob = 0, assign
+		tied.unfinished = unfinished
 	})
 	tied.unfinished = 0
 	assignToJob = func(_, process windows.Handle) error {
@@ -134,8 +136,9 @@ func (w *firstWrite) Write(p []byte) (int, error) {
 
 // Most programs find cmd\git.exe, a launcher. At its deadline wait stops it, here without os/exec,
 // whose own goroutine can come too late. The real git behind it waits for more input and still has the
-// pipe for its output, but wait returns, and that git stays unfinished. A hook waits like this for a
-// full status that it tries, and has to keep to its budget.
+// pipe for its output, but wait returns, and that git stays unfinished. So it is, too, where the
+// launcher had been killed before. A hook waits like this for a full status that it tries, and has to
+// keep to its budget.
 func TestNobodyWaitsForTheGitBehindAStoppedLauncher(t *testing.T) {
 	out, err := exec.Command("git", "--exec-path").Output()
 	if err != nil {
@@ -146,78 +149,166 @@ func TestNobodyWaitsForTheGitBehindAStoppedLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", launcher+string(os.PathListSeparator)+os.Getenv("PATH"))
-	root := t.TempDir()
-	if err := run(t.Context(), gitCommand(t.Context(), root, "init", "-q", "--template=")); err != nil {
-		t.Fatal(err)
-	}
-	tieForTest(t)
-	stdin, ask, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ask.Close() }() // ends the real git
-	ctx, _ := WithStopper(t.Context())
-	answer := &firstWrite{seen: make(chan struct{})}
-	git := gitCommand(ctx, root, "cat-file", "--batch-check")
-	git.Stdin, git.Stdout = stdin, answer
-	finish, err := start(ctx, git)
-	_ = stdin.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline, pass := context.WithCancel(ctx)
-	defer pass()
-	ended := make(chan error, 1)
-	go func() { ended <- wait(deadline, git) }()
-	// The real git runs once it has answered.
-	if _, err := ask.WriteString("nothing\n"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-answer.seen:
-	case err := <-ended:
-		t.Fatalf("git ended without an answer: %v", err)
-	}
-	pass()
-	select {
-	case err := <-ended:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("a stopped git ended with %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("still waits for the git behind the launcher")
-	}
-	finish()
-	expectJobLimits(t, "while that git goes on", jobEnds)
-	if _, err := ask.WriteString("something\n"); err != nil {
-		t.Fatalf("the git behind the launcher is gone, so this test shows nothing: %v", err)
+	for _, tc := range []struct {
+		name       string
+		killBefore bool
+	}{
+		{"at the deadline", false},
+		{"before it", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := run(t.Context(), gitCommand(t.Context(), root, "init", "-q", "--template=")); err != nil {
+				t.Fatal(err)
+			}
+			tieForTest(t)
+			stdin, ask, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ask.Close() }() // ends the real git
+			ctx, _ := WithStopper(t.Context())
+			answer := &firstWrite{seen: make(chan struct{})}
+			git := gitCommand(ctx, root, "cat-file", "--batch-check")
+			git.Stdin, git.Stdout = stdin, answer
+			finish, err := start(ctx, git)
+			_ = stdin.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline, pass := context.WithCancel(ctx)
+			finished := gitWaitResult(git)
+			returned := make(chan struct{})
+			var waitErr error
+			go func() {
+				defer close(returned)
+				waitErr = waitForGit(deadline, git.Cancel, finished)
+			}()
+			finish = sync.OnceFunc(finish)
+			defer func() {
+				defer finish()
+				pass()
+				_ = ask.Close()
+				select {
+				case <-returned:
+				case <-time.After(10 * time.Second):
+					t.Error("the deadline wait did not return after closing git's input")
+				}
+				// The launcher was reaped before Wait could finish copying git's output.
+				// Drain the result, if still unread, and wait for the producer to close it.
+				for {
+					select {
+					case _, ok := <-finished:
+						if !ok {
+							return
+						}
+					case <-time.After(10 * time.Second):
+						t.Error("git did not finish after its input was closed")
+						return
+					}
+				}
+			}()
+			// The real git runs once it has answered.
+			if _, err := ask.WriteString("nothing\n"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-answer.seen:
+			case <-returned:
+				t.Fatalf("git ended without an answer: %v", waitErr)
+			case <-time.After(10 * time.Second):
+				t.Fatal("git did not answer")
+			}
+			if tc.killBefore {
+				killAndWaitForReap(t, git.Process)
+			}
+			pass()
+			select {
+			case <-returned:
+				if !errors.Is(waitErr, context.Canceled) {
+					t.Fatalf("a stopped git ended with %v", waitErr)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("still waits for the git behind the launcher")
+			}
+			finish()
+			expectJobLimits(t, "while that git goes on", jobEnds)
+			if _, err := ask.WriteString("something\n"); err != nil {
+				t.Fatalf("the git behind the launcher is gone, so this test shows nothing: %v", err)
+			}
+		})
 	}
 }
 
-// A git that ended before the deadline is not late, even if its caller sees both at once.
+func killAndWaitForReap(t *testing.T, launcher *os.Process) {
+	t.Helper()
+	if err := launcher.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	limit := time.NewTimer(10 * time.Second)
+	defer limit.Stop()
+	for {
+		// Signal 0 is unsupported on Windows, but first Go checks whether Process.Wait
+		// has released the handle. Only then will Cancel definitely fail.
+		err := launcher.Signal(syscall.Signal(0))
+		if errors.Is(err, syscall.EINVAL) || errors.Is(err, os.ErrProcessDone) {
+			return
+		}
+		if !errors.Is(err, syscall.EWINDOWS) {
+			t.Fatalf("checking whether the launcher was reaped: %v", err)
+		}
+		select {
+		case <-poll.C:
+		case <-limit.C:
+			t.Fatal("the launcher was never reaped")
+		}
+	}
+}
+
+// The first select can only see the deadline. The successful result arrives before the recheck.
 func TestAGitThatEndedInTimeIsNotLate(t *testing.T) {
-	ctx, _ := WithStopper(t.Context())
-	git := gitCommand(ctx, t.TempDir(), "version")
-	var out strings.Builder
-	git.Stdout = &out
-	finish, err := start(ctx, git)
-	if err != nil {
-		t.Fatal(err)
-	}
-	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(git.Process.Pid))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = windows.CloseHandle(process) }()
-	if event, err := windows.WaitForSingleObject(process, windows.INFINITE); event != windows.WAIT_OBJECT_0 {
-		t.Fatalf("waiting for git: %#x, %v", event, err)
-	}
-	deadline, pass := context.WithCancel(ctx)
+	deadline, pass := context.WithCancel(t.Context())
 	pass()
-	err = wait(deadline, git)
-	finish()
-	if err != nil || !strings.HasPrefix(out.String(), "git version ") {
-		t.Fatalf("%q, %v", out.String(), err)
+	ended := make(chan error, 1)
+	cancelCalled := false
+	if err := waitForGit(deadline, func() error {
+		cancelCalled = true
+		ended <- nil
+		return os.ErrProcessDone
+	}, ended); err != nil || !cancelCalled {
+		t.Fatalf("a simultaneous successful result gave %v, cancel called %t", err, cancelCalled)
+	}
+}
+
+func TestWaitKeepsAGitExitErrorOnlyBeforeTheDeadline(t *testing.T) {
+	exitErr := errors.New("git exited with status 1")
+	ended := make(chan error, 1)
+	ended <- exitErr
+	if err := waitForGit(t.Context(), func() error {
+		t.Error("canceled git before the deadline")
+		return nil
+	}, ended); !errors.Is(err, exitErr) {
+		t.Fatalf("git exited before the deadline with %v, want %v", err, exitErr)
+	}
+
+	deadline, pass := context.WithCancel(t.Context())
+	pass()
+	ended <- exitErr
+	if err := waitForGit(deadline, func() error { return os.ErrProcessDone }, ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("already canceled with a buffered exit error: got %v, want %v", err, context.Canceled)
+	}
+
+	afterCancel := make(chan error, 1)
+	cancelCalled := false
+	if err := waitForGit(deadline, func() error {
+		// A successful kill can make Wait report an exit error before Cancel returns.
+		cancelCalled = true
+		afterCancel <- exitErr
+		return nil
+	}, afterCancel); !errors.Is(err, context.Canceled) || !cancelCalled || len(afterCancel) != 0 {
+		t.Fatalf("git exited after cancellation with %v, cancel called %t, %d unread results", err, cancelCalled, len(afterCancel))
 	}
 }
 
