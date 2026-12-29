@@ -3,6 +3,7 @@ package binding
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -327,9 +328,10 @@ func (r *Resolver) replaySuccession(ctx context.Context, session string, hint se
 	attempt.tried = true
 	resp, err := r.Hub.Succeed(ctx, req)
 	if err != nil {
+		retry := uncertainSuccession(err)
 		err = r.successionRefusal(err, attempt, confirmed)
 		if attempt.priorShimID != "" {
-			attempt.retry = uncertainSuccession(err)
+			attempt.retry = retry
 			if !attempt.retry {
 				attempt.refusal = err
 			}
@@ -438,6 +440,9 @@ func (r *Resolver) admitSuccessionReply(ctx context.Context, attempt *succession
 		attempt.maxEndedFloor = endedFloor
 	}
 	if isEvidenceDeadline(pubErr) {
+		// The hub already has a child. Replay can recover the same reply when
+		// a hookless predecessor cannot otherwise reattach.
+		attempt.retry = attempt.priorShimID != ""
 		return errEvidenceTimeout
 	}
 	if pubErr != nil || veto || !admitted {
@@ -476,9 +481,9 @@ func uncertainSuccession(err error) bool {
 	var refusal *hubclient.Error
 	switch {
 	case errors.As(err, &status):
-		return status.Code >= 500
+		return status.Code == http.StatusTooManyRequests || status.Code >= http.StatusInternalServerError
 	case errors.As(err, &refusal):
-		return refusal.ServerFailure()
+		return refusal.TemporaryFailure()
 	default:
 		return true
 	}

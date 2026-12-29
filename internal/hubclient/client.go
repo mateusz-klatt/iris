@@ -333,8 +333,10 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
-// ServerFailure means the HTTP answer did not give a definite domain refusal.
-func (e *Error) ServerFailure() bool { return e.status >= http.StatusInternalServerError }
+// TemporaryFailure reports an HTTP rate limit or server failure.
+func (e *Error) TemporaryFailure() bool {
+	return e.status == http.StatusTooManyRequests || e.status >= http.StatusInternalServerError
+}
 
 // HighestGeneration reads the restore floor from a registration conflict. Keep the JSON
 // number intact so fractional values and integers that overflow cannot become proof.

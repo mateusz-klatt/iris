@@ -1,7 +1,9 @@
 package binding
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
@@ -18,17 +21,20 @@ import (
 )
 
 func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
-	for _, path := range []string{"same shim", "restarted shim", "lost reply", "transient before commit", "transient server status", "structured server failure", "idle tick retry", "definite refusal"} {
+	for _, path := range []string{"same shim", "restarted shim", "lost reply", "publication lock timeout", "transient before commit", "transient server status", "structured server failure", "rate limited", "structured rate limit", "idle tick retry", "definite refusal"} {
 		t.Run(path, func(t *testing.T) {
 			h := newRestartableBindingHub(t)
 			ancestor := proc.Ancestor{PID: 24, StartMS: 200, Name: "codex"}
 			reg := store.Request{Host: "host", Client: "codex", SessionID: m2eSession, Source: "hook",
 				Cwd: t.TempDir(), ClientPID: int64(ancestor.PID), ClientPIDStartMS: ancestor.StartMS}
+			if path == "publication lock timeout" {
+				reg.Worktree, reg.RootCommit = reg.Cwd, "root"
+			}
 			first, err := h.store.Call(t.Context(), "sessions", reg)
 			if err != nil {
 				t.Fatal(err)
 			}
-			sessions, _, _ := bindingEvidenceFilesFor(t, "codex")
+			sessions, _, token := bindingEvidenceFilesFor(t, "codex")
 			sessions.SetPublicationGuards(enableResolverSuccession, func() bool { return true })
 			snap, err := sessions.InspectEvidence("codex", reg.SessionID, time.Time{}, true, false)
 			if err != nil {
@@ -66,8 +72,16 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 				t.Fatal("first succession:", err)
 			}
 			second := resolve(r, 2)
+			if path == "publication lock timeout" {
+				if _, err := h.store.Call(t.Context(), "claim", store.Request{
+					ExecutionID: second.ExecutionID, Generation: 2, Key: "claim-before-loss", Kind: "exact", Path: "claimed.go",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			h.clock.Advance(61 * time.Second)
 
+			calls := 0
 			switch path {
 			case "same shim":
 				if err := r.Heartbeat(t.Context(), "shim"); err != nil {
@@ -99,9 +113,79 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 				}
 				// A new shim can replay from G2 even though bind already finds G3.
 				r = newShim()
-			case "transient before commit", "transient server status", "structured server failure", "idle tick retry", "definite refusal":
+			case "publication lock timeout":
+				// Use a real deadline for the contended publisher. The evidence reader
+				// keeps its pinned clock for uncontended reads before dispatch.
+				publisher := hook.NewSessions(token)
+				publisher.SetPublicationGuards(r.SuccessionEnabled, r.ParentAlive)
+				r.Publisher = publisher
 				base := r.Hub.HTTP.Transport
-				calls := 0
+				var unlock func()
+				var replies []hubclient.SessionResponse
+				r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+					resp, err := base.RoundTrip(req)
+					if err != nil || req.URL.Path != "/v1/sessions/succeed/exact" {
+						return resp, err
+					}
+					body, err := io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+					var reply hubclient.SessionResponse
+					if err != nil || resp.StatusCode != http.StatusOK || json.Unmarshal(body, &reply) != nil {
+						t.Fatalf("expected successful succession response, status=%d, read error=%v", resp.StatusCode, err)
+					}
+					replies = append(replies, reply)
+					if len(replies) == 1 {
+						unlock, err = publisher.Lock(time.Second)
+						if err != nil {
+							t.Fatal(err)
+						}
+						t.Cleanup(func() {
+							if unlock != nil {
+								unlock()
+							}
+						})
+					}
+					resp.Body = io.NopCloser(bytes.NewReader(body))
+					return resp, nil
+				})
+				assertEvidenceTimeoutErr(t, r.Heartbeat(t.Context(), "shim"))
+				unlock()
+				unlock = nil
+				r.Publisher = nil
+				snap, err := sessions.InspectEvidence("codex", reg.SessionID, time.Time{}, true, false)
+				if err != nil || snap.Record.ExecutionID != second.ExecutionID || snap.Generation != 2 || len(replies) != 1 {
+					t.Fatalf("timed-out publication = %+v, %v, succeed calls = %d", snap, err, len(replies))
+				}
+				db, err := sql.Open("sqlite", h.file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = db.Close() })
+				counts := func() (children, claims, events int) {
+					t.Helper()
+					if err := db.QueryRow(`SELECT (SELECT count(*) FROM Execution WHERE prior_execution_id = ?),
+						(SELECT count(*) FROM Claim), (SELECT count(*) FROM Event)`, second.ExecutionID).Scan(&children, &claims, &events); err != nil {
+						t.Fatal(err)
+					}
+					return children, claims, events
+				}
+				children, claims, events := counts()
+				if children != 1 || claims != 1 {
+					t.Fatalf("after commit: %d children, %d claims", children, claims)
+				}
+				h.clock.Advance(time.Second)
+				r.mu.Lock()
+				rebound := r.lookupHeld(t.Context())
+				r.mu.Unlock()
+				if !rebound || len(replies) != 2 || r.bound.ExecutionID != replies[0].ExecutionID ||
+					replies[1].ExecutionID != replies[0].ExecutionID || replies[1].LeaseMS != replies[0].LeaseMS-1000 {
+					t.Fatalf("idle tick did not replay the committed child without renewing it: rebound=%t, bound=%+v, replies=%+v", rebound, r.bound, replies)
+				}
+				if gotChildren, gotClaims, gotEvents := counts(); gotChildren != children || gotClaims != claims || gotEvents != events {
+					t.Fatalf("replay changed hub state: children %d -> %d, claims %d -> %d, events %d -> %d", children, gotChildren, claims, gotClaims, events, gotEvents)
+				}
+			case "transient before commit", "transient server status", "structured server failure", "rate limited", "structured rate limit", "idle tick retry", "definite refusal":
+				base := r.Hub.HTTP.Transport
 				r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Path == "/v1/sessions/succeed/exact" {
 						calls++
@@ -114,6 +198,12 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 							}
 							if path == "structured server failure" {
 								return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"unavailable","message":"hub restarting"}}`))}, nil
+							}
+							if path == "rate limited" {
+								return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader("rate limited"))}, nil
+							}
+							if path == "structured rate limit" {
+								return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"rate_limited","message":"try again"}}`))}, nil
 							}
 							return nil, io.ErrUnexpectedEOF
 						}
@@ -154,6 +244,9 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 				}
 			}
 			third := resolve(r, 3)
+			if (path == "rate limited" || path == "structured rate limit") && calls != 2 {
+				t.Fatalf("expected one succeed request per attempt after 429, got %d calls", calls)
+			}
 			if third.Class.PriorExecutionID != second.ExecutionID || third.Class.PriorGeneration != 2 {
 				t.Fatalf("published successor lost its immediate lineage: %+v", third)
 			}
