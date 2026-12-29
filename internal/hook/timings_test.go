@@ -220,6 +220,8 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 			select {
 			case <-reached:
 				fire <- time.Now()
+			case <-time.After(2 * time.Second):
+				fire <- time.Now()
 			case <-stopFire:
 			}
 		}()
@@ -316,6 +318,8 @@ func TestHookTimingsOmittedOnSuccessAndRecordedOnFailures(t *testing.T) {
 			go func() {
 				select {
 				case <-reached:
+					fire <- time.Now()
+				case <-time.After(2 * time.Second):
 					fire <- time.Now()
 				case <-stopFire:
 				}

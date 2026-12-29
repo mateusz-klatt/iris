@@ -248,6 +248,8 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 			t.Fatal(err)
 		}
 		release := make(chan struct{})
+		entered := make(chan struct{})
+		var once sync.Once
 		defer func() { _ = ln.Close() }()
 		defer close(release)
 		go func() {
@@ -256,15 +258,32 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 				return
 			}
 			defer func() { _ = conn.Close() }()
+			// Reading the ClientHello confirms TLSHandshakeStart already ran
+			// while the handshake stays stalled before TLSHandshakeDone.
+			var b [1]byte
+			if _, err := conn.Read(b[:]); err == nil {
+				once.Do(func() { close(entered) })
+			}
 			<-release
 		}()
 		c := &Client{Config: staticConfig{url: "https://" + ln.Addr().String()}, HTTP: &http.Client{Transport: newTransport()}}
 		timings := NewTimings()
-		ctx, cancel := context.WithTimeout(WithTimings(t.Context(), timings), 60*time.Millisecond)
-		defer cancel()
-		_ = c.Do(ctx, http.MethodGet, "/v1/status", nil, nil)
+		ctx, cancel := context.WithCancel(WithTimings(t.Context(), timings))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = c.Do(ctx, http.MethodGet, "/v1/status", nil, nil)
+		}()
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			cancel()
+			t.Fatal("timed out waiting for tls handshake start")
+		}
 		snap := timings.Snapshot()
-		if snap.Phase != PhaseTLS || snap.ConnectMS == nil || snap.TLSMS == nil || snap.FirstByteMS != nil || snap.ReadMS != nil {
+		cancel()
+		<-done
+		if snap == nil || snap.Phase != PhaseTLS || snap.ConnectMS == nil || snap.TLSMS == nil || snap.FirstByteMS != nil || snap.ReadMS != nil {
 			t.Fatalf("tls snapshot = %+v", snap)
 		}
 	})
@@ -285,7 +304,7 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		defer cancel()
 		_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
 		snap := timings.Snapshot()
-		if snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.TLSMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
+		if snap == nil || snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.TLSMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
 			t.Fatalf("tls completes snapshot = %+v", snap)
 		}
 	})
@@ -306,7 +325,7 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		defer cancel()
 		_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
 		snap := timings.Snapshot()
-		if snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
+		if snap == nil || snap.Phase != PhaseFirstByte || snap.ConnectMS == nil || snap.FirstByteMS == nil || snap.ReadMS != nil {
 			t.Fatalf("first_byte snapshot = %+v", snap)
 		}
 	})
@@ -333,7 +352,7 @@ func TestRequestTimingsStallInEachPhase(t *testing.T) {
 		defer cancel()
 		_ = c.Do(ctx, http.MethodPost, "/v1/claims/touch", map[string]string{}, nil)
 		snap := timings.Snapshot()
-		if snap.Phase != PhaseRead || snap.ConnectMS == nil || snap.FirstByteMS == nil || snap.ReadMS == nil {
+		if snap == nil || snap.Phase != PhaseRead || snap.ConnectMS == nil || snap.FirstByteMS == nil || snap.ReadMS == nil {
 			t.Fatalf("read snapshot = %+v", snap)
 		}
 	})
@@ -360,7 +379,7 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 			t.Fatal("expected failure")
 		}
 		snap := timings.Snapshot()
-		if calls.Load() != 2 || snap.Attempt != 1 {
+		if snap == nil || calls.Load() != 2 || snap.Attempt != 1 {
 			t.Fatalf("calls=%d snapshot=%+v", calls.Load(), snap)
 		}
 	})
@@ -395,7 +414,7 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 		defer cancel()
 		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", SessionRequest{}, nil)
 		snap := timings.Snapshot()
-		if calls.Load() != 1 || snap.Attempt != 2 || snap.Phase != PhaseRead || snap.ReadMS == nil {
+		if snap == nil || calls.Load() != 1 || snap.Attempt != 2 || snap.Phase != PhaseRead || snap.ReadMS == nil {
 			t.Fatalf("calls=%d snapshot=%+v", calls.Load(), snap)
 		}
 	})
@@ -418,7 +437,7 @@ func TestRequestTimingsWithHedgeAndSentOnce(t *testing.T) {
 			t.Fatal("expected 502 error")
 		}
 		snap := timings.Snapshot()
-		if snap.Attempt != 1 || snap.Phase != PhaseLocal || snap.ReadMS == nil {
+		if snap == nil || snap.Attempt != 1 || snap.Phase != PhaseLocal || snap.ReadMS == nil {
 			t.Fatalf("sentOnce snapshot = %+v", snap)
 		}
 	})
@@ -441,7 +460,7 @@ func TestRequestTimingsConcurrentCallbacksDoNotRaceOrBlock(t *testing.T) {
 	}
 	wg.Wait()
 	snap := timings.Snapshot()
-	if snap.Attempt != 1 || snap.LocalMS == nil {
+	if snap == nil || snap.Attempt != 1 || snap.LocalMS == nil {
 		t.Fatalf("unexpected concurrent snapshot: %+v", snap)
 	}
 }

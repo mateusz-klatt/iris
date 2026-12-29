@@ -224,7 +224,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    byte; `read_ms` covers reading the response body). Once a response body finishes reading, `phase`
    returns to `local`. If a hook makes a second hub request (such as a shell reconcile fallback),
    `timings` describes the last request started while `local_ms` still covers all time outside
-   requests. A phase that never began is omitted, whereas a phase that began and finished in less
+   requests. When Go's HTTP/2 transport retries a request by itself inside one attempt (for example
+   after `GOAWAY` or `REFUSED_STREAM`), the recorded phases are approximate. A phase that never
+   began is omitted, whereas a phase that began and finished in less
    than a millisecond is `0`. Callbacks are tracked per attempt under a lock, and on timeout the
    snapshot uses `TryLock` so it returns immediately without waiting for any callback, lookup, or
    handshake (omitting `timings` if a lock is held). The object contains
