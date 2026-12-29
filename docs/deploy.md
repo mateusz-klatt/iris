@@ -759,7 +759,9 @@ What this way cannot do:
 - An assistant that renewed its access since the copy has to be connected again.
 - The copy has no restore marker, so the hub keeps its stream. New mail can then stay unannounced
   until newer mail arrives. The inbox and the counts show it.
-- Iris does not refuse to start the previous image on the upgraded database. Never do that.
+- Iris can start the previous image on the upgraded database. When the migrations differ,
+  use the compatible copy unless the
+  [migration 053 rollback exception](#migration-053-rollback-exception) applies.
 
 ### Git remote credentials
 
