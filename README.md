@@ -104,6 +104,31 @@ safety monitors decide whether to allow it. After an update that changes the mec
 
 Iris coordinates cooperating agents. It prevents and reports collisions; it is not a sandbox.
 
+## Server in a container (Linux)
+
+Run the hub from the signed GHCR image with a volume and token file (on a Linux server; on
+Docker Desktop the host cannot reach `--network host`):
+
+```sh
+docker run -d --name iris --network host --restart unless-stopped -v iris-data:/data \
+  ghcr.io/mateusz-klatt/iris serve --listen 127.0.0.1:7878 --db /data/iris.db \
+  --token-file /data/hub.token --public-url https://<hub> \
+  --host-self-register --connectors --connector-self-register
+```
+
+Put HTTPS in front of `127.0.0.1:7878` for other computers; Iris refuses a non-loopback
+address without TLS ([Deployment](docs/deploy.md), [connectors](docs/deploy.md#remote-connectors)).
+Create the first operator once in your terminal, then restart ([setup](docs/console-activation.md)):
+
+```sh
+docker exec -i -e IRIS_HUB_URL=http://127.0.0.1:7878 iris \
+  /iris admin --owner-token-file /data/hub.token console create USERNAME < /private/password
+docker restart iris
+```
+
+Sign in and open **Account** (**Add a computer** or **Assistants you added**). Put the `iris`
+binary on `PATH` on each machine and run `iris setup --hub https://<hub> --enroll`.
+
 ## Installing
 
 Download a matching archive from [the latest release](https://github.com/mateusz-klatt/iris/releases/latest)
