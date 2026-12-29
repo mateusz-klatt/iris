@@ -151,6 +151,10 @@ func TestRunSweepsLogsTheFirstSweepAndStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.RunSweeps(ctx, 5*time.Millisecond, log); close(done) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
 	said := func(what string) {
 		t.Helper()
 		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), what); time.Sleep(time.Millisecond) {
@@ -169,8 +173,6 @@ func TestRunSweepsLogsTheFirstSweepAndStops(t *testing.T) {
 	}
 	retentionWrite(t, s, "INSERT INTO Waiter(execution_id,repository_id,path_key,kind,expires_ms) SELECT id,repository_id,'f','exact',0 FROM Execution WHERE id=?", a.ExecutionID)
 	said("0 finished claims, 1 past waits")
-	cancel()
-	<-done
 }
 
 // A sweep that fails is reported, and the next tick tries again. One the stopping hub cuts
