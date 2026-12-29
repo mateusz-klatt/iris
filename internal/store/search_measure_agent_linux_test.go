@@ -17,11 +17,15 @@ import (
 // measureAgentLimits times one bounded step, starting at the search limiter.
 // Session lookup and authorization are outside the measurement. On an offline
 // clone we sample two busy mailboxes serially and return only combined figures.
-func measureAgentLimits(ctx context.Context, s *Store, synthetic bool) (any, error) {
-	if !synthetic {
+func measureAgentLimits(ctx context.Context, s *Store, c searchMeasureConfig) (any, error) {
+	if c.Mode == "backup" {
+		// searchFixture assigns the first c.Repos numbers to the write
+		// probes. Their mail can outnumber every mailbox in a small backup.
 		rows, err := s.readDB.QueryContext(ctx, `SELECT a.id,a.repository_id FROM Delivery d
    JOIN Agent a ON a.id=d.recipient_agent_id
-   GROUP BY d.recipient_agent_id ORDER BY count(*) DESC,d.recipient_agent_id LIMIT 2`)
+   JOIN MeasureRepo r ON r.repo=a.repository_id
+   WHERE r.n>?
+   GROUP BY d.recipient_agent_id ORDER BY count(*) DESC,d.recipient_agent_id LIMIT 2`, c.Repos)
 		if err != nil {
 			return nil, err
 		}

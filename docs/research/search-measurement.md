@@ -70,6 +70,8 @@ only. A small sample's p99 can be its maximum.
 - Compare `before_build` and `built` for the extra space. The former includes
   the scope table and baseline writes. Each size sample records the WAL before
   a truncating checkpoint and uses SQLite page counts and `dbstat` afterwards.
+  Compare `incremental`, `after_forget` and `optimized` for the two deletion
+  gaps and subsequent index optimization. All three have the same catalogs.
 - The write series cover one, two and four repository memberships. They time
   SQL callbacks, commits, lock waits and holds separately. The synthetic build
   adds two messages on opposite sides of its cursor and checks both. The
@@ -78,7 +80,10 @@ only. A small sample's p99 can be its maximum.
 - The first reopen requests eviction of the private database from the page cache.
   The kernel may ignore this hint. The second reopen uses the same file.
   Each includes a real `Store.Open`, followed by catalog loading and a scoped
-  SQL search. The return from an older writer is modeled separately by dropping
+  SQL search. On an offline clone this first search uses an isolated test
+  repository. It measures the cost of opening a populated store and querying
+  known postings. The separate agent scan samples the original mailboxes.
+  The return from an older writer is modeled separately by dropping
   indexes and resetting their flags in one transaction. This is a cost estimate
   for the proposed design. It does not implement a production feature epoch.
 - The vacuum checks compare every message ID and row number before and after
@@ -88,10 +93,14 @@ only. A small sample's p99 can be its maximum.
   identity preservation for every future SQLite version or every term.
 - The synthetic mutation series measures the index work for delivery handover
   and forgetting a message, then repository merge and destination rebuilding.
+  It runs after optimization and uses the selected batch limit for the rebuild.
+  The `after_merge` size and the following invalidation cover one fewer catalog.
   On schema 51 a local model of the scope triggers supports the exercised
   operations. The experiment leaves the migration version unchanged.
 - The separate agent scan uses the actual search limiter, read snapshot and
   private in-memory index. It omits session lookup. A synthetic mailbox has
   100, 1,000, 5,000 or 20,000 messages with 128-byte or 16 KiB bodies.
   The report samples Go heap usage and checks the 1,000-message and 4 MiB
-  bounds. Offline scans use up to two busy mailboxes and report combined counts.
+  bounds. Offline scans exclude the test repositories and report combined
+  counts for up to two mailboxes with the most remaining deliveries. With no
+  eligible mailbox, `agent_search` is an empty array.

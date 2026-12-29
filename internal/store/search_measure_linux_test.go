@@ -314,11 +314,8 @@ func runSearchMeasurement(ctx context.Context, c searchMeasureConfig, r map[stri
 	if r["backup"], err = searchBackupChecks(ctx, s, path); err != nil {
 		return "vacuum", err
 	}
-	if synthetic {
-		if r["mutations"], err = measureMutations(ctx, s); err != nil {
-			return "mutations", err
-		}
-	}
+	// Only the two deletion gaps separate these sizes from incremental.
+	// Merging repositories changes the number and contents of the indexes.
 	if r["after_forget"], err = searchSize(ctx, s, path); err != nil {
 		return "after forget", err
 	}
@@ -328,11 +325,19 @@ func runSearchMeasurement(ctx context.Context, c searchMeasureConfig, r map[stri
 	if r["optimized"], err = searchSize(ctx, s, path); err != nil {
 		return "optimized", err
 	}
+	if synthetic {
+		if r["mutations"], err = measureMutations(ctx, s, c.Batch); err != nil {
+			return "mutations", err
+		}
+		if r["after_merge"], err = searchSize(ctx, s, path); err != nil {
+			return "after merge", err
+		}
+	}
 	if r["invalidation"], err = measureDrop(ctx, s); err != nil {
 		return "invalidation", err
 	}
 	if c.Agents {
-		if r["agent_search"], err = measureAgentLimits(ctx, s, synthetic); err != nil {
+		if r["agent_search"], err = measureAgentLimits(ctx, s, c); err != nil {
 			return "agent search", err
 		}
 	}

@@ -152,7 +152,7 @@ func measureArrival(ctx context.Context, s *Store, behind bool) error {
 
 // Exercise only the index-relevant part of a handover and forget on an
 // unacknowledged, single-recipient delivery. This is a synthetic-only probe.
-func measureMutations(ctx context.Context, s *Store) (any, error) {
+func measureMutations(ctx context.Context, s *Store, batch int) (any, error) {
 	const token = "measurehandover"
 	const merged = "measuremerge"
 	if _, err := measureWrite(ctx, s, func(t *transaction) error {
@@ -226,7 +226,7 @@ func measureMutations(ctx context.Context, s *Store) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rebuild, err := measureFillRepo(ctx, s, 3, 500)
+	rebuild, err := measureFillRepo(ctx, s, 3, batch)
 	if err != nil {
 		return nil, err
 	}
