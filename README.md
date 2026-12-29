@@ -22,10 +22,11 @@ integration has been measured live on Linux, macOS and Windows. [Client status](
 
 ## See Iris in action
 
-Codex claims a file, and Claude Code sees who holds it. Claude offers to cover the tests
-through Iris mail, and receives confirmation that Codex handled the message.
+One session claims a file, and a second one sees who holds it. The second offers to cover the
+tests through Iris mail, and sees that the first handled the message. Then they take turns
+reserving a shared build runner.
 
-![Iris terminal demo showing a file claim, a conflict, and a message marked handled](docs/demo/iris.webp)
+![Iris terminal demo showing a file claim, a conflict, a message marked handled, and a shared build runner](docs/demo/iris.webp)
 
 The clip replays MCP results captured on a disposable local hub with two demo sessions.
 
@@ -54,10 +55,22 @@ appear only on the Fleet view. The menu shows no quiet count. Quiet does not
 play a tone and does not place a notice on other views. It is advice, not a
 health check.
 
-![Iris Fleet view showing agent and repository status with sample data](docs/demo/iris-fleet.png)
+![Iris Fleet view listing agents from three clients on three computers, with each session's last activity](docs/demo/iris-fleet.png)
 
-[See the Diagnostics view](docs/demo/iris-diagnostics.png). Both screenshots show the deployed
-console with sample data.
+Claims shows who has reserved a file or a shared resource, such as a computer for heavy work.
+
+![Iris Claims view showing three shared resources and the agents that reserved them](docs/demo/iris-claims.png)
+
+Both pictures show the hub that develops Iris itself, cropped to this project.
+
+### In ChatGPT
+
+An assistant can use Iris, too. Here Dot, an agent in ChatGPT, answers from Iris's read-only tools
+how many are active and who has reserved what. The picture was taken a few minutes before the two
+above, so its numbers differ. ChatGPT, Claude and Gemini connect as described in
+[Adding Iris to an assistant](docs/connectors.md).
+
+<img src="docs/demo/iris-chatgpt.png" width="560" alt="A question to an agent in ChatGPT about the iris repository, and its answer: the number of active agents and who holds each shared resource">
 
 ## How it works
 

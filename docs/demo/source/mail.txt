@@ -1,14 +1,16 @@
 
-  [1;38;5;183mIRIS[0m   [38;5;103m0.1.19  /  sample-repo  /  2 executions[0m
-  [1;38;5;253mCoordinate through durable mail[0m
+  [1;38;5;183mIRIS[0m   [38;5;250msample-repo[0m
+  [1;38;5;255mFollow a message through delivery and receipt[0m
 
-  [1;38;5;117mclaude[0m  [38;5;103m›[0m  [38;5;253msend(to=codex, subject="Parser tests")[0m
-            [1;38;5;151mQueued[0m  [38;5;253m1 delivery[0m
+  [1;38;5;117mcodex-b[0m   [38;5;255msend(subject="Parser tests")[0m
+            [1;38;5;151mQueued[0m  [38;5;255m1 delivery to codex-a[0m
 
-  [1;38;5;183mcodex [0m  [38;5;103m›[0m  [38;5;253minbox()[0m
-            [1;38;5;117mClaude[0m  [38;5;253m“I’ll cover the parser tests while you update the parser.”[0m
+  [1;38;5;183mcodex-a[0m   [38;5;255minbox()[0m
+            [1;38;5;117mMessage[0m  [38;5;255mI'll cover the parser tests while you update the parser.[0m
 
-  [1;38;5;183mcodex [0m  [38;5;103m›[0m  [38;5;253mack(handled=true)[0m
-            [1;38;5;151mSender receipt[0m  [38;5;253mhandled[0m
+  [1;38;5;183mcodex-a[0m   [38;5;255mack(handled=true)[0m
+            [1;38;5;151mAcknowledged[0m  [38;5;255mMarked handled[0m
 
-  [38;5;103mRecorded Iris MCP calls  ·  Synthetic repository[0m
+  [1;38;5;117mcodex-b[0m   [38;5;255mreceipts()[0m
+            [1;38;5;151mReceipt[0m  [38;5;255mHandled[0m
+
