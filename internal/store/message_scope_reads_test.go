@@ -15,6 +15,9 @@ func TestMessageScopeMemberReadsDeduplicateAndFollowLiveGrants(t *testing.T) {
 		RepositoryID: f.repoA, Key: "scope-union", To: []string{f.agentB},
 		People: []string{f.reader.ID}, Body: term + " cross-repository message",
 	})
+	if err := f.s.BuildRepositorySearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	messageID := sent["message_id"].(string)
 	threadID := sent["thread_id"].(string)
 	search := Request{Q: term, Limit: 1}

@@ -18,8 +18,6 @@ func repositorySearchNames(id int64) (table, view string) {
 }
 
 // buildRepositorySearchBatch builds at most one batch on the existing writer.
-// The console still uses its existing search. This builder does not start a
-// worker or route requests to an index.
 func (s *Store) buildRepositorySearchBatch(ctx context.Context, repo string) (bool, error) {
 	var ready bool
 	err := s.transact(ctx, func(t *transaction) error {
@@ -34,15 +32,10 @@ func (s *Store) buildRepositorySearchBatch(ctx context.Context, repo string) (bo
 				ready = true
 				return nil
 			}
-			if err = t.enableRepositorySearch(); err != nil {
-				return err
-			}
 			if id, err = t.createRepositorySearchIndex(repo); err != nil {
 				return err
 			}
 		} else if err != nil {
-			return err
-		} else if err = t.enableRepositorySearch(); err != nil {
 			return err
 		}
 		if ready {
@@ -52,25 +45,6 @@ func (s *Store) buildRepositorySearchBatch(ctx context.Context, repo string) (bo
 		return err
 	})
 	return ready && err == nil, err
-}
-
-func (t *transaction) enableRepositorySearch() error {
-	if t.s.repositorySearchActive {
-		return nil
-	}
-	// This phase can initialize a fresh catalog. A catalog maintained in
-	// another boot must go through the later rebuild lifecycle first.
-	var epoch int64
-	err := t.row(`UPDATE FeatureEpoch SET boot_epoch=(SELECT boot_epoch FROM Meta WHERE id=1)
- WHERE feature='repository_search' AND (boot_epoch=(SELECT boot_epoch FROM Meta WHERE id=1)
- OR (NOT EXISTS(SELECT 1 FROM RepositorySearchIndex)
- AND NOT EXISTS(SELECT 1 FROM RepositorySearchDrop) AND NOT EXISTS(SELECT 1 FROM RepositorySearchChange)))
- RETURNING boot_epoch`).Scan(&epoch)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fail("unavailable", "repository search needs to rebuild")
-	}
-	t.repositorySearchEnabled = err == nil
-	return err
 }
 
 func (t *transaction) createRepositorySearchIndex(repo string) (int64, error) {

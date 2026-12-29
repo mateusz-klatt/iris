@@ -153,8 +153,9 @@ bounded reverse rowid walk.
 
 Operators see all mail, so they keep the shared index and relevance.
 
-The catalog and writer can be exercised on a disposable database before search routing and
-startup invalidation are enabled.
+Startup reconciles the feature epoch and restore marker in one transaction, a background
+builder drains pending batches without waking mail streams, and member and connector searches
+route exclusively through ready per-repository indexes.
 
 ### Upgrade, rollback and return
 
@@ -195,7 +196,12 @@ startup invalidation are enabled.
 - **Equal time.** All callers share one process, disk and cache. A patient caller may still learn that the
   hub is busy. The promise is that the work of a search doesn't depend on what hidden mail says.
 - **The size of the hub.** The message table and the database grow with everybody's mail.
+- **Shared tree depth.** The depth of a shared B-tree depends on all mail, hidden mail too, so a lookup
+  can cost a page more.
 - **Mail that a caller may see.** A member can search everything in a repository that they may read.
+- **Deleted index pages.** Forgetting a message removes it from search, but remains of single
+  words can stay in old FTS5 index pages, the WAL and retained backups until FTS5 merges its pages
+  or the backup is deleted, so `forget` is not physical erasure.
 - **Operators and the owner** see all mail, so nothing is hidden from them.
 - **One session as two agents (resolved in slice 2, migration `051`).** The second slice derives a
   per-agent UUIDv8 stream ID from `(hub stream, agent id)`. Moving a session to another agent

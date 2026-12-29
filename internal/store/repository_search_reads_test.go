@@ -148,10 +148,21 @@ func TestRepositorySearchReadsRouteOnlyGrantedIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// After a restart before startup reconciliation, stale epoch marks the catalog unavailable.
+	// Clean restart keeps the ready catalog searchable; a stale or missing epoch marks it unavailable.
 	reopened := restart(t, f.s, f.file, f.clock)
 	f.s = reopened
-	reopened.setRepositorySearchReads(true)
+	afterRestart := accountRead(t, reopened, f.person, "ui_message_search", Request{Q: "cobalt"})["results"].([]map[string]any)
+	if len(afterRestart) != 1 || afterRestart[0]["message_id"] != visibleMsg {
+		t.Fatalf("clean restart lost ready search hit: %v", afterRestart)
+	}
+	if _, err := reopened.db.Exec("UPDATE FeatureEpoch SET boot_epoch=boot_epoch-1 WHERE feature='repository_search'"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = reopened.CallConsole(t.Context(), f.person, "ui_message_search", Request{Q: "cobalt"})
+	consoleError(t, err, "unavailable")
+	if _, err := reopened.db.Exec("DELETE FROM FeatureEpoch WHERE feature='repository_search'"); err != nil {
+		t.Fatal(err)
+	}
 	_, err = reopened.CallConsole(t.Context(), f.person, "ui_message_search", Request{Q: "cobalt"})
 	consoleError(t, err, "unavailable")
 }

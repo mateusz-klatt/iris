@@ -574,10 +574,16 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		if err := t.repairEventNumbers(); err != nil {
 			return err
 		}
+		if err := t.reconcileRepositorySearch(s.restored); err != nil {
+			return err
+		}
 		if _, err := t.exec("UPDATE Meta SET boot_epoch=boot_epoch+1 WHERE id=1"); err != nil {
 			return err
 		}
 		if err := t.saveEventNumbersEpoch(); err != nil {
+			return err
+		}
+		if err := t.saveRepositorySearchEpoch(); err != nil {
 			return err
 		}
 		// The connector clock floor survives restarts, so a clock that went back while the hub
@@ -618,6 +624,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		_ = s.Close()
 		return nil, err
 	}
+	s.setRepositorySearchReads(true)
 	return s, nil
 }
 func readOnlyDSN(abs string) string {
