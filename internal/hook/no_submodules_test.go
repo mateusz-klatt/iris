@@ -142,18 +142,16 @@ func TestLookingForSubmodulesMakesNoBreaker(t *testing.T) {
 	}
 }
 
-// A trip while a command runs loses nothing where there are no submodules, here with a real hub and
-// real git: the snapshot after the command is compared with the one before it. With a submodule the
-// scope changes. The snapshot then only sets a new baseline, and the command's file is not claimed
-// (ADR 018 decision 2).
-func TestATripDuringACommandLosesNothingWithoutSubmodules(t *testing.T) {
+// A breaker trip during a command keeps its after snapshot full. With a submodule, the
+// full status sees its tracked edit as an edit at the submodule path.
+func TestATripDuringACommandKeepsItsFullSnapshot(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		submodule bool
 		claimed   []string
 	}{
 		{"without submodules", false, []string{"new.txt"}},
-		{"with a submodule", true, nil},
+		{"with a submodule", true, []string{"new.txt", "submod"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			super, client, url := realScope(t)
@@ -184,9 +182,16 @@ func TestATripDuringACommandLosesNothingWithoutSubmodules(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(super, "new.txt"), []byte("new\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if tc.submodule {
+				if err := os.WriteFile(filepath.Join(super, "submod", "inner.txt"), []byte("changed\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeReduced, NextFullMS: time.Now().Add(time.Minute).UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
 			hook(KindPostTool)
-			if claimed := claimedIn(t, client, scopeRemote, ""); !slices.Equal(claimed, tc.claimed) {
+			claimed := claimedIn(t, client, scopeRemote, "")
+			slices.Sort(claimed)
+			if !slices.Equal(claimed, tc.claimed) {
 				t.Fatalf("claimed %v, want %v", claimed, tc.claimed)
 			}
 		})

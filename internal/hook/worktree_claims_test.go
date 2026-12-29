@@ -59,6 +59,7 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 	client := &hubclient.Client{Config: hubURL(srv.URL)}
+	memory := newFileMemory(t)
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude", "PreToolUse-write.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +82,7 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 		}
 		return (Runner{
 			ClientName: "claude", EventName: "PreToolUse", Stdin: bytes.NewReader(body),
-			Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return host },
+			Getenv: func(string) string { return "" }, Hub: client, Memory: memory, Host: func() string { return host },
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never, lockClock: stands,
 		}).Run()
 	}
@@ -183,7 +184,7 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 		}
 		return (Runner{
 			ClientName: "claude", EventName: event, Stdin: bytes.NewReader(body), ShellDeadline: time.Minute,
-			Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return host },
+			Getenv: func(string) string { return "" }, Hub: client, Memory: memory, Host: func() string { return host },
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never, lockClock: stands,
 		}).Run()
 	}
@@ -216,7 +217,7 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 	}
 	ended := (Runner{
 		ClientName: "claude", EventName: "SessionEnd", Stdin: bytes.NewReader(endBody),
-		Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return host },
+		Getenv: func(string) string { return "" }, Hub: client, Memory: memory, Host: func() string { return host },
 		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never, lockClock: stands,
 	}).Run()
 	assertAllow(t, ClientClaude, ended)

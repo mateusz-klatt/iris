@@ -13,3 +13,7 @@ func replaceSessionFileDeadline(oldpath, newpath string, deadline time.Time, _ b
 	}
 	return os.Rename(oldpath, newpath)
 }
+
+func takeSessionFileDeadline(oldpath, newpath string, deadline time.Time, now func() time.Time) error {
+	return replaceSessionFileDeadline(oldpath, newpath, deadline, false, now, nil)
+}

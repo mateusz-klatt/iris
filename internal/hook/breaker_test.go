@@ -107,7 +107,7 @@ func (f *scopeFixture) breaker() (breaker, bool) { return f.m.Breaker(f.key()) }
 
 // reducedDue is whether a hook before a command would run reduced in repo now.
 func (f *scopeFixture) reducedDue(repo gitinfo.Repo) bool {
-	return f.r.reducedDue(context.Background(), Event{Kind: KindPreTool}, repo, &runState{}, &shellRun{})
+	return f.r.reducedDue(context.Background(), Event{Kind: KindPreTool}, repo, &runState{}, &shellRun{}, false)
 }
 
 // waiting is the breaker of a reduced worktree whose cooldown is over, and where hooks have found the
@@ -1900,8 +1900,8 @@ func realScope(t *testing.T) (super string, client *hubclient.Client, url string
 
 // A reduced reconcile against a real hub and real git. The snapshot goes on the scoped route with
 // the submodule set; a tracked edit inside the submodule is left out, as reduced scope says, and
-// an edit beside it is still seen. A proof repaired after a lost answer keeps the Execution, so
-// the next snapshot compares with the reduced baseline it already had (ADR 018).
+// an edit beside it is still seen. Repair remembers the new proof after a lost answer. A fresh
+// command can then compare against its own reduced baseline.
 func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 	super, client, url := realScope(t)
 	ctx := context.Background()
@@ -1909,7 +1909,7 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = client.Touch(ctx, hubclient.TouchRequest{ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "held", Paths: []string{"shared.txt", "submod", "later.txt"}}); err != nil {
+	if _, err = client.Touch(ctx, hubclient.TouchRequest{ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "held", Paths: []string{"shared.txt", "submod", "later.txt", "followup.txt"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1971,9 +1971,18 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 	if out = r.reconcile(ctx, ev, &runState{}); !isAllow(out) || m.Recall(string(ev.Client), ev.SessionID) != baseline.Session.Generation {
 		t.Fatalf("repair: proof %d: %s", m.Recall(string(ev.Client), ev.SessionID), out.Stdout)
 	}
-	// The Execution kept its reduced baseline, so the edit is still attributed.
+	// The new Execution's baseline exists, but this hook has no receipt from it.
+	if out = r.reconcile(ctx, ev, &runState{}); !isAllow(out) {
+		t.Fatalf("unpaired hook after proof repair: %s", out.Stdout)
+	}
+	ev.Kind = KindPreTool
+	if out = r.reconcile(ctx, ev, &runState{}); !isAllow(out) {
+		t.Fatalf("new before hook after proof repair: %s", out.Stdout)
+	}
+	write("followup.txt", "made after a matching before snapshot\n")
+	ev.Kind = KindPostTool
 	out = r.reconcile(ctx, ev, &runState{})
-	if text := string(out.Stdout); !strings.Contains(text, "later.txt") || strings.Contains(text, "shared.txt") {
+	if text := string(out.Stdout); !strings.Contains(text, "followup.txt") || strings.Contains(text, "later.txt") || strings.Contains(text, "shared.txt") {
 		t.Fatalf("after the repair: %s", text)
 	}
 }
@@ -2055,7 +2064,9 @@ func TestScopedShellRegistrationUsesStrictEndFloor(t *testing.T) {
 			r := Runner{Memory: m}
 			ev := Event{Client: ClientClaude, SessionID: "s", Kind: KindPreTool, CWD: "/repo"}
 			state := &runState{}
-			_, err := r.reconcileScopedSession(context.Background(), state, hub, ev, gitinfo.Repo{Worktree: "/repo"}, "before", map[string]string{}, hubclient.Scope{Mode: "dirty"})
+			ctx := context.Background()
+			call := shellCall{attempt: r.newRegistrationAttempt(ctx, state, ev, "shell session")}
+			_, err := r.reconcileScopedSession(ctx, state, hub, ev, gitinfo.Repo{Worktree: "/repo"}, map[string]string{}, hubclient.Scope{Mode: "dirty"}, "dirty:", call)
 			if len(hub.scopedOneCall) != 1 {
 				t.Fatalf("scoped registrations = %+v", hub.scopedOneCall)
 			}
