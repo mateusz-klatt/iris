@@ -82,9 +82,11 @@ Each 1.x and 2.x release's notes name the exact rollback target and its image di
 versions before and after the upgrade, and which procedure to use.
 
 - **Image-only rollback.** Use this procedure only if the migration files match and the previous
-  hub can safely use the live state left by the upgrade. Start the previous image with the live
-  database. This prepares no copy and keeps writes made since the upgrade, subject to normal
-  startup recovery and retention.
+  hub can safely use the live state left by the upgrade, or if the release notes explicitly name
+  that rollback target as verified for an additive migration (as [docs/deploy.md](deploy.md) records
+  for migrations 025 and 051; otherwise restore the pre-deploy backup, which always remains the
+  primary rollback path). Start the previous image with the live database. This prepares no copy and
+  keeps writes made since the upgrade, subject to normal startup recovery and retention.
 - **Rollback with a backup restore.** Rehearse with the target version. Stop the hub and prepare
   a marked copy of the compatible pre-deploy backup before starting the previous image. Back up the
   current database to a separate place before replacing it.
