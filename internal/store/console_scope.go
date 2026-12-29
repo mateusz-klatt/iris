@@ -11,13 +11,19 @@ func (t *transaction) repositoryVisibleSQL(column string) (string, []any) {
 	return `EXISTS(SELECT 1 FROM ConsoleRepositoryAccess cg WHERE cg.account_id=? AND cg.repository_id=` + column + ` AND cg.mode IN ('ro','rw'))`, []any{t.console.ID}
 }
 
-// visibleIn combines ADR 004's per-message envelope with the account predicate;
-// a reply or a shared thread identifier never widens the repository grant.
+// visibleIn applies the current repository grants to ADR 048's per-message scope.
+// A message counts once even when the reader can see it through several repositories.
 func (t *transaction) visibleIn(alias, repo string) (string, []any) {
-	filter, filterArgs := visibleIn(alias, repo)
-	origin, originArgs := t.repositoryVisibleSQL(alias + ".repository_id")
-	recipient, recipientArgs := t.repositoryVisibleSQL("av.repository_id")
-	return "(" + filter + ") AND (" + origin + " OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=" + alias + ".id AND " + recipient + "))", append(append(filterArgs, originArgs...), recipientArgs...)
+	if repo == "" && (t.console == nil || t.console.Role == "operator") {
+		return "1=1", nil
+	}
+	grant, args := t.repositoryVisibleSQL("msg_scope.repository_id")
+	filter := "EXISTS(SELECT 1 FROM MessageScope msg_scope WHERE msg_scope.message_id=" + alias + ".id AND " + grant
+	if repo != "" {
+		filter += " AND msg_scope.repository_id=?"
+		args = append(args, repo)
+	}
+	return filter + ")", args
 }
 
 // recipientVisibleSQL limits a message's delivery states to the recipients that the account can

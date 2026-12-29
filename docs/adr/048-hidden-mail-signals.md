@@ -1,10 +1,9 @@
 # ADR 048: Search and event numbers that don't reveal hidden mail
 
-Status: Accepted. The first three slices are built: the overview's number, the per-agent event numbers
-and derived streams (migration `051`), and the agents' own search (PR #970). On 2026-12-28 the owner
-[postponed slices four and five](https://github.com/mateusz-klatt/iris/issues/676#issuecomment-8153901595) until
-members who aren't operators use the console with mail that is hidden from them, or the list of threads
-gets slow. The open questions at the end are settled before the slice that needs them. This amends
+Status: Accepted. The overview's number, the per-agent event numbers (migration `051`), the agents'
+own search, and the message scope table (migration `052`) are built. The owner
+[reopened the final two slices](https://github.com/mateusz-klatt/iris/issues/676#issuecomment-8187626376)
+on 2026-12-29. Per-repository search indexes follow the measurements below. This amends
 [ADR 006](006-retention-and-restore.md) on the retention of events,
 [ADR 017](017-wake-codex-by-queue.md) on the event cursor's high-water mark and stream, and
 [ADR 011](011-agent-history.md) on pages of history.
@@ -102,7 +101,7 @@ last message it read. Proposed limit: 1,000 messages or 4 MiB of text, whichever
 by measurement. The hub runs at most two such searches at once and one for each agent. Others wait
 until their request's deadline.
 
-### 4. One table says which repository sees which message
+### 4. One table says which repository sees which message (built, migration `052`)
 
 `MessageScope` has a row for the repository that a message comes from and for each repository of its
 recipients. This is today's visibility rule, written down instead of worked out for each message. It has
@@ -224,7 +223,7 @@ Each slice is its own pull request with two readers.
 1. The overview's number (built).
 2. Event numbers for each agent (built, migration `051`, PR #967 + compat/docs PR).
 3. The agents' search (built, PR #970). It needs none of the tables below, and frees the writer lock.
-4. `MessageScope`, looked at together with the slow overview (#778), which asks the same question.
+4. `MessageScope` for envelope lookups, including the overview (#778).
 5. The repositories' indexes, after the measurement below.
 
 ## Open questions

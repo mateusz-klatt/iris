@@ -32,9 +32,9 @@ func TestEventNumbersMigrationAndNoMetaUpgrade(t *testing.T) {
  event_seq, pruned_through FROM Agent WHERE id=?`, bAgent).Scan(&version, &metaEpoch, &featEpoch, &counter, &pruned); err != nil {
 			t.Fatal(err)
 		}
-		if version != eventNumbersVersion || metaEpoch != featEpoch || counter != globalHigh || pruned != globalLow-1 {
+		if version != latestVersion || metaEpoch != featEpoch || counter != globalHigh || pruned != globalLow-1 {
 			t.Fatalf("version=%d meta=%d feat=%d counter=%d pruned=%d (want %d, equal epochs, %d, %d)",
-				version, metaEpoch, featEpoch, counter, pruned, eventNumbersVersion, globalHigh, globalLow-1)
+				version, metaEpoch, featEpoch, counter, pruned, latestVersion, globalHigh, globalLow-1)
 		}
 		// Existing events kept their global seq as agent_seq, and ConsoleRevision stayed unmoved by agent_seq writes.
 		var mismatched int

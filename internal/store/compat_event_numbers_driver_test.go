@@ -21,7 +21,7 @@ type eventNumbersSession struct {
 }
 
 // eventNumbersHandover carries the database path and session identities between this hub
-// (schema 51) and v1.0.0 during TestCompatAnOlderHubWritesAndPrunesOnSchema51.
+// (current schema) and v1.0.0 during TestCompatAnOlderHubWritesAndPrunes.
 type eventNumbersHandover struct {
 	Database      string              `json:"database"`
 	WallMS        int64               `json:"wall_ms"`
@@ -36,13 +36,13 @@ type eventNumbersHandover struct {
 	GlobalMin     int64               `json:"global_min"`
 }
 
-// TestCompatEventNumbersDriver runs inside v1.0.0's internal/store package against a schema-51
+// TestCompatEventNumbersDriver runs inside v1.0.0's internal/store package against a current-schema
 // database, writing NULL agent_seq events, pruning old rows and sweeping, so the caller can
 // verify startup repair on return (ADR 048 Test 7).
 func TestCompatEventNumbersDriver(t *testing.T) {
 	file := os.Getenv("IRIS_COMPAT_EVENT_NUMBERS_HANDOVER")
 	if file == "" {
-		t.Skip("invoked by TestCompatAnOlderHubWritesAndPrunesOnSchema51")
+		t.Skip("invoked by TestCompatAnOlderHubWritesAndPrunes")
 	}
 	raw, err := os.ReadFile(file)
 	if err != nil {

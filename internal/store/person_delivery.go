@@ -171,7 +171,7 @@ const threadPeopleSQL = `SELECT thread_id,id,username,display_name FROM (SELECT 
  FROM Message m JOIN PersonDelivery pd ON pd.message_id=m.id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
  WHERE m.thread_id IN (SELECT value FROM json_each(?3))
  AND (?2='operator' OR (?2='member' AND EXISTS(SELECT 1 FROM ConsoleRepositoryAccess w WHERE w.account_id=?1 AND w.repository_id=m.repository_id AND w.mode='rw')))
- AND (?4='' OR m.repository_id=?4 OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id AND av.repository_id=?4))
+ AND (?4='' OR EXISTS(SELECT 1 FROM MessageScope ms WHERE ms.message_id=m.id AND ms.repository_id=?4))
  GROUP BY m.thread_id,a.id) WHERE ?5<0 OR n<=?5 ORDER BY thread_id,n`
 
 // threadToYouSQL counts the reader's own deliveries in each thread. Like a read mark, it takes
