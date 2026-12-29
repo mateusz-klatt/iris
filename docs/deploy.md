@@ -265,6 +265,14 @@ To deploy release `<tag>`, in one shell on the hub's machine:
    The record names the image by its registry digest, so it identifies exactly what runs. Cosign
    and the attestation tie that digest to the release workflow's run for the tag.
 
+**First upgrade to schema `53`.** Plan one brief outage during migration. In the
+[production-copy rehearsal](adr/048-hidden-mail-signals.md#production-copy-rehearsal), a 367 MB
+database on a busy host took 18 to 24 seconds to answer. The background index build took
+roughly a minute after startup. During that build, writes took longer, individual shell
+hooks could reach their deadline, and member searches whose indexes were still building
+returned `unavailable` (HTTP 503 in the console). The database grew from 367 MB to 450 MB,
+with a further 45 MB in the WAL until checkpoint.
+
 To roll back, first decide whether the previous image may serve the public address. That depends on
 the console. Until a first cutover to named accounts has succeeded, going back to the previous image
 restores the browser authentication used before the cutover. Once a cutover has succeeded, verify
@@ -284,11 +292,13 @@ tokens, use an image that supports enforcement. Keep the enforced service settin
 marker. An older hub binary has no general startup schema-version fence. For example, a
 `v0.1.18` hub opens a schema-33 database silently and lacks retired-tombstone filtering.
 New mailbox inserts fail because its positional 7-value `INSERT INTO Agent` rejects the
-10-column table. If the migrations differ or the live state is incompatible, stop the hub and
-restore the compatible pre-deploy backup as described below. Restoring that backup loses any
-mail and state written after it was taken, so first back up the current database to a separate
-private place. If you took a [plain copy](#going-back-with-a-plain-copy) for the upgrade, use that
-instead: the tokens of the computers then stay valid.
+10-column table. For different migrations, the primary rollback path is to stop the hub
+and restore the compatible pre-deploy backup or plain copy. A healthy schema-`53` database
+has the [exception below](#migration-053-rollback-exception) for the exact rehearsed pair.
+Restoring a backup loses mail and state written after it was taken, so first back up the
+current database to a separate private place. If you took a
+[plain copy](#going-back-with-a-plain-copy) for the upgrade, use it to keep the computers'
+tokens valid.
 
 Take the commit from `$previous_version` and compare the migration files directly.
 `git diff --quiet "<previous commit>" "$commit" -- internal/store/migrations`.
@@ -297,12 +307,13 @@ Take the commit from `$previous_version` and compare the migration files directl
   the live-state and enforcement conditions above, reuse the live database. Writes made since
   the upgrade remain subject to normal startup recovery and retention. A direct upgrade from
   v0.1.13 to v0.1.14 is one example of matching migrations. Both stop at schema 28.
-- **Exit status 1:** the migrations differ. Do not start the previous image on this database. Stop
-  the hub and restore the backup as described below.
+- **Exit status 1:** the migrations differ. Restore the pre-deploy backup or plain copy by
+  default. The [migration 053 rollback exception](#migration-053-rollback-exception)
+  states the conditions for reusing a healthy schema-`53` database with `v1.9.4`.
 
-With exit status 0, put `$previous` back as the pinned image in `<host-compose>`, and replace the
-container the same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
-`$IMAGE`:
+When reusing the live database, put `$previous` back as the pinned image in
+`<host-compose>`, and replace the container the same way. Install the command-line `iris`
+from that image with step 5, using `$previous` in place of `$IMAGE`:
 
 ```sh
 docker compose -f <host-compose> up -d --no-build --pull never iris
@@ -320,10 +331,10 @@ step 1.
 
 Do not use `git log` over that range for the migration check: it also lists a migration that was added and
 later reverted within the range, as ADR 037's 029 and 030 were before v0.1.14, although the release
-trees are identical. Iris does not refuse
-an older hub on a newer database, and it is not safe there. After a migration, stop the hub and
-restore the backup from step 3, which also loses the mail and other writes made since.
-Migration 024 drops the account and assignment import ledgers. A pre-024 binary
+trees are identical. An older hub can open a newer database and fail later during use.
+When the exact pair falls outside a documented exception, stop the hub and restore the
+compatible copy from before the upgrade. Migration 024 drops the account and assignment
+import ledgers. A pre-024 binary
 can open a version-24 database because the store has no maximum-version fence;
 it fails only where it touches a dropped table. Use the matching pre-deploy
 backup for that rollback. The procedure cannot enforce the choice made by the
@@ -355,12 +366,29 @@ Migration 052 ([ADR 048](adr/048-hidden-mail-signals.md#4-one-table-says-which-r
 adds `MessageScope` and `MessageArrival`. Database triggers maintain the repository visibility
 and arrival order when v1.9.4 writes to the migrated database. The compatibility test exercises
 migration, an older writer, and return to the new store on one scratch database, using the store
-built from the pinned v1.9.4 tag. Before relying on image-only rollback, rehearse the same switch
-with the signed release image on a disposable database copy. Send mail and claim a file on the
-new image before switching. Check that v1.9.4 still blocks an overlapping claim, delivers the
-pending mail and omits the already acknowledged mail. Exercise sending, acknowledgment, forgetting
-and sweeping on v1.9.4, then check scope, arrival order and the pending inbox on the new image.
-Keep the pre-deploy backup as the primary rollback path.
+built from the pinned v1.9.4 tag. The image-only procedure below applies to a source
+database at schema `53`.
+
+#### Migration 053 rollback exception
+
+Use image-only rollback to the verified, signed `v1.9.4` release image only when all of the
+following hold.
+
+- The source release's highest migration is `053`, and the healthy live database has exactly
+  `PRAGMA user_version=53`.
+- The release notes name both pinned image digests for the rehearsed upgrade and rollback pair.
+  The same switch and return passed on a disposable copy of the hub's own database.
+- The deployment retains its pre-deploy backup, its required host-token setting and marker,
+  and its browser access boundary.
+
+In the [production-copy rehearsal](adr/048-hidden-mail-signals.md#production-copy-rehearsal),
+the published `v1.9.4` image answered in 0.9 s on schema `53`, accepted a message and passed
+SQLite `quick_check`. Returning to the new hub rebuilt the repository search indexes and
+found that message. The rehearsal also restored the schema-`51` copy separately.
+
+Use the pre-deploy backup or compatible plain copy if the live database is damaged, the
+rehearsal fails, the image pair differs, or the database or source release falls outside
+the stated schema bounds. Preserve a private backup of the current database before replacing it.
 
 What this cannot do:
 

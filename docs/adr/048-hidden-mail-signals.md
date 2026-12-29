@@ -2,7 +2,8 @@
 
 Status: Accepted. All five slices are implemented. The per-repository search indexes
 (migration `053`) merged in [#1050](https://github.com/mateusz-klatt/iris/pull/1050) on
-2026-12-29. The [rollout rehearsal](#production-copy-rehearsal) is pending. The owner
+2026-12-29. The [rollout rehearsal](#production-copy-rehearsal) passed on a disposable
+copy of the hub database. The owner
 [reopened the final two slices](https://github.com/mateusz-klatt/iris/issues/676#issuecomment-8187626376)
 on 2026-12-29. This amends
 [ADR 006](006-retention-and-restore.md) on the retention of events,
@@ -258,19 +259,29 @@ Each slice is its own pull request with two readers.
 
 ## Production-copy rehearsal
 
-Measurements on a disposable copy of the production database are pending in
-[#676](https://github.com/mateusz-klatt/iris/issues/676). A message between two repositories is
-indexed three times, counting the shared index. Record the observed results here after the
-rehearsal.
+On 2026-12-29, the rehearsal on Holzera upgraded a stopped copy of the production
+`v1.9.4` database (schema `51`, 366,784,512 bytes) with the CI image for #1050
+(`c8c0b410`, schema `53`). The rollback image was the published `v1.9.4`. The scratch hub
+had at most one CPU and a low CPU share on a host with about 5% idle CPU.
+[Production-copy report](https://github.com/mateusz-klatt/iris/issues/676#issuecomment-8197620064)
 
 | Measurement | Result |
 | --- | --- |
-| Candidate and rollback image digests, schema versions and fixture size | Pending |
-| Database size before and after the index build | Pending |
-| Total build time, longest batch writer hold, and ordinary write wait during and after the build | Pending |
-| Clean startup and startup after an older hub or marked restore | Pending |
-| Upgrade, rollback using the pre-deploy backup, and re-upgrade | Pending |
-| Shared-index integrity on the restored copy | Pending |
+| Upgrade to schema `53` until the hub answered | 17.7 s, compared with 24.0 s in an earlier attempt |
+| Search index build | 44.6 s for 24 repositories and 67,552 entries, with zero pending entries |
+| Database size and WAL | 366.8 MB to 450.1 MB, plus a 44.9 MB WAL until the next checkpoint |
+| Client-observed writes during the build | 120 writes, median 108 ms, maximum 1,436 ms, zero failures |
+| Client-observed writes after the build | 20 writes, median 29 ms, maximum 114 ms |
+| Image-only rollback to `v1.9.4` on schema `53` | Answered in 0.9 s, accepted a message and passed SQLite `quick_check` |
+| Re-upgrade after the older hub | Answered in 4.0 s and rebuilt all indexes in 41.0 s. Member search found the message written by `v1.9.4`. |
+| Rollback using the pre-deploy copy | Restored schema `51` and passed SQLite `quick_check`. Shared FTS index integrity was not separately measured. |
+| Clean restart or marked restore startup | Startup time was not reported for those cases. |
+| Longest writer lock hold for one batch | Not measured on the production copy. The synthetic 250-row prototype on WSL ext4 reached 42.9 ms. [Synthetic report](https://github.com/mateusz-klatt/iris/issues/676#issuecomment-8190800464) |
+
+A message between two repositories is indexed three times, counting the shared index. The
+release notes record the signed source and rollback image digests separately from the CI
+rehearsal artifact. Apply the exact-pair conditions in the
+[deployment runbook](../deploy.md#migration-053-rollback-exception).
 
 ## Open questions
 
