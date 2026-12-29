@@ -271,3 +271,37 @@ func TestRepositorySearchExcerpts(t *testing.T) {
 		t.Fatalf("unexpected result after last hit: %v", rows.Err())
 	}
 }
+
+// The member sees the question through one grant and the reply through
+// another. Only the question matches, and only the reply names the reviewer.
+func TestRepositorySearchParticipantInAnotherRepository(t *testing.T) {
+	s, writer, writers, _, reviewers := crossRepo(t)
+	relay, bridge := thirdReadRepository(t, s, "bridge")
+	left, right := writers["repository_id"].(string), reviewers["repository_id"].(string)
+	clock := s.clock.(*fakeClock)
+	question := sendSearchHit(t, s, writer, agentName(bridge), "question")
+	clock.advance(time.Millisecond)
+	other := sendSearchHit(t, s, writer, agentName(bridge), "unrelated")
+	clock.advance(time.Millisecond)
+	historySend(t, s, relay, agentName(reviewers), "reply", question.message, "Answer", "I agree")
+	buildReadyRepositorySearch(t, s, left)
+	buildReadyRepositorySearch(t, s, right)
+
+	member := createTestConsoleAccount(t, s, "Reviewer", "member")
+	giveReadGrant(t, s, member, left, "ro")
+	giveReadGrant(t, s, member, right, "ro")
+	p := readConsolePrincipal(t, s, member)
+	// The reply lifts this thread only when the view includes both grants.
+	r := Request{Q: "quartz", Limit: 2}
+	checkSearchPage(t, s, p, "ui_threads", r, question, other)
+	r.RepositoryID = left
+	checkSearchPage(t, s, p, "ui_threads", r, other, question)
+	for _, op := range []string{"ui_message_search", "ui_threads"} {
+		r := Request{Q: "quartz", Agent: agentName(reviewers), Limit: 1}
+		checkSearchPage(t, s, p, op, r, question)
+		for _, repo := range []string{left, right} {
+			r.RepositoryID = repo
+			checkSearchPage(t, s, p, op, r)
+		}
+	}
+}
