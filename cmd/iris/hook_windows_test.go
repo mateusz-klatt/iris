@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,7 +156,11 @@ func acceptPeers(t *testing.T, listener net.Listener, child *hookChild, roles ..
 			}
 		}
 		_ = conn.SetReadDeadline(time.Time{})
-		peers[strings.TrimSpace(role)] = conn
+		role = strings.TrimSpace(role)
+		if !slices.Contains(roles, role) {
+			t.Fatalf("unexpected peer %q, want %v\n%s", role, roles, child.end())
+		}
+		peers[role] = conn
 	}
 	for _, role := range roles {
 		if peers[role] == nil {

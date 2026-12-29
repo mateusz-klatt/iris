@@ -17,11 +17,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
@@ -440,16 +442,16 @@ func TestATryIsMadeOnlyWhereItCostsNoSnapshot(t *testing.T) {
 		{name: "before a command", setup: func(f *scopeFixture) { f.ev.Kind = KindPreTool }, calls: sent, want: untouched},
 		{name: "within the cooldown", setup: func(f *scopeFixture) { f.reduced(time.Millisecond) }, calls: sent, want: untouched},
 		{name: "more than half of the budget left", own: half + time.Minute, calls: tried, want: booked},
-		{name: "less than half of the budget left", own: half, calls: sent, want: waiting},
+		{name: "less than half of the budget left", own: half - time.Minute, calls: sent, want: waiting},
 		{name: "less than half of the budget left, though the hook itself has more", setup: func(f *scopeFixture) {
 			f.r.shellTimeout = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-				return handTimeout(parent, d/2)
+				return handTimeout(parent, d/2-time.Minute)
 			}
 		}, own: 2 * time.Hour, calls: sent, want: waiting},
-		{name: "less than half of the budget left, as for a hook before it", setup: func(f *scopeFixture) { f.waiting(time.Minute) }, own: half, calls: sent, want: untouched},
-		{name: "less than half of the budget left, as for all hooks for ten minutes", setup: func(f *scopeFixture) { f.waiting(breakerCap) }, own: half, calls: sent, want: untouched},
+		{name: "less than half of the budget left, as for a hook before it", setup: func(f *scopeFixture) { f.waiting(time.Minute) }, own: half - time.Minute, calls: sent, want: untouched},
+		{name: "less than half of the budget left, as for all hooks for ten minutes", setup: func(f *scopeFixture) { f.waiting(breakerCap) }, own: half - time.Minute, calls: sent, want: untouched},
 		{name: "enough time at last", setup: func(f *scopeFixture) { f.waiting(breakerCap) }, calls: tried, want: booked},
-		{name: "less than half of the budget left, and a hook before it whose clock was ahead", setup: func(f *scopeFixture) { f.waiting(-time.Hour) }, own: half, calls: sent, want: waiting},
+		{name: "less than half of the budget left, and a hook before it whose clock was ahead", setup: func(f *scopeFixture) { f.waiting(-time.Hour) }, own: half - time.Minute, calls: sent, want: waiting},
 		// Without this try a worktree with too many submodules would never get out of reduced scope.
 		{name: "a snapshot that could not be taken", setup: func(f *scopeFixture) {
 			f.r.Gitlinks = func(context.Context, string) ([]string, error) { return nil, errors.New("too many") }
@@ -671,34 +673,77 @@ func TestATryLeavesTheHookTimeToAnswer(t *testing.T) {
 	}
 }
 
+type tryScopeMemory struct {
+	plainMemory
+	kept breaker
+}
+
+func (*tryScopeMemory) Capable(string) bool              { return true }
+func (*tryScopeMemory) SetCapable(string, bool)          {}
+func (m *tryScopeMemory) Breaker(string) (breaker, bool) { return m.kept, true }
+func (m *tryScopeMemory) SetBreaker(_ string, b breaker) { m.kept = b }
+
 // The deadline stops the git of a try, and the hook waits until it is gone: the hook's process ends
 // right after, and a kill that is still to come would be lost with it. A git that ends by itself just
 // then came too late to say that a full status fits (ADR 018).
 func TestAHookWaitsForTheGitOfItsTry(t *testing.T) {
-	f := newScopeFixture(t)
-	f.warm()
-	f.reduced(0)
-	f.ev.Kind = KindPostTool
-	early, returned, ended := false, make(chan struct{}), make(chan struct{})
-	f.run(f.trying(nil, func(ctx context.Context, _ string, _ gitinfo.Scope, _ *gitinfo.Attempt) (map[string]string, error) {
-		defer close(ended)
-		passDeadline(ctx)
-		// Git takes a moment to end. A longer one would only find a hook that doesn't wait more surely.
+	synctest.Test(t, func(t *testing.T) {
+		const message = "Shell edit detected."
+		repo := gitinfo.Repo{Worktree: "repo", GitDir: "repo/.git"}
+		memory := &tryScopeMemory{kept: breaker{Scope: scopeReduced, NextFullMS: time.Now().UnixMilli()}}
+		hub := &scopeHub{generation: 2, message: message}
+		ev := Event{Client: ClientClaude, Kind: KindPostTool, SessionID: "s", CWD: repo.Worktree, ToolClass: ClassShell}
+		expired, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		r := Runner{
+			Hub: hub, Memory: memory, ShellDeadline: time.Hour, shellTimeout: handTimeout,
+			Find:      func(string) (gitinfo.Repo, error) { return repo, nil },
+			Gitlinks:  func(context.Context, string) ([]string, error) { return []string{"lib"}, nil },
+			IndexID:   func(string) (gitinfo.IndexID, error) { return gitinfo.IndexID{File: "1:2", Size: 4}, nil },
+			statIndex: func(string) (os.FileInfo, error) { return nil, nil },
+			Host:      func() string { return "testhost" },
+			Ancestor:  func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+			Getenv:    func(string) string { return "" },
+			Status: func(ctx context.Context, _ string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+				hub.note(statusEntry(scope))
+				a.Begin(ctx, time.Now())
+				if scope == gitinfo.FullScope {
+					passDeadline(ctx)
+					close(expired)
+					<-release
+				}
+				return nil, nil
+			},
+		}
+		state := &runState{}
+		var out Output
+		go func() {
+			out = r.reconcile(context.Background(), ev, state)
+			close(returned)
+		}()
+		select {
+		case <-expired:
+		case <-returned:
+		}
+		// Let every runnable goroutine proceed while git is still held at the end of its budget.
+		synctest.Wait()
 		select {
 		case <-returned:
-			early = true
-		case <-time.After(20 * time.Millisecond):
+			t.Error("the hook returned while its git was still there")
+		default:
 		}
-		return nil, nil
-	}), time.Hour)
-	close(returned)
-	waitFor(t, ended, "the end of the try")
-	if early {
-		t.Fatal("the hook returned while its git was still there")
-	}
-	if b, _ := f.breaker(); b.Scope != scopeReduced || b.CooldownMS != time.Minute.Milliseconds() {
-		t.Fatalf("a status that ended too late: %+v", b)
-	}
+		close(release)
+		<-returned
+		synctest.Wait()
+		if _, err := state.snapshot(); err != nil || !strings.Contains(string(out.Stdout), message) {
+			t.Fatalf("reduced reconcile: %v, output %q", err, out.Stdout)
+		}
+		if got := hub.calls(); !slices.Equal(got, []string{"status reduced", "scoped one-call", "status full"}) {
+			t.Fatalf("reduced reconcile and try: %v", got)
+		}
+		if b := memory.kept; b.Scope != scopeReduced || b.CooldownMS != time.Minute.Milliseconds() {
+			t.Fatalf("a status that ended too late: %+v", b)
+		}
+	})
 }
 
 // Whatever a hook still does for the worktree's scope, it gives the hub's answer at its own deadline

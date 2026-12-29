@@ -599,16 +599,17 @@ func TestALookupOnlyFailureIsAnsweredWithoutACause(t *testing.T) {
 	if got := seen.list(); len(got) != 1 || got[0] != ObservedUnusable {
 		t.Fatalf("observed %v", got)
 	}
-	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
-	r.Hub = &hubclient.Client{Config: config{gone.URL}}
-	if _, _, err := r.ResolveCall(ctx, "", "other", "other"); err == nil || IsCode(err, "unbound") {
+	unreachable := errors.New("connection refused")
+	r.Hub = &hubclient.Client{Config: config{"http://127.0.0.1"}, HTTP: &http.Client{Transport: adoptionTransport(func(*http.Request) (*http.Response, error) {
+		return nil, unreachable
+	})}}
+	if _, _, err := r.ResolveCall(ctx, "", "other", "other"); !errors.Is(err, unreachable) {
 		t.Fatalf("an unreachable hub gave %v", err)
 	}
 	// So does a root's own lookup.
-	fresh, seenFresh := callResolver(t, h, nil)
-	fresh.Hub = r.Hub
-	if _, primary, err := fresh.ResolveCall(ctx, "", "s", "s"); err == nil || IsCode(err, "unbound") || !primary || len(seenFresh.list()) != 0 {
+	seenFresh := &observations{}
+	fresh := &Resolver{Hub: r.Hub, Client: r.Client, Host: r.Host, CWD: r.CWD, Getenv: r.Getenv, Ancestor: r.Ancestor, Observe: seenFresh.add}
+	if _, primary, err := fresh.ResolveCall(ctx, "", "s", "s"); !errors.Is(err, unreachable) || !primary || len(seenFresh.list()) != 0 {
 		t.Fatalf("an unreachable hub gave %v primary %v observed %v", err, primary, seenFresh.list())
 	}
 }
