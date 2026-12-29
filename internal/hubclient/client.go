@@ -461,6 +461,15 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	timings := TimingsFromContext(ctx)
+	if timings != nil {
+		timings.BeginRequest()
+		if !isHedgedClient(c.HTTP) {
+			attempt := timings.StartAttempt(1)
+			req = req.WithContext(attempt.withTrace(req.Context()))
+			timings.SelectWinner(attempt)
+		}
+	}
 	res, err := Exchange(c.HTTP, req)
 	if err != nil {
 		return err
@@ -468,7 +477,13 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	defer func() { _ = res.Body.Close() }()
 	// One byte past the limit is read, so a response that does not fit is told apart from one
 	// that only ends exactly there.
+	if timings != nil {
+		timings.beginRead()
+	}
 	slurp, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
+	if timings != nil {
+		timings.endRead()
+	}
 	if err != nil {
 		// Reading the body also parses a chunked answer's trailers, whose error quotes a
 		// malformed trailer line.

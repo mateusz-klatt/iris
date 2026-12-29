@@ -212,6 +212,20 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    `hub request failed: too_large (request_body_limit)`, or `hub request failed: too_large (unknown)`
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
+   When a hook run times out or fails, its `hook-failures.log` line also carries `timings` (always
+   on, no switch; a hook that finishes in time writes nothing new): `phase` (`local`, `dns`,
+   `connect`, `tls`, `first_byte`, or `read`), `attempt` (the 1-based hedged attempt that answered,
+   or `1` when none did), and whole-millisecond durations (`local_ms`, `dns_ms`, `connect_ms`,
+   `tls_ms`, `first_byte_ms`, `read_ms`). `local_ms` covers local work and git before the first hub
+   request; `net/http/httptrace` provides the HTTP phases (`first_byte_ms` starts when the request
+   is written and ends at the first response byte; `read_ms` covers reading the response body). A
+   phase that never began is omitted, whereas a phase that began and finished in less than a
+   millisecond is `0`. Callbacks are tracked per attempt under a lock, and on timeout the snapshot
+   is taken immediately without waiting for any callback, lookup, or handshake. The object contains
+   only fixed words and numbers (never URLs, paths, commands, names, or external error text). These
+   phases show where the time went, not why (for example, `connect_ms` cannot distinguish packet
+   loss from a slow peer, and `first_byte_ms` cannot distinguish CPU contention from a database
+   lock).
    In a Windows directory whose path has a name ending in a dot or a space, Iris doesn't start
    `git`, because Git for Windows fails there or answers for the directory without that ending,
    whether `core.protectNTFS` is on or off (#768). The log then says `git cannot work in a Windows
