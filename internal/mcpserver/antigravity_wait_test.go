@@ -167,6 +167,8 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 
 	procs := map[int]proc.Snapshot{
 		400: {PID: 400, StartMS: 4000},
+		401: {PID: 401, StartMS: 4001},
+		402: {PID: 402, StartMS: 4002},
 		500: {PID: 500, StartMS: 5000},
 	}
 	r := testResolver(srv.URL, srv.Client())
@@ -220,9 +222,11 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 	}
 
 	// 4. Calling again without acking the same identity does NOT spin; it waits until timeout.
-	// Use a dedicated waiter instance so the initial wake runs with a generous timeout and the
+	// Use a dedicated waiter and agy process so the initial wake runs with a generous timeout and the
 	// second call exercises the in-memory alreadyWoken guard with a short timeout.
-	spinWaiter := newAntigravityWaiter(cfg)
+	spinCfg := cfg
+	spinCfg.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{PID: 401, StartMS: 4001, Name: "agy"}, nil }
+	spinWaiter := newAntigravityWaiter(spinCfg)
 	out, err := spinWaiter.Wait(t.Context(), testResolver(srv.URL, srv.Client()), "", mcp.Meta{"antigravity.google/conversation_id": "conv-spin"})
 	if err != nil || out.(map[string]any)["attention"] != true {
 		t.Fatalf("initial anti-spin wake = %+v, %v", out, err)
@@ -291,6 +295,7 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 	unread, avail, cursor, highW = 1, 0, 10, 10
 	mu.Unlock()
 	toldCfg := cfg
+	toldCfg.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{PID: 402, StartMS: 4002, Name: "agy"}, nil }
 	toldCfg.Timeout = 400 * time.Millisecond
 	toldSession := connectWithOptions(t, testResolver(srv.URL, srv.Client()), WithAntigravityWait(toldCfg))
 	res, err = waitCall(t.Context(), toldSession, map[string]any{}, "conv-told")
@@ -906,6 +911,7 @@ func TestAntigravityWaitRetriesAfterClaimErrorWithoutNewFrame(t *testing.T) {
 	}
 	snaps := map[int]proc.Snapshot{
 		410: {PID: 410, StartMS: 4100},
+		411: {PID: 411, StartMS: 4101},
 		510: {PID: 510, StartMS: 5100},
 	}
 	lookup := func(pid int) (proc.Snapshot, bool) { s, ok := snaps[pid]; return s, ok }
@@ -1049,7 +1055,10 @@ func TestAntigravityWaitRetriesAfterClaimErrorWithoutNewFrame(t *testing.T) {
 		}
 		return origClaim(configDir, owner, stream, cur, hw, l)
 	}
-	res, err := waitCall(t.Context(), session, map[string]any{}, "conv-retry-init")
+	initCfg := cfg
+	initCfg.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{PID: 411, StartMS: 4101, Name: "agy"}, nil }
+	initSession := connectWithOptions(t, testResolver(srv.URL, srv.Client()), WithAntigravityWait(initCfg))
+	res, err := waitCall(t.Context(), initSession, map[string]any{}, "conv-retry-init")
 	if err != nil || res.IsError {
 		t.Fatalf("initial-poll retry wait = %+v, %v", res, err)
 	}
@@ -1406,6 +1415,201 @@ func TestAntigravityWaitIgnoresNonRootConversation(t *testing.T) {
 	cur, _ := hook.ReadAntigravitySession(configDir, 510, 5100, lookup)
 	if cur != "conv-main" {
 		t.Fatalf("current session = %q, want conv-main", cur)
+	}
+	wNoAnc := newAntigravityWaiter(AntigravityWaitConfig{
+		ConfigDir: configDir,
+		Ancestor:  func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no anc") },
+	})
+	if wNoAnc.isNonRoot(mcp.Meta{"antigravity.google/conversation_id": "conv-sub"}) {
+		t.Fatal("unknown ancestor must not classify a conversation as non-root")
+	}
+}
+
+func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(configDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	anc := proc.Ancestor{PID: 530, StartMS: 5300, Name: "agy"}
+	lookup := func(pid int) (proc.Snapshot, bool) {
+		switch pid {
+		case 530:
+			return proc.Snapshot{PID: 530, StartMS: 5300}, true
+		case 540:
+			return proc.Snapshot{PID: 540, StartMS: 5400}, true
+		default:
+			return proc.Snapshot{}, false
+		}
+	}
+	tokenFile := filepath.Join(configDir, "hub.token")
+	seedSession := func(convID string) {
+		t.Helper()
+		_ = (hook.Runner{
+			ClientName: "antigravity",
+			EventName:  "SessionStart",
+			Stdin:      strings.NewReader(`{"conversationId":"` + convID + `"}`),
+			Getenv: func(k string) string {
+				if k == "IRIS_TOKEN_FILE" {
+					return tokenFile
+				}
+				return ""
+			},
+			Ancestor: func() (proc.Ancestor, error) { return anc, nil },
+		}).WithTestTimeStopped().Run()
+	}
+
+	wsReady := make(chan struct{}, 2)
+	frameCh := make(chan string, 2)
+	var hasMail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-order","generation":1,"repository_id":"rp-1"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-order","generation":1}`))
+		case "/v1/events":
+			var id any
+			unread := 0
+			if hasMail.Load() {
+				id = map[string]any{"stream": "st-order", "cursor": 4}
+				unread = 1
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-order",
+				"high_water": 4,
+				"attention":  map[string]any{"unread": unread, "available": 0, "high_water": 4, "identity": id},
+			})
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			select {
+			case wsReady <- struct{}{}:
+			default:
+			}
+			for {
+				select {
+				case <-req.Context().Done():
+					return
+				case f := <-frameCh:
+					_ = c.Write(req.Context(), websocket.MessageText, []byte(f))
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	origPublish := publishAntigravityWaiter
+	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
+
+	aEntered := make(chan struct{}, 1)
+	aRelease := make(chan struct{})
+	publishAntigravityWaiter = func(dir string, owner hook.AntigravityWaiterOwner, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		if owner.SessionID == "conv-a" {
+			aEntered <- struct{}{}
+			<-aRelease
+		}
+		return origPublish(dir, owner, l)
+	}
+
+	w := newAntigravityWaiter(AntigravityWaitConfig{
+		ConfigDir:     configDir,
+		Ancestor:      func() (proc.Ancestor, error) { return anc, nil },
+		Lookup:        lookup,
+		SelfPID:       func() int { return 540 },
+		Timeout:       5 * time.Second,
+		CheckInterval: 15 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    20 * time.Millisecond,
+	})
+	seedSession("conv-a")
+
+	// 1. A passes isNonRoot while conv-a is current, pauses before publish/replace,
+	// /clear moves root to conv-b, and B starts after the root change while A is paused.
+	// setupMu serializes B with A's locked rejection so A can never cancel B's accepted waiter.
+	aDone := make(chan map[string]any, 1)
+	go func() {
+		raw, err := w.Wait(t.Context(), nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-a"})
+		if err != nil {
+			t.Errorf("wait A error: %v", err)
+			return
+		}
+		aDone <- raw.(map[string]any)
+	}()
+	<-aEntered
+	seedSession("conv-b")
+	r := testResolver(srv.URL, srv.Client())
+	r.Ancestor = func() (proc.Ancestor, error) { return anc, nil }
+	bStarted := make(chan struct{})
+	bDone := make(chan map[string]any, 1)
+	go func() {
+		close(bStarted)
+		raw, err := w.Wait(t.Context(), r, "", mcp.Meta{"antigravity.google/conversation_id": "conv-b"})
+		if err != nil {
+			t.Errorf("wait B error: %v", err)
+			return
+		}
+		bDone <- raw.(map[string]any)
+	}()
+	<-bStarted
+	close(aRelease)
+
+	select {
+	case aRes := <-aDone:
+		if aRes["stopped"] != true {
+			t.Fatalf("stale wait A = %+v, want stopped=true", aRes)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale wait A did not finish")
+	}
+	<-wsReady
+	select {
+	case early := <-bDone:
+		t.Fatalf("accepted wait B was cancelled prematurely: %+v", early)
+	default:
+	}
+
+	// Prove B stays active and receives new mail.
+	hasMail.Store(true)
+	frameCh <- `{"stream":"st-order","cursor":4,"kind":"inbox_changed"}`
+	select {
+	case bRes := <-bDone:
+		if bRes["attention"] != true {
+			t.Fatalf("wait B = %+v, want attention=true", bRes)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("accepted wait B did not wake on mail")
+	}
+
+	// 2. Directly prove A never invokes prevCancel when rejected after a root change (no B competing).
+	seedSession("conv-a")
+	aRelease = make(chan struct{})
+	var prevCanceled atomic.Int32
+	a2Done := make(chan map[string]any, 1)
+	w.activate(func() { prevCanceled.Add(1) })
+	go func() {
+		raw, err := w.Wait(t.Context(), nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-a"})
+		if err != nil {
+			t.Errorf("wait A2 error: %v", err)
+			return
+		}
+		a2Done <- raw.(map[string]any)
+	}()
+	<-aEntered
+	seedSession("conv-b")
+	close(aRelease)
+	select {
+	case a2Res := <-a2Done:
+		if a2Res["stopped"] != true {
+			t.Fatalf("stale wait A2 = %+v, want stopped=true", a2Res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale wait A2 did not finish")
+	}
+	if prevCanceled.Load() != 0 {
+		t.Fatalf("stale wait A2 cancelled prior waiter %d times, want 0", prevCanceled.Load())
 	}
 }
 
