@@ -36,9 +36,9 @@ Reload console tabs after a rollback to a v0.1.13 or older hub as well. A tab le
 The GoReleaser dependency is not part of the application module.
 
 The web tooling pins Vitest and its coverage provider together. The `minimatch` override
-in `web/package.json` selects 11.0.1 for GHSA-g3hv-75wg-m249 while ESLint and
-typescript-eslint still request affected 10.x versions. Remove the override when those
-upstream ranges accept a fixed version, after running audit, lint, build and coverage.
+in `web/package.json` selects 11.0.25 to fix GHSA-p9q2-3w37-w9wr. ESLint and
+typescript-eslint still allow affected 11.x versions. Remove the override when those
+upstream ranges require a fixed version, after running audit, lint, build and coverage.
 Vitest 4.1.12 fixes GHSA-qxg6-89mg-rqv8 and GHSA-xp26-3454-mjgp. These are build/test
 dependencies; the final distroless server image contains the Go binary, not node_modules.
 

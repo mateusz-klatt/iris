@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // queryPlan is SQLite's plan for query, one detail per step.
@@ -49,6 +50,50 @@ func TestTheAttentionMigrationReadsTheEventsOnce(t *testing.T) {
 		}
 		if scans > 1 {
 			t.Errorf("Event is read %d times: %s", scans, plan)
+		}
+	}
+}
+
+// Session renewal and inbox run under the writer lock. Read the actual
+// statements so a change to either count or the page cannot walk old mail.
+func TestSessionAndInboxSeekOnlyUnsettledDeliveries(t *testing.T) {
+	tr := &sqlTracer{}
+	s, err := openDatabase(t.TempDir()+"/unread.db", newSyncFakeClock(time.Unix(1800000000, 0)), registerTraceDriver(tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	r, joined := session(t, s, 1)
+	agent := joined["agent"].(map[string]any)["id"].(string)
+	repo := joined["repository_id"].(string)
+	for _, scope := range []hostScope{nil, {repo: true}} {
+		tr.reset(true)
+		err = s.transact(t.Context(), "test", func(tx *transaction) error {
+			tx.scope = scope
+			if _, err := tx.unreadMail(agent); err != nil {
+				return err
+			}
+			_, err := tx.inbox(r)
+			return err
+		})
+		statements := tr.snapshot()
+		tr.reset(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		for _, st := range statements {
+			if !strings.Contains(st.SQL, "FROM Delivery ") {
+				continue
+			}
+			reads++
+			plan := strings.Join(queryPlan(t, s, st.SQL, st.Args...), "\n")
+			if !strings.Contains(plan, "delivery_unacked_recipient (recipient_agent_id=?)") || strings.Contains(plan, "Ack") {
+				t.Errorf("scope %v reads historical mail for %s:\n%s", scope, st.SQL, plan)
+			}
+		}
+		if reads != 3 {
+			t.Errorf("scope %v: got %d queries, want session unread count, inbox page and remaining count", scope, reads)
 		}
 	}
 }
