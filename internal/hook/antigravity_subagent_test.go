@@ -14,9 +14,9 @@ import (
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
-// These tests build synthetic Antigravity subagent payloads in code because a
-// real subagent SessionStart capture is still pending (#1055). Do not add
-// invented captures under testdata/.
+// TestAntigravitySubagentDecodeAndSessionRequest covers synthetic edge cases alongside
+// TestAntigravitySubagentCapturedFixtures, which replays the redacted agy 1.6.5 captures
+// stored under testdata/antigravity/.
 
 func TestAntigravitySubagentDecodeAndSessionRequest(t *testing.T) {
 	anc := proc.Ancestor{PID: 4242, StartMS: 999, Name: "agy"}
@@ -421,5 +421,97 @@ func TestSupersededProcessStopsFallbackRepairAndRetry(t *testing.T) {
 	retry, outErr = a.admitReply(t.Context(), hubclient.SessionResponse{}, genericLostErr, false, true)
 	if !retry || outErr != genericLostErr {
 		t.Fatalf("admitReply generic lost = retry:%t err:%v; want retry=true", retry, outErr)
+	}
+}
+
+func TestAntigravitySubagentCapturedFixtures(t *testing.T) {
+	const (
+		rootID   = "7a3d6c0c-4034-49e7-9ac5-87d83b084ed9"
+		subID    = "f847d8b5-7914-477a-8be4-a8e42a69eeb8"
+		nestedID = "585cf91d-e8c5-4c57-a1b3-6697a92d2968"
+		nestRoot = "ca0e04d3-bd10-4f08-a326-e12f6f3b7c05"
+		clearID  = "9cabe70d-78ee-4e25-a99f-10f90c41104a"
+	)
+	anc := proc.Ancestor{PID: 4242, StartMS: 999, Name: "agy"}
+	repo := gitinfo.Repo{Worktree: "/tmp/agy-fixture-capture/project", RootCommit: "abc", Branch: "main"}
+	configDir, _, getenv := agyTestEnv(t)
+	enableAgyWake(t, configDir)
+	r := Runner{
+		ClientName: "antigravity",
+		Getenv:     getenv,
+		Ancestor:   func() (proc.Ancestor, error) { return anc, nil },
+		Host:       func() string { return "test-host" },
+		IrisPath:   func() string { return "/usr/local/bin/iris" },
+		GOOS:       "linux",
+		Deadline:   time.Second,
+	}.withHubProfile()
+
+	// Seed root helper state so replayed subagent captures prove they leave it untouched.
+	rootRaw, err := os.ReadFile(filepath.Join("testdata", "antigravity", "session_start_1.6.5.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootEv, err := Decode(ClientAntigravity, "SessionStart", rootRaw)
+	if err != nil {
+		t.Fatalf("Decode root SessionStart: %v", err)
+	}
+	r.antigravityHook(t.Context(), rootEv, func(string) {})
+
+	for _, tc := range []struct {
+		file          string
+		event         string
+		wantKind      Kind
+		wantSession   string
+		wantParent    string
+		wantSupersede bool
+		checkReq      bool
+	}{
+		{"session_start_1.6.5.json", "SessionStart", KindSessionStart, rootID, "", true, true},
+		{"session_start_clear_1.6.5.json", "SessionStart", KindSessionStart, clearID, "", true, true},
+		{"session_start_subagent_1.6.5.json", "SessionStart", KindSessionStart, subID, rootID, false, true},
+		{"session_start_nested_subagent_1.6.5.json", "SessionStart", KindSessionStart, nestedID, nestRoot, false, true},
+		{"pre_tool_use_invoke_subagent_1.6.5.json", "PreToolUse", KindPreTool, rootID, "", false, false},
+		{"post_tool_use_invoke_subagent_1.6.5.json", "PostToolUse", KindPostTool, rootID, "", false, false},
+		{"pre_invocation_subagent_1.6.5.json", "PreInvocation", KindPreInvocation, subID, rootID, false, false},
+		{"pre_tool_use_read_file_subagent_1.6.5.json", "PreToolUse", KindPreTool, subID, rootID, false, false},
+		{"post_tool_use_read_file_subagent_1.6.5.json", "PostToolUse", KindPostTool, subID, rootID, false, false},
+		{"pre_tool_use_mcp_subagent_1.6.5.json", "PreToolUse", KindPreTool, subID, rootID, false, false},
+		{"post_tool_use_mcp_subagent_1.6.5.json", "PostToolUse", KindPostTool, subID, rootID, false, false},
+		{"stop_subagent_1.6.5.json", "Stop", KindStop, subID, rootID, false, false},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("testdata", "antigravity", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, err := Decode(ClientAntigravity, tc.event, raw)
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			if ev.Kind != tc.wantKind || ev.SessionID != tc.wantSession || ev.ParentSessionID != tc.wantParent {
+				t.Fatalf("decoded = kind:%s session:%q parent:%q, want kind:%s session:%q parent:%q",
+					ev.Kind, ev.SessionID, ev.ParentSessionID, tc.wantKind, tc.wantSession, tc.wantParent)
+			}
+			if tc.checkReq {
+				req, err := r.sessionReq(ev, repo)
+				if err != nil {
+					t.Fatalf("sessionReq: %v", err)
+				}
+				if req.ParentSessionID != tc.wantParent || !req.SingleSession || req.SupersedeProcess != tc.wantSupersede {
+					t.Fatalf("sessionReq = parent:%q single:%t supersede:%t, want parent:%q single:true supersede:%t",
+						req.ParentSessionID, req.SingleSession, req.SupersedeProcess, tc.wantParent, tc.wantSupersede)
+				}
+			}
+			if tc.wantParent != "" {
+				if out, asked := r.antigravityHook(t.Context(), ev, func(string) { t.Fatalf("unexpected note for subagent %s", tc.file) }); asked || len(out.Stdout) != 0 {
+					t.Fatalf("subagent %s mutated wake output: asked=%t stdout=%s", tc.file, asked, out.Stdout)
+				}
+			}
+		})
+	}
+
+	st, ok := readAntigravityProcFile(antigravityProcFile(filepath.Join(configDir, antigravityHelperDirName), anc.PID, anc.StartMS))
+	if !ok || st.CurrentSessionID != rootID || len(st.SupersededSessionIDs) != 0 || st.Helper != nil {
+		t.Fatalf("replayed subagent captures mutated root helper state: ok=%t st=%+v", ok, st)
 	}
 }
