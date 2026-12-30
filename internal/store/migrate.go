@@ -7,6 +7,7 @@ import (
 
 const messageScopeVersion = 52
 const repositorySearchVersion = 53
+const eventExecutionIndexVersion = 54
 
 // migrateSchema applies schema and data upgrades within the caller's transaction.
 // Startup recovery and offline restore preparation run separately.
@@ -300,6 +301,11 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			_, migration, _ = strings.Cut(migration, ";")
 		}
 		if _, err := t.exec(migration); err != nil {
+			return err
+		}
+	}
+	if version < eventExecutionIndexVersion {
+		if _, err := t.exec(eventExecutionIndexSchema); err != nil {
 			return err
 		}
 	}

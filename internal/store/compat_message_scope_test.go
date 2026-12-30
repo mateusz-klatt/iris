@@ -20,7 +20,7 @@ func TestCompatMessageScopeAcrossV194Rollback(t *testing.T) {
 	file := filepath.Join(dir, "handover.json")
 	clock := &fakeClock{wall: time.Unix(1_800_000_000, 0)}
 	h := messageScopeCompatHandover{
-		Database: filepath.Join(dir, "hub.db"), WallMS: clock.Now().UnixMilli(), CurrentSchema: repositorySearchVersion,
+		Database: filepath.Join(dir, "hub.db"), WallMS: clock.Now().UnixMilli(), CurrentSchema: latestVersion,
 	}
 	runOlder := func(stage string) {
 		t.Helper()
@@ -55,7 +55,7 @@ func TestCompatMessageScopeAcrossV194Rollback(t *testing.T) {
 				_ = s.Close()
 			}
 		})
-		assertMessageScopeCompatSchema(t, s, repositorySearchVersion)
+		assertMessageScopeCompatSchema(t, s, latestVersion)
 		return s
 	}
 

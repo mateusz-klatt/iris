@@ -108,7 +108,7 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemaThrough32(t, db)
-	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + connectorOwnerSchema + hostTokenOwnerSchema + duplicateCopySchema + voteSchema + connectorActionSchema + deliveryAckedSchema + eventNumbersSchema + messageScopeSchema + repositorySearchSchema + "COMMIT;"); err != nil {
+	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + connectorOwnerSchema + hostTokenOwnerSchema + duplicateCopySchema + voteSchema + connectorActionSchema + deliveryAckedSchema + eventNumbersSchema + messageScopeSchema + repositorySearchSchema + eventExecutionIndexSchema + "COMMIT;"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(firstRetryClockSQL, 0); err != nil {
@@ -137,6 +137,64 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 	}
 	if afterIndexes := databaseIndexes(t, s.db); !slices.Equal(afterIndexes, beforeIndexes) {
 		t.Fatalf("Open changed latest schema indexes\nbefore: %q\nafter:  %q", beforeIndexes, afterIndexes)
+	}
+}
+
+func TestEventExecutionIndexUpgradeAndSweep(t *testing.T) {
+	s, clock, file := testStore(t)
+	// The partial index is the only object added in migration 054.
+	execAll(t, s, "DROP INDEX event_execution", "PRAGMA user_version=53")
+	ended, endedInfo := session(t, s, 1)
+	active, activeInfo := session(t, s, 2)
+	call(t, s, "end", ended)
+	if err := s.transact(t.Context(), "test_events", func(tx *transaction) error {
+		if err := tx.event("", "", "changed", "fixture:global"); err != nil {
+			return err
+		}
+		if err := tx.event(endedInfo["agent"].(map[string]any)["id"].(string), ended.ExecutionID, "claim_available", "fixture:ended"); err != nil {
+			return err
+		}
+		return tx.event(activeInfo["agent"].(map[string]any)["id"].(string), active.ExecutionID, "claim_available", "fixture:active")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixtureEvents := func(s *Store, includeEnded bool) string {
+		t.Helper()
+		var snapshot string
+		if err := s.db.QueryRow(`SELECT json_group_array(json_array(seq,kind,agent_id,execution_id,object_id,created_ms,agent_seq) ORDER BY seq)
+ FROM Event WHERE object_id IN ('fixture:global','fixture:ended','fixture:active') AND (? OR object_id<>'fixture:ended')`, includeEnded).Scan(&snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	before, survivors := fixtureEvents(s, true), fixtureEvents(s, false)
+	s = restart(t, s, file, clock)
+	if version := count(t, s, "PRAGMA user_version"); version != eventExecutionIndexVersion {
+		t.Fatalf("upgraded to schema %d, want %d", version, eventExecutionIndexVersion)
+	}
+	if partial := count(t, s, `SELECT partial FROM pragma_index_list('Event') WHERE name='event_execution'`); partial != 1 {
+		t.Fatal("event_execution must exclude global events")
+	}
+	if got := fixtureEvents(s, true); got != before {
+		t.Fatalf("migration changed events: got %s, want %s", got, before)
+	}
+	for _, query := range []string{"DELETE FROM Event WHERE execution_id=?", "DELETE FROM Execution WHERE id=?"} {
+		plan := queryPlan(t, s, query, ended.ExecutionID)
+		if !slices.ContainsFunc(plan, func(detail string) bool {
+			return strings.HasPrefix(detail, "SEARCH Event ") && strings.Contains(detail, "INDEX event_execution (execution_id=?)")
+		}) {
+			t.Errorf("%s did not seek Event by execution_id: %v", query, plan)
+		}
+	}
+	removed := map[string]int64{}
+	if err := s.sweepExecutions(t.Context(), clock.Now().UnixMilli()+1, removed); err != nil || removed["executions"] != 1 {
+		t.Fatalf("sweep removed %v: %v", removed, err)
+	}
+	if got := fixtureEvents(s, true); got != survivors {
+		t.Fatalf("sweep retained %s, want %s", got, survivors)
+	}
+	if violations := count(t, s, "SELECT COUNT(*) FROM pragma_foreign_key_check"); violations != 0 {
+		t.Fatalf("sweep left %d foreign key violations", violations)
 	}
 }
 
