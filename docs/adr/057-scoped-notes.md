@@ -122,9 +122,10 @@ Do not pass through a preliminary writer transaction to refresh a lease or count
   generation. Check the intended key by exact lookup before retrying. Never automatically
   replay a create with the new generation. Require a match and rotate it atomically on
   create or delete. Retain the generation even when empty.
-  Initialize fresh generations for a new scope and rotate on restore, purge or changes to
-  sharing. A lost create reply followed by deletion and a late retry cannot resurrect the
-  body. Independent creators can refresh a stale generation after checking their own keys.
+  Seed the generation in the transaction enabling the kind for that scope, before the
+  first list can succeed. Rotate on restore, purge or changes to sharing. A delayed
+  create with the old generation cannot resurrect deleted text. A new, deliberate
+  create can reuse the same name and text. Iris cannot infer intent after deletion.
 - Subsequent writes require the note ID and expected **head** revision. Check and append under the
   writer lock. Two writers at the same head yield one success and one conflict. Re-read
   and review before changing a newer head. If the reply is lost, read back before retrying.
@@ -200,22 +201,29 @@ correct [1,2). That fourth edit would move F from 1 to 2.
    Refuse a correction that starts before F. Never silently shorten it. At F itself answer
    normally. Compute F using the durable age cutoff even if physical cleanup is behind.
 
-Maintain one durable UTC day and a nondecreasing age cutoff for the deployment. Startup,
-the daily maintenance job and note mutations can advance them in a writer transaction.
-Use a monotonic clock within a boot and resume at least at the persisted day. Schedule
-one coalesced maintenance attempt at 00:00 UTC, independently of the hourly sweep.
-Recheck the day at least once per minute to catch a clock jump or missed timer. While
-the bound is overdue, retry a failed advance at most once per minute and report the
-delay without note data. The ordinary scheduling target is one minute plus writer
-queue and commit time. A stalled writer or unavailable storage can extend that delay
-indefinitely. Never publish a later expiry from a volatile clock alone.
+Maintain one durable UTC day and a nondecreasing age cutoff for the deployment.
+Sample wall time in UTC, taking the latest of that sample, the start of the committed
+day and the previous observation in this process. This clock supplies the observed
+day and the input to `effective_now`. A restart may lose a read's observation.
+It preserves the committed day, cutoff and each note's last recorded time.
 
-When the observed day is ahead of the committed day, all note lists and reads across
-accounts and repositories return `temporarily_unavailable` until the new day commits.
-These reads take no writer lock and reveal no provisional boundary. A crash before
-commit therefore cannot reverse a reported expiry. A clock set too far forward can
-permanently expire history early once the higher cutoff commits. Correcting the clock
-cannot bring those intervals back. Tightening age advances the cutoff transactionally.
+After checking current access, if the observed day is ahead of the committed day,
+return `temporarily_unavailable` for lists, reads and edits in either scope. A read
+never queues for the writer. An edit rechecks inside the transaction. Neither
+advances the cutoff. Keep operator recovery, access revocation and deletion available.
+Only maintenance commits a new day and cutoff together. Check at startup, at midnight
+UTC and at least once a minute for a missed timer or wall clock jump. Coalesce attempts,
+retry failures at most once per minute and report delays without note data. A stalled
+writer or unavailable storage can extend the pause indefinitely.
+
+If the gap exceeds the configured age limit, pause automatic advancement. Report the
+two days and require an operator to check the clock. After correcting a bad clock,
+restart to discard the observation. For genuine downtime require confirmation of the
+specific day before maintenance advances it. This guard also applies on startup.
+A smaller forward error can still expire history early. A crash before commit cannot
+reverse a reported expiry, and correcting the clock after commit cannot recover it.
+
+Tightening age advances the cutoff transactionally using the committed day.
 Allow 1–30 days and 1–100 recent revisions. Reject other values. On a lower count,
 persist the new policy and a pending cleanup generation together. From that commit onward
 reads enforce the stricter formula, including on untouched notes. Transactions creating
@@ -233,15 +241,17 @@ could require many older segments. Either extension needs a different storage bo
 ## Storage, cost and lifecycle
 
 One additive migration creates `ScopedNote` with exactly one owning account or repository,
-an opaque ID, an immutable kind, a name unique within its scope and kind, a head sequence,
-floor and next cleanup time. Index scope, kind and name separately for each scope and
-index cleanup time. A child `NoteRevision` stores the fields above with a unique index
+an opaque ID, an immutable kind, a name unique within its scope and kind, `head_sequence`,
+`last_recorded_ms`, floor and next cleanup time. Index names by scope and kind, with
+separate indexes for repositories and accounts. Index cleanup time. A child `NoteRevision` stores the fields above with a unique index
 on note ID and sequence. A repository setting records the two opt-ins, both off initially.
-Keep scope generations, clock state and the content-free deletion audit in the same migration. Use restrictive owner
-references and cascade revisions when their note is removed. Never store a second current
-body. Scan at most one note's retained versions in descending sequence for an as-of read.
+Keep scope generations, clock state and the content-free deletion audit in the same
+migration. Use restrictive owner references and cascade revisions on deletion. Store the
+current body once. Scan a note's retained versions in descending order for an as-of read.
 
-Propose 16 names per account and 64 per repository across all kinds. Allow 4,096 UTF-8
+Propose 16 names per account and 64 per repository. Start with handoffs as the only
+repository kind. Before adding console-only project notes, partition the quota by kind.
+A shared capacity error could reveal how many hidden entries exist. Allow 4,096 UTF-8
 bytes per handoff and 1,024 for other bodies. Limit names to 64 lowercase ASCII letters,
 digits, dots, underscores or hyphens. Allow one optional full commit ID. Enforce all
 limits in the write transaction.
@@ -325,7 +335,7 @@ old stream, marker and notes intact. Two choices remain for the owner.
 
 At the reviewed base `60c83caf` the schema is 53. If it is unchanged at implementation,
 add `054.sql` and advance to 54 atomically. Otherwise allocate the next migration and record
-the actual source and target numbers in the rehearsal. Add empty tables and indexes only.
+the actual source and target numbers in the rehearsal. Add empty tables and indexes.
 Do not reinterpret mail, claims or grants. An interrupted migration must leave a usable prior
 schema or a complete new one. Test both outcomes and rerun startup. Ship server support
 disabled before clients can opt in. Old clients keep their existing contracts. A new client
@@ -367,10 +377,12 @@ retirement and restore. Test a delayed create after deletion and rate limits.
 
 Test creation at capacity, refreshing a generation from a later page and a delayed retry.
 Check explicit timestamps against a retained head timestamp after rolling the clock back.
-Test the midnight timer, a committed forward jump, coalescing and a failed advance.
-At UTC rollover, assert that a read returns `temporarily_unavailable` without changing
-the stored day or writing anything. Crash before maintenance commits and reopen with
-the clock set back. Only the previous durable floor applies. Repeat after maintenance
+Test the midnight timer, coalescing and a failed advance. Start with a clock ahead by
+more than the age limit. Verify no expiry before confirmation. Try a mismatched day.
+At UTC rollover, check that a revoked caller learns nothing about the delay. Authorized
+reads and edits return `temporarily_unavailable` without changing the stored day.
+Crash before maintenance commits and reopen with the clock set back. Only the previous
+durable floor applies. Repeat after maintenance
 commits and a read reports expiry. Reopen with the same clock rollback and verify
 that the expired interval stays unavailable.
 
@@ -388,6 +400,8 @@ Run the normal compatibility and coverage checks on every implementing change.
    Sharing with an enrolled agent would need separate consent.
 3. **History.** Use one floor for both times and disallow future intervals. This preserves
    one boundary version at the cost of a shorter valid-time history on busy notes.
+   Reads and edits pause at UTC rollover. A forward clock error can permanently shorten
+   history. A jump beyond the age limit needs an operator check.
 4. **Size.** Start with 30 days, 100 recent revisions and one boundary version. Allow 64
    names per repository with up to 4 KiB per handoff and 16 per account at 1 KiB each.
 5. **Recovery.** Cap managed backup age at 30 days. Prefer a purge on marked restore
