@@ -620,7 +620,7 @@ source to create a standalone backup.
 
 The command copies the backup into an empty or new scratch directory. It must be able to list
 an existing directory and refuses to overwrite a `hub.db` another process has created there. It
-runs SQLite's `PRAGMA integrity_check` on the scratch copy through a read-only connection before
+runs SQLite's `PRAGMA integrity_check` on the scratch copy with `query_only` enabled before
 the rehearsal writes to the copy. If the check passes, it opens the copy in a throwaway hub on
 a loopback port with a token of its own. It then checks:
 

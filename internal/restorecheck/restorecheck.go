@@ -252,8 +252,9 @@ func (c *checker) check(ok bool, format string, args ...any) {
 
 // checkScratchIntegrity inspects the isolated copy before the rehearsal can open it for writes.
 func checkScratchIntegrity(ctx context.Context, path string) error {
-	// The driver reports open errors on the query.
-	db, _ := sql.Open("sqlite", sqlitefile.URI(path)+"?mode=ro&immutable=1&_pragma=temp_store(2)")
+	// An OS-level read-only SQLite connection skips CHECK validation in integrity_check.
+	// Open only the scratch file with query_only enabled. The driver reports open errors on the query.
+	db, _ := sql.Open("sqlite", sqlitefile.URI(path)+"?mode=rw&_pragma=query_only(1)&_pragma=temp_store(2)")
 	defer func() { _ = db.Close() }()
 	var result string
 	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {

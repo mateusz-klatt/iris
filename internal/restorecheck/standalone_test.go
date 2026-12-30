@@ -61,7 +61,10 @@ func TestRestoreCheckRejectsBackupSidecars(t *testing.T) {
 }
 
 func TestRestoreCheckAcceptsEmptyRegularSidecars(t *testing.T) {
-	src := backup(t, false)
+	src, err := filepath.EvalSymlinks(backup(t, false))
+	if err != nil {
+		t.Fatal(err)
+	}
 	paths := []string{src + "-wal", src + "-journal"}
 	for _, path := range paths {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
@@ -136,6 +139,12 @@ func TestRestoreCheckRejectsInconsistentBackupBeforeRehearsal(t *testing.T) {
 	_, err = db.ExecContext(t.Context(), `INSERT INTO ConsoleAction(action,outcome,created_ms,actor_kind) VALUES('probe','ok',1,'invalid')`)
 	if err := errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
+	}
+	snapshot, _ := sql.Open("sqlite", sqlitefile.URI(src)+"?mode=ro&immutable=1")
+	var actor string
+	err = snapshot.QueryRowContext(t.Context(), `SELECT actor_kind FROM ConsoleAction WHERE action='probe'`).Scan(&actor)
+	if err := errors.Join(err, snapshot.Close()); err != nil || actor != "invalid" {
+		t.Fatalf("the standalone fixture has actor kind %q: %v", actor, err)
 	}
 	before, err := os.ReadFile(src)
 	if err != nil {
