@@ -172,20 +172,3 @@ func TestRestoreCheckRevalidatesLinkedSourceAfterCopy(t *testing.T) {
 		})
 	}
 }
-
-func TestRestoreCheckRefusesWhenSidecarsCannotBeInspected(t *testing.T) {
-	// The input name fits in a directory entry, but adding a SQLite suffix does not.
-	src := filepath.Join(t.TempDir(), strings.Repeat("x", 255))
-	if err := os.WriteFile(src, []byte("backup"), 0o600); err != nil {
-		t.Skipf("the scratch filesystem does not support a 255-byte filename: %v", err)
-	}
-
-	scratch := filepath.Join(t.TempDir(), "scratch")
-	err := Run(t.Context(), src, scratch, Options{}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "inspect the backup's -wal sidecar") {
-		t.Fatalf("restore-check did not report the sidecar inspection error: %v", err)
-	}
-	if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("sidecar inspection failure created scratch: %v", err)
-	}
-}

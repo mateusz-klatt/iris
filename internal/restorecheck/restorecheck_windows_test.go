@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,20 +20,7 @@ func TestRestoreRefusesALockedBackupWithoutChangingIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.OpenFile(src, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handle := windows.Handle(f.Fd())
-	// Closing the owning file releases the mandatory byte-range lock as well.
-	t.Cleanup(func() {
-		if err := f.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &windows.Overlapped{}); err != nil {
-		t.Fatal(err)
-	}
+	handle := lockBackupByte(t, src)
 	scratch := filepath.Join(t.TempDir(), "scratch")
 	var out bytes.Buffer
 	if err := Run(context.Background(), src, scratch, Options{}, &out); !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
@@ -46,6 +34,84 @@ func TestRestoreRefusesALockedBackupWithoutChangingIt(t *testing.T) {
 	}
 	if after, err := os.ReadFile(src); err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("backup changed: %v", err)
+	}
+}
+
+func TestRestoreCheckFailsIfTheBackupIsLockedAfterCopy(t *testing.T) {
+	source := backup(t, false)
+	changeSourceAfterCopy(t, func() {
+		lockBackupByte(t, source)
+	})
+
+	var out bytes.Buffer
+	err := Run(t.Context(), source, filepath.Join(t.TempDir(), "scratch"), Options{}, &out)
+	_, detail, found := strings.Cut(out.String(), "FAIL verify that the backup is unchanged: ")
+	if err == nil || !found || !strings.Contains(detail, windows.ERROR_LOCK_VIOLATION.Error()) {
+		t.Fatalf("restore-check did not report the final read lock: %v\n%s", err, &out)
+	}
+}
+
+// lockBackupByte keeps a mandatory lock on the first byte until the file closes.
+func lockBackupByte(t *testing.T, path string) windows.Handle {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	handle := windows.Handle(file.Fd())
+	if err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &windows.Overlapped{}); err != nil {
+		t.Fatal(err)
+	}
+	return handle
+}
+
+func TestRestoreCheckFailsIfTheBackupJunctionMovesAfterCopy(t *testing.T) {
+	raw, err := os.ReadFile(backup(t, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for _, target := range []string{"original", "replacement"} {
+		path := filepath.Join(root, target)
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "backup.db"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "input")
+	t.Cleanup(func() {
+		if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Error(err)
+		}
+	})
+	// A directory junction on the local filesystem needs no symlink privilege.
+	// The paths passed through cmd are fixed names relative to the temporary directory.
+	makeJunction := func(target string) {
+		cmd := exec.CommandContext(t.Context(), "cmd.exe", "/d", "/c", "mklink", "/J", "input", target)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create junction to %s: %v\n%s", target, err, out)
+		}
+	}
+	makeJunction("original")
+	changeSourceAfterCopy(t, func() {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		makeJunction("replacement")
+	})
+
+	var out bytes.Buffer
+	err = Run(t.Context(), filepath.Join(link, "backup.db"), filepath.Join(root, "scratch"), Options{}, &out)
+	if err == nil || !strings.Contains(out.String(), "FAIL verify that the backup is unchanged: the backup resolves to a different file") {
+		t.Fatalf("restore-check did not report the retargeted junction: %v\n%s", err, &out)
 	}
 }
 

@@ -616,7 +616,9 @@ iris admin restore-check /path/to/backup-copy.db /path/to/empty-scratch-dir
 Use a standalone backup file and keep it stable throughout the check. The command refuses a
 non-empty or non-regular `-wal` or `-journal` beside the supplied path or its resolved target.
 If a sidecar contains data, keep the files together and use `iris admin backup` on a healthy
-source to create a standalone backup.
+source to create a standalone backup. Use an independent file for the check. A hard link to a
+live database shares its main file while leaving the WAL or journal beside the original name,
+where the check cannot find it from the hard link.
 
 The command copies the backup into an empty or new scratch directory. It must be able to list
 an existing directory and refuses to overwrite a `hub.db` another process has created there. It

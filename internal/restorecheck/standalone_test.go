@@ -60,6 +60,24 @@ func TestRestoreCheckRejectsBackupSidecars(t *testing.T) {
 	}
 }
 
+func TestRestoreCheckRefusesWhenSidecarsCannotBeInspected(t *testing.T) {
+	// The name fits in one path component on the standard CI filesystems.
+	// Its WAL name would require a 256-character component.
+	src := filepath.Join(t.TempDir(), strings.Repeat("x", 252))
+	if err := os.WriteFile(src, []byte("backup"), 0o600); err != nil {
+		t.Skipf("the scratch filesystem does not support a 252-character filename: %v", err)
+	}
+
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	err := Run(t.Context(), src, scratch, Options{}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "inspect the backup's -wal sidecar") {
+		t.Fatalf("restore-check did not report the sidecar inspection error: %v", err)
+	}
+	if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sidecar inspection failure created scratch: %v", err)
+	}
+}
+
 func TestRestoreCheckAcceptsEmptyRegularSidecars(t *testing.T) {
 	src, err := filepath.EvalSymlinks(backup(t, false))
 	if err != nil {
