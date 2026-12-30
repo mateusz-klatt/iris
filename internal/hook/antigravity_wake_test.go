@@ -2986,6 +2986,71 @@ func TestAntigravityWaiterPreservesRecordOnReadFailure(t *testing.T) {
 	}
 }
 
+func TestAntigravityWaiterPreservesUnreadableProcessState(t *testing.T) {
+	operations := []struct {
+		name string
+		run  func(context.Context, string, AntigravityWaiterOwner) (bool, error)
+	}{
+		{"publish", func(_ context.Context, dir string, owner AntigravityWaiterOwner) (bool, error) {
+			owner.WaitID = "candidate"
+			return PublishAntigravityWaiter(dir, owner, nil)
+		}},
+		{"claim", func(ctx context.Context, dir string, owner AntigravityWaiterOwner) (bool, error) {
+			return ClaimAntigravityWaitWake(ctx, dir, owner, "stream", 2, 2, nil)
+		}},
+	}
+	for _, operation := range operations {
+		for _, failure := range []string{"read", "decode"} {
+			t.Run(operation.name+"/"+failure, func(t *testing.T) {
+				dir := t.TempDir()
+				owner := AntigravityWaiterOwner{
+					AgyPID: 200, AgyStartMS: 2000, MCPPID: 300, MCPStartMS: 3000,
+					SessionID: "conv-proc-read-failure", WaitID: "incumbent",
+				}
+				if already, err := PublishAntigravityWaiter(dir, owner, nil); already || err != nil {
+					t.Fatalf("publish incumbent = (%v, %v)", already, err)
+				}
+				helperDir := filepath.Join(dir, antigravityHelperDirName)
+				convPath := antigravityConvFile(helperDir, owner.SessionID)
+				before, err := os.ReadFile(convPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				procPath := antigravityProcFile(helperDir, owner.AgyPID, owner.AgyStartMS)
+				preservedPath := procPath
+				if failure == "read" {
+					if err := os.Remove(procPath); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(procPath, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					preservedPath = filepath.Join(procPath, "preserve")
+				}
+				broken := []byte(`{"current_session_id":`)
+				if err := os.WriteFile(preservedPath, broken, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				origRename := renameAntigravityStateFile
+				t.Cleanup(func() { renameAntigravityStateFile = origRename })
+				renameAntigravityStateFile = func(_, target string) error {
+					t.Errorf("unexpected state write to %s", target)
+					return errors.New("unexpected state write")
+				}
+				if accepted, err := operation.run(t.Context(), dir, owner); accepted || err == nil {
+					t.Fatalf("%s with unreadable process state = (%v, %v), want an error", operation.name, accepted, err)
+				}
+				if raw, err := os.ReadFile(convPath); err != nil || !bytes.Equal(raw, before) {
+					t.Fatalf("incumbent conversation record or wake cursor changed: %v", err)
+				}
+				if raw, err := os.ReadFile(preservedPath); err != nil || !bytes.Equal(raw, broken) {
+					t.Fatalf("unreadable process state changed: %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestClaimAntigravityWaitWakeLeavesCanceledOrSupersededAttention(t *testing.T) {
 	dir, _, getenv := agyTestEnv(t)
 	owner := AntigravityWaiterOwner{

@@ -2054,6 +2054,70 @@ func TestAntigravityWaitCanceledOrFailedReplacementPreservesRunningWait(t *testi
 	}
 }
 
+func TestAntigravityWaitReplacementPreservesReturningWake(t *testing.T) {
+	dir := t.TempDir()
+	ancestor := proc.Ancestor{PID: 570, StartMS: 5700, Name: "agy"}
+	w := newAntigravityWaiter(AntigravityWaitConfig{
+		ConfigDir: dir,
+		Ancestor:  func() (proc.Ancestor, error) { return ancestor, nil },
+		SelfPID:   func() int { return 580 },
+		Lookup: func(pid int) (proc.Snapshot, bool) {
+			return proc.Snapshot{PID: pid, StartMS: int64(pid) * 10}, true
+		},
+	})
+	const convID = "conv-returning"
+	meta := mcp.Meta{"antigravity.google/conversation_id": convID}
+	first, err := w.resolveOwner(meta, hook.AntigravityWaiterOwner{}, false)
+	if err != nil || first.published.WaitID == "" {
+		t.Fatalf("publish incumbent = (%+v, %v)", first.owner, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	seq, _ := w.activate(cancel, first.published)
+	read := waitAttentionRead{
+		Stream: "stream", HighWater: 7,
+		Attention: hubclient.Attention{
+			Unread: 1, Identity: hubclient.Identity{Known: true, Pending: true, Stream: "stream", Cursor: 7},
+		},
+	}
+	if _, woke, retry := w.checkAttention(ctx, seq, first.owner, "ex", read); !woke || retry {
+		t.Fatalf("claim wake = (woke=%v, retry=%v)", woke, retry)
+	}
+
+	// Run the replacement exactly between the incumbent's wake claim and deferred cleanup.
+	// If setup republishes the WaitID, simulate the replacement canceling after that write.
+	replacementCtx, stopReplacement := context.WithCancel(t.Context())
+	defer stopReplacement()
+	origPublish := publishAntigravityWaiter
+	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
+	publishAntigravityWaiter = func(dir string, owner hook.AntigravityWaiterOwner, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
+		already, err := origPublish(dir, owner, lookup)
+		stopReplacement()
+		return already, err
+	}
+	raw, err := w.Wait(replacementCtx, nil, "", meta)
+	res, _ := raw.(map[string]any)
+	if err != nil || res["duplicate"] != true {
+		t.Errorf("replacement during return = (%+v, %v), want duplicate", raw, err)
+	}
+	publishAntigravityWaiter = origPublish
+	if !w.deactivate(seq, first.published) {
+		t.Fatal("the incumbent no longer owns cleanup")
+	}
+	first.cleanup()
+	state, ok := hook.ReadAntigravityConvState(dir, convID)
+	if !ok || state.Waiter == nil || state.Waiter.Status != "woken" || state.LastWokenCursor != 7 {
+		t.Fatalf("Stop lost its wake marker after cleanup: %+v", state)
+	}
+
+	// The next wait can publish after the returning wait has finished.
+	next, err := w.resolveOwner(meta, hook.AntigravityWaiterOwner{}, false)
+	if err != nil || next.published.WaitID == "" || next.published.WaitID == first.published.WaitID {
+		t.Fatalf("publish next wait = (%+v, %v)", next.owner, err)
+	}
+	next.cleanup()
+}
+
 func TestAntigravityWaitKeepsIncumbentWithoutVerifiedReplacement(t *testing.T) {
 	owner := hook.AntigravityWaiterOwner{
 		AgyPID: 570, AgyStartMS: 5700, MCPPID: 580, MCPStartMS: 5800,

@@ -196,16 +196,21 @@ func readAntigravityStateFile(path string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-func readAntigravityProcFile(path string) (antigravityProcState, bool) {
+func readAntigravityProcRecord(path string) (antigravityProcState, error) {
 	raw, err := readAntigravityStateFile(path)
 	if err != nil {
-		return antigravityProcState{}, false
+		return antigravityProcState{}, err
 	}
 	var st antigravityProcState
-	if json.Unmarshal(raw, &st) != nil {
-		return antigravityProcState{}, false
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return antigravityProcState{}, err
 	}
-	return st, true
+	return st, nil
+}
+
+func readAntigravityProcFile(path string) (antigravityProcState, bool) {
+	st, err := readAntigravityProcRecord(path)
+	return st, err == nil
 }
 
 func readAntigravityProcState(dir string, pid int, startMS int64) antigravityProcState {
@@ -702,9 +707,13 @@ func PublishAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, lo
 	defer unlock()
 
 	var procState antigravityProcState
-	hasProc := owner.AgyPID > 0 && owner.AgyStartMS > 0
-	if hasProc {
-		procState = readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
+	var procPath string
+	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
+		procPath = antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS)
+		procState, err = readAntigravityProcRecord(procPath)
+		if err != nil && !sessionPathAbsent(procPath, err) {
+			return false, err
+		}
 		if procState.CurrentSessionID != "" && procState.CurrentSessionID != owner.SessionID {
 			return true, nil
 		}
@@ -731,12 +740,12 @@ func PublishAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, lo
 	if err := writeAntigravityJSON(m.dir, convPath, conv); err != nil {
 		return false, err
 	}
-	if hasProc {
+	if procPath != "" {
 		if procState.CurrentSessionID == "" {
 			procState.CurrentSessionID = owner.SessionID
 		}
 		procState.Waiter = rec
-		if err := writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), procState); err != nil {
+		if err := writeAntigravityJSON(m.dir, procPath, procState); err != nil {
 			var restoreErr error
 			if convErr == nil {
 				restoreErr = writeAntigravityJSON(m.dir, convPath, prevConv)
@@ -771,8 +780,13 @@ func ClaimAntigravityWaitWake(ctx context.Context, configDir string, owner Antig
 	defer unlock()
 
 	var st antigravityProcState
+	var procPath string
 	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
-		st = readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
+		procPath = antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS)
+		st, err = readAntigravityProcRecord(procPath)
+		if err != nil && !sessionPathAbsent(procPath, err) {
+			return false, err
+		}
 		if st.CurrentSessionID != "" && st.CurrentSessionID != owner.SessionID {
 			return false, nil
 		}
@@ -800,7 +814,7 @@ func ClaimAntigravityWaitWake(ctx context.Context, configDir string, owner Antig
 	}
 	if sameWaiterOwner(st.Waiter, owner) {
 		st.Waiter = wokenRec
-		_ = writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st)
+		_ = writeAntigravityJSON(m.dir, procPath, st)
 	}
 	return true, nil
 }

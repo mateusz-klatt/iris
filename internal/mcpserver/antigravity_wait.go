@@ -69,7 +69,12 @@ type antigravityWaiter struct {
 	activeSeq    uint64
 	activeCancel context.CancelFunc
 	activeOwner  hook.AntigravityWaiterOwner
-	lastWoken    map[string]hubclient.Identity // guarded by setupMu
+	lastWoken    map[string]antigravityWake // guarded by setupMu
+}
+
+type antigravityWake struct {
+	identity hubclient.Identity
+	seq      uint64
 }
 
 func newAntigravityWaiter(cfg AntigravityWaitConfig) *antigravityWaiter {
@@ -102,7 +107,7 @@ func newAntigravityWaiter(cfg AntigravityWaitConfig) *antigravityWaiter {
 	}
 	return &antigravityWaiter{
 		cfg:       cfg,
-		lastWoken: map[string]hubclient.Identity{},
+		lastWoken: map[string]antigravityWake{},
 	}
 }
 
@@ -272,6 +277,12 @@ func (w *antigravityWaiter) resolveOwner(meta mcp.Meta, prev hook.AntigravityWai
 		return res, nil
 	}
 	res.reusedIncumbent = hasPublishedWait && prev.SessionID == convID
+	// The returning wait owns the woken marker until its cleanup finishes. Republishing its
+	// WaitID here could overwrite that marker before Stop can re-arm the wait.
+	if wake, ok := w.lastWoken[convID]; res.reusedIncumbent && ok && w.isActive(wake.seq) {
+		res.duplicate = true
+		return res, nil
+	}
 	waitID := prev.WaitID
 	if !res.reusedIncumbent {
 		waitID = binding.Key()
@@ -542,7 +553,7 @@ func (w *antigravityWaiter) checkAttention(ctx context.Context, seq uint64, owne
 		return "", false, false
 	}
 	key := cmp.Or(convID, execID)
-	prev := w.lastWoken[key]
+	prev := w.lastWoken[key].identity
 	if prev.Pending && prev.Stream == id.Stream && prev.Cursor <= read.HighWater && id.Cursor <= prev.Cursor {
 		return "", false, false
 	}
@@ -555,7 +566,7 @@ func (w *antigravityWaiter) checkAttention(ctx context.Context, seq uint64, owne
 			return "", false, false
 		}
 	}
-	w.lastWoken[key] = id
+	w.lastWoken[key] = antigravityWake{identity: id, seq: seq}
 	return attentionMessage(read.Attention), true, false
 }
 
