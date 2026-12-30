@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -878,7 +879,7 @@ func TestMemberHostTokenScopeProtectsSupersessionAndSessionsEnd(t *testing.T) {
 }
 
 func TestAntigravitySubagentsKeepMainActiveAndBindUnique(t *testing.T) {
-	s, _, _ := testStore(t)
+	s, _, file := testStore(t)
 	mainOut := call(t, s, "sessions", singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, true))
 	mainID := mainOut["execution_id"].(string)
 
@@ -951,5 +952,109 @@ func TestAntigravitySubagentsKeepMainActiveAndBindUnique(t *testing.T) {
 	details, _ := refusal.Details.(map[string]any)
 	if details["reason"] != "superseded_process" || details["highest_generation"] != int64(1) {
 		t.Fatalf("unexpected refusal details: %#v", refusal.Details)
+	}
+
+	exactChild := sub1Req
+	exactChild.Generation = 1
+	retryChild := sub2Req
+	retryChild.RetryGeneration = 1
+	beforeChildren := databaseState(t, s)
+	for _, tc := range []struct {
+		name, op string
+		req      Request
+	}{
+		{"remembered generation", "sessions", exactChild},
+		{"retry without a live generation", "sessions", retryChild},
+		{"full snapshot", "reconcile", full(exactChild, "before", map[string]string{})},
+		{"reduced snapshot", "reconcile_scoped", reduced(retryChild, "before", map[string]string{}, "sub")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.Call(context.Background(), tc.op, tc.req)
+			var refusal *Error
+			if !errors.As(err, &refusal) || refusal.Code != "lost" {
+				t.Fatalf("expected lost refusal, got %v", err)
+			}
+			details, _ := refusal.Details.(map[string]any)
+			if details["reason"] != "superseded_process" || details["highest_generation"] != int64(1) {
+				t.Fatalf("unexpected refusal details: %#v", refusal.Details)
+			}
+		})
+	}
+
+	unknownChild := sub1Req
+	unknownChild.SessionID = "conv-unknown"
+	wrongParent := sub1Req
+	wrongParent.ParentSessionID = "conv-unrelated"
+	wrongCheckout := sub1Req
+	wrongCheckout.Cwd, wrongCheckout.Worktree = "/repo/other", "/repo/other"
+	wrongRepository := sub1Req
+	wrongRepository.RootCommit = "different-root"
+	wrongRepository.RemoteURL = "https://example.com/team/other.git"
+	wrongProcess := sub1Req
+	wrongProcess.ClientPIDStartMS++
+	for _, tc := range []struct {
+		name string
+		req  Request
+	}{
+		{"unknown child of the ended root", unknownChild},
+		{"known child naming a different root", wrongParent},
+		{"known child from another checkout", wrongCheckout},
+		{"known child from a different repository at the same path", wrongRepository},
+		{"known child with a different process start", wrongProcess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expectError(t, s, "sessions", tc.req, "bad_request")
+		})
+	}
+	if databaseState(t, s) != beforeChildren {
+		t.Fatal("refused child admission changed the database")
+	}
+
+	t.Run("child history read failure", func(t *testing.T) {
+		fault := installFaultDriver(t, s, file)
+		_, err := s.Call(t.Context(), "sessions", exactChild)
+		assertRegistrationLost(t, err, 1)
+		var at int
+		for i, query := range fault.trace {
+			if strings.Contains(query, "SELECT child.repository_id") {
+				at = i + 1
+				break
+			}
+		}
+		if at == 0 {
+			t.Fatal("registration did not check retained child history")
+		}
+		before := databaseState(t, s)
+		fault.count, fault.at = 0, at
+		out, err := s.Call(t.Context(), "sessions", exactChild)
+		fault.at = 0
+		if !errors.Is(err, errStorageFault) || out != nil || databaseState(t, s) != before {
+			t.Fatalf("failed child history read exposed state or authority: %v, %v", out, err)
+		}
+	})
+}
+
+func TestAntigravitySubagentWithExpiredParentKeepsOrdinaryRefusal(t *testing.T) {
+	s, clock, _ := testStore(t)
+	root := singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, true)
+	rootID := call(t, s, "sessions", root)["execution_id"].(string)
+	child := root
+	child.SessionID, child.ParentSessionID, child.SupersedeProcess = "conv-child", root.SessionID, false
+	childID := call(t, s, "sessions", child)["execution_id"].(string)
+
+	clock.advance(16 * time.Minute)
+	call(t, s, "expire", Request{})
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id IN (?,?) AND state='lost'", rootID, childID) != 2 {
+		t.Fatal("expected ordinary expiry of both conversations")
+	}
+	next := root
+	next.SessionID = "conv-next"
+	call(t, s, "sessions", next)
+
+	before := databaseState(t, s)
+	child.RetryGeneration = 1
+	expectError(t, s, "sessions", child, "bad_request")
+	if databaseState(t, s) != before {
+		t.Fatal("refused admission after ordinary expiry changed the database")
 	}
 }

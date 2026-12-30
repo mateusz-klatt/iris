@@ -532,8 +532,15 @@ mode also on its heartbeat tick (see below):
    `antigravity.google/parent_conversation_id` and `antigravity.google/root_conversation_id`, while
    main calls include `conversation_id` and `root_conversation_id` without `parent_conversation_id`;
    if a future call omits `conversation_id`, `wait_for_attention` still falls back to the main
-   conversation and would replace its wait). Already-affected Antigravity
-   sessions persisted `parent_id = NULL` and require restarting `agy`.
+   conversation and would replace its wait). A delayed registration or session-addressed shell
+   reconcile for a retained, ended Antigravity child returns `lost` with `superseded_process`
+   when the ended root and child match the checkout and exact process and a newer hook-attested
+   root now owns that process. Already-affected Antigravity sessions persisted
+   `parent_id = NULL` and require restarting `agy`.
+
+   Follow the [deployment runbook](deploy.md#deploying-the-public-hub-from-a-release-image)
+   when rolling back this support to v1.10.1. That hub can count a retained linked child as a
+   newer conversation and refuse warm reattachment of its root even when the migrations match.
 4. An explicit handle. The `SessionStart` context gives the model its handle, and every Iris
    tool accepts an optional `execution` argument.
 5. Otherwise the tool returns a typed `unbound` error that says how to proceed. Iris never guesses.

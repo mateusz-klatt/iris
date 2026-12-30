@@ -778,6 +778,9 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	if err := t.refuseSupersededAntigravityChild(r, writable && !outside); err != nil {
+		return nil, err
+	}
 	if r.Generation != 0 {
 		return nil, fail("lost", "expired generations cannot be revived")
 	}

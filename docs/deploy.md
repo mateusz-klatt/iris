@@ -286,6 +286,12 @@ existing browser connections. Agents can prepare and rehearse it. While the owne
 keep a supported named-authentication image, or stop/move the hub off the proxied port; the latter
 makes agent coordination unavailable too. Do not start an exposed old backend.
 
+When rolling back to v1.10.1 from a release that registers Antigravity subagents, stop affected
+`agy` sessions and their Iris helpers before switching the hub or clients. Restore the previous
+hub and client binaries, then start fresh Agy processes and conversations after the old hub is
+ready. A retained linked child can cause v1.10.1 to refuse warm reattachment of its root even
+when the migration files match.
+
 Before starting the previous image, check whether the migrations match and whether the previous
 hub can safely use the live state left by the upgrade. If the deployment enforces host-bound
 tokens, use an image that supports enforcement. Keep the enforced service setting and deployment
