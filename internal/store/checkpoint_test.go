@@ -722,11 +722,13 @@ func TestCheckpointCloseWaitsForInFlightWorker(t *testing.T) {
 
 	before, entered, resume := pauseCheckpoint(t)
 	var passes atomic.Int32
+	var result checkpointResult
 	installCheckpointHook(t, s, file, 16<<10, writerSafetyAutocheckpointPages, time.Hour, &checkpointHook{
 		before: func() error {
 			passes.Add(1)
 			return before()
 		},
+		after: func(got checkpointResult) { result = got },
 	})
 
 	sendPaddedMessage(t, s, a, recipient, 1)
@@ -773,6 +775,9 @@ func TestCheckpointCloseWaitsForInFlightWorker(t *testing.T) {
 	}
 	if got := passes.Load(); got != 1 {
 		t.Fatalf("shutdown ran %d PASSIVE calls, want only the in-flight call", got)
+	}
+	if result.err != nil || result.busy != 0 || result.logged <= 0 || result.checkpointed != result.logged {
+		t.Fatalf("in-flight PASSIVE did not finish during shutdown: %+v", result)
 	}
 
 	// Because Close waited for the worker and closed all handles before unlocking, MarkRestored succeeds at once.

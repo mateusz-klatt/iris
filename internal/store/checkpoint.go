@@ -63,7 +63,7 @@ func (s *Store) passiveCheckpoint(ctx context.Context) (busy, logged, checkpoint
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	err = s.checkpointDB.QueryRowContext(context.Background(), "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logged, &checkpointed)
+	err = s.checkpointDB.QueryRowContext(context.WithoutCancel(ctx), "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logged, &checkpointed)
 	return busy, logged, checkpointed, err
 }
 
