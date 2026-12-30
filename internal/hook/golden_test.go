@@ -208,11 +208,11 @@ func argvEvent(client, file string) string {
 			return "PreToolUse"
 		case strings.HasPrefix(name, "post_tool_use"):
 			return "PostToolUse"
-		case name == "pre_invocation":
+		case strings.HasPrefix(name, "pre_invocation"):
 			return "PreInvocation"
 		case name == "post_invocation":
 			return "PostInvocation"
-		case name == "session_start":
+		case strings.HasPrefix(name, "session_start"):
 			return "SessionStart"
 		default:
 			return "Stop"
@@ -279,7 +279,14 @@ const (
 	// Captured from Antigravity 1.6.4 on Linux/WSL on 2026-12-25: same-conversation executionNum 0
 	// (continuationActive: false) and executionNum 1 (continuationActive: true) after a background
 	// wait_for_attention call completed inside the Stop-continued turn (#924).
-	agyMCPWakeSession     = "21f3aaea-c98d-45f8-94ec-8b6eb57f8dd2"
+	agyMCPWakeSession = "21f3aaea-c98d-45f8-94ec-8b6eb57f8dd2"
+	// Captured from Antigravity 1.6.5 on macOS on 2026-12-30 (#1055): root, direct subagent,
+	// nested level-2 subagent, and a second root conversation after /clear in the same process.
+	agy165Root            = "7a3d6c0c-4034-49e7-9ac5-87d83b084ed9"
+	agy165Sub             = "f847d8b5-7914-477a-8be4-a8e42a69eeb8"
+	agy165NestedRoot      = "ca0e04d3-bd10-4f08-a326-e12f6f3b7c05"
+	agy165NestedSub       = "585cf91d-e8c5-4c57-a1b3-6697a92d2968"
+	agy165Clear           = "9cabe70d-78ee-4e25-a99f-10f90c41104a"
 	cursorSession         = "<SESSION_OR_TOOL_ID>"
 	cursorPluginSession   = "00000000-0000-4000-8000-000000000001"
 	cursorPluginRoot      = "/home/user/tmp/cursor-cap/proj"
@@ -341,6 +348,19 @@ var fixtureWant = map[string]decoded{
 	"antigravity/stop_interactive.json": {kind: KindStop, session: "67c3ad56-e149-4fbb-aaf9-90195aaa42e5", cwd: proj},
 	"antigravity/stop_piped.json":       {kind: KindStop, session: "f3172ef0-c7f6-4f31-9901-fec18a1237d5", cwd: proj},
 	"antigravity/stop_print.json":       {kind: KindStop, session: "c10f13b7-426e-4437-ae0c-1ef852cecae8", cwd: proj},
+	// Antigravity 1.6.5 subagent and /clear captures (#1055).
+	"antigravity/session_start_1.6.5.json":                    {kind: KindSessionStart, session: agy165Root, cwd: agyWakeProj},
+	"antigravity/session_start_clear_1.6.5.json":              {kind: KindSessionStart, session: agy165Clear, cwd: agyWakeProj},
+	"antigravity/session_start_subagent_1.6.5.json":           {kind: KindSessionStart, session: agy165Sub, parent: agy165Root, cwd: agyWakeProj},
+	"antigravity/session_start_nested_subagent_1.6.5.json":    {kind: KindSessionStart, session: agy165NestedSub, parent: agy165NestedRoot, cwd: agyWakeProj},
+	"antigravity/pre_tool_use_invoke_subagent_1.6.5.json":     {kind: KindPreTool, session: agy165Root, cwd: agyWakeProj, tool: "invoke_subagent", class: ClassOther, call: "4", unknown: true},
+	"antigravity/post_tool_use_invoke_subagent_1.6.5.json":    {kind: KindPostTool, session: agy165Root, cwd: agyWakeProj, tool: "invoke_subagent", class: ClassOther, call: "4", unknown: true},
+	"antigravity/pre_invocation_subagent_1.6.5.json":          {kind: KindPreInvocation, session: agy165Sub, parent: agy165Root, cwd: agyWakeProj},
+	"antigravity/pre_tool_use_read_file_subagent_1.6.5.json":  {kind: KindPreTool, session: agy165Sub, parent: agy165Root, cwd: agyWakeProj, tool: "read_file", class: ClassRead, paths: []string{"/tmp/agy-fixture-capture/project/hello.txt"}, call: "2"},
+	"antigravity/post_tool_use_read_file_subagent_1.6.5.json": {kind: KindPostTool, session: agy165Sub, parent: agy165Root, cwd: agyWakeProj, tool: "read_file", class: ClassRead, paths: []string{"/tmp/agy-fixture-capture/project/hello.txt"}, call: "2"},
+	"antigravity/pre_tool_use_mcp_subagent_1.6.5.json":        {kind: KindPreTool, session: agy165Sub, parent: agy165Root, cwd: agyWakeProj, tool: "mcp_capture_ping", class: ClassMCP, call: "3"},
+	"antigravity/post_tool_use_mcp_subagent_1.6.5.json":       {kind: KindPostTool, session: agy165Sub, parent: agy165Root, cwd: agyWakeProj, tool: "mcp_capture_ping", class: ClassMCP, call: "3"},
+	"antigravity/stop_subagent_1.6.5.json":                    {kind: KindStop, session: agy165Sub, parent: agy165Root, cwd: agyWakeProj},
 
 	// The same edit three times in one conversation, the third after a resume (#464).
 	"claude/PreToolUse-write-repeat-1-2.1.346.json": {
