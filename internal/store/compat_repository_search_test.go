@@ -15,12 +15,12 @@ import (
 )
 
 // TestCompatRepositorySearchAcrossV194Rollback exercises the full upgrade,
-// rollback to v1.9.4 on schema 53, and return lifecycle:
+// rollback to v1.9.4 on the current schema, and return lifecycle:
 //   - v1.9.4 seeds a schema-51 database.
-//   - The current hub upgrades to schema 53, builds ready per-repository FTS5
+//   - The current hub upgrades through migration 053, builds ready per-repository FTS5
 //     indexes for all three repositories (including one v1.9.4 will forget),
 //     and serves member searches from them.
-//   - Real v1.9.4 runs on schema 53 with the 053 triggers in place, sending,
+//   - Real v1.9.4 runs on the upgraded schema with the 053 triggers in place, sending,
 //     acknowledging, claiming, sweeping, and forgetting an indexed repository.
 //   - On return, the current hub detects the boot_epoch gap, drops all stale
 //     and orphaned FTS5 tables/views, refuses member search with unavailable
@@ -32,7 +32,7 @@ func TestCompatRepositorySearchAcrossV194Rollback(t *testing.T) {
 	file := filepath.Join(dir, "handover.json")
 	clock := &fakeClock{wall: time.Unix(1_800_000_000, 0)}
 	h := messageScopeCompatHandover{
-		Database: filepath.Join(dir, "hub.db"), WallMS: clock.Now().UnixMilli(), CurrentSchema: repositorySearchVersion,
+		Database: filepath.Join(dir, "hub.db"), WallMS: clock.Now().UnixMilli(), CurrentSchema: latestVersion,
 	}
 	runOlder := func(stage string) {
 		t.Helper()
@@ -67,14 +67,14 @@ func TestCompatRepositorySearchAcrossV194Rollback(t *testing.T) {
 				_ = s.Close()
 			}
 		})
-		assertMessageScopeCompatSchema(t, s, repositorySearchVersion)
+		assertMessageScopeCompatSchema(t, s, latestVersion)
 		return s
 	}
 
 	// Stage 1: v1.9.4 seeds schema 51.
 	runOlder("seed")
 
-	// Stage 2: Current hub upgrades to schema 53, adds mail (including in the
+	// Stage 2: Current hub upgrades the schema, adds mail (including in the
 	// repository v1.9.4 will forget), builds ready catalogs, and verifies member search.
 	s := openCurrent()
 	sender, originInfo := messageScopeCompatPeer(t, s, "origin", "sender", 1)
@@ -113,7 +113,7 @@ func TestCompatRepositorySearchAcrossV194Rollback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Stage 3: Real v1.9.4 runs on schema 53, sends mail, forgets the indexed
+	// Stage 3: Real v1.9.4 runs on the upgraded schema, sends mail, forgets the indexed
 	// "forgotten" repository, and runs sweep.
 	runOlder("rollback")
 
