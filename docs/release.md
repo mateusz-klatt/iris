@@ -436,7 +436,12 @@ if ($LASTEXITCODE -ne 0 -or $installedVersion -cnotmatch $versionPattern) {
 }
 $installedVersion
 Write-Output "Rollback: $rollbackExe"
-& $irisExe doctor
+Push-Location -LiteralPath $irisDir -ErrorAction Stop
+try {
+    & $irisExe doctor
+} finally {
+    Pop-Location
+}
 ```
 
 What changes at once, and what only after a restart:

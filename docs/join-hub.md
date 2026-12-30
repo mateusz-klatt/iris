@@ -188,15 +188,21 @@ $env:PATH = "$irisDir;$env:PATH"
 New-Item -ItemType Directory -Force "$env:APPDATA\iris" -ErrorAction Stop | Out-Null
 scp '<user>@<owner-host>:<host-id>.token' "$env:APPDATA\iris\hub.token"
 if ($LASTEXITCODE -ne 0) { throw 'Copying the Iris token failed.' }
-& $irisExe setup --hub 'https://<hub>' --host-id '<host-id>' --clients claude --yes
-if ($LASTEXITCODE -ne 0) { throw 'Iris setup failed.' }
-& $irisExe doctor
+Push-Location -LiteralPath $irisDir -ErrorAction Stop
+try {
+    & $irisExe setup --hub 'https://<hub>' --host-id '<host-id>' --clients claude --yes
+    if ($LASTEXITCODE -ne 0) { throw 'Iris setup failed.' }
+    & $irisExe doctor
+} finally {
+    Pop-Location
+}
 ```
 
 The PATH line gives the extracted directory priority for this PowerShell window. Setup also
-looks up `iris` on PATH when writing integration commands. For future shells, put the directory
-ahead of any older installation on the effective PATH and check `Get-Command iris -All` in a new
-window. Release signing does not remove SmartScreen's reputation checks. The earlier snapshot
+looks up `iris` when writing integration commands. Running setup from the installed directory
+keeps another executable in the download directory from affecting that lookup. For future shells,
+put the directory ahead of any older installation on the effective PATH and check `Get-Command iris -All`
+in a new window. Release signing does not remove SmartScreen's reputation checks. The earlier snapshot
 measurement found that Explorer preserved Mark of the Web and `Expand-Archive` did not; that
 observation does not establish every current policy or the selected release's first-start behavior.
 
