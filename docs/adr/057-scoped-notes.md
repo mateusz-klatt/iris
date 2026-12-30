@@ -220,8 +220,8 @@ One additive migration creates `ScopedNote` with exactly one owning account or r
 an opaque ID, an immutable kind, a name unique within its scope and kind, a head sequence,
 floor and next cleanup time. Index scope, kind and name separately for each scope and
 index cleanup time. A child `NoteRevision` stores the fields above with a unique index
-on note ID and sequence. A repository setting records the two opt-ins, both off initially. Keep scope generations,
-clock state and the content-free deletion audit in the same migration. Use restrictive owner
+on note ID and sequence. A repository setting records the two opt-ins, both off initially.
+Keep scope generations, clock state and the content-free deletion audit in the same migration. Use restrictive owner
 references and cascade revisions when their note is removed. Never store a second current
 body. Scan at most one note's retained versions in descending sequence for an as-of read.
 
@@ -341,10 +341,16 @@ reads and writes, disabled accounts, stale Executions, and no leaks through sear
 Check the example above, a clock rollback, tied timestamps, age and count independently
 and together, an old current version, reads exactly at and immediately before the cutoff,
 a correction that would expire itself, deletion followed by historical lookup, merge,
-retirement and restore. Force a restart with a backwards clock after a read advances the
-floor. Test a read while the day update is pending, a delayed create after deletion,
-rate limits and a rollback before maintenance. Lower and raise limits around repeat sweeps,
-restart midway and update at the durable head after pruning. Disable destination sharing
+retirement and restore. Test a delayed create after deletion and rate limits.
+
+At UTC rollover, assert that a read returns `temporarily_unavailable` without changing
+the stored day or writing anything. Crash before maintenance commits and reopen with
+the clock set back. Only the previous durable floor applies. Repeat after maintenance
+commits and a read reports expiry. Reopen with the same clock rollback and verify
+that the expired interval stays unavailable.
+
+Lower and raise limits around repeat sweeps. Restart midway and update at the durable
+head after pruning. Disable destination sharing
 on merge even when the source has no notes. Fail the restore transaction once, retry
 and verify the selected content policy before re-enabling notes.
 Run the normal compatibility and coverage checks on every implementing change.
