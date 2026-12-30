@@ -6,7 +6,41 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+func TestSelfStartTimeUsesDarwinProcessEvidence(t *testing.T) {
+	read := kinfoProc
+	t.Cleanup(func() { kinfoProc = read })
+
+	want := time.Unix(1_700_000_000, 123_456_000)
+	info := new(unix.KinfoProc)
+	info.Proc.P_starttime.Sec = want.Unix()
+	info.Proc.P_starttime.Usec = 123_456
+	kinfoProc = func(pid int) (*unix.KinfoProc, error) {
+		if pid != os.Getpid() {
+			t.Fatalf("read PID %d, want %d", pid, os.Getpid())
+		}
+		return info, nil
+	}
+	if got, ok := SelfStartTime(); !ok || !got.Equal(want) {
+		t.Fatalf("SelfStartTime = %v, %v; want %v", got, ok, want)
+	}
+
+	kinfoProc = func(int) (*unix.KinfoProc, error) { return nil, os.ErrNotExist }
+	if got, ok := SelfStartTime(); ok || !got.IsZero() {
+		t.Fatalf("failed process read returned %v, %v", got, ok)
+	}
+	kinfoProc = func(int) (*unix.KinfoProc, error) { return nil, nil }
+	if got, ok := SelfStartTime(); ok || !got.IsZero() {
+		t.Fatalf("missing process returned %v, %v", got, ok)
+	}
+	kinfoProc = func(int) (*unix.KinfoProc, error) { return new(unix.KinfoProc), nil }
+	if got, ok := SelfStartTime(); ok || !got.IsZero() {
+		t.Fatalf("missing creation time returned %v, %v", got, ok)
+	}
+}
 
 func TestLookupReadsThisProcess(t *testing.T) {
 	before := time.Now().UnixMilli()

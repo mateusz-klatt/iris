@@ -3,6 +3,7 @@ package hook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,16 +11,48 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
+func TestStatusLocalTimingsTrackLaunchAndWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		timings := hubclient.NewTimings()
+		wantErr := errors.New("git could not start")
+		r := Runner{timings: timings, Status: func(ctx context.Context, _ string, _ gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+			launch := timings.Snapshot().Local
+			if launch.GitStatusCount != 1 || launch.GitStatusStartMS == nil || launch.GitStatusRunMS != nil {
+				t.Fatalf("launch: %+v", launch)
+			}
+			return nil, wantErr
+		}}
+		if _, err := r.status(t.Context(), "", gitinfo.FullScope, &gitinfo.Attempt{}); err != wantErr {
+			t.Fatalf("launch error changed: %v", err)
+		}
+		r.Status = func(ctx context.Context, _ string, _ gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+			a.Begin(ctx, time.Now())
+			run := timings.Snapshot().Local
+			if run.GitStatusCount != 2 || run.GitStatusRunMS == nil || *run.GitStatusRunMS != 0 {
+				t.Fatalf("running: %+v", run)
+			}
+			a.End()
+			return map[string]string{"file": " M"}, nil
+		}
+		if got, err := r.status(t.Context(), "", gitinfo.FullScope, &gitinfo.Attempt{}); err != nil || got["file"] != " M" {
+			t.Fatalf("status result changed: %v, %v", got, err)
+		}
+	})
+}
+
 var allowedTimingKeys = map[string]bool{
 	"phase":         true,
 	"attempt":       true,
+	"startup_ms":    true,
 	"local_ms":      true,
+	"local":         true,
 	"dns_ms":        true,
 	"connect_ms":    true,
 	"tls_ms":        true,
@@ -134,6 +167,34 @@ func assertRawTimingsClean(t *testing.T, raw json.RawMessage, forbidden ...strin
 		if !allowedTimingKeys[k] {
 			t.Fatalf("unexpected timing key %q in %s", k, raw)
 		}
+	}
+	var local map[string]int64
+	if err := json.Unmarshal(fields["local"], &local); err != nil {
+		t.Fatalf("decode the fixed local breakdown: %v", err)
+	}
+	if _, ok := local["other_ms"]; !ok {
+		t.Fatal("missing local timing remainder")
+	}
+	var localMS, accounted int64
+	if err := json.Unmarshal(fields["local_ms"], &localMS); err != nil {
+		t.Fatalf("decode aggregate local timing: %v", err)
+	}
+	for key, value := range local {
+		if value < 0 {
+			t.Fatalf("negative local timing %q: %d", key, value)
+		}
+		switch key {
+		case "git_status_count", "git_links_count", "git_diff_count":
+			continue
+		case "input_ms", "repo_ms", "git_status_start_ms", "git_status_run_ms", "git_links_ms",
+			"git_diff_ms", "client_proc_ms", "lock_wait_ms", "state_ms", "other_ms":
+			accounted += value
+		default:
+			t.Fatalf("unexpected local timing key %q", key)
+		}
+	}
+	if accounted != localMS {
+		t.Fatalf("local timing durations sum to %d, want local_ms=%d", accounted, localMS)
 	}
 	text := string(raw)
 	for _, secret := range forbidden {

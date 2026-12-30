@@ -1070,6 +1070,8 @@ func (r Runner) antigravityConfigMatchesPinned(configDir string) bool {
 }
 
 func (r Runner) antigravityAncestor() (proc.Ancestor, bool) {
+	r.timings.BeginLocal(hubclient.LocalClientProc)
+	defer r.timings.EndLocal(hubclient.LocalClientProc)
 	ancestor := r.Ancestor
 	if ancestor == nil {
 		ancestor = plainAncestor
@@ -1088,6 +1090,8 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 	if ev.Client != ClientAntigravity || ev.SessionID == CanarySession || !validGrokSession(ev.SessionID) {
 		return Output{}, false
 	}
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	tokenPath := r.antigravityTokenPath()
 	if tokenPath == "" {
 		return Output{}, false
@@ -1109,6 +1113,7 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 	}
 
 	m := antigravityHelpersMemory(configDir)
+	m.timings = r.timings
 	writeDeadline := lockDeadlineFromCtx(ctx)
 	if err := m.directory(); err != nil {
 		return Output{}, false

@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func lookupOS(pid int) (Snapshot, bool) {
@@ -35,6 +38,33 @@ func lookupOS(pid int) (Snapshot, bool) {
 	exe, _ := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
 	name, exe, launcher, ev := resolveCommandIdentity(comm, argv0, exe, args)
 	return Snapshot{PID: pid, PPID: ppid, Name: name, StartMS: start, Exe: exe, Launcher: launcher, grok: ev}, true
+}
+
+func selfStartTimeOS() (time.Time, bool) {
+	return linuxStartTime(os.ReadFile, unix.ClockGettime, time.Now)
+}
+
+func linuxStartTime(read func(string) ([]byte, error), clockGettime func(int32, *unix.Timespec) error, now func() time.Time) (time.Time, bool) {
+	raw, err := read("/proc/self/stat")
+	if err != nil {
+		return time.Time{}, false
+	}
+	_, _, ticks, err := parseStat(string(raw))
+	if err != nil || ticks < 0 {
+		return time.Time{}, false
+	}
+	start := time.Duration(ticks*1000/clkTck(read)) * time.Millisecond
+	// Match the boot-relative start ticks against the current uptime. /proc/stat's
+	// whole-second boot timestamp is too coarse for startup timings.
+	var uptime unix.Timespec
+	if err := clockGettime(unix.CLOCK_BOOTTIME, &uptime); err != nil {
+		return time.Time{}, false
+	}
+	age := time.Duration(uptime.Nano()) - start
+	if age < 0 {
+		return time.Time{}, false
+	}
+	return now().Round(0).Add(-age), true
 }
 
 func executableOS(pid int, _ Snapshot) (string, error) {

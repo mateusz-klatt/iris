@@ -7,7 +7,40 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
+
+func TestSelfStartTimeUsesWindowsProcessEvidence(t *testing.T) {
+	read := selfProcessTimes
+	t.Cleanup(func() { selfProcessTimes = read })
+
+	want := time.Unix(1_700_000_000, 123_456_700)
+	selfProcessTimes = func(handle windows.Handle, created, _, _, _ *windows.Filetime) error {
+		if handle != windows.CurrentProcess() {
+			t.Fatalf("read handle %v, want the current process", handle)
+		}
+		*created = windows.NsecToFiletime(want.UnixNano())
+		return nil
+	}
+	if got, ok := SelfStartTime(); !ok || !got.Equal(want) {
+		t.Fatalf("SelfStartTime = %v, %v; want %v", got, ok, want)
+	}
+
+	selfProcessTimes = func(windows.Handle, *windows.Filetime, *windows.Filetime, *windows.Filetime, *windows.Filetime) error {
+		return windows.ERROR_ACCESS_DENIED
+	}
+	if got, ok := SelfStartTime(); ok || !got.IsZero() {
+		t.Fatalf("failed process read returned %v, %v", got, ok)
+	}
+
+	selfProcessTimes = func(windows.Handle, *windows.Filetime, *windows.Filetime, *windows.Filetime, *windows.Filetime) error {
+		return nil
+	}
+	if got, ok := SelfStartTime(); ok || !got.IsZero() {
+		t.Fatalf("missing creation time returned %v, %v", got, ok)
+	}
+}
 
 func TestParentHelper(t *testing.T) {
 	if os.Getenv("IRIS_PROC_TEST_CHILD") == "1" {

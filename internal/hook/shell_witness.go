@@ -14,6 +14,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/budget"
 	"github.com/mateusz-klatt/iris/internal/claimpath"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
@@ -187,12 +188,16 @@ func exactExecutionID(attempt *registrationAttempt, generation int) string {
 }
 
 func (r Runner) clearShellWitness(ctx context.Context, ev Event) {
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	if m, ok := r.memory().(shellWitnessMemory); ok {
 		m.clearShellWitness(ctx, ev.Client, ev.SessionID, shellCallIDHash(ev))
 	}
 }
 
 func (r Runner) recordShellWitness(ctx context.Context, ev Event, repo gitinfo.Repo, scopeKey, execID string, gen int, status map[string]string) error {
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	m, ok := r.memory().(shellWitnessMemory)
 	if !ok || gen <= 0 || execID == "" {
 		return nil
@@ -223,6 +228,8 @@ func (r Runner) recordShellWitness(ctx context.Context, ev Event, repo gitinfo.R
 }
 
 func (r Runner) takeShellWitness(ctx context.Context, ev Event) (shellWitness, bool, error) {
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	if m, ok := r.memory().(shellWitnessMemory); ok {
 		return m.takeShellWitness(ctx, ev.Client, ev.SessionID, shellCallIDHash(ev))
 	}
@@ -230,6 +237,8 @@ func (r Runner) takeShellWitness(ctx context.Context, ev Event) (shellWitness, b
 }
 
 func (r Runner) diffIndexCached(ctx context.Context, root, treeish string) ([]string, error) {
+	r.timings.BeginLocal(hubclient.LocalGitDiff)
+	defer r.timings.EndLocal(hubclient.LocalGitDiff)
 	if r.DiffIndexCached != nil {
 		return r.DiffIndexCached(ctx, root, treeish)
 	}

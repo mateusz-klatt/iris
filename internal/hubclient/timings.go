@@ -36,22 +36,62 @@ var spanNames = [spanCount]string{
 	spanRead:      PhaseRead,
 }
 
+// LocalSpan names one fixed local phase inside a hook run's local_ms budget.
+type LocalSpan uint8
+
+// Order is attribution priority. For example, a lock wait takes precedence over
+// the state-file operation that started it.
+const (
+	LocalLockWait LocalSpan = iota
+	LocalClientProc
+	LocalGitStatusStart
+	LocalGitStatusRun
+	LocalGitLinks
+	LocalGitDiff
+	LocalRepo
+	LocalInput
+	LocalState
+	localSpanCount
+)
+
+// LocalTimings breaks RequestTimings.LocalMS into fixed, non-overlapping whole-millisecond parts
+// that sum to local_ms, plus counts for each kind of git subprocess call. A phase that never
+// started is omitted. A started phase with less than a millisecond of local time is 0.
+type LocalTimings struct {
+	InputMS          *int64 `json:"input_ms,omitempty"`
+	RepoMS           *int64 `json:"repo_ms,omitempty"`
+	GitStatusCount   int    `json:"git_status_count,omitempty"`
+	GitStatusStartMS *int64 `json:"git_status_start_ms,omitempty"`
+	GitStatusRunMS   *int64 `json:"git_status_run_ms,omitempty"`
+	GitLinksCount    int    `json:"git_links_count,omitempty"`
+	GitLinksMS       *int64 `json:"git_links_ms,omitempty"`
+	GitDiffCount     int    `json:"git_diff_count,omitempty"`
+	GitDiffMS        *int64 `json:"git_diff_ms,omitempty"`
+	ClientProcMS     *int64 `json:"client_proc_ms,omitempty"`
+	LockWaitMS       *int64 `json:"lock_wait_ms,omitempty"`
+	StateMS          *int64 `json:"state_ms,omitempty"`
+	OtherMS          int64  `json:"other_ms"`
+}
+
 // RequestTimings describes where a failed or late hook spent its time, in whole
 // milliseconds. A phase that never began is nil and omitted from JSON; a phase
 // that began and finished in less than a millisecond is 0. Once a response body
 // finishes reading without error, phase returns to local and local_ms
 // accumulates all time outside hub requests. On a transport or body-read error,
 // local_ms still resumes counting while phase keeps the phase where the request
-// failed.
+// failed. StartupMS records OS process creation to main() separately so local_ms
+// stays monotonic and directly comparable to earlier releases.
 type RequestTimings struct {
-	Phase       string `json:"phase,omitempty"`
-	Attempt     int    `json:"attempt,omitempty"`
-	LocalMS     *int64 `json:"local_ms,omitempty"`
-	DNSMS       *int64 `json:"dns_ms,omitempty"`
-	ConnectMS   *int64 `json:"connect_ms,omitempty"`
-	TLSMS       *int64 `json:"tls_ms,omitempty"`
-	FirstByteMS *int64 `json:"first_byte_ms,omitempty"`
-	ReadMS      *int64 `json:"read_ms,omitempty"`
+	Phase       string        `json:"phase,omitempty"`
+	Attempt     int           `json:"attempt,omitempty"`
+	StartupMS   *int64        `json:"startup_ms,omitempty"`
+	LocalMS     *int64        `json:"local_ms,omitempty"`
+	Local       *LocalTimings `json:"local,omitempty"`
+	DNSMS       *int64        `json:"dns_ms,omitempty"`
+	ConnectMS   *int64        `json:"connect_ms,omitempty"`
+	TLSMS       *int64        `json:"tls_ms,omitempty"`
+	FirstByteMS *int64        `json:"first_byte_ms,omitempty"`
+	ReadMS      *int64        `json:"read_ms,omitempty"`
 }
 
 type timingsKey struct{}
@@ -95,15 +135,19 @@ func (s *phaseSpan) finish(now time.Time, all bool) {
 	}
 }
 
-func (s *phaseSpan) ms(now time.Time) (*int64, bool) {
-	if !s.started {
-		return nil, false
-	}
+func (s *phaseSpan) duration(now time.Time) time.Duration {
 	d := s.total
 	if s.active > 0 {
 		d += now.Sub(s.start)
 	}
-	v := d.Milliseconds()
+	return d
+}
+
+func (s *phaseSpan) ms(now time.Time) (*int64, bool) {
+	if !s.started {
+		return nil, false
+	}
+	v := s.duration(now).Milliseconds()
 	return &v, s.active > 0
 }
 
@@ -251,8 +295,16 @@ type Timings struct {
 	mu         sync.Mutex
 	local      phaseSpan
 	localPhase bool
+	localNow   time.Time
+	localSpans [localSpanCount]localSpan
 	first      *attemptTrace
 	winner     *attemptTrace
+}
+
+type localSpan struct {
+	active int
+	count  int
+	total  time.Duration
 }
 
 // NewTimings starts measuring the local phase immediately.
@@ -261,9 +313,57 @@ func NewTimings() *Timings {
 }
 
 func newTimingsWithClock(clock func() time.Time) *Timings {
-	t := &Timings{clock: clock, localPhase: true}
-	t.local.begin(clock())
+	now := clock()
+	t := &Timings{clock: clock, localPhase: true, localNow: now}
+	t.local.begin(now)
 	return t
+}
+
+// advanceLocalLocked assigns the interval since the last boundary to at most
+// one category. Request boundaries pause and resume attribution along with local_ms.
+func (t *Timings) advanceLocalLocked(now time.Time) {
+	if t.local.active == 0 {
+		return
+	}
+	dt := now.Sub(t.localNow)
+	t.localNow = now
+	for id := range t.localSpans {
+		if t.localSpans[id].active > 0 {
+			t.localSpans[id].total += dt
+			return
+		}
+	}
+}
+
+// BeginLocal enters one categorized local span.
+func (t *Timings) BeginLocal(id LocalSpan) {
+	t.changeLocal(localSpanCount, id)
+}
+
+// EndLocal leaves one categorized local span.
+func (t *Timings) EndLocal(id LocalSpan) {
+	t.changeLocal(id, localSpanCount)
+}
+
+// SwitchLocal atomically closes from and opens to at one timestamp without an unattributed gap.
+func (t *Timings) SwitchLocal(from, to LocalSpan) {
+	t.changeLocal(from, to)
+}
+
+func (t *Timings) changeLocal(end, begin LocalSpan) {
+	if t == nil || end > localSpanCount || begin > localSpanCount {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.advanceLocalLocked(t.clock())
+	if end < localSpanCount && t.localSpans[end].active > 0 {
+		t.localSpans[end].active--
+	}
+	if begin < localSpanCount {
+		t.localSpans[begin].active++
+		t.localSpans[begin].count++
+	}
 }
 
 // BeginRequest closes the current local phase and resets per-request attempt
@@ -272,7 +372,9 @@ func newTimingsWithClock(clock func() time.Time) *Timings {
 // local_ms accumulates all time outside hub requests.
 func (t *Timings) BeginRequest() {
 	t.mu.Lock()
-	t.local.finish(t.clock(), false)
+	now := t.clock()
+	t.advanceLocalLocked(now)
+	t.local.finish(now, false)
 	t.localPhase = false
 	t.first = nil
 	t.winner = nil
@@ -284,7 +386,11 @@ func (t *Timings) BeginRequest() {
 // reporting the phase in which the request failed.
 func (t *Timings) resumeLocal(setPhase bool) {
 	t.mu.Lock()
-	t.local.begin(t.clock())
+	now := t.clock()
+	if t.local.active == 0 {
+		t.localNow = now
+	}
+	t.local.begin(now)
 	t.localPhase = setPhase
 	t.mu.Unlock()
 }
@@ -330,6 +436,35 @@ func (t *Timings) endRead() {
 	a.finish(spanRead, false)
 }
 
+func buildLocalTimings(localMS int64, spans [localSpanCount]localSpan) *LocalTimings {
+	out := &LocalTimings{
+		GitStatusCount: spans[LocalGitStatusStart].count,
+		GitLinksCount:  spans[LocalGitLinks].count,
+		GitDiffCount:   spans[LocalGitDiff].count,
+	}
+	var sum int64
+	take := func(id LocalSpan) *int64 {
+		if spans[id].count == 0 {
+			return nil
+		}
+		v := spans[id].total.Milliseconds()
+		sum += v
+		return &v
+	}
+	out.InputMS = take(LocalInput)
+	out.RepoMS = take(LocalRepo)
+	out.GitStatusStartMS = take(LocalGitStatusStart)
+	out.GitStatusRunMS = take(LocalGitStatusRun)
+	out.GitLinksMS = take(LocalGitLinks)
+	out.GitDiffMS = take(LocalGitDiff)
+	out.ClientProcMS = take(LocalClientProc)
+	out.LockWaitMS = take(LocalLockWait)
+	out.StateMS = take(LocalState)
+	// Keep any sub-millisecond rounding remainder in other_ms.
+	out.OtherMS = localMS - sum
+	return out
+}
+
 // Snapshot returns a copy of the timings without blocking on any lock or
 // callback. If a required lock is currently held, Snapshot returns nil so a
 // late hook never waits on its own diagnosis.
@@ -338,18 +473,22 @@ func (t *Timings) Snapshot() *RequestTimings {
 		return nil
 	}
 	now := t.clock()
+	t.advanceLocalLocked(now)
 	localMS, _ := t.local.ms(now)
 	localPhase := t.localPhase
 	selected := t.selectedLocked()
+	spans := t.localSpans
 	t.mu.Unlock()
-	if selected == nil {
-		return &RequestTimings{Phase: PhaseLocal, LocalMS: localMS}
-	}
-	out, ok := selected.trySnapshot()
-	if !ok {
-		return nil
+	out := RequestTimings{Phase: PhaseLocal}
+	if selected != nil {
+		var ok bool
+		out, ok = selected.trySnapshot()
+		if !ok {
+			return nil
+		}
 	}
 	out.LocalMS = localMS
+	out.Local = buildLocalTimings(*localMS, spans)
 	if localPhase {
 		out.Phase = PhaseLocal
 	}

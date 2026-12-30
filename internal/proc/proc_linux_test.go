@@ -14,7 +14,61 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+func TestLinuxStartupUsesBootClockAndStartTicks(t *testing.T) {
+	const stat = "12 (a) S 99 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0"
+	wall := time.Unix(1_700_000_000, 123_000_000)
+	for _, tt := range []struct {
+		name, stat string
+		readErr    error
+		clockErr   error
+		uptime     int64
+		age        time.Duration
+	}{
+		{name: "start 28 ms ago", stat: stat, uptime: 2_528_000_000, age: 28 * time.Millisecond},
+		{name: "stat unavailable", readErr: os.ErrNotExist},
+		{name: "stat corrupt", stat: "corrupt"},
+		{name: "negative ticks", stat: strings.Replace(stat, "250", "-1", 1)},
+		{name: "boot clock unavailable", stat: stat, clockErr: os.ErrInvalid},
+		{name: "startup in the future", stat: stat, uptime: 2_499_000_000},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			read := func(path string) ([]byte, error) {
+				if path == "/proc/self/auxv" {
+					return auxv(17, 100, 0, 0), nil
+				}
+				if path != "/proc/self/stat" {
+					t.Fatalf("unexpected path %q", path)
+				}
+				return []byte(tt.stat), tt.readErr
+			}
+			clock := func(id int32, ts *unix.Timespec) error {
+				if id != unix.CLOCK_BOOTTIME {
+					t.Fatalf("unexpected clock %d", id)
+				}
+				*ts = unix.NsecToTimespec(tt.uptime)
+				return tt.clockErr
+			}
+			got, ok := linuxStartTime(read, clock, func() time.Time { return wall })
+			if tt.age > 0 {
+				if !ok || !got.Equal(wall.Add(-tt.age)) {
+					t.Fatalf("startup = %v, %v; want age %v", got, ok, tt.age)
+				}
+			} else if ok || !got.IsZero() {
+				t.Fatalf("unavailable startup = %v, %v", got, ok)
+			}
+		})
+	}
+}
+
+func TestLinuxStartupReadsCurrentProcess(t *testing.T) {
+	if started, ok := SelfStartTime(); !ok || started.IsZero() {
+		t.Fatalf("current process start = %v, %v", started, ok)
+	}
+}
 
 func TestParseStat(t *testing.T) {
 	s := "1055815 (python3) R 1055804 1055804 1055804 0 -1 4194304 974 0 0 0 1 0 0 0 20 0 1 0 2375890 24555520 2498 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"

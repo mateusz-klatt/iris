@@ -83,7 +83,10 @@ type Runner struct {
 	IrisPath        func() string
 	PinnedConfigDir func() (string, error)
 	Deadline        time.Duration
+	MainAt          time.Time
+	ProcessStart    func() (time.Time, bool)
 	profile         *hookProfile
+	timings         *hubclient.Timings
 	// statIndex lets a test check the reduced reconcile without touching the filesystem.
 	statIndex func(string) (os.FileInfo, error)
 	// Memory keeps each session's generation between hook processes. Nil means a file
@@ -172,6 +175,7 @@ type hookProfile struct {
 	tokenFromEnv func() string
 	ready        chan struct{}
 	snapshot     hubclient.Resolved // published by closing ready
+	timings      *hubclient.Timings
 }
 
 // boundedTokenFile is the failure recorder's token path. An explicit path needs no client.json.
@@ -201,8 +205,12 @@ func (p *hookProfile) boundedTokenFile(budget time.Duration, after func(time.Dur
 	return p.snapshot.TokenFile, nil
 }
 
-func (p *hookProfile) HubURL() string         { return p.load().HubURL() }
-func (p *hookProfile) Token() (string, error) { return p.load().Token() }
+func (p *hookProfile) HubURL() string { return p.load().HubURL() }
+func (p *hookProfile) Token() (string, error) {
+	p.timings.BeginLocal(hubclient.LocalState)
+	defer p.timings.EndLocal(hubclient.LocalState)
+	return p.load().Token()
+}
 func (p *hookProfile) EffectiveHost(hostname func() (string, error)) (string, error) {
 	return p.load().EffectiveHost(hostname)
 }
@@ -245,8 +253,10 @@ func (r Runner) withHubProfile() Runner {
 		}
 		return getenv(key)
 	}
-	profile := &hookProfile{config: config, tokenFromEnv: tokenFromEnv, ready: make(chan struct{})}
+	profile := &hookProfile{config: config, tokenFromEnv: tokenFromEnv, ready: make(chan struct{}), timings: r.timings}
 	profile.load = sync.OnceValue(func() hubclient.Resolved {
+		profile.timings.BeginLocal(hubclient.LocalState)
+		defer profile.timings.EndLocal(hubclient.LocalState)
 		profile.snapshot = config.Load()
 		close(profile.ready)
 		return profile.snapshot
@@ -267,6 +277,7 @@ func (r Runner) Run() Output {
 	allow := FallbackAllow(Canonical(r.ClientName))
 	state := &runState{stage: "read"}
 	timings := hubclient.NewTimings()
+	r.timings = timings
 	var failure error
 	var failureStage string
 	var observations []string
@@ -347,7 +358,9 @@ func (r Runner) Run() Output {
 func (r Runner) execute(ctx context.Context, state *runState) Output {
 	client := Canonical(r.ClientName)
 	allow := FallbackAllow(client)
+	r.timings.BeginLocal(hubclient.LocalInput)
 	payload, err := readPayload(r.Stdin)
+	r.timings.EndLocal(hubclient.LocalInput)
 	if err != nil {
 		return state.fail(err, allow)
 	}
@@ -356,7 +369,9 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		return state.fail(failUnknownClient, allow)
 	}
 	state.at("decode")
+	r.timings.BeginLocal(hubclient.LocalInput)
 	ev, err := Decode(client, r.EventName, payload)
+	r.timings.EndLocal(hubclient.LocalInput)
 	if err != nil {
 		if out, stop := r.foreignRunner(peekSessionID(payload), client, state); stop {
 			return out
@@ -923,6 +938,8 @@ func (r Runner) foreignRunner(sessionID string, requested Client, state *runStat
 }
 
 func (r Runner) repoFor(ev Event) (gitinfo.Repo, error) {
+	r.timings.BeginLocal(hubclient.LocalRepo)
+	defer r.timings.EndLocal(hubclient.LocalRepo)
 	// A launcher opts a throwaway checkout into the outside-git path for every hook event.
 	if r.Getenv != nil && r.Getenv("IRIS_EPHEMERAL") == "1" {
 		return gitinfo.Repo{}, gitinfo.ErrNotRepo
@@ -1131,6 +1148,8 @@ var (
 )
 
 func (r Runner) ancestor() proc.Ancestor {
+	r.timings.BeginLocal(hubclient.LocalClientProc)
+	defer r.timings.EndLocal(hubclient.LocalClientProc)
 	fn := r.Ancestor
 	if fn == nil {
 		fn = plainAncestor

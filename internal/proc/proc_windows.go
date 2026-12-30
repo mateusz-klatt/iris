@@ -4,6 +4,7 @@ package proc
 
 import (
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -115,7 +116,16 @@ var (
 	duplicateHandle   = windows.DuplicateHandle
 	getFileType       = windows.GetFileType
 	getConsoleMode    = windows.GetConsoleMode
+	selfProcessTimes  = windows.GetProcessTimes
 )
+
+func selfStartTimeOS() (time.Time, bool) {
+	var created, exit, kernel, user windows.Filetime
+	if err := selfProcessTimes(windows.CurrentProcess(), &created, &exit, &kernel, &user); err != nil || created == (windows.Filetime{}) {
+		return time.Time{}, false
+	}
+	return time.Unix(0, created.Nanoseconds()), true
+}
 
 // readsTerminalOS reports whether pid's own standard input is a console input handle. A null or
 // invalid handle is not a terminal. GetConsoleMode on a duplicated console handle may succeed only

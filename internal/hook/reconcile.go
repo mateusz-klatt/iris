@@ -278,6 +278,22 @@ func (r Runner) settlingAt(first bool) {
 
 // status runs git status in the given scope, or the Runner's stand-in for it.
 func (r Runner) status(ctx context.Context, root string, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+	if r.timings != nil {
+		phase := hubclient.LocalGitStatusStart
+		active := true
+		finish := func() {
+			if active {
+				r.timings.EndLocal(phase)
+				active = false
+			}
+		}
+		defer finish()
+		a.ObserveProcess(func() {
+			r.timings.SwitchLocal(phase, hubclient.LocalGitStatusRun)
+			phase = hubclient.LocalGitStatusRun
+		}, finish)
+		r.timings.BeginLocal(phase)
+	}
 	if r.Status != nil {
 		return r.Status(ctx, root, scope, a)
 	}
@@ -298,7 +314,10 @@ func (r Runner) snapshot(ctx context.Context, state *runState, repo *gitinfo.Rep
 	if find == nil {
 		find = gitinfo.Find
 	}
-	if now, err := find(repo.Worktree); err != nil {
+	r.timings.BeginLocal(hubclient.LocalRepo)
+	now, findErr := find(repo.Worktree)
+	r.timings.EndLocal(hubclient.LocalRepo)
+	if findErr != nil {
 		repo.Branch = ""
 		repo.HeadOID = ""
 	} else {

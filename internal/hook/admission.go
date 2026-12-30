@@ -30,6 +30,7 @@ type registrationAttempt struct {
 	mem               Memory
 	files             fileMemory
 	hasFiles          bool
+	timings           *hubclient.Timings
 	client            string
 	session           string
 	stage             string
@@ -68,11 +69,14 @@ func (r Runner) successionEnabled() bool {
 }
 
 func (r Runner) newRegistrationAttempt(_ context.Context, state *runState, ev Event, stage string) *registrationAttempt {
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	m := r.memory()
 	a := &registrationAttempt{
 		state:             state,
 		ev:                ev,
 		mem:               m,
+		timings:           r.timings,
 		client:            string(ev.Client),
 		session:           ev.SessionID,
 		stage:             stage,
@@ -115,6 +119,8 @@ func (a *registrationAttempt) damagedProofPath(snap sessionproof.Snapshot, prefi
 }
 
 func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (generation, endedThrough int, err error) {
+	a.timings.BeginLocal(hubclient.LocalState)
+	defer a.timings.EndLocal(hubclient.LocalState)
 	if a.mem == nil {
 		return retained, a.endedFloor, nil
 	}
@@ -237,6 +243,8 @@ func (a *registrationAttempt) recheckEndedOnHubError(ctx context.Context, proofl
 	if !a.hasFiles {
 		return err
 	}
+	a.timings.BeginLocal(hubclient.LocalState)
+	defer a.timings.EndLocal(hubclient.LocalState)
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
 	if !a.successionEnabled {
@@ -376,6 +384,8 @@ func (a *registrationAttempt) admitReply(ctx context.Context, sess hubclient.Ses
 // finalAdmitAndPublish performs the final locked admission recheck immediately before a
 // dependent operation and only then publishes exact execution and generation evidence.
 func (r Runner) finalAdmitAndPublish(ctx context.Context, a *registrationAttempt) (bool, error) {
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	if a.mem == nil {
 		a.published = true
 		return true, nil

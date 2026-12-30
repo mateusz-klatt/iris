@@ -65,6 +65,7 @@ func runHookIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		// inside the deadline and the panic recovery, or the hook breaks D3.
 		Hub:           &hubclient.Client{Config: cfg, HTTP: hubclient.HedgedClient()},
 		Deadline:      deadline,
+		MainAt:        hookMainAt,
 		ShellDeadline: hookShellDeadline,
 		Status:        hookStatus,
 	}).WithTestWaits(hookAfter, hookLogAfter, hookConfigAfter).WithTestShellTimeout(hookShellTimeout).Run()
