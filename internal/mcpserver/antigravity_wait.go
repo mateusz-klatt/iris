@@ -266,6 +266,13 @@ func (w *antigravityWaiter) resolveOwner(meta mcp.Meta, prev hook.AntigravityWai
 		}
 		return res, nil
 	}
+	// The returning wait owns the woken marker until its cleanup finishes, even if its
+	// original publication failed. Publishing again could overwrite the marker before Stop
+	// can re-arm the wait.
+	if wake, ok := w.lastWoken[convID]; hasPrev && ok && w.isActive(wake.seq) {
+		res.duplicate = true
+		return res, nil
+	}
 	snap, ok := w.cfg.Lookup(w.cfg.SelfPID())
 	// With incomplete identity we might overwrite the incumbent's conversation record
 	// without being able to reuse its WaitID.
@@ -277,12 +284,6 @@ func (w *antigravityWaiter) resolveOwner(meta mcp.Meta, prev hook.AntigravityWai
 		return res, nil
 	}
 	res.reusedIncumbent = hasPublishedWait && prev.SessionID == convID
-	// The returning wait owns the woken marker until its cleanup finishes. Republishing its
-	// WaitID here could overwrite that marker before Stop can re-arm the wait.
-	if wake, ok := w.lastWoken[convID]; res.reusedIncumbent && ok && w.isActive(wake.seq) {
-		res.duplicate = true
-		return res, nil
-	}
 	waitID := prev.WaitID
 	if !res.reusedIncumbent {
 		waitID = binding.Key()

@@ -2055,6 +2055,16 @@ func TestAntigravityWaitCanceledOrFailedReplacementPreservesRunningWait(t *testi
 }
 
 func TestAntigravityWaitReplacementPreservesReturningWake(t *testing.T) {
+	t.Run("published incumbent", func(t *testing.T) {
+		testAntigravityReturningWake(t, nil)
+	})
+	t.Run("initial publish failed", func(t *testing.T) {
+		testAntigravityReturningWake(t, errors.New("initial waiter publication failed"))
+	})
+}
+
+func testAntigravityReturningWake(t *testing.T, initialError error) {
+	t.Helper()
 	dir := t.TempDir()
 	ancestor := proc.Ancestor{PID: 570, StartMS: 5700, Name: "agy"}
 	w := newAntigravityWaiter(AntigravityWaitConfig{
@@ -2067,8 +2077,16 @@ func TestAntigravityWaitReplacementPreservesReturningWake(t *testing.T) {
 	})
 	const convID = "conv-returning"
 	meta := mcp.Meta{"antigravity.google/conversation_id": convID}
+	origPublish := publishAntigravityWaiter
+	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
+	if initialError != nil {
+		publishAntigravityWaiter = func(string, hook.AntigravityWaiterOwner, func(int) (proc.Snapshot, bool)) (bool, error) {
+			return false, initialError
+		}
+	}
 	first, err := w.resolveOwner(meta, hook.AntigravityWaiterOwner{}, false)
-	if err != nil || first.published.WaitID == "" {
+	publishAntigravityWaiter = origPublish
+	if !errors.Is(err, initialError) || first.owner.WaitID == "" || (first.published.WaitID == "") != (initialError != nil) {
 		t.Fatalf("publish incumbent = (%+v, %v)", first.owner, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -2088,8 +2106,6 @@ func TestAntigravityWaitReplacementPreservesReturningWake(t *testing.T) {
 	// If setup republishes the WaitID, simulate the replacement canceling after that write.
 	replacementCtx, stopReplacement := context.WithCancel(t.Context())
 	defer stopReplacement()
-	origPublish := publishAntigravityWaiter
-	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
 	publishAntigravityWaiter = func(dir string, owner hook.AntigravityWaiterOwner, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
 		already, err := origPublish(dir, owner, lookup)
 		stopReplacement()
