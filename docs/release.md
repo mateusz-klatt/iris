@@ -631,9 +631,9 @@ every call, and that it is not a number from the model provider.
 
 ## Release candidate runbook
 
-This retains the rc1 procedure and decisions below for archive verification. It does
-not authorize an rc1 tag. The intended next shipping tag is the owner's final `v0.1.1`;
-the [container publication procedure](#release-container-image) supplements this record.
+This historical record preserves the rc1 procedure and decisions for archive verification.
+It does not authorize a tag. The [container publication procedure](#release-container-image)
+supplements this record.
 
 Derived from main `951f0545b312e65b5368a732763390be27c87364` (#273) and this branch's `prerelease: auto`.
 Recheck `release.yml`, `signing-proof.yml`, `.goreleaser.yaml` and ADRs 020/021 at the approved commit. Commands below are for the release operator; no rc1 tag run is measured here.
