@@ -27,7 +27,7 @@ const AntigravityWaitTool = hook.AntigravityWaitTool
 var (
 	claimAntigravityWaitWake = hook.ClaimAntigravityWaitWake
 	publishAntigravityWaiter = hook.PublishAntigravityWaiter
-	errWaitOwnerUnverified   = errors.New("Iris could not verify the replacement for the running Antigravity wait")
+	errWaitOwnerUnverified   = errors.New("could not verify the replacement for the running Antigravity wait")
 )
 
 const (
