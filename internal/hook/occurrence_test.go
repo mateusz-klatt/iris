@@ -12,18 +12,24 @@ import (
 // already seen is the same call again, not a second identical edit (#464). Codex also ran one patch
 // twice through its shell tool.
 func TestRepeatedEditsCarryTheirOwnCallID(t *testing.T) {
+	// A single conversation can contain direct edits, shell commands and the patches they run.
+	// Retry keys must stay distinct across those groups too.
+	keys := map[string]string{}
 	for _, tc := range []struct {
 		client Client
 		files  []string
 	}{
 		{ClientClaude, []string{"claude/PreToolUse-write-repeat-1-2.1.346.json", "claude/PreToolUse-write-repeat-2-2.1.346.json", "claude/PreToolUse-write-repeat-3-2.1.346.json"}},
 		{ClientClaude, []string{"claude/PreToolUse-write-repeat-1-2.1.357.json", "claude/PreToolUse-write-repeat-2-2.1.357.json", "claude/PreToolUse-write-repeat-3-2.1.357.json"}},
+		{ClientClaude, []string{"claude/PreToolUse-write-repeat-1-2.1.358.json", "claude/PreToolUse-write-repeat-2-2.1.358.json", "claude/PreToolUse-write-repeat-3-2.1.358.json"}},
 		{ClientCodex, []string{"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json", "codex/PreToolUse-apply_patch-repeat-2-0.177.3.json", "codex/PreToolUse-apply_patch-repeat-3-0.177.3.json"}},
 		{ClientCodex, []string{"codex/PreToolUse-apply_patch-shell-1-0.177.3.json", "codex/PreToolUse-apply_patch-shell-2-0.177.3.json"}},
+		{ClientCodex, []string{"codex/PreToolUse-apply_patch-repeat-1-0.180.0.json", "codex/PreToolUse-apply_patch-repeat-2-0.180.0.json", "codex/PreToolUse-apply_patch-repeat-3-0.180.0.json"}},
+		{ClientCodex, []string{"codex/PreToolUse-apply_patch-shell-1-0.180.0.json", "codex/PreToolUse-apply_patch-shell-2-0.180.0.json"}},
+		{ClientCodex, []string{"codex/PreToolUse-bash-patch-1-0.180.0.json", "codex/PreToolUse-bash-patch-2-0.180.0.json"}},
 	} {
 		var first Event
 		var firstInput any
-		keys := map[string]bool{}
 		for i, file := range tc.files {
 			payload, err := os.ReadFile("testdata/" + file)
 			if err != nil {
@@ -46,10 +52,11 @@ func TestRepeatedEditsCarryTheirOwnCallID(t *testing.T) {
 			if !ownCallID(ev) {
 				t.Errorf("%s: the call ID %s is not recognised", file, ev.ToolCallID)
 			}
-			keys[namespaceToolCallID(ev)] = true
-		}
-		if len(keys) != len(tc.files) {
-			t.Errorf("%s: %d identical edits gave %d retry keys", tc.files[0], len(tc.files), len(keys))
+			key := namespaceToolCallID(ev)
+			if prev, ok := keys[key]; ok {
+				t.Errorf("%s and %s share a retry key", prev, file)
+			}
+			keys[key] = file
 		}
 	}
 }

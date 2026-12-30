@@ -11,16 +11,17 @@ import (
 )
 
 type decoded struct {
-	kind    Kind
-	session string
-	parent  string
-	cwd     string
-	tool    string
-	class   ToolClass
-	paths   []string
-	command string
-	call    string
-	unknown bool
+	kind       Kind
+	session    string
+	parent     string
+	cwd        string
+	tool       string
+	class      ToolClass
+	paths      []string
+	command    string
+	call       string
+	parentCall string
+	unknown    bool
 }
 
 func TestDecodeFixtures(t *testing.T) {
@@ -65,6 +66,9 @@ func TestDecodeFixtures(t *testing.T) {
 		}
 		if ev.ToolName != want.tool || ev.ToolClass != want.class || ev.UnknownTool != want.unknown {
 			t.Errorf("%s: tool %s class %s unknown %v", rel, ev.ToolName, ev.ToolClass, ev.UnknownTool)
+		}
+		if ev.ParentCallID != want.parentCall {
+			t.Errorf("%s: parent call %q, want %q", rel, ev.ParentCallID, want.parentCall)
 		}
 		if ev.ToolCallID != want.call || ev.Command != want.command || !samePaths(ev.Paths, want.paths) {
 			t.Errorf("%s: call %q command %q paths %q", rel, ev.ToolCallID, ev.Command, ev.Paths)
@@ -255,12 +259,16 @@ func argvEvent(client, file string) string {
 }
 
 const (
-	claudeSession = "b9f244d4-4326-45bf-8c3d-1d249f8f21b2"
-	codexSession  = "01a1adf0-8c32-7dd1-915f-250ba6059254"
-	codexJS       = "01a1b67e-ac49-7970-8edf-65c03ce13fac"
-	copilotA      = "05a1f795-918d-4cfb-aeb2-f17be274e1b8"
-	copilotB      = "5371905e-5625-4681-bcbc-73b28e2669bb"
-	kimiSession   = "session_114df8a5-1263-4744-bd4a-17c39274ffd6"
+	claudeSession     = "b9f244d4-4326-45bf-8c3d-1d249f8f21b2"
+	codexSession      = "01a1adf0-8c32-7dd1-915f-250ba6059254"
+	codexJS           = "01a1b67e-ac49-7970-8edf-65c03ce13fac"
+	codexRepeat       = "01a2c841-6f38-7630-854f-146ebe27e46b"
+	codexPatchShell1  = "exec-fc305d62-5c52-4845-9c1d-e40a6b31c881"
+	codexPatchShell2  = "exec-b3be1331-efe2-4e8d-b9cf-6b559bc081e2"
+	codexPatchCommand = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: viashell.txt\n+hello\n*** End Patch\nPATCH"
+	copilotA          = "05a1f795-918d-4cfb-aeb2-f17be274e1b8"
+	copilotB          = "5371905e-5625-4681-bcbc-73b28e2669bb"
+	kimiSession       = "session_114df8a5-1263-4744-bd4a-17c39274ffd6"
 	// Captured from Kimi Code 2.7.3 on Linux/WSL on 2026-11-25 for built-in tool classification.
 	kimiBuiltinsSession = "session_9888b63f-9575-4c70-ab7a-0ec9c032f64c"
 	grokParent          = "01a1add0-deb3-7f23-969a-06a73e70b876"
@@ -387,6 +395,18 @@ var fixtureWant = map[string]decoded{
 		kind: KindPreTool, session: "2bd9e759-4a4c-4d19-b95c-dbebb3d6b814", cwd: proj,
 		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01915c7VTS9ZhjTDx1NkcSM9",
 	},
+	"claude/PreToolUse-write-repeat-1-2.1.358.json": {
+		kind: KindPreTool, session: "7e38a10e-c1c0-4fe0-947d-8867e5bc7274", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01PC79DWSJa5nF9YdMwU5DWA",
+	},
+	"claude/PreToolUse-write-repeat-2-2.1.358.json": {
+		kind: KindPreTool, session: "7e38a10e-c1c0-4fe0-947d-8867e5bc7274", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01MNUD37hFBQw4y322J3zuVn",
+	},
+	"claude/PreToolUse-write-repeat-3-2.1.358.json": {
+		kind: KindPreTool, session: "7e38a10e-c1c0-4fe0-947d-8867e5bc7274", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01TdGbG7oXRurN7n9qR32j5N",
+	},
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": {
 		kind: KindPreTool, session: "01a26a0d-920d-7d02-b18a-a3b596a365f4", cwd: proj,
 		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-e1dd04b3-fcb5-432d-a73e-699c2129a301",
@@ -397,15 +417,43 @@ var fixtureWant = map[string]decoded{
 	},
 	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json": {
 		kind: KindPreTool, session: "01a26a26-24b8-70d1-8e27-8b23babb81bc", cwd: proj,
-		tool: "apply_patch", class: ClassEdit, paths: []string{"viashell.txt"}, call: "01a26a26-398a-7e53-87a4-63972c62b2f0",
+		tool: "apply_patch", class: ClassEdit, paths: []string{"viashell.txt"}, call: "01a26a26-398a-7e53-87a4-63972c62b2f0", parentCall: "exec-39090e05-c149-46ee-8ee2-652fc94c8d75",
 	},
 	"codex/PreToolUse-apply_patch-shell-2-0.177.3.json": {
 		kind: KindPreTool, session: "01a26a26-24b8-70d1-8e27-8b23babb81bc", cwd: proj,
-		tool: "apply_patch", class: ClassEdit, paths: []string{"viashell.txt"}, call: "01a26a26-47a8-7ff0-b1bd-29c3d23515f1",
+		tool: "apply_patch", class: ClassEdit, paths: []string{"viashell.txt"}, call: "01a26a26-47a8-7ff0-b1bd-29c3d23515f1", parentCall: "exec-3d1cee53-bfbc-4319-bdf7-f585137f2ec1",
 	},
 	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": {
 		kind: KindPreTool, session: "01a26a0d-920d-7d02-b18a-a3b596a365f4", cwd: proj,
 		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-38414fb9-071e-4158-a717-33ffb31bac70",
+	},
+	"codex/PreToolUse-apply_patch-repeat-1-0.180.0.json": {
+		kind: KindPreTool, session: codexRepeat, cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-eb726656-1bbc-48e1-b120-71787bc3b912",
+	},
+	"codex/PreToolUse-apply_patch-repeat-2-0.180.0.json": {
+		kind: KindPreTool, session: codexRepeat, cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-9af496e1-24f9-40bd-8cd6-c1789f5220f8",
+	},
+	"codex/PreToolUse-apply_patch-repeat-3-0.180.0.json": {
+		kind: KindPreTool, session: codexRepeat, cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-8d863b15-519d-4024-b25b-18f5040d9448",
+	},
+	"codex/PreToolUse-apply_patch-shell-1-0.180.0.json": {
+		kind: KindPreTool, session: codexRepeat, cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"viashell.txt"}, call: "01a2c841-e080-74a3-8e53-f336c8a2dfbd", parentCall: codexPatchShell1,
+	},
+	"codex/PreToolUse-apply_patch-shell-2-0.180.0.json": {
+		kind: KindPreTool, session: codexRepeat, cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"viashell.txt"}, call: "01a2c841-e11c-7c11-8f57-9f08137aaade", parentCall: codexPatchShell2,
+	},
+	"codex/PreToolUse-bash-patch-1-0.180.0.json": {
+		kind: KindPreTool, session: codexRepeat, cwd: proj,
+		tool: "Bash", class: ClassShell, command: codexPatchCommand, call: codexPatchShell1,
+	},
+	"codex/PreToolUse-bash-patch-2-0.180.0.json": {
+		kind: KindPreTool, session: codexRepeat, cwd: proj,
+		tool: "Bash", class: ClassShell, command: codexPatchCommand, call: codexPatchShell2,
 	},
 	"claude/PreToolUse-askuserquestion-2.1.339.json": {
 		kind: KindPreTool, session: "00000000-0000-4000-8000-000000000608", cwd: proj,

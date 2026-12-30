@@ -89,7 +89,7 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches, missing := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 162, 102, 108)
+		peers, branches, missing := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 172, 120, 126)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 		reviewedMissingReceipts += missing
@@ -97,8 +97,8 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	if reviewedPeerOutputs != 17 {
 		t.Errorf("checked %d #482 peer outputs, want 17", reviewedPeerOutputs)
 	}
-	if reviewedBranchEntries != 22 {
-		t.Errorf("checked %d #480 claim group branch entries, want 22", reviewedBranchEntries)
+	if reviewedBranchEntries != 30 {
+		t.Errorf("checked %d #480 claim group branch entries, want 30", reviewedBranchEntries)
 	}
 	if reviewedMissingReceipts != 4 {
 		t.Errorf("checked %d #1018 snapshots without a receipt, want 4", reviewedMissingReceipts)
@@ -324,11 +324,21 @@ var replayFixtureRequests = map[string]int{
 	"claude/PreToolUse-write-repeat-1-2.1.357.json":      2,
 	"claude/PreToolUse-write-repeat-2-2.1.357.json":      2,
 	"claude/PreToolUse-write-repeat-3-2.1.357.json":      2,
+	"claude/PreToolUse-write-repeat-1-2.1.358.json":      2,
+	"claude/PreToolUse-write-repeat-2-2.1.358.json":      2,
+	"claude/PreToolUse-write-repeat-3-2.1.358.json":      2,
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": 2,
 	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": 2,
 	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  2,
 	"codex/PreToolUse-apply_patch-shell-2-0.177.3.json":  2,
 	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": 2,
+	"codex/PreToolUse-apply_patch-repeat-1-0.180.0.json": 2,
+	"codex/PreToolUse-apply_patch-repeat-2-0.180.0.json": 2,
+	"codex/PreToolUse-apply_patch-repeat-3-0.180.0.json": 2,
+	"codex/PreToolUse-apply_patch-shell-1-0.180.0.json":  2,
+	"codex/PreToolUse-apply_patch-shell-2-0.180.0.json":  2,
+	"codex/PreToolUse-bash-patch-1-0.180.0.json":         1,
+	"codex/PreToolUse-bash-patch-2-0.180.0.json":         1,
 
 	// The same command, which changes a file and then fails (#1011).
 	"antigravity/post_tool_use_command_failed_1.6.4.json": 1,
@@ -637,11 +647,19 @@ var replay480BranchEntries = map[string]struct{}{
 	"claude/PreToolUse-write-repeat-1-2.1.357.json":      {},
 	"claude/PreToolUse-write-repeat-2-2.1.357.json":      {},
 	"claude/PreToolUse-write-repeat-3-2.1.357.json":      {},
+	"claude/PreToolUse-write-repeat-1-2.1.358.json":      {},
+	"claude/PreToolUse-write-repeat-2-2.1.358.json":      {},
+	"claude/PreToolUse-write-repeat-3-2.1.358.json":      {},
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": {},
 	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": {},
 	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  {},
 	"codex/PreToolUse-apply_patch-shell-2-0.177.3.json":  {},
 	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": {},
+	"codex/PreToolUse-apply_patch-repeat-1-0.180.0.json": {},
+	"codex/PreToolUse-apply_patch-repeat-2-0.180.0.json": {},
+	"codex/PreToolUse-apply_patch-repeat-3-0.180.0.json": {},
+	"codex/PreToolUse-apply_patch-shell-1-0.180.0.json":  {},
+	"codex/PreToolUse-apply_patch-shell-2-0.180.0.json":  {},
 
 	"pre_edit":                                       {},
 	"next_generation_edit":                           {},
