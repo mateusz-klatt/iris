@@ -192,7 +192,7 @@ func TestCheckpointReplacementConnections(t *testing.T) {
 		db    *sql.DB
 		pages int
 	}{
-		{"writer", s.db, writerSafetyAutocheckpointPages},
+		{"writer", s.db, writerAutocheckpointPages},
 		{"checkpointer", s.checkpointDB, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -224,8 +224,8 @@ func TestCheckpointPragmasAndOpenFailure(t *testing.T) {
 	if err := s.db.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil || syncMode != 2 {
 		t.Fatalf("writer synchronous=%d, err=%v; want 2 (FULL)", syncMode, err)
 	}
-	if err := s.db.QueryRow("PRAGMA wal_autocheckpoint").Scan(&autoPages); err != nil || autoPages != writerSafetyAutocheckpointPages {
-		t.Fatalf("writer wal_autocheckpoint=%d, err=%v; want %d", autoPages, err, writerSafetyAutocheckpointPages)
+	if err := s.db.QueryRow("PRAGMA wal_autocheckpoint").Scan(&autoPages); err != nil || autoPages != writerAutocheckpointPages {
+		t.Fatalf("writer wal_autocheckpoint=%d, err=%v; want %d", autoPages, err, writerAutocheckpointPages)
 	}
 	if err := s.db.QueryRow("PRAGMA journal_size_limit").Scan(&sizeLimit); err != nil || sizeLimit != 0 {
 		t.Fatalf("writer journal_size_limit=%d, err=%v; want 0", sizeLimit, err)
@@ -271,7 +271,7 @@ func TestCheckpointRunsByWALSizeAndAllowsWritesDuringCheckpoint(t *testing.T) {
 	}
 	before, entered, resume := pauseCheckpoint(t)
 	results := make(chan checkpointResult, 16)
-	installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, time.Hour, &checkpointHook{
+	installCheckpointHook(t, s, file, 24<<10, writerAutocheckpointPages, time.Hour, &checkpointHook{
 		before: before,
 		after: func(r checkpointResult) {
 			select {
@@ -356,7 +356,7 @@ func TestCheckpointRunsByWALSizeAndAllowsWritesDuringCheckpoint(t *testing.T) {
 
 	// Allow a quick catch-up for the writes that landed while PASSIVE was in flight, then verify WAL truncation.
 	caughtUp := make(chan checkpointResult, 16)
-	installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, 5*time.Millisecond, &checkpointHook{
+	installCheckpointHook(t, s, file, 24<<10, writerAutocheckpointPages, 5*time.Millisecond, &checkpointHook{
 		after: func(r checkpointResult) {
 			if r.err == nil && r.logged > 0 && r.checkpointed == r.logged {
 				select {
@@ -400,7 +400,7 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 
 	partialCh := make(chan checkpointResult, 8)
 	fullCh := make(chan checkpointResult, 8)
-	installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, 5*time.Millisecond, &checkpointHook{
+	installCheckpointHook(t, s, file, 24<<10, writerAutocheckpointPages, 5*time.Millisecond, &checkpointHook{
 		after: func(r checkpointResult) {
 			if r.err != nil {
 				return
@@ -468,7 +468,7 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 	// and the next commit cannot reset -wal while the reader still holds its WAL read lock, arming
 	// the catch-up retry timer.
 	before, passiveReady, resume := pauseCheckpoint(t)
-	installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, 15*time.Millisecond, &checkpointHook{
+	installCheckpointHook(t, s, file, 24<<10, writerAutocheckpointPages, 15*time.Millisecond, &checkpointHook{
 		before: before,
 		after: func(r checkpointResult) {
 			if r.err == nil && r.logged > 0 && r.checkpointed == r.logged {
@@ -543,7 +543,7 @@ func TestCheckpointRetriesAfterMissingSize(t *testing.T) {
 		}
 		var attempts atomic.Int32
 		const retry = time.Second
-		installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, retry, &checkpointHook{
+		installCheckpointHook(t, s, file, 24<<10, writerAutocheckpointPages, retry, &checkpointHook{
 			before: func() error {
 				if attempts.Add(1) == 1 {
 					return errors.New("transient checkpoint failure")
@@ -618,7 +618,7 @@ func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
 
 	busyCh := make(chan checkpointResult, 4)
 	fullCh := make(chan checkpointResult, 8)
-	installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, 10*time.Millisecond, &checkpointHook{
+	installCheckpointHook(t, s, file, 24<<10, writerAutocheckpointPages, 10*time.Millisecond, &checkpointHook{
 		after: func(r checkpointResult) {
 			if r.err == nil && r.busy != 0 {
 				select {
@@ -723,7 +723,7 @@ func TestCheckpointCloseWaitsForInFlightWorker(t *testing.T) {
 	before, entered, resume := pauseCheckpoint(t)
 	var passes atomic.Int32
 	var result checkpointResult
-	installCheckpointHook(t, s, file, 16<<10, writerSafetyAutocheckpointPages, time.Hour, &checkpointHook{
+	installCheckpointHook(t, s, file, 16<<10, writerAutocheckpointPages, time.Hour, &checkpointHook{
 		before: func() error {
 			passes.Add(1)
 			return before()

@@ -1397,9 +1397,13 @@ Changes from the reference schema:
    `PRAGMA wal_autocheckpoint=0`), without acquiring `Store.mu`. Commit notifications wake the
    worker; it starts a checkpoint when the `-wal` file grows by at least 4 MiB (~1,000 pages), and
    rechecks after 1 s when a checkpoint is incomplete (because a reader holds an older snapshot or
-   writes arrived while it ran) or fails. The writer connection sets `PRAGMA journal_size_limit=0`
-   so a reset WAL truncates on the next commit, and keeps SQLite's own
-   `PRAGMA wal_autocheckpoint=4000` (~16 MiB) as a safety net when the worker fails or falls behind.
+   writes arrived while it ran) or fails. Under steady writes, new WAL frames can leave a tail
+   during a background pass. The worker copies most frames ahead of time, and the writer's
+   automatic checkpoint (`PRAGMA wal_autocheckpoint=4000`, about 15.7 MiB with 4 KiB pages)
+   typically copies the remaining frames and makes the WAL eligible for reset. The writer's
+   commit therefore still syncs the database file from time to time. With
+   `PRAGMA journal_size_limit=0`, SQLite truncates the WAL when the next writer reuses it
+   after a reset, and commits extend the file again as new frames are appended.
    `Store.Close` cancels the worker and waits for any in-flight checkpoint to finish before closing
    connections and releasing the database lock. What this cannot do: a `PASSIVE` checkpoint still
    writes and `fsync`s the database file on the same disk as the WAL, so disk contention can still

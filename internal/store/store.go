@@ -482,7 +482,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		unlockDatabase(lock)
 		return nil, err
 	}
-	db, err := openWALPool(driverName, abs, writerSafetyAutocheckpointPages)
+	db, err := openWALPool(driverName, abs, writerAutocheckpointPages)
 	if err != nil {
 		unlockDatabase(lock)
 		return nil, err
@@ -655,6 +655,8 @@ func openWALPool(driverName, abs string, autoPages int) (*sql.DB, error) {
 		fmt.Sprintf("wal_autocheckpoint=%d", autoPages),
 	}
 	if autoPages > 0 {
+		// Truncate the WAL when the writer reuses it after a reset. Commits extend
+		// the file again as they append new frames.
 		settings = append(settings, "journal_size_limit=0")
 	}
 	dsn := sqlitefile.URI(abs) + "?" + url.Values{"_pragma": settings}.Encode()

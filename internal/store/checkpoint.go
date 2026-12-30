@@ -11,10 +11,11 @@ const (
 	// defaultCheckpointWALBytes starts a background PASSIVE checkpoint once the WAL reaches
 	// roughly SQLite's 1,000-page mark (~4 MiB), outside Store.mu (#974).
 	defaultCheckpointWALBytes = 4 << 20
-	// writerSafetyAutocheckpointPages keeps SQLite's synchronous automatic checkpoint on the
-	// writer connection at a higher threshold (~16 MiB) if the worker falls behind.
-	// A pinned read snapshot can still prevent progress beyond that threshold.
-	writerSafetyAutocheckpointPages = 4000
+	// writerAutocheckpointPages triggers SQLite's automatic checkpoint on the writer.
+	// Under steady writes, the worker copies most frames ahead of time and can leave
+	// a tail for the writer to copy and sync at commit before the WAL can reset.
+	// A pinned read snapshot can still prevent progress beyond this threshold.
+	writerAutocheckpointPages = 4000
 	// defaultCheckpointRetry bounds how soon the worker rechecks after a partial checkpoint
 	// or a transient checkpoint failure.
 	defaultCheckpointRetry = time.Second
