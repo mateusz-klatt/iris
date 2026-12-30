@@ -36,8 +36,8 @@ Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
 because they are out of use and no live clients are available to measure later versions.
 Cursor Agent (legacy) is unsupported in 1.0 because no Cursor client is installed on the fleet.
 GitHub Copilot CLI is unsupported in 1.0 because access is unavailable until 2027-01-01.
-All six integrations remain in Iris and may still work. A 1.x release can add support once the
-integration has been measured live on Linux, macOS and Windows.
+All six integrations remain in Iris and may still work. A later 1.x or 2.x release can add support
+once the integration has been measured live on Linux, macOS and Windows.
 
 ## Wake by client
 

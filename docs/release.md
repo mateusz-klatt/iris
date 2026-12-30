@@ -20,10 +20,10 @@ can be public before the draft is published. Homebrew, Scoop and winget remain
 [ADR 022](adr/022-release-container-image.md) records this extension of D15.
 A final release tag is the owner's call ([release candidate runbook](#release-candidate-runbook));
 this configuration neither creates one nor authorizes anyone to create it.
-Before publishing a 1.x release, the release owner writes the exact rollback target, its image
-digest, the schema versions before and after the upgrade, and the rollback procedure into the
+Before publishing a 1.x or 2.x release, the release owner writes the exact rollback target, its
+image digest, the schema versions before and after the upgrade, and the rollback procedure into the
 release notes. The workflow does not check the notes for these details.
-See the [1.x compatibility policy](compatibility.md#rollback-in-release-notes).
+See the [compatibility policy](compatibility.md#rollback-in-release-notes).
 
 ## Notes for the next operator release
 
@@ -631,9 +631,9 @@ every call, and that it is not a number from the model provider.
 
 ## Release candidate runbook
 
-This retains the rc1 procedure and decisions below for archive verification. It does
-not authorize an rc1 tag. The intended next shipping tag is the owner's final `v0.1.1`;
-the [container publication procedure](#release-container-image) supplements this record.
+This historical record preserves the rc1 procedure and decisions for archive verification.
+It does not authorize a tag. The [container publication procedure](#release-container-image)
+supplements this record.
 
 Derived from main `951f0545b312e65b5368a732763390be27c87364` (#273) and this branch's `prerelease: auto`.
 Recheck `release.yml`, `signing-proof.yml`, `.goreleaser.yaml` and ADRs 020/021 at the approved commit. Commands below are for the release operator; no rc1 tag run is measured here.

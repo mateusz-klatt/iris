@@ -1,12 +1,15 @@
-# Iris 1.x compatibility and rollback
+# Iris compatibility and rollback
 
-Beginning with Iris 1.0, a 1.x hub keeps serving clients from earlier 1.x releases under the
-published contracts below. A newer client on an older hub uses the documented fallbacks.
-Features that require a newer hub are available only on a hub that supports them.
-A change that breaks a contract requires a new major version. New tools, routes and optional
-fields can be added when existing calls keep their documented behaviour.
-See the [client status](status.md) for measured integrations and platform limits and
-[ADR 041](adr/041-criteria-for-1.0.md) for the release criteria.
+Iris 2.0.0 preserves the published 1.x contracts. A 2.x hub serves all 1.x clients and
+clients from earlier 2.x releases. A 1.x hub continues to serve earlier 1.x clients.
+Newer clients use the documented fallbacks on older hubs. Features that require a newer
+hub are available only on a hub that supports them.
+
+Breaking a published contract requires a new major version. A major release can also
+preserve every contract, as 2.0.0 does. New tools, routes and optional fields can be
+added when existing calls keep their documented behaviour. See the
+[client status](status.md) for measured integrations and platform limits and
+[ADR 041](adr/041-criteria-for-1.0.md) for the 1.0 release criteria.
 
 ## Client support in 1.0
 
@@ -18,8 +21,8 @@ Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
 because they are out of use and no live clients are available to measure later versions.
 Cursor Agent (legacy) is unsupported in 1.0 because no Cursor client is installed on the fleet.
 GitHub Copilot CLI is unsupported in 1.0 because access is unavailable until 2027-01-01.
-All six integrations remain in Iris and may still work. A 1.x release can add support once the
-integration has been measured live on Linux, macOS and Windows.
+All six integrations remain in Iris and may still work. A later 1.x or 2.x release can add support
+once the integration has been measured live on Linux, macOS and Windows.
 
 ## Compatibility across upgrades
 
@@ -41,7 +44,7 @@ integration has been measured live on Linux, macOS and Windows.
 - **Hook outputs.** Preserve the documented decision encoding for Claude Code and Codex CLI on
   Linux, macOS and Windows, including the exit status and output channels each client uses for
   allow and deny. Keep the client's valid allow fallback and the hook's internal deadline for
-  failures described by D3. The same contract applies to an integration from the 1.x release that
+  failures described by D3. The same contract applies to an integration from the release that
   adds it to the supported list. On Claude Code and Codex CLI, the hook denies an edit on a
   pre-edit claim refusal of `lost` when it verifies the conversation and the per-occurrence
   `tool_use_id` as specified in D3 rule 8. This includes a parent call ID for a Codex patch
@@ -57,6 +60,8 @@ integration has been measured live on Linux, macOS and Windows.
 - **Command line.** Keep documented commands, flags and exit statuses, and the JSON output of
   `iris status --json`. Text meant for people can change.
 - **Database upgrades.** Start the upgrade to 1.0.0 from the version named in its release notes.
+  For later releases, follow the upgrade path and [rollback instructions](#rollback-in-release-notes)
+  for the exact release pair.
   On documented upgrade paths the hub applies pending migrations in order. It preserves durable
   state subject to documented retention rules and migration exceptions. SQLite tables are internal.
   See [retention and restore](deploy.md#retention-and-restore-adr-006).
@@ -67,22 +72,34 @@ monitors keep using the old binary until they restart.
 Release binaries target Linux, macOS and Windows on amd64 and arm64, and images target Linux
 on amd64 and arm64. Pin deployment and rollback images by digest because tags can move.
 
-`make compat` checks selected mixed-version client and hub behaviour, migrations and backup
-restores against pinned historical builds, and each release pair still needs its own rehearsal.
+`make compat` exercises the current build and selected pinned historical builds. It checks
+mixed-version client and hub behaviour, migrations and backup restores. It cannot establish
+compatibility for every client binary, mixed-version remote connectors or identical
+`iris status --json` output. Rehearse the exact upgrade and rollback pair before deployment.
 
 ## Rollback in release notes
 
-Each 1.x release's notes name the exact rollback target and its image digest, the schema
+Each 1.x and 2.x release's notes name the exact rollback target and its image digest, the schema
 versions before and after the upgrade, and which procedure to use.
 
-- **Image-only rollback.** Use this procedure only if the migration files match and the previous
-  hub can safely use the live state left by the upgrade. Start the previous image with the live
-  database. This prepares no copy and keeps writes made since the upgrade, subject to normal
-  startup recovery and retention.
+- **Image-only rollback.** The migration files must match and the previous hub must be able to
+  use the live state safely. Any exception requires a separate decision and a documented
+  procedure for the exact pair. The [migration 053 exception](deploy.md#migration-053-rollback-exception)
+  applies only to a healthy schema 53 database going back to v1.9.4 under the stated conditions.
+  Starting the previous image with the live database keeps writes made since the upgrade,
+  subject to normal startup recovery and retention.
 - **Rollback with a backup restore.** Rehearse with the target version. Stop the hub and prepare
   a marked copy of the compatible pre-deploy backup before starting the previous image. Back up the
   current database to a separate place before replacing it.
   Writes committed after the backup are lost from the restored database.
+- **Immediate rollback on the same hub.** If the operator prepared a
+  [plain copy while the hub was stopped](deploy.md#going-back-with-a-plain-copy), follow that
+  procedure. Keep the copy unmarked and review intervening access changes before reopening.
+  This also loses writes committed after the copy.
+
+For schema 54 going back to v1.10.1 (schema 53), restore a compatible pre-upgrade copy.
+Stop affected Antigravity sessions and their Iris helpers before switching versions. After
+the previous hub and clients are back, start fresh Antigravity processes and conversations.
 
 Before deploying, record the running image and version and take the pre-deploy backup described in
 the [deployment runbook](deploy.md#deploying-the-public-hub-from-a-release-image). Follow the
@@ -90,7 +107,7 @@ runbook to check the migration files in the two exact release trees. If the depl
 from the one stated in the release notes, check the exact pair before starting an older hub.
 
 Once the deployment enforces host-bound tokens, keep the enforced service setting and deployment
-marker for either rollback. The target must support enforcement. Iris v0.15.0 supports it.
+marker for every rollback. The target must support enforcement. Iris v0.15.0 supports it.
 An image that predates enforcement can run only in a separate deployment with its matching
 pre-migration backup.
 
@@ -110,4 +127,4 @@ See the [restore runbook](deploy.md#retention-and-restore-adr-006) and
 
 Apply the
 [console rollback boundary](console-activation.md#rollback-while-preserving-the-browser-boundary)
-to either procedure when the hub serves a public address.
+to every procedure when the hub serves a public address.
