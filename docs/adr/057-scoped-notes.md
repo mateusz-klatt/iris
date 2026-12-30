@@ -1,8 +1,10 @@
 # ADR 057 — Notes for an account or a repository
 
 **Proposed for 2.1, 30 December 2026.** [Issue #1053](https://github.com/mateusz-klatt/iris/issues/1053).
-This is a design for review by two client families and the owner. It changes no current behaviour.
-The decisions at the end remain open. The 2.0 release can proceed independently.
+This proposal records the owner's decisions of 30 December and the proposed access
+checks. It changes no current behaviour. Implementation follows 2.0 in separate pull
+requests. The handoff permissions below would amend [ADR 014](014-operator-accounts.md)
+and extend [ADR 053](053-connector-console-tools.md).
 
 ## A handoff today
 
@@ -48,40 +50,49 @@ scopes have separate reads, names and rights. There is no inheritance, implicit 
 client-specific scope or private agent store. A client family can appear as provenance. Keep
 project decisions in the repository and detailed results in their original issue or job.
 
-### Proposed access
+### Who participates
 
-| Object | Read, including history | Change |
+Once deployed, project handoffs are available by default to **all authorized agents and
+assistants in that project**. A new task needs no invitation, per-client allowlist or
+operator-created entry. Existing read-only access stays read-only. The operator can
+turn off updates or all MCP access per repository. Updates require reads. A merge or
+restore blocks sharing until reviewed, regardless of the default.
+
+| Caller | List and read handoffs, including history | Create a task or append a current update |
 | --- | --- | --- |
-| Account preference | The owning person in a named console session | That person explicitly previews and confirms each change, correction, invalidation or deletion |
-| Repository note in the console | Operator or a member with current read access to that repository | Operator only initially |
-| Repository handoff over local MCP | An active, authorized Execution in this repository when the operator enables agent access | Same check plus a separate operator opt-in for agent updates. Agents can create a task checkpoint and append current updates only |
-| Remote MCP connector | No note access in this proposal | None |
+| Local MCP agent | Authorized active Execution in this repository on its bound host | Same checks with updates enabled |
+| Named console account | Operator or current `ro` or `rw` member of this repository | Operator or current `rw` member |
+| Remote MCP assistant | Same account read rights plus a grant for handoff reads | Same account update rights plus grants for handoff reads and updates |
 
-Derive the account from the validated session, never from a requested identity. An operator
-cannot read another account's preferences through these routes. A machine token, even one
-enrolled by that person, cannot approve or read them. Giving selected agents access to
-preferences would need a separate, revocable choice. Database and backup administrators can
-still see stored text.
+Only an operator in the console can correct, withdraw or delete a project handoff.
+[ADR 014](014-operator-accounts.md) currently limits member writes to sending and
+replying. Extending `rw` to creation and current updates needs explicit review before
+implementation. Never infer write rights from a read grant.
 
-[ADR 014](014-operator-accounts.md) gives `rw` members send and reply rights. Publishing a note
-would expand those rights. Keep that decision explicit. In every authentication mode require
-a currently valid host-bound `HostPrincipal` for local MCP, a live non-human Execution on
-that host and the existing machine actor and repository checks
-([ADR 040](040-host-bound-tokens.md), [ADR 051](051-account-scoped-host-tokens.md)). Derive the
-repository from the Execution. An account-bound member token still needs the existing write
-grant for that actor, even on an agent read. A fleet token has no personal identity. Neither
-token can select another repository by ID. Exclude the shared resources record and
-`outside:<host>` contexts on every note route. An outside context can combine unrelated
-work on a host. No existing
-[connector grant](053-connector-console-tools.md) gains access. Any later remote read
-needs an explicit scope, fresh consent and live grants.
+**Account preferences** stay separate. Derive the account from the named console
+session. Only that person can read them or preview and confirm a change, correction,
+withdrawal or deletion. Even a machine enrolled by the owner gets no access. Database
+and backup administrators can still see stored text.
 
-Keep local MCP notes unavailable to unbound credentials, including the owner bearer
-in compatibility mode. Existing coordination keeps working. An operator can enroll
-a bound computer. This deliberately leaves an asymmetry for `rw` members. Enabling
-machine updates allows an eligible Execution to publish an attributed checkpoint.
-The same person's browser keeps its existing member rights. Giving members a new console
-action would require amending ADR 014.
+**Local MCP.** In every authentication mode require a valid host-bound `HostPrincipal`,
+a live non-human Execution on that host and the existing machine actor and repository
+checks ([ADR 040](040-host-bound-tokens.md), [ADR 051](051-account-scoped-host-tokens.md)).
+Derive the repository from the Execution. An account-bound member token still needs
+the existing write grant for that actor, even on an agent read. A fleet token has no
+personal identity. Exclude unbound credentials, including the compatibility owner
+bearer. Existing coordination keeps working. Exclude the shared resources record and
+`outside:<host>` contexts from every note route.
+
+**Remote MCP.** A connected assistant acts for the approving account over `POST /mcp`
+([ADR 045](045-remote-mcp-connector.md)). It has no Execution. Require `repository_id`
+on each call and restrict the lookup to that repository even with an opaque note ID.
+Check the resource, grant, account, role and current repository rights on each operation.
+Propose `iris.handoffs.read` for listing and reading and `iris.handoffs.update` for
+recording, in addition to the required `iris.read`. Updates require both handoff scopes.
+Use ADR 053's server switches, discovery, separate unchecked consent boxes and
+`insufficient_scope` response. Existing grants and refreshes gain nothing. Disabling
+reads also disables updates. Remove disabled tools and effective scopes. New consent
+cannot override a repository restriction.
 
 Inside the same store transaction, recheck current credentials, scope, object and operation
 on every lookup, page, prior revision, replay and mutation. Check visibility before evaluating
@@ -94,22 +105,19 @@ Do not pass through a preliminary writer transaction to refresh a lease or count
 
 ### Explicit reads and writes
 
-- Local MCP proposes `list_handoffs`, `read_handoff` and `record_handoff`. The hub fixes
-  the object kind to a repository handoff on all three paths, including lookup by opaque ID.
-  A matching name on a console-only note grants no access. Bind each call as an Execution
-  tool. No caller-supplied recipient, account, repository or author. List at most 16 task
-  keys per page in key order without bodies. Check access again on the next page. Use
-  a single read by key or ID for text and history bounds.
-- Enabling agent reads allows all eligible project Executions to list and read handoffs.
-  Enabling updates requires reads. With both on, `record_handoff` can explicitly create
-  a new task key or update an existing ID at its expected head. No operator seed is needed.
-  Reject backdated corrections, withdrawals and deletion through this tool. Operators
-  can withdraw finished tasks and delete reviewed entries in the console. Withdrawal
-  still occupies a key. At 64 keys, new tasks must wait for an operator to delete an
-  entry. Current tasks can still be updated.
+- Both MCP endpoints offer `list_handoffs`, `read_handoff` and `record_handoff`. The hub
+  fixes the kind to a repository handoff. Accept no caller-supplied recipient, account
+  or author. Only remote calls supply a repository. List at most 16 task keys per page
+  in key order without bodies. Check access again on the next page. Use a single read
+  by key or ID for text and history bounds.
+- `record_handoff` creates a new task key or updates an existing ID at its expected
+  head. Reject backdated corrections, withdrawals and deletion through this tool.
+  Withdrawal still occupies a key. At 64 keys, new tasks must wait for an operator
+  to delete an entry. Current tasks can still be updated.
 - The console uses separate account and repository views with the usual named-session and
   action checks. Show the scope and exact text before saving. Keep agent updates visibly
-  distinct from a person's entries.
+  distinct from a person's entries. Lists and reads on every interface return the
+  current stream ID. Require that ID on each mutation, including a confirmed purge.
 - A read returns an opaque note ID, durable `head_sequence`, the matching revision if any,
   the two time bounds, provenance and an optional source commit. Put all supplied text,
   including names, source labels and author display text, in `untrusted_data` with a notice.
@@ -122,25 +130,25 @@ Do not pass through a preliminary writer transaction to refresh a lease or count
   generation. Check the intended key by exact lookup before retrying. Never automatically
   replay a create with the new generation. Require a match and rotate it atomically on
   create or delete. Retain the generation even when empty.
-  Seed the generation in the transaction enabling the kind for that scope, before the
-  first list can succeed. Rotate on restore, purge or changes to sharing. A delayed
-  create with the old generation cannot resurrect deleted text. A new, deliberate
-  create can reuse the same name and text. Iris cannot infer intent after deletion.
+  Seed the generation before the first list can succeed. Rotate on restore, purge or
+  changes to sharing. A delayed create with the old generation cannot resurrect deleted
+  text. A deliberate create can reuse the name and text. Iris cannot infer intent.
 - Subsequent writes require the note ID and expected **head** revision. Check and append under the
   writer lock. Two writers at the same head yield one success and one conflict. Re-read
   and review before changing a newer head. If the reply is lost, read back before retrying.
   Store no replay copy of note text. Recreating a deleted name gives it a new ID.
 - The hub assigns a strictly increasing per-note sequence and recorded UTC milliseconds.
   Record the authenticated account or an opaque reference to the host credential, never
-  the credential itself. Attribute machine writes to the selected Execution and client.
+  the credential itself. Attribute local writes to the selected Execution and client.
+  Record the approving account and the connector name at write time for assistants.
   A host credential can act for multiple eligible Executions on its host. Attribution
   cannot prove which process wrote the text. Keep provenance independent of session
   retention. Accept `source_commit` only if absent or exactly 40 or 64 lowercase hexadecimal
   digits. The source commit is a claim by that author. Iris does not verify it.
-- Limit agent updates, including creates, to six attempts per Execution in a rolling minute.
-  Reject excess calls before they queue for the writer. Use bounded in-memory accounting,
-  shared across connections, and check the actor again in the transaction. This reduces
-  accidental loops. Restart resets the counter and separate Executions have separate limits.
+- Limit MCP updates, including creates, to six attempts per rolling minute per local
+  Execution or remote grant. Reject excess calls before they queue for the writer.
+  Use bounded in-memory accounting across connections. Check the actor again in the
+  transaction. Restart resets counters. Different grants have separate limits.
 
 ## Two clocks, one answer
 
@@ -180,7 +188,7 @@ writer must still present head 2 and receive sequence 3.
 
 ### Keeping the edge of the window
 
-Propose a configurable 30 days and 100 recent revisions per note, plus at most one boundary
+Use a configurable 30 days and 100 recent revisions per note, plus at most one boundary
 version. Advance a **single lower bound F for both times** to the latest of the previous
 bound, the start of the current UTC day minus the age limit, and the recorded time of the
 (N+1)th newest version when there are more than N. This retains at most 30 complete UTC
@@ -243,13 +251,14 @@ could require many older segments. Either extension needs a different storage bo
 One additive migration creates `ScopedNote` with exactly one owning account or repository,
 an opaque ID, an immutable kind, a name unique within its scope and kind, `head_sequence`,
 `last_recorded_ms`, floor and next cleanup time. Index names by scope and kind, with
-separate indexes for repositories and accounts. Index cleanup time. A child `NoteRevision` stores the fields above with a unique index
-on note ID and sequence. A repository setting records the two opt-ins, both off initially.
+separate indexes for repositories and accounts. Index cleanup time. A child
+`NoteRevision` stores the fields above with a unique index on note ID and sequence.
+Record per-repository MCP restrictions and a durable isolation flag for each scope.
 Keep scope generations, clock state and the content-free deletion audit in the same
 migration. Use restrictive owner references and cascade revisions on deletion. Store the
 current body once. Scan a note's retained versions in descending order for an as-of read.
 
-Propose 16 names per account and 64 per repository. Start with handoffs as the only
+Allow 16 names per account and 64 per repository. Start with handoffs as the only
 repository kind. Before adding console-only project notes, partition the quota by kind.
 A shared capacity error could reveal how many hidden entries exist. Allow 4,096 UTF-8
 bytes per handoff and 1,024 for other bodies. Limit names to 64 lowercase ASCII letters,
@@ -303,14 +312,13 @@ sketch gives no latency evidence.
 - Have the owner CLI report a blocking count on merge preview and merge if the source
   owns notes. An operator reviews and removes them in the source console before retrying.
   Drop source settings even for an empty source. Keep destination notes under their
-  existing owner, but disable both destination opt-ins and rotate creation generations
+  existing owner. Block destination MCP access and rotate creation generations
   in the merge transaction. Moved Executions must wait for an operator to re-enable
   access. Never copy settings to a reused name.
 - Ordinary SQLite deletion can leave bytes on free pages until reuse and in the WAL.
-  Propose a 30-day limit on operator-managed backups, including preserved database and
-  WAL copies before rollback.
-  Enable notes only where the operator can enforce and document that limit. Unmanaged
-  copies and exports can survive indefinitely.
+  Use a 30-day limit on operator-managed backups, including preserved database and
+  WAL copies before rollback. Enable notes only where the operator can enforce and
+  document that limit. Unmanaged copies and exports can survive indefinitely.
 
 A normal restart or forward upgrade preserves notes. A restore can resurrect deleted
 content. For snapshots containing notes, exclude the [plain copy rollback](../deploy.md#going-back-with-a-plain-copy).
@@ -319,17 +327,30 @@ file swap from an ordinary restart. The operator must verify the marker before s
 any restored copy with notes, even if the check only warns when the marker is absent.
 Have restore checks report aggregate counts without text.
 
-On a marked restore, clear both sharing settings and rotate all creation generations
-in the transaction consuming `RestoreMarker`, even when notes are disabled. Include the
-chosen content treatment in that transaction. Failure must abort startup and leave the
-old stream, marker and notes intact. Two choices remain for the owner.
+On a marked restore, **preserve both scopes in isolation**. Persist isolation for
+each restored scope, block MCP sharing and rotate all creation generations in the
+transaction consuming `RestoreMarker`, even when notes are disabled. Bind every
+mutation to the stream observed by the caller, including updates and deletion. An old
+ID and head can recur after rollback. Reject the old stream even if both match.
+Failure must abort startup and leave the old stream, marker and notes intact.
 
-- **Purge both scopes** prevents deleted content resurfacing. It loses wanted preferences
-  and handoffs at the point when recovery might need them most.
-- **Preserve both scopes in isolation** keeps the backup's notes. Keep ordinary access off
-  until restored rights and post-backup deletions have been reviewed and reapplied.
-  An incomplete deletion record can bring old information back. If a scope cannot be
-  reconciled, purge it before reopening.
+Isolation survives restarts and feature toggles. It blocks ordinary reads, edits and
+discovery in the console and both MCP endpoints. Before explicitly reopening a scope,
+the operator must verify current access independently of the restored grants and
+reapply deletions through the last accepted write. Include account removal, repository
+retirement, forget and whole-scope purges. Match immutable scope and note IDs from the
+same deployment lineage. Never match reused names, paths or timestamps.
+
+Use a verified final snapshot including committed WAL data to remove restored IDs
+missing from the final state, or an independently preserved, complete deletion record
+from backup to shutdown. A restored audit alone cannot prove continuity. If evidence
+is missing or has expired, keep that scope isolated. A confirmed purge can make an
+empty scope usable again. Recovery must work by ID without exposing note text.
+Check that retained history cannot cross a later expiry floor. Preserve any stricter
+floor from the final state. If it cannot be reconstructed, keep that scope isolated.
+Clear isolation only after verification and committed reconciliation. Recheck sharing
+separately before reopening MCP access. Edits and withdrawals made after the backup
+are lost. Make that loss explicit in the recovery report.
 
 ## Migration and rollback
 
@@ -337,13 +358,16 @@ At the reviewed base `60c83caf` the schema is 53. If it is unchanged at implemen
 add `054.sql` and advance to 54 atomically. Otherwise allocate the next migration and record
 the actual source and target numbers in the rehearsal. Add empty tables and indexes.
 Do not reinterpret mail, claims or grants. An interrupted migration must leave a usable prior
-schema or a complete new one. Test both outcomes and rerun startup. Ship server support
-disabled before clients can opt in. Old clients keep their existing contracts. A new client
+schema or a complete new one. Test both outcomes and rerun startup. Ship behind a
+deployment switch for rehearsal. Initialize creation generations for existing scopes
+before activation and for new scopes at creation. Repositories inherit the participation
+default on rollout. Old clients keep their existing contracts. A new client
 on an older hub reports the feature unavailable and leaves ordinary coordination usable.
 
 Turning off notes stops reads and edits. Retention continues. Keep deletion available to
 the owning person for their account and to the operator for repository notes. Offer a
 confirmed whole-scope purge without reading names or bodies when reads are disabled.
+Return the current stream ID in the authorized purge preview.
 
 For a binary rollback across this migration, follow the
 [compatibility procedure](../compatibility.md) and [restore runbook](../deploy.md#retention-and-restore-adr-006).
@@ -360,14 +384,17 @@ post-backup writes, including mail. Never put the old image on the migrated data
 ## Delivery and evidence
 
 After review, use small pull requests. Start with the store contract, migration and restore
-drill. Add the repository handoff through local MCP and the console together behind the
-disabled setting. Then add personal preference approval and history. Rehearse upgrades and
-rollback on a copy before enabling either scope.
+drill. Add handoffs in the console and local MCP, then the remote tools, consent and
+account preferences. Keep deployment disabled until the access matrix, upgrade and
+rollback have been tested on an isolated copy.
 
 Use synthetic notes through real entry points. Have a new client discover a task without
-prior mail. Race two creators of one key and two writers of different keys. Deny agent
-creation with reads alone, attempts to address a console-only object, calls from outside
-Git and stale sessions after an opt-in is withdrawn. Cover hostile
+prior mail. Race two creators of one key and two writers of different keys. Deny a
+write with read rights alone. Exercise remote access with old grants, refresh, scope
+removal, role downgrade, a mismatched repository and a disabled server switch. Check
+that an eligible local agent and connected assistant can exchange a new task without
+an operator creating it. Deny attempts to address a console-only object, calls outside
+Git and stale sessions after access is withdrawn. Cover hostile
 text, two simultaneous writers, lost replies, revoked access, cross-project and cross-account
 reads and writes, disabled accounts, stale Executions, and no leaks through search or counts.
 Check the example above, a clock rollback, tied timestamps, age and count independently
@@ -382,27 +409,30 @@ more than the age limit. Verify no expiry before confirmation. Try a mismatched 
 At UTC rollover, check that a revoked caller learns nothing about the delay. Authorized
 reads and edits return `temporarily_unavailable` without changing the stored day.
 Crash before maintenance commits and reopen with the clock set back. Only the previous
-durable floor applies. Repeat after maintenance
-commits and a read reports expiry. Reopen with the same clock rollback and verify
-that the expired interval stays unavailable.
+durable floor applies. Repeat after maintenance commits and a read reports expiry.
+Reopen with the same clock rollback and verify that the expired interval stays unavailable.
 
 Lower and raise limits around repeat sweeps. Restart midway and update at the durable
-head after pruning. Disable destination sharing
-on merge even when the source has no notes. Fail the restore transaction once, retry
-and verify the selected content policy before re-enabling notes.
+head after pruning. Disable destination sharing on merge even when the source has
+no notes. Fail the restore transaction once and retry. Restart and toggle the feature
+while isolated. Test missing evidence, recreated names, changes in access, a pre-restore
+update with the same head and a purged scope. Verify text remains hidden until clearance
+and a later deletion still applies to every historical read.
 Run the normal compatibility and coverage checks on every implementing change.
 
-## Five choices for the owner
+## Owner decisions and proposed details
 
-1. **Agent participation.** Allow explicit repository handoffs with separate read and update
-   opt-ins. This makes cross-client recovery possible while keeping other notes console-only.
-2. **Personal visibility.** Start with preferences visible only to the account holder.
-   Sharing with an enrolled agent would need separate consent.
-3. **History.** Use one floor for both times and disallow future intervals. This preserves
-   one boundary version at the cost of a shorter valid-time history on busy notes.
-   Reads and edits pause at UTC rollover. A forward clock error can permanently shorten
-   history. A jump beyond the age limit needs an operator check.
-4. **Size.** Start with 30 days, 100 recent revisions and one boundary version. Allow 64
-   names per repository with up to 4 KiB per handoff and 16 per account at 1 KiB each.
-5. **Recovery.** Cap managed backup age at 30 days. Prefer a purge on marked restore
-   unless subsequent deletions can be reliably reapplied before reopening either scope.
+The owner answered three design questions in the WSL session on 30 December 2026.
+
+1. **Participation.** All agents and assistants in a project participate by default.
+   The access matrix above proposes how to apply this within current project rights.
+   In particular the new `rw` action, OAuth scopes and deployment switches need review.
+   Personal preferences were outside this question. The proposal keeps them visible
+   only to the account holder.
+2. **History and limits.** Use one floor for both times, no future intervals, 30 days,
+   100 recent revisions and up to one boundary version. Allow 64 tasks per repository
+   at up to 4 KiB each and 16 preferences per account at 1 KiB each. A busy note can
+   have shorter valid-time history. The proposed rollover pauses reads and edits.
+   Clock errors can permanently shorten history even with the large-jump guard.
+3. **Recovery.** Limit managed backups to 30 days. Keep restored notes isolated,
+   verify access and reapply deletions before making them available again.
