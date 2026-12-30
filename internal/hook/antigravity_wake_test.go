@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2316,7 +2317,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if _, err := PublishAntigravityWaiter("", AntigravityWaiterOwner{}, nil); err == nil {
 		t.Fatal("invalid waiter owner succeeded")
 	}
-	if _, err := ClaimAntigravityWaitWake("", AntigravityWaiterOwner{}, "s", 1, 1, nil); err == nil {
+	if _, err := ClaimAntigravityWaitWake(t.Context(), "", AntigravityWaiterOwner{}, "s", 1, 1, nil); err == nil {
 		t.Fatal("invalid wake claim succeeded")
 	}
 	if err := ClearAntigravityWaiter("", AntigravityWaiterOwner{}); err != nil {
@@ -2331,7 +2332,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if _, err := PublishAntigravityWaiter(obstructed, ownerBase, nil); err == nil {
 		t.Fatal("obstructed helper dir allowed PublishAntigravityWaiter")
 	}
-	if _, err := ClaimAntigravityWaitWake(obstructed, ownerBase, "s", 1, 1, nil); err == nil {
+	if _, err := ClaimAntigravityWaitWake(t.Context(), obstructed, ownerBase, "s", 1, 1, nil); err == nil {
 		t.Fatal("obstructed helper dir allowed ClaimAntigravityWaitWake")
 	}
 	if err := ClearAntigravityWaiter(t.TempDir(), ownerBase); err != nil {
@@ -2394,14 +2395,14 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 		t.Fatalf("non-root waiter mutated proc state: %+v", stAfterNonRoot)
 	}
 	// Another MCP process cannot claim a wake while ownerBase holds the live wait.
-	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerOther, "st1", 5, 5, nil); err != nil || claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, ownerOther, "st1", 5, 5, nil); err != nil || claimed {
 		t.Fatalf("non-owner ClaimAntigravityWaitWake = %v, %v; want false, nil", claimed, err)
 	}
 	// Owner claims wake for (st1, 5) atomically; duplicate claim for same or older cursor is refused.
-	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerBase, "st1", 5, 5, lookupAntigravityProc); err != nil || !claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, ownerBase, "st1", 5, 5, lookupAntigravityProc); err != nil || !claimed {
 		t.Fatalf("owner ClaimAntigravityWaitWake = %v, %v; want true, nil", claimed, err)
 	}
-	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerBase, "st1", 5, 6, lookupAntigravityProc); err != nil || claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, ownerBase, "st1", 5, 6, lookupAntigravityProc); err != nil || claimed {
 		t.Fatalf("duplicate ClaimAntigravityWaitWake = %v, %v; want false, nil", claimed, err)
 	}
 	// Re-publish without AgyPID (e.g. daemon MCP under --server), verify ClearAntigravityWaiter checks WaitID.
@@ -2433,7 +2434,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if _, err := PublishAntigravityWaiter(configDir, ownerBase, lookupAntigravityProc); err == nil {
 		t.Fatal("PublishAntigravityWaiter ignored held lock")
 	}
-	if _, err := ClaimAntigravityWaitWake(configDir, ownerBase, "st1", 9, 9, lookupAntigravityProc); err == nil {
+	if _, err := ClaimAntigravityWaitWake(t.Context(), configDir, ownerBase, "st1", 9, 9, lookupAntigravityProc); err == nil {
 		t.Fatal("ClaimAntigravityWaitWake ignored held lock")
 	}
 	if err := ClearAntigravityWaiter(configDir, ownerBase); err == nil {
@@ -2447,7 +2448,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if _, err := PublishAntigravityWaiter(configDir, ownerBase, lookupAntigravityProc); err == nil {
 		t.Fatal("PublishAntigravityWaiter ignored write failure")
 	}
-	if _, err := ClaimAntigravityWaitWake(configDir, ownerBase, "st1", 9, 9, lookupAntigravityProc); err == nil {
+	if _, err := ClaimAntigravityWaitWake(t.Context(), configDir, ownerBase, "st1", 9, 9, lookupAntigravityProc); err == nil {
 		t.Fatal("ClaimAntigravityWaitWake ignored write failure")
 	}
 	createAntigravityTemp = origCreate
@@ -2600,7 +2601,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if already, err := PublishAntigravityWaiter(configDir, owner210, lookupAntigravityProc); err != nil || already {
 		t.Fatalf("PublishAntigravityWaiter conv-210 = %v, %v", already, err)
 	}
-	if claimed, err := ClaimAntigravityWaitWake(configDir, owner210, "st-210", 3, 3, lookupAntigravityProc); err != nil || !claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, owner210, "st-210", 3, 3, lookupAntigravityProc); err != nil || !claimed {
 		t.Fatalf("ClaimAntigravityWaitWake conv-210 = %v, %v", claimed, err)
 	}
 	// defer ClearAntigravityWaiter after immediate wake must preserve the "woken" marker.
@@ -2675,7 +2676,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if already, err := PublishAntigravityWaiter(configDir, owner213, lookupAntigravityProc); err != nil || already {
 		t.Fatalf("PublishAntigravityWaiter conv-213 = %v, %v", already, err)
 	}
-	if claimed, err := ClaimAntigravityWaitWake(configDir, owner213, "st-213", 4, 4, lookupAntigravityProc); err != nil || !claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, owner213, "st-213", 4, 4, lookupAntigravityProc); err != nil || !claimed {
 		t.Fatalf("ClaimAntigravityWaitWake conv-213 = %v, %v", claimed, err)
 	}
 	if err := ClearAntigravityWaiter(configDir, owner213); err != nil {
@@ -2729,7 +2730,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if already, err := PublishAntigravityWaiter(configDir, owner214, lookupAntigravityProc); err != nil || already {
 		t.Fatalf("PublishAntigravityWaiter 214 = %v, %v", already, err)
 	}
-	if claimed, err := ClaimAntigravityWaitWake(configDir, owner214, "st-214", 5, 5, lookupAntigravityProc); err != nil || !claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, owner214, "st-214", 5, 5, lookupAntigravityProc); err != nil || !claimed {
 		t.Fatalf("ClaimAntigravityWaitWake 214 = %v, %v", claimed, err)
 	}
 	if err := ClearAntigravityWaiter(configDir, owner214); err != nil {
@@ -2779,7 +2780,7 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 	if already, err := PublishAntigravityWaiter(configDir, owner216, lookupAntigravityProc); err != nil || already {
 		t.Fatalf("PublishAntigravityWaiter conv-216 = %v, %v", already, err)
 	}
-	if claimed, err := ClaimAntigravityWaitWake(configDir, owner216, "st-216", 6, 6, lookupAntigravityProc); err != nil || !claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, owner216, "st-216", 6, 6, lookupAntigravityProc); err != nil || !claimed {
 		t.Fatalf("ClaimAntigravityWaitWake conv-216 = %v, %v", claimed, err)
 	}
 	if err := ClearAntigravityWaiter(configDir, owner216); err != nil {
@@ -2887,10 +2888,10 @@ func TestPublishAntigravityWaiterRollsBackOnSecondWriteFailure(t *testing.T) {
 	}
 
 	// Running incumbent A must still claim the next attention event exactly once.
-	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerA, "st-rb", 1, 1, lookup); err != nil || !claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, ownerA, "st-rb", 1, 1, lookup); err != nil || !claimed {
 		t.Fatalf("incumbent ClaimAntigravityWaitWake #1 = %v, %v; want true, nil", claimed, err)
 	}
-	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerA, "st-rb", 1, 1, lookup); err != nil || claimed {
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), configDir, ownerA, "st-rb", 1, 1, lookup); err != nil || claimed {
 		t.Fatalf("incumbent ClaimAntigravityWaitWake #2 = %v, %v; want false, nil", claimed, err)
 	}
 
@@ -2940,5 +2941,100 @@ func TestPublishAntigravityWaiterRollsBackOnSecondWriteFailure(t *testing.T) {
 	renameAntigravityStateFile = origRename
 	if !errors.Is(err, procErr) || !errors.Is(err, restoreErr) {
 		t.Fatalf("PublishAntigravityWaiter(restore fail) err = %v; want both %v and %v", err, procErr, restoreErr)
+	}
+}
+
+func TestAntigravityWaiterPreservesRecordOnReadFailure(t *testing.T) {
+	dir := t.TempDir()
+	owner := AntigravityWaiterOwner{
+		AgyPID: 200, AgyStartMS: 2000, MCPPID: 300, MCPStartMS: 3000,
+		SessionID: "conv-read-failure", WaitID: "incumbent",
+	}
+	if already, err := PublishAntigravityWaiter(dir, owner, nil); err != nil || already {
+		t.Fatalf("publish incumbent = (%v, %v)", already, err)
+	}
+	helperDir := filepath.Join(dir, antigravityHelperDirName)
+	convPath := antigravityConvFile(helperDir, owner.SessionID)
+	before, err := os.ReadFile(convPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origRead := readAntigravityConvBytes
+	t.Cleanup(func() { readAntigravityConvBytes = origRead })
+	readErr := errors.New("conversation temporarily unreadable")
+	readAntigravityConvBytes = func(path string) ([]byte, error) {
+		if path == convPath {
+			return nil, readErr
+		}
+		return origRead(path)
+	}
+	candidate := owner
+	candidate.WaitID = "candidate"
+	if already, err := PublishAntigravityWaiter(dir, candidate, nil); already || !errors.Is(err, readErr) {
+		t.Fatalf("publish candidate = (%v, %v), want read failure", already, err)
+	}
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), dir, candidate, "stream", 1, 1, nil); claimed || !errors.Is(err, readErr) {
+		t.Fatalf("claim wake = (%v, %v), want read failure", claimed, err)
+	}
+	after, err := os.ReadFile(convPath)
+	if err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("read failure changed the incumbent conversation record: %v", err)
+	}
+	procState := readAntigravityProcState(helperDir, owner.AgyPID, owner.AgyStartMS)
+	if !sameWaiterOwner(procState.Waiter, owner) {
+		t.Fatalf("read failure changed the incumbent process record: %+v", procState)
+	}
+}
+
+func TestClaimAntigravityWaitWakeLeavesCanceledOrSupersededAttention(t *testing.T) {
+	dir, _, getenv := agyTestEnv(t)
+	owner := AntigravityWaiterOwner{
+		AgyPID: 200, AgyStartMS: 2000, MCPPID: 300, MCPStartMS: 3000,
+		SessionID: "conv-before-clear", WaitID: "incumbent",
+	}
+	if already, err := PublishAntigravityWaiter(dir, owner, nil); err != nil || already {
+		t.Fatalf("publish incumbent = (%v, %v)", already, err)
+	}
+	convPath := antigravityConvFile(filepath.Join(dir, antigravityHelperDirName), owner.SessionID)
+	origRead := readAntigravityConvBytes
+	t.Cleanup(func() { readAntigravityConvBytes = origRead })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	readAntigravityConvBytes = func(path string) ([]byte, error) {
+		raw, err := origRead(path)
+		if path == convPath {
+			cancel() // Claim has acquired the helper lock and read the conversation.
+		}
+		return raw, err
+	}
+	if claimed, err := ClaimAntigravityWaitWake(ctx, dir, owner, "stream", 1, 1, nil); claimed || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled claim = (%v, %v)", claimed, err)
+	}
+	readAntigravityConvBytes = origRead
+	checkIncumbent := func() {
+		t.Helper()
+		conv, ok := ReadAntigravityConvState(dir, owner.SessionID)
+		if !ok || !sameWaiterOwner(conv.Waiter, owner) || conv.LastWokenCursor != 0 || conv.LastWokenStream != "" {
+			t.Fatalf("claim altered the incumbent conversation: %+v", conv)
+		}
+	}
+	checkIncumbent()
+
+	// A real root SessionStart changes the process record before the old waiter claims.
+	runner := (Runner{Getenv: getenv, Ancestor: func() (proc.Ancestor, error) {
+		return proc.Ancestor{PID: owner.AgyPID, StartMS: owner.AgyStartMS, Name: "agy"}, nil
+	}}).withHubProfile()
+	const newSession = "conv-after-clear"
+	runner.antigravityHook(t.Context(), Event{Client: ClientAntigravity, Kind: KindSessionStart, SessionID: newSession}, nil)
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), dir, owner, "stream", 1, 1, nil); claimed || err != nil {
+		t.Fatalf("superseded claim = (%v, %v)", claimed, err)
+	}
+	checkIncumbent()
+	owner.SessionID, owner.WaitID = newSession, "new-root"
+	if already, err := PublishAntigravityWaiter(dir, owner, nil); err != nil || already {
+		t.Fatalf("publish new root = (%v, %v)", already, err)
+	}
+	if claimed, err := ClaimAntigravityWaitWake(t.Context(), dir, owner, "stream", 1, 1, nil); !claimed || err != nil {
+		t.Fatalf("new root claim = (%v, %v), want available attention", claimed, err)
 	}
 }

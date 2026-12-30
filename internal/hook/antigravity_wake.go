@@ -711,7 +711,9 @@ func PublishAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, lo
 	}
 	convPath := antigravityConvFile(m.dir, owner.SessionID)
 	conv, convErr := readAntigravityConvFile(convPath)
-	hadConv := convErr == nil
+	if convErr != nil && !sessionPathAbsent(convPath, convErr) {
+		return false, convErr
+	}
 	prevConv := conv
 	if conv.Waiter != nil && conv.Waiter.SessionID == owner.SessionID &&
 		(conv.Waiter.PID != owner.MCPPID || conv.Waiter.StartMS != owner.MCPStartMS) &&
@@ -736,7 +738,7 @@ func PublishAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, lo
 		procState.Waiter = rec
 		if err := writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), procState); err != nil {
 			var restoreErr error
-			if hadConv {
+			if convErr == nil {
 				restoreErr = writeAntigravityJSON(m.dir, convPath, prevConv)
 			} else {
 				restoreErr = os.Remove(convPath)
@@ -749,8 +751,9 @@ func PublishAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, lo
 
 // ClaimAntigravityWaitWake atomically claims a single wake for (stream, cursor) on owner.SessionID
 // under the helper lock so two MCP processes (for example under `agy --server`) cannot both wake
-// the same conversation for the same attention identity.
-func ClaimAntigravityWaitWake(configDir string, owner AntigravityWaiterOwner, stream string, cursor, highWater int64, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
+// the same conversation for the same attention identity. It rechecks the current session
+// and cancellation under that lock before persisting the wake.
+func ClaimAntigravityWaitWake(ctx context.Context, configDir string, owner AntigravityWaiterOwner, stream string, cursor, highWater int64, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
 	if configDir == "" || !validGrokSession(owner.SessionID) || stream == "" || cursor <= 0 {
 		return false, errors.New("invalid antigravity wake claim")
 	}
@@ -767,13 +770,26 @@ func ClaimAntigravityWaitWake(configDir string, owner AntigravityWaiterOwner, st
 	}
 	defer unlock()
 
+	var st antigravityProcState
+	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
+		st = readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
+		if st.CurrentSessionID != "" && st.CurrentSessionID != owner.SessionID {
+			return false, nil
+		}
+	}
 	convPath := antigravityConvFile(m.dir, owner.SessionID)
-	conv, _ := readAntigravityConvFile(convPath)
+	conv, err := readAntigravityConvFile(convPath)
+	if err != nil && !sessionPathAbsent(convPath, err) {
+		return false, err
+	}
 	if conv.Waiter != nil && !sameWaiterOwner(conv.Waiter, owner) && waiterAlive(conv.Waiter, lookup) {
 		return false, nil
 	}
 	if conv.LastWokenStream == stream && conv.LastWokenCursor <= highWater && cursor <= conv.LastWokenCursor {
 		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	conv.LastWokenStream = stream
 	conv.LastWokenCursor = cursor
@@ -782,12 +798,9 @@ func ClaimAntigravityWaitWake(configDir string, owner AntigravityWaiterOwner, st
 	if err := writeAntigravityJSON(m.dir, convPath, conv); err != nil {
 		return false, err
 	}
-	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
-		st := readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
-		if sameWaiterOwner(st.Waiter, owner) {
-			st.Waiter = wokenRec
-			_ = writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st)
-		}
+	if sameWaiterOwner(st.Waiter, owner) {
+		st.Waiter = wokenRec
+		_ = writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st)
 	}
 	return true, nil
 }

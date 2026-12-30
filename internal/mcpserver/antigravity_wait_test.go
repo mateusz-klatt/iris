@@ -269,6 +269,7 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 	// behavior and coverage never race a short HTTP timeout on loaded CI runners.
 	toldWaiter := newAntigravityWaiter(cfg)
 	if msg, wake, retry := toldWaiter.checkAttention(
+		t.Context(),
 		0,
 		hook.AntigravityWaiterOwner{SessionID: "conv-told"},
 		"ex-2",
@@ -281,6 +282,7 @@ func TestAntigravityWaitReturnsContentFreeAttentionAntiSpinAndToldSuppression(t 
 		t.Fatalf("already-told cursor 10 = (%q, wake=%v, retry=%v), want suppressed", msg, wake, retry)
 	}
 	if msg, wake, retry := toldWaiter.checkAttention(
+		t.Context(),
 		0,
 		hook.AntigravityWaiterOwner{SessionID: "conv-told"},
 		"ex-2",
@@ -894,6 +896,7 @@ func TestAntigravityWaitErrorsTLSAndPermanentFailurePaths(t *testing.T) {
 	}
 	wClaim := newAntigravityWaiter(AntigravityWaitConfig{ConfigDir: claimDir, Lookup: otherLookup})
 	if _, ok, retry := wClaim.checkAttention(
+		t.Context(),
 		0,
 		hook.AntigravityWaiterOwner{MCPPID: 888, MCPStartMS: 8880, SessionID: "conv-c", WaitID: "mine"},
 		"ex",
@@ -992,11 +995,11 @@ func TestAntigravityWaitRetriesAfterClaimErrorWithoutNewFrame(t *testing.T) {
 	// Subcase A: WS frame arrives, claim fails twice (keeping retryPending across a tick),
 	// then succeeds on tick #2 with zero additional WS frames.
 	var claimCalls atomic.Int32
-	claimAntigravityWaitWake = func(configDir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
+	claimAntigravityWaitWake = func(ctx context.Context, configDir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
 		if claimCalls.Add(1) <= 2 {
 			return false, os.ErrDeadlineExceeded
 		}
-		return origClaim(configDir, owner, stream, cur, hw, l)
+		return origClaim(ctx, configDir, owner, stream, cur, hw, l)
 	}
 
 	cfg := AntigravityWaitConfig{
@@ -1049,14 +1052,14 @@ func TestAntigravityWaitRetriesAfterClaimErrorWithoutNewFrame(t *testing.T) {
 	failNextEvents = false
 	mu.Unlock()
 	claimCalls.Store(0)
-	claimAntigravityWaitWake = func(configDir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
+	claimAntigravityWaitWake = func(ctx context.Context, configDir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
 		if claimCalls.Add(1) == 1 {
 			mu.Lock()
 			failNextEvents = true
 			mu.Unlock()
 			return false, os.ErrDeadlineExceeded
 		}
-		return origClaim(configDir, owner, stream, cur, hw, l)
+		return origClaim(ctx, configDir, owner, stream, cur, hw, l)
 	}
 	initCfg := cfg
 	initCfg.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{PID: 411, StartMS: 4101, Name: "agy"}, nil }
@@ -1846,8 +1849,8 @@ func TestAntigravityWaitCanceledOrFailedReplacementPreservesRunningWait(t *testi
 		claimedWaitMu sync.Mutex
 		claimedWaitID string
 	)
-	claimAntigravityWaitWake = func(dir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
-		claimed, err := origClaim(dir, owner, stream, cur, hw, l)
+	claimAntigravityWaitWake = func(ctx context.Context, dir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		claimed, err := origClaim(ctx, dir, owner, stream, cur, hw, l)
 		if err == nil && claimed {
 			claimCount.Add(1)
 			claimedWaitMu.Lock()
@@ -2051,6 +2054,213 @@ func TestAntigravityWaitCanceledOrFailedReplacementPreservesRunningWait(t *testi
 	}
 }
 
+func TestAntigravityWaitKeepsIncumbentWithoutVerifiedReplacement(t *testing.T) {
+	owner := hook.AntigravityWaiterOwner{
+		AgyPID: 570, AgyStartMS: 5700, MCPPID: 580, MCPStartMS: 5800,
+		SessionID: "conv-incumbent", WaitID: "incumbent",
+	}
+	lookup := func(pid int) (proc.Snapshot, bool) {
+		switch pid {
+		case owner.AgyPID:
+			return proc.Snapshot{PID: pid, StartMS: owner.AgyStartMS}, true
+		case owner.MCPPID:
+			return proc.Snapshot{PID: pid, StartMS: owner.MCPStartMS}, true
+		default:
+			return proc.Snapshot{}, false
+		}
+	}
+	origPublish := publishAntigravityWaiter
+	for _, tt := range []struct {
+		name        string
+		meta        mcp.Meta
+		hasAncestor bool
+		hasSelf     bool
+	}{
+		{name: "unknown conversation", hasSelf: true},
+		{name: "missing ancestor", meta: mcp.Meta{"antigravity.google/conversation_id": owner.SessionID}, hasSelf: true},
+		{name: "missing MCP identity", meta: mcp.Meta{"antigravity.google/conversation_id": owner.SessionID}, hasAncestor: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if already, err := origPublish(dir, owner, lookup); err != nil || already {
+				t.Fatalf("publish incumbent = (%v, %v)", already, err)
+			}
+			w := newAntigravityWaiter(AntigravityWaitConfig{
+				ConfigDir: dir,
+				Ancestor: func() (proc.Ancestor, error) {
+					if !tt.hasAncestor {
+						return proc.Ancestor{}, proc.ErrNotFound
+					}
+					return proc.Ancestor{PID: owner.AgyPID, StartMS: owner.AgyStartMS, Name: "agy"}, nil
+				},
+				SelfPID: func() int { return owner.MCPPID },
+				Lookup: func(pid int) (proc.Snapshot, bool) {
+					if pid == owner.MCPPID && !tt.hasSelf {
+						return proc.Snapshot{}, false
+					}
+					return lookup(pid)
+				},
+			})
+			incumbent, stopIncumbent := context.WithCancel(t.Context())
+			defer stopIncumbent()
+			seq, _ := w.activate(stopIncumbent, owner)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			t.Cleanup(func() { publishAntigravityWaiter = origPublish })
+			publishAntigravityWaiter = func(dir string, candidate hook.AntigravityWaiterOwner, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
+				t.Error("unverified replacement reached publication")
+				already, err := origPublish(dir, candidate, lookup)
+				cancel() // On a regression, exercise cancellation immediately after publication.
+				return already, err
+			}
+			if !tt.hasSelf {
+				// Without an incumbent, a wait can still use the conversation from metadata.
+				res, err := w.resolveOwner(tt.meta, hook.AntigravityWaiterOwner{}, false)
+				if err != nil || res.owner != (hook.AntigravityWaiterOwner{SessionID: owner.SessionID}) || res.published.WaitID != "" {
+					t.Fatalf("idle waiter without MCP identity = (owner %+v, published %+v, %v)", res.owner, res.published, err)
+				}
+			}
+			if _, err := w.Wait(ctx, nil, "", tt.meta); !errors.Is(err, errWaitOwnerUnverified) {
+				t.Fatalf("unverified replacement error = %v", err)
+			}
+			if incumbent.Err() != nil || !w.isActive(seq) {
+				t.Fatal("unverified replacement stopped the incumbent")
+			}
+			if conv, ok := hook.ReadAntigravityConvState(dir, owner.SessionID); !ok || conv.Waiter == nil || conv.Waiter.WaitID != owner.WaitID {
+				t.Fatalf("unverified replacement changed the incumbent record: %+v", conv)
+			}
+			helpers, err := hook.InspectAntigravityHelpers(dir, lookup)
+			if err != nil || len(helpers) != 1 || helpers[0].WaiterStatus != "waiting" || helpers[0].WaiterPID != owner.MCPPID {
+				t.Fatalf("incumbent process record = %+v, %v", helpers, err)
+			}
+			read := waitAttentionRead{
+				Stream:    "st",
+				HighWater: 1,
+				Attention: hubclient.Attention{Unread: 1, Identity: hubclient.Identity{Known: true, Pending: true, Stream: "st", Cursor: 1}},
+			}
+			if _, wake, retry := w.checkAttention(incumbent, seq, owner, "ex", read); !wake || retry {
+				t.Fatalf("incumbent could not claim attention: wake=%v retry=%v", wake, retry)
+			}
+			if _, wake, retry := w.checkAttention(incumbent, seq, owner, "ex", read); wake || retry {
+				t.Fatalf("incumbent claimed attention again or requested a retry: wake=%v retry=%v", wake, retry)
+			}
+		})
+	}
+}
+
+func TestAntigravityWaitCancellationBeforeBinding(t *testing.T) {
+	w := newAntigravityWaiter(AntigravityWaitConfig{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The previous wait is stopped after the replacement has been accepted.
+	w.activate(cancel, hook.AntigravityWaiterOwner{})
+	if _, err := w.Wait(ctx, nil, "", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("replacement canceled before binding = %v", err)
+	}
+}
+
+func TestAntigravityWaitBothCanceledDuringSetupPreservesAttention(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(dir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readStarted, mailArrived := make(chan struct{}), make(chan struct{})
+	var reads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = rw.Write([]byte(`{"execution_id":"ex","generation":1,"repository_id":"rp"}`))
+		case "/v1/events":
+			if reads.Add(1) == 1 {
+				close(readStarted)
+				select {
+				case <-mailArrived:
+				case <-req.Context().Done():
+					return
+				}
+			}
+			_, _ = rw.Write([]byte(`{"stream":"st","high_water":1,"attention":{"unread":1,"high_water":1,"identity":{"stream":"st","cursor":1}}}`))
+		default:
+			http.NotFound(rw, req)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	w := newAntigravityWaiter(AntigravityWaitConfig{
+		ConfigDir: dir,
+		SelfPID:   func() int { return 580 },
+		Lookup:    func(pid int) (proc.Snapshot, bool) { return proc.Snapshot{PID: pid, StartMS: 5800}, true },
+	})
+	const convID = "conv-queued"
+	meta := mcp.Meta{"antigravity.google/conversation_id": convID}
+	origClaim := claimAntigravityWaitWake
+	var claims atomic.Int32
+	claimAntigravityWaitWake = func(ctx context.Context, dir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
+		claims.Add(1)
+		return origClaim(ctx, dir, owner, stream, cur, hw, lookup)
+	}
+	t.Cleanup(func() { claimAntigravityWaitWake = origClaim })
+	origPublish := publishAntigravityWaiter
+	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ctxA, cancelA := context.WithCancel(ctx)
+	var errA error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, errA = w.Wait(ctxA, testResolver(srv.URL, srv.Client()), "", meta)
+	}()
+	t.Cleanup(func() { cancelA(); <-done })
+	select {
+	case <-readStarted:
+	case <-done:
+		t.Fatalf("incumbent left before reading attention: %v", errA)
+	case <-ctx.Done():
+		t.Fatal("incumbent did not start reading attention")
+	}
+
+	ctxB, cancelB := context.WithCancel(ctx)
+	defer cancelB()
+	publishAntigravityWaiter = func(dir string, owner hook.AntigravityWaiterOwner, lookup func(int) (proc.Snapshot, bool)) (bool, error) {
+		// The replacement holds setupMu. Let the incumbent read the mail and queue for the lock.
+		already, err := origPublish(dir, owner, lookup)
+		close(mailArrived)
+		waitForCheckAttentionBlocked(t)
+		cancelA()
+		cancelB()
+		return already, err
+	}
+	if _, err := w.Wait(ctxB, nil, "", meta); !errors.Is(err, context.Canceled) {
+		t.Fatalf("replacement wait error = %v, want context.Canceled", err)
+	}
+	select {
+	case <-done:
+		if !errors.Is(errA, context.Canceled) {
+			t.Fatalf("incumbent wait error = %v, want context.Canceled", errA)
+		}
+	case <-ctx.Done():
+		t.Fatal("canceled incumbent did not return")
+	}
+	if got := claims.Load(); got != 0 {
+		t.Fatalf("canceled waits attempted %d wake claims", got)
+	}
+	if conv, ok := hook.ReadAntigravityConvState(dir, convID); !ok || conv.LastWokenCursor != 0 {
+		t.Fatalf("canceled waiter advanced persisted attention: %+v", conv)
+	}
+
+	publishAntigravityWaiter = origPublish
+	raw, err := w.Wait(ctx, testResolver(srv.URL, srv.Client()), "", meta)
+	res, _ := raw.(map[string]any)
+	if err != nil || res["attention"] != true || res["message"] != "Iris: new mail is waiting. Use the inbox tool." {
+		t.Fatalf("third wait = %+v, %v, want mail announcement", raw, err)
+	}
+	if got := claims.Load(); got != 1 {
+		t.Fatalf("third wait attempted %d wake claims, want one", got)
+	}
+}
+
 func waitForCheckAttentionBlocked(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -2058,12 +2268,12 @@ func waitForCheckAttentionBlocked(t *testing.T) {
 	for time.Now().Before(deadline) {
 		n := runtime.Stack(buf, true)
 		for _, g := range strings.Split(string(buf[:n]), "\n\n") {
-			if strings.Contains(g, "(*antigravityWaiter).checkAttention") && strings.Contains(g, "sync.(*Mutex).Lock") {
+			header, stack, _ := strings.Cut(g, "\n")
+			if strings.Contains(header, "[sync.Mutex.Lock]") && strings.Contains(stack, "(*antigravityWaiter).checkAttention") {
 				return
 			}
 		}
 		runtime.Gosched()
-		time.Sleep(time.Millisecond)
 	}
 	t.Error("checkAttention goroutine did not block on setupMu")
 }

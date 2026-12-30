@@ -27,6 +27,7 @@ const AntigravityWaitTool = hook.AntigravityWaitTool
 var (
 	claimAntigravityWaitWake = hook.ClaimAntigravityWaitWake
 	publishAntigravityWaiter = hook.PublishAntigravityWaiter
+	errWaitOwnerUnverified   = errors.New("Iris could not verify the replacement for the running Antigravity wait")
 )
 
 const (
@@ -68,7 +69,7 @@ type antigravityWaiter struct {
 	activeSeq    uint64
 	activeCancel context.CancelFunc
 	activeOwner  hook.AntigravityWaiterOwner
-	lastWoken    map[string]hubclient.Identity
+	lastWoken    map[string]hubclient.Identity // guarded by setupMu
 }
 
 func newAntigravityWaiter(cfg AntigravityWaitConfig) *antigravityWaiter {
@@ -253,38 +254,47 @@ func (w *antigravityWaiter) resolveOwner(meta mcp.Meta, prev hook.AntigravityWai
 		}
 	}
 	res.owner.SessionID = convID
+	hasPublishedWait := hasPrev && prev.WaitID != ""
 	if convID == "" {
+		if hasPublishedWait {
+			return res, errWaitOwnerUnverified
+		}
 		return res, nil
 	}
-	if snap, ok := w.cfg.Lookup(w.cfg.SelfPID()); ok {
-		waitID := binding.Key()
-		if hasPrev && prev.WaitID != "" &&
-			prev.AgyPID == res.anc.PID && prev.AgyStartMS == res.anc.StartMS &&
-			prev.MCPPID == snap.PID && prev.MCPStartMS == snap.StartMS &&
-			prev.SessionID == convID {
-			waitID = prev.WaitID
-			res.reusedIncumbent = true
-		}
-		res.owner = hook.AntigravityWaiterOwner{
-			AgyPID:     res.anc.PID,
-			AgyStartMS: res.anc.StartMS,
-			MCPPID:     snap.PID,
-			MCPStartMS: snap.StartMS,
-			SessionID:  convID,
-			WaitID:     waitID,
-		}
-		already, err := publishAntigravityWaiter(w.cfg.ConfigDir, res.owner, w.cfg.Lookup)
-		if err == nil && already {
-			res.duplicate = true
-			return res, nil
-		}
-		if err != nil {
-			return res, err
-		}
-		res.published = res.owner
-		owner := res.owner
-		res.cleanup = func() { _ = hook.ClearAntigravityWaiter(w.cfg.ConfigDir, owner) }
+	snap, ok := w.cfg.Lookup(w.cfg.SelfPID())
+	// With incomplete identity we might overwrite the incumbent's conversation record
+	// without being able to reuse its WaitID.
+	if hasPublishedWait && (!ok || prev.AgyPID != res.anc.PID || prev.AgyStartMS != res.anc.StartMS ||
+		prev.MCPPID != snap.PID || prev.MCPStartMS != snap.StartMS) {
+		return res, errWaitOwnerUnverified
 	}
+	if !ok {
+		return res, nil
+	}
+	res.reusedIncumbent = hasPublishedWait && prev.SessionID == convID
+	waitID := prev.WaitID
+	if !res.reusedIncumbent {
+		waitID = binding.Key()
+	}
+	res.owner = hook.AntigravityWaiterOwner{
+		AgyPID:     res.anc.PID,
+		AgyStartMS: res.anc.StartMS,
+		MCPPID:     snap.PID,
+		MCPStartMS: snap.StartMS,
+		SessionID:  convID,
+		WaitID:     waitID,
+	}
+	already, err := publishAntigravityWaiter(w.cfg.ConfigDir, res.owner, w.cfg.Lookup)
+	if err != nil {
+		return res, err
+	}
+	if already {
+		res.duplicate = true
+		return res, nil
+	}
+	res.published = res.owner
+	owner := res.owner
+	res.cleanup = func() { _ = hook.ClearAntigravityWaiter(w.cfg.ConfigDir, owner) }
 	return res, nil
 }
 
@@ -410,6 +420,9 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		if w.wakeDisabled() {
 			return waitStoppedResult(), nil
 		}
+		if runCtx.Err() != nil {
+			return w.contextResult(ctx, waitCtx)
+		}
 		if currentExec != "" && !resolver.Lost() {
 			hbCtx, hbCancel := context.WithTimeout(runCtx, w.cfg.RPCTimeout)
 			_ = resolver.Heartbeat(hbCtx, "shim")
@@ -506,11 +519,11 @@ func (w *antigravityWaiter) pollAttention(
 	if w.sessionSuperseded(owner.SessionID, anc, hasAnc) {
 		return "", false, false, nil
 	}
-	msg, wake, retry = w.checkAttention(seq, owner, b.ExecutionID, read)
+	msg, wake, retry = w.checkAttention(ctx, seq, owner, b.ExecutionID, read)
 	return msg, wake, retry, nil
 }
 
-func (w *antigravityWaiter) checkAttention(seq uint64, owner hook.AntigravityWaiterOwner, execID string, read waitAttentionRead) (msg string, wake, retry bool) {
+func (w *antigravityWaiter) checkAttention(ctx context.Context, seq uint64, owner hook.AntigravityWaiterOwner, execID string, read waitAttentionRead) (msg string, wake, retry bool) {
 	id := read.Attention.Identity
 	if !id.Known || !id.Pending || read.Stream == "" || read.HighWater < 0 || id.Stream != read.Stream || id.Cursor <= 0 || id.Cursor > read.HighWater {
 		return "", false, false
@@ -523,26 +536,18 @@ func (w *antigravityWaiter) checkAttention(seq uint64, owner hook.AntigravityWai
 			return "", false, false
 		}
 	}
+	w.setupMu.Lock()
+	defer w.setupMu.Unlock()
+	if ctx.Err() != nil || !w.isActive(seq) {
+		return "", false, false
+	}
 	key := cmp.Or(convID, execID)
-	w.mu.Lock()
 	prev := w.lastWoken[key]
-	alreadyWoken := prev.Pending && prev.Stream == id.Stream && prev.Cursor <= read.HighWater && id.Cursor <= prev.Cursor
-	w.mu.Unlock()
-	if alreadyWoken {
+	if prev.Pending && prev.Stream == id.Stream && prev.Cursor <= read.HighWater && id.Cursor <= prev.Cursor {
 		return "", false, false
 	}
 	if w.cfg.ConfigDir != "" && convID != "" && owner.WaitID != "" {
-		w.setupMu.Lock()
-		active := w.isActive(seq)
-		var claimed bool
-		var err error
-		if active {
-			claimed, err = claimAntigravityWaitWake(w.cfg.ConfigDir, owner, id.Stream, id.Cursor, read.HighWater, w.cfg.Lookup)
-		}
-		w.setupMu.Unlock()
-		if !active {
-			return "", false, false
-		}
+		claimed, err := claimAntigravityWaitWake(ctx, w.cfg.ConfigDir, owner, id.Stream, id.Cursor, read.HighWater, w.cfg.Lookup)
 		if err != nil {
 			return "", false, true
 		}
@@ -550,9 +555,7 @@ func (w *antigravityWaiter) checkAttention(seq uint64, owner hook.AntigravityWai
 			return "", false, false
 		}
 	}
-	w.mu.Lock()
 	w.lastWoken[key] = id
-	w.mu.Unlock()
 	return attentionMessage(read.Attention), true, false
 }
 
