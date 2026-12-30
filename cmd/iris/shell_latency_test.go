@@ -41,9 +41,7 @@ func TestShellReconcileLatency(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	if out, err := exec.Command("go", "build", "-trimpath", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
-	}
+	buildMeasuredBinary(t, binary)
 	t.Run("remote hub, 80 ms away", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows takes roots only from its store, so the binary cannot be given a test certificate; the budget choice itself is unit-tested")

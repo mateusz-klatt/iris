@@ -48,6 +48,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	hostBuildEnv = captureHostEnv(os.LookupEnv)
 	for _, key := range []string{"HOME", "USERPROFILE", "AppData", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
 		if err = os.Setenv(key, dir); err != nil {
 			panic(err)

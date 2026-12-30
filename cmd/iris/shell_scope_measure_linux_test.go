@@ -47,9 +47,7 @@ func TestReducedScopeMeasurement(t *testing.T) {
 	m := &measurement{t: t, dir: dir}
 	m.report.Environment = environment(t, dir)
 	m.binary = filepath.Join(dir, "bin", "iris")
-	if out, err := exec.Command("go", "build", "-trimpath", "-o", m.binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
-	}
+	buildMeasuredBinary(t, m.binary)
 	m.fixture()
 	m.warm()
 	m.startHub()
