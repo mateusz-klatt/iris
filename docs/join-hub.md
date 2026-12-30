@@ -177,19 +177,28 @@ about 10 seconds apart. `iris service uninstall` leaves the logs in place.
 originally measured on snapshot archives and manifests; use the selected release's verification
 evidence in [Snapshots and releases](release.md) for its actual artifact bytes.
 
+After verifying the selected archive, extract it for a fresh installation. If hooks already name
+an installed binary, follow the [replacement procedure](release.md#replacing-an-installed-binary-measured-on-v012).
+
 ```powershell
-Expand-Archive iris_<version>_windows_amd64.zip -DestinationPath "$env:LOCALAPPDATA\Programs\iris"
-$env:PATH += ";$env:LOCALAPPDATA\Programs\iris"
-New-Item -ItemType Directory -Force "$env:APPDATA\iris" | Out-Null
-scp <user>@<owner-host>:<host-id>.token "$env:APPDATA\iris\hub.token"
-iris setup --hub https://<hub> --host-id <host-id> --clients claude --yes
-iris doctor
+$irisDir = Join-Path $env:LOCALAPPDATA 'Programs\iris'
+$irisExe = Join-Path $irisDir 'iris.exe'
+Expand-Archive -LiteralPath '.\iris_<version>_windows_amd64.zip' -DestinationPath $irisDir -ErrorAction Stop
+$env:PATH = "$irisDir;$env:PATH"
+New-Item -ItemType Directory -Force "$env:APPDATA\iris" -ErrorAction Stop | Out-Null
+scp '<user>@<owner-host>:<host-id>.token' "$env:APPDATA\iris\hub.token"
+if ($LASTEXITCODE -ne 0) { throw 'Copying the Iris token failed.' }
+& $irisExe setup --hub 'https://<hub>' --host-id '<host-id>' --clients claude --yes
+if ($LASTEXITCODE -ne 0) { throw 'Iris setup failed.' }
+& $irisExe doctor
 ```
 
-The PATH line lasts for this window. Add the folder to your user PATH to keep it. Release
-signing does not remove SmartScreen's reputation checks. The earlier snapshot measurement
-found that Explorer preserved Mark of the Web and `Expand-Archive` did not; that observation
-does not establish every current policy or the selected release's first-start behavior.
+The PATH line gives the extracted directory priority for this PowerShell window. Setup also
+looks up `iris` on PATH when writing integration commands. For future shells, put the directory
+ahead of any older installation on the effective PATH and check `Get-Command iris -All` in a new
+window. Release signing does not remove SmartScreen's reputation checks. The earlier snapshot
+measurement found that Explorer preserved Mark of the Web and `Expand-Archive` did not; that
+observation does not establish every current policy or the selected release's first-start behavior.
 
 With Scoop, from the `mateusz-klatt/scoop-bucket` bucket once it is published:
 

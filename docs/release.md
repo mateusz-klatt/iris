@@ -386,13 +386,57 @@ plugin's hooks, its MCP server and its `iris watch` monitor all name one absolut
 `C:\Users\<user>\go\bin\iris.exe`. Find yours in the plugin's `hooks/hooks.json` and `.mcp.json`
 before replacing anything.
 
-Windows does not let a running executable be overwritten, but it lets it be renamed. Install the
-verified `iris.exe` by renaming the old file and copying the new one to the same path:
+Windows does not let a running executable be overwritten, but it lets it be renamed. Set the
+paths below to the integrated executable and the `iris.exe` from the verified release archive.
+The procedure copies and checks the replacement in the destination directory before renaming the
+old file. If moving the replacement into place fails, it tries to restore the previous file.
 
 ```powershell
-Rename-Item -LiteralPath 'C:\Users\<user>\go\bin\iris.exe' -NewName 'iris.exe.old-<date>-<old version>'
-Copy-Item -LiteralPath '<extracted>\iris.exe' -Destination 'C:\Users\<user>\go\bin\iris.exe'
-iris version
+$irisExe = 'C:\Users\<user>\go\bin\iris.exe'
+$releaseExe = 'C:\<extracted>\iris.exe'
+$expectedVersion = '<version without v>'
+$irisDir = Split-Path -LiteralPath $irisExe
+$suffix = [guid]::NewGuid().ToString('N')
+$stagedExe = Join-Path $irisDir "iris-new-$suffix.exe"
+$rollbackExe = Join-Path $irisDir "iris-rollback-$suffix.exe"
+$versionPattern = '^' + [regex]::Escape($expectedVersion) + '(\s|$)'
+
+try {
+    $releaseHash = (Get-FileHash -LiteralPath $releaseExe -Algorithm SHA256 -ErrorAction Stop).Hash
+    Copy-Item -LiteralPath $releaseExe -Destination $stagedExe -ErrorAction Stop
+    $stagedHash = (Get-FileHash -LiteralPath $stagedExe -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($stagedHash -ne $releaseHash) { throw 'The staged copy differs from the verified executable.' }
+    $stagedVersion = & $stagedExe version
+    if ($LASTEXITCODE -ne 0 -or $stagedVersion -cnotmatch $versionPattern) {
+        throw "The staged executable did not report version $expectedVersion."
+    }
+
+    [IO.File]::Move($irisExe, $rollbackExe)
+    try {
+        [IO.File]::Move($stagedExe, $irisExe)
+    } catch {
+        $installError = $_
+        try {
+            [IO.File]::Move($rollbackExe, $irisExe)
+        } catch {
+            throw "Replacement and restore failed. Previous executable: $rollbackExe. Restore it to $irisExe. Install error: $installError. Restore error: $_"
+        }
+        throw $installError
+    }
+} finally {
+    if (Test-Path -LiteralPath $stagedExe -PathType Leaf) {
+        Remove-Item -LiteralPath $stagedExe -ErrorAction Continue
+    }
+}
+
+$env:PATH = "$irisDir;$env:PATH"
+$installedVersion = & $irisExe version
+if ($LASTEXITCODE -ne 0 -or $installedVersion -cnotmatch $versionPattern) {
+    throw "The integrated executable did not report version $expectedVersion. Rollback: $rollbackExe."
+}
+$installedVersion
+Write-Output "Rollback: $rollbackExe"
+& $irisExe doctor
 ```
 
 What changes at once, and what only after a restart:
@@ -403,7 +447,8 @@ What changes at once, and what only after a restart:
   original path for those processes, so compare their start time with the time of the install.
 - The renamed file is the rollback. Keep it until the new version has run for a while.
 
-Check the hooks with `iris doctor`, and with one headless turn from the repository:
+After reviewing the doctor output from that exact path, check the hooks with one headless turn
+from the repository:
 
 ```powershell
 claude -p "Reply with the single word OK." --max-turns 1 --output-format json
