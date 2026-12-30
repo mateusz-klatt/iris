@@ -51,7 +51,7 @@ func prepareSessionFileDeadline(dir, body string, restrict func(string) error, n
 	if deadlineExpired(now, deadline) {
 		return "", os.ErrDeadlineExceeded
 	}
-	f, err := createSessionTempFile(dir, ".tmp-*")
+	f, err := createSessionTempFile(dir, sessionTempPattern)
 	if err != nil {
 		return "", err
 	}

@@ -1115,9 +1115,8 @@ func (m fileMemory) replaceDeadline(path, body string, deadline time.Time) error
 // session starts.
 const pruneLimit = 64
 
-// prune removes up to pruneLimit entries untouched for memoryAge, leftover temporary files among
-// them. It never removes the lock, and it neither lists nor removes the wake files (ADR 017,
-// decision 3). It lists and judges the entries before it takes the lock, and judges each stale
+// prune removes up to pruneLimit stale entries. It never removes the lock or the wake files
+// (ADR 017, decision 3). It lists the entries before it takes the lock, and judges each stale
 // one again under it, since a hook may have written it meanwhile, so the lock is held only for
 // rechecks and removals. Uses acquireOnly(hookLockBudget) under v0.1.15/OFF semantics.
 func (m fileMemory) prune() error {
@@ -1127,8 +1126,14 @@ func (m fileMemory) prune() error {
 func (m fileMemory) pruneWithSuccession(callerDeadline time.Time, successionEnabled bool, observe func(string)) error {
 	// What the directory cannot list, prune cannot judge, so it keeps it.
 	entries, _ := os.ReadDir(m.dir)
-	cutoff := m.clock()().Add(-memoryAge)
-	var stale []string
+	now := m.clock()()
+	cutoff, tempCutoff := now.Add(-memoryAge), now.Add(-time.Hour)
+	type candidate struct {
+		path        string
+		cutoff      time.Time
+		ownerExited func() bool
+	}
+	var stale []candidate
 	for _, e := range entries {
 		if len(stale) == pruneLimit {
 			break
@@ -1136,8 +1141,9 @@ func (m fileMemory) pruneWithSuccession(callerDeadline time.Time, successionEnab
 		if e.Name() == sessionsLock || e.Name() == wakeDir {
 			continue
 		}
-		if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
-			stale = append(stale, filepath.Join(m.dir, e.Name()))
+		entryCutoff, ownerExited := sessionPrunePolicy(e.Name(), cutoff, tempCutoff)
+		if info, err := e.Info(); err == nil && info.ModTime().Before(entryCutoff) {
+			stale = append(stale, candidate{filepath.Join(m.dir, e.Name()), entryCutoff, ownerExited})
 		}
 	}
 	if len(stale) == 0 {
@@ -1153,10 +1159,11 @@ func (m fileMemory) pruneWithSuccession(callerDeadline time.Time, successionEnab
 		return err
 	}
 	defer unlock()
-	for _, path := range stale {
+	for _, entry := range stale {
 		if deadlineExpired(mono, holdDeadline) {
 			return nil
 		}
+		path := entry.path
 		if strings.HasSuffix(path, ".ended") {
 			ended, expired, markerErr := m.readEndMarkerDeadline(path, holdDeadline)
 			if errors.Is(markerErr, os.ErrDeadlineExceeded) {
@@ -1183,7 +1190,15 @@ func (m fileMemory) pruneWithSuccession(callerDeadline time.Time, successionEnab
 				continue
 			}
 		}
-		if info, err := lstatSessionFile(path); err == nil && info.ModTime().Before(cutoff) {
+		if info, err := lstatSessionFile(path); err == nil && info.ModTime().Before(entry.cutoff) {
+			if entry.ownerExited != nil {
+				if deadlineExpired(mono, holdDeadline) {
+					return nil
+				}
+				if !entry.ownerExited() {
+					continue
+				}
+			}
 			if deadlineExpired(mono, holdDeadline) {
 				return nil
 			}

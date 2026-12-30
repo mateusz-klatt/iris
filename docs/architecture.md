@@ -1211,8 +1211,12 @@ Changes from the reference schema:
    `os.Rename`. Registration inspects local evidence under the sessions lock and releases it
    before dispatch. With succession off, fresh SessionStart and PreToolUse also take the lock.
    With succession on, optional publication prepares any needed temporary files before taking the
-   final admission lock. Where a missed lock costs a claim (registration evidence checks, final
-   admission and MCP evidence checks), the client waits until `min(now + 500 ms, caller deadline -
+   final admission lock. On Windows, SessionStart can prune a PID-tagged session temporary file
+   after an hour if the process has exited or its PID is absent. The sweep rechecks under the
+   sessions lock and keeps a file if it cannot establish that the process is gone. A reused PID
+   can keep an orphan longer. Untagged entries keep their 30-day cutoff. Where a missed lock
+   costs a claim (registration evidence checks, final admission and MCP evidence checks), the
+   client waits until `min(now + 500 ms, caller deadline -
    reserve)`—the reserve wins, so a 50 ms wait applies only when at least 50 ms remain above the
    reserve, with a reserve of one third of remaining time capped at 400 ms (zero without a
    deadline)—and starts a fresh 50 ms hold budget immediately at lock grant (counting `.lock`
