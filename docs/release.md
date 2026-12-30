@@ -423,12 +423,18 @@ try {
         }
         throw $installError
     }
+} catch {
+    throw
 } finally {
     if (Test-Path -LiteralPath $stagedExe -PathType Leaf) {
         Remove-Item -LiteralPath $stagedExe -ErrorAction Continue
     }
 }
 
+$installedHash = (Get-FileHash -LiteralPath $irisExe -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($installedHash -ne $releaseHash) {
+    throw "The integrated executable differs from the verified release. Rollback: $rollbackExe."
+}
 $env:PATH = "$irisDir;$env:PATH"
 $installedVersion = & $irisExe version
 if ($LASTEXITCODE -ne 0 -or $installedVersion -cnotmatch $versionPattern) {
