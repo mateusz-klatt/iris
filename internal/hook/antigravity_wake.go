@@ -795,26 +795,6 @@ func ClaimAntigravityWaitWake(configDir string, owner AntigravityWaiterOwner, st
 // ClearAntigravityWaiter removes the waiting record for owner only if it still carries owner's
 // exact (MCPPID, MCPStartMS, WaitID).
 func ClearAntigravityWaiter(configDir string, owner AntigravityWaiterOwner) error {
-	return replaceAntigravityWaiter(configDir, owner, nil)
-}
-
-// RestoreAntigravityWaiter replaces the waiting record for owner with previous only where it still
-// carries owner's exact (MCPPID, MCPStartMS, WaitID). When previous is not a valid waiter for
-// owner.SessionID, it clears owner's record instead.
-func RestoreAntigravityWaiter(configDir string, owner, previous AntigravityWaiterOwner) error {
-	if previous.MCPPID <= 0 || previous.MCPStartMS <= 0 || previous.SessionID != owner.SessionID || previous.WaitID == "" {
-		return ClearAntigravityWaiter(configDir, owner)
-	}
-	return replaceAntigravityWaiter(configDir, owner, &antigravityWaiterRecord{
-		Status:    "waiting",
-		PID:       previous.MCPPID,
-		StartMS:   previous.MCPStartMS,
-		SessionID: previous.SessionID,
-		WaitID:    previous.WaitID,
-	})
-}
-
-func replaceAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, replacement *antigravityWaiterRecord) error {
 	if configDir == "" || !validGrokSession(owner.SessionID) {
 		return nil
 	}
@@ -831,13 +811,13 @@ func replaceAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, re
 	convPath := antigravityConvFile(m.dir, owner.SessionID)
 	var firstErr error
 	if conv, err := readAntigravityConvFile(convPath); err == nil && sameWaiterOwner(conv.Waiter, owner) {
-		conv.Waiter = replacement
+		conv.Waiter = nil
 		firstErr = writeAntigravityJSON(m.dir, convPath, conv)
 	}
 	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
 		st := readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
 		if sameWaiterOwner(st.Waiter, owner) {
-			st.Waiter = replacement
+			st.Waiter = nil
 			if werr := writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st); werr != nil && firstErr == nil {
 				firstErr = werr
 			}

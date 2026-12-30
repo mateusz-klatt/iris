@@ -111,6 +111,12 @@ func (w *antigravityWaiter) incumbent() (hook.AntigravityWaiterOwner, bool) {
 	return w.activeOwner, w.activeCancel != nil
 }
 
+func (w *antigravityWaiter) isActive(seq uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.activeSeq == seq
+}
+
 func (w *antigravityWaiter) activate(cancel context.CancelFunc, owner hook.AntigravityWaiterOwner) (uint64, context.CancelFunc) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -121,13 +127,15 @@ func (w *antigravityWaiter) activate(cancel context.CancelFunc, owner hook.Antig
 	return w.activeSeq, prev
 }
 
-func (w *antigravityWaiter) deactivate(seq uint64) {
+func (w *antigravityWaiter) deactivate(seq uint64, owner hook.AntigravityWaiterOwner) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.activeSeq == seq {
 		w.activeCancel = nil
 		w.activeOwner = hook.AntigravityWaiterOwner{}
+		return true
 	}
+	return w.activeOwner.WaitID != owner.WaitID
 }
 
 type waitAttentionRead struct {
@@ -217,46 +225,67 @@ func (w *antigravityWaiter) sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (w *antigravityWaiter) resolveOwner(meta mcp.Meta) (owner, published hook.AntigravityWaiterOwner, anc proc.Ancestor, hasAnc bool, duplicate bool, publishErr error, cleanup func()) {
+type resolvedAntigravityOwner struct {
+	owner           hook.AntigravityWaiterOwner
+	published       hook.AntigravityWaiterOwner
+	anc             proc.Ancestor
+	hasAnc          bool
+	duplicate       bool
+	reusedIncumbent bool
+	cleanup         func()
+}
+
+func (w *antigravityWaiter) resolveOwner(meta mcp.Meta, prev hook.AntigravityWaiterOwner, hasPrev bool) (resolvedAntigravityOwner, error) {
 	convID, _ := meta["antigravity.google/conversation_id"].(string)
-	cleanup = func() {}
+	res := resolvedAntigravityOwner{
+		owner:   hook.AntigravityWaiterOwner{SessionID: convID},
+		cleanup: func() {},
+	}
 	if w.cfg.ConfigDir == "" {
-		owner.SessionID = convID
-		return owner, hook.AntigravityWaiterOwner{}, proc.Ancestor{}, false, false, nil, cleanup
+		return res, nil
 	}
 	if w.cfg.Ancestor != nil {
 		if a, err := w.cfg.Ancestor(); err == nil && a.PID > 0 && a.StartMS > 0 && proc.SingleSession(a, "antigravity") {
-			anc, hasAnc = a, true
+			res.anc, res.hasAnc = a, true
 			if convID == "" {
-				convID, _ = hook.ReadAntigravitySession(w.cfg.ConfigDir, anc.PID, anc.StartMS, w.cfg.Lookup)
+				convID, _ = hook.ReadAntigravitySession(w.cfg.ConfigDir, res.anc.PID, res.anc.StartMS, w.cfg.Lookup)
 			}
 		}
 	}
-	owner.SessionID = convID
+	res.owner.SessionID = convID
 	if convID == "" {
-		return owner, hook.AntigravityWaiterOwner{}, anc, hasAnc, false, nil, cleanup
+		return res, nil
 	}
 	if snap, ok := w.cfg.Lookup(w.cfg.SelfPID()); ok {
-		owner = hook.AntigravityWaiterOwner{
-			AgyPID:     anc.PID,
-			AgyStartMS: anc.StartMS,
+		waitID := binding.Key()
+		if hasPrev && prev.WaitID != "" &&
+			prev.AgyPID == res.anc.PID && prev.AgyStartMS == res.anc.StartMS &&
+			prev.MCPPID == snap.PID && prev.MCPStartMS == snap.StartMS &&
+			prev.SessionID == convID {
+			waitID = prev.WaitID
+			res.reusedIncumbent = true
+		}
+		res.owner = hook.AntigravityWaiterOwner{
+			AgyPID:     res.anc.PID,
+			AgyStartMS: res.anc.StartMS,
 			MCPPID:     snap.PID,
 			MCPStartMS: snap.StartMS,
 			SessionID:  convID,
-			WaitID:     binding.Key(),
+			WaitID:     waitID,
 		}
-		already, err := publishAntigravityWaiter(w.cfg.ConfigDir, owner, w.cfg.Lookup)
+		already, err := publishAntigravityWaiter(w.cfg.ConfigDir, res.owner, w.cfg.Lookup)
 		if err == nil && already {
-			return owner, hook.AntigravityWaiterOwner{}, anc, hasAnc, true, nil, cleanup
+			res.duplicate = true
+			return res, nil
 		}
-		if err == nil {
-			published = owner
-			cleanup = func() { _ = hook.ClearAntigravityWaiter(w.cfg.ConfigDir, owner) }
-		} else {
-			publishErr = err
+		if err != nil {
+			return res, err
 		}
+		res.published = res.owner
+		owner := res.owner
+		res.cleanup = func() { _ = hook.ClearAntigravityWaiter(w.cfg.ConfigDir, owner) }
 	}
-	return owner, published, anc, hasAnc, false, publishErr, cleanup
+	return res, nil
 }
 
 func (w *antigravityWaiter) wakeDisabled() bool {
@@ -305,8 +334,9 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		runCancel()
 		return waitNotRootResult(), nil
 	}
-	owner, published, anc, hasAnc, duplicate, publishErr, cleanup := w.resolveOwner(meta)
-	if duplicate {
+	prevOwner, hasIncumbent := w.incumbent()
+	res, publishErr := w.resolveOwner(meta, prevOwner, hasIncumbent)
+	if res.duplicate {
 		notRoot := w.isNonRoot(meta)
 		w.setupMu.Unlock()
 		runCancel()
@@ -315,10 +345,9 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		}
 		return waitDuplicateResult(), nil
 	}
-	prevOwner, hasIncumbent := w.incumbent()
 	if runCtx.Err() != nil {
-		if published.WaitID != "" {
-			_ = hook.RestoreAntigravityWaiter(w.cfg.ConfigDir, published, prevOwner)
+		if !res.reusedIncumbent {
+			res.cleanup()
 		}
 		w.setupMu.Unlock()
 		runCancel()
@@ -329,7 +358,8 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		runCancel()
 		return nil, publishErr
 	}
-	seq, prevCancel := w.activate(runCancel, published)
+	owner, anc, hasAnc := res.owner, res.anc, res.hasAnc
+	seq, prevCancel := w.activate(runCancel, res.published)
 	w.setupMu.Unlock()
 	if prevCancel != nil {
 		prevCancel()
@@ -337,8 +367,9 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 	defer func() {
 		runCancel()
 		w.setupMu.Lock()
-		cleanup()
-		w.deactivate(seq)
+		if w.deactivate(seq, res.published) {
+			res.cleanup()
+		}
 		w.setupMu.Unlock()
 	}()
 
@@ -401,7 +432,7 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 			currentExec, stream, cursor = b.ExecutionID, "", 0
 		}
 
-		msg, wake, retryPending, err := w.pollAttention(runCtx, resolver.Hub, b, owner, anc, hasAnc, &stream, &cursor)
+		msg, wake, retryPending, err := w.pollAttention(runCtx, resolver.Hub, b, seq, owner, anc, hasAnc, &stream, &cursor)
 		if err != nil {
 			if stop, stopErr := handleTransient(err); stop {
 				return nil, stopErr
@@ -416,7 +447,7 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		}
 
 		openedAt := w.cfg.Now()
-		res, done, err := w.watchStream(runCtx, resolver, b, owner, anc, hasAnc, &stream, &cursor, retryPending)
+		res, done, err := w.watchStream(runCtx, resolver, b, seq, owner, anc, hasAnc, &stream, &cursor, retryPending)
 		if done {
 			return res, nil
 		}
@@ -460,6 +491,7 @@ func (w *antigravityWaiter) pollAttention(
 	ctx context.Context,
 	hub *hubclient.Client,
 	b binding.Bound,
+	seq uint64,
 	owner hook.AntigravityWaiterOwner,
 	anc proc.Ancestor,
 	hasAnc bool,
@@ -474,11 +506,11 @@ func (w *antigravityWaiter) pollAttention(
 	if w.sessionSuperseded(owner.SessionID, anc, hasAnc) {
 		return "", false, false, nil
 	}
-	msg, wake, retry = w.checkAttention(owner, b.ExecutionID, read)
+	msg, wake, retry = w.checkAttention(seq, owner, b.ExecutionID, read)
 	return msg, wake, retry, nil
 }
 
-func (w *antigravityWaiter) checkAttention(owner hook.AntigravityWaiterOwner, execID string, read waitAttentionRead) (msg string, wake, retry bool) {
+func (w *antigravityWaiter) checkAttention(seq uint64, owner hook.AntigravityWaiterOwner, execID string, read waitAttentionRead) (msg string, wake, retry bool) {
 	id := read.Attention.Identity
 	if !id.Known || !id.Pending || read.Stream == "" || read.HighWater < 0 || id.Stream != read.Stream || id.Cursor <= 0 || id.Cursor > read.HighWater {
 		return "", false, false
@@ -500,7 +532,17 @@ func (w *antigravityWaiter) checkAttention(owner hook.AntigravityWaiterOwner, ex
 		return "", false, false
 	}
 	if w.cfg.ConfigDir != "" && convID != "" && owner.WaitID != "" {
-		claimed, err := claimAntigravityWaitWake(w.cfg.ConfigDir, owner, id.Stream, id.Cursor, read.HighWater, w.cfg.Lookup)
+		w.setupMu.Lock()
+		active := w.isActive(seq)
+		var claimed bool
+		var err error
+		if active {
+			claimed, err = claimAntigravityWaitWake(w.cfg.ConfigDir, owner, id.Stream, id.Cursor, read.HighWater, w.cfg.Lookup)
+		}
+		w.setupMu.Unlock()
+		if !active {
+			return "", false, false
+		}
 		if err != nil {
 			return "", false, true
 		}
@@ -576,6 +618,7 @@ func (w *antigravityWaiter) watchStream(
 	ctx context.Context,
 	resolver *binding.Resolver,
 	b binding.Bound,
+	seq uint64,
 	owner hook.AntigravityWaiterOwner,
 	anc proc.Ancestor,
 	hasAnc bool,
@@ -633,7 +676,7 @@ func (w *antigravityWaiter) watchStream(
 				return nil, false, nil
 			}
 			if retryPending {
-				msg, wake, retry, aerr := w.pollAttention(ctx, resolver.Hub, b, owner, anc, hasAnc, stream, cursor)
+				msg, wake, retry, aerr := w.pollAttention(ctx, resolver.Hub, b, seq, owner, anc, hasAnc, stream, cursor)
 				if aerr != nil {
 					return nil, false, aerr
 				}
@@ -646,7 +689,7 @@ func (w *antigravityWaiter) watchStream(
 			if f.Kind != "inbox_changed" && f.Kind != "claim_available" && f.Kind != "reset" {
 				continue
 			}
-			msg, wake, retry, aerr := w.pollAttention(ctx, resolver.Hub, b, owner, anc, hasAnc, stream, cursor)
+			msg, wake, retry, aerr := w.pollAttention(ctx, resolver.Hub, b, seq, owner, anc, hasAnc, stream, cursor)
 			if aerr != nil {
 				return nil, false, aerr
 			}
