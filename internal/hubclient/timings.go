@@ -180,7 +180,7 @@ func (a *attemptTrace) freeze() {
 
 func (a *attemptTrace) begin(id int) {
 	a.mu.Lock()
-	if !a.frozen {
+	if !a.frozen && (id != spanDNS || !a.connected) {
 		a.spans[id].begin(a.clock())
 		a.last = spanNames[id]
 	}
@@ -207,10 +207,13 @@ func (a *attemptTrace) connectStart(string, string) {
 func (a *attemptTrace) connectDone(_, _ string, err error) {
 	a.mu.Lock()
 	if !a.frozen {
+		now := a.clock()
 		if err == nil {
 			a.connected = true
+			// A second resolver can still be waiting on a lost reply.
+			a.spans[spanDNS].finish(now, true)
 		}
-		a.spans[spanConnect].finish(a.clock(), err == nil)
+		a.spans[spanConnect].finish(now, err == nil)
 	}
 	a.mu.Unlock()
 }
