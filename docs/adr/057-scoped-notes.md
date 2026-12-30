@@ -31,10 +31,17 @@ restore permissions, transfer a claim, start a session, or make a provider accep
 
 ## First useful change
 
-Start with one explicitly shared repository checkpoint named `handoff`. One authorized agent
-records it. Another authorized agent in that repository can read it even if the two have never
-exchanged mail. The console shows its author, age, effective time, revision and source. No hook
-reads or writes notes, and no note appears in a prompt, wake, mail digest or tool description.
+Start with a repository checkpoint **per task**. A release check and an import fix can
+proceed at the same time. One shared checkpoint would make those writers overwrite or
+block each other. Use stable task keys such as `issue-42` or `release-2.0`, independent of
+the author, provider, session or machine. Another authorized agent in that repository can
+find the task without earlier mail. The console shows its author, age, effective time,
+revision and source.
+
+Advertise a static list tool in the local MCP catalogue. The description explains how to
+find handoffs and is identical for empty and populated repositories. This requires no
+startup query, count, new heartbeat work or hook write. No note appears automatically
+in a prompt, wake, mail digest or tool description. A client must explicitly ask.
 
 The other scope holds preferences that a named person approves for their own account. The two
 scopes have separate reads, names and rights. There is no inheritance, implicit winner,
@@ -47,7 +54,7 @@ project decisions in the repository and detailed results in their original issue
 | --- | --- | --- |
 | Account preference | The owning person in a named console session | That person explicitly previews and confirms each change, correction, invalidation or deletion |
 | Repository note in the console | Operator or a member with current read access to that repository | Operator only initially |
-| Repository handoff over local MCP | An active, authorized Execution in this repository when the operator enables agent access | Same check plus a separate operator opt-in for agent updates. Agents can append a current checkpoint only |
+| Repository handoff over local MCP | An active, authorized Execution in this repository when the operator enables agent access | Same check plus a separate operator opt-in for agent updates. Agents can create a task checkpoint and append current updates only |
 | Remote MCP connector | No note access in this proposal | None |
 
 Derive the account from the validated session, never from a requested identity. An operator
@@ -75,9 +82,18 @@ Keep notes out of mail search, events, notifications, diagnostics and ordinary l
 
 ### Explicit reads and writes
 
-- Local MCP proposes `read_note` and `record_handoff` for the one handoff. Bind both as
-  other local Execution tools. No caller-supplied recipient, account, repository or author.
-  The console uses separate account and repository views with the usual named-session and
+- Local MCP proposes `list_handoffs`, `read_handoff` and `record_handoff`. The hub fixes
+  the object kind to a repository handoff on all three paths, including lookup by opaque ID.
+  A matching name on a console-only note grants no access. Bind each call as an Execution
+  tool. No caller-supplied recipient, account, repository or author. List at most 16 task
+  keys per page in key order without bodies. Check access again on the next page. Use
+  a single read for text and history bounds.
+- Enabling agent reads allows all eligible project Executions to list and read handoffs.
+  Enabling updates requires reads. With both on, `record_handoff` can explicitly create
+  a new task key or update an existing ID at its expected head. No operator seed is needed.
+  Operators can withdraw finished tasks and delete reviewed entries to free capacity.
+  Until deletion they count toward the cap. A full scope refuses creation without eviction.
+- The console uses separate account and repository views with the usual named-session and
   action checks. Show the scope and exact text before saving. Keep agent updates visibly
   distinct from a person's entries.
 - A read returns an opaque note ID, the latest revision, the matching revision if any,
@@ -161,15 +177,19 @@ could require many older segments. Either extension needs a different storage bo
 ## Storage, cost and lifecycle
 
 One additive migration creates `ScopedNote` with exactly one owning account or repository,
-an opaque ID, a name unique within its scope, a head sequence, floor and next cleanup time.
-Index scope and name separately for the two scopes, and index cleanup time. A child
+an opaque ID, an immutable kind, a name unique within its scope and kind, a head sequence,
+floor and next cleanup time. Index scope, kind and name separately for each scope and
+index cleanup time. A child
 `NoteRevision` stores the fields above with a unique index on note ID and sequence. A
 repository setting records the two opt-ins, both off initially. Use restrictive owner
 references and cascade revisions when their note is removed. Never store a second current
 body. Scan at most one note's retained versions in descending sequence for an as-of read.
 
-Start with at most 16 names per scope, 1,024 UTF-8 bytes per body, 64 ASCII characters
-per name and one optional full commit ID. Enforce the count bound in the write transaction.
+Propose 16 names per account and 64 per repository across all kinds. Allow 4,096 UTF-8
+bytes per handoff and 1,024 for other bodies. Limit names to 64 lowercase ASCII letters,
+digits, dots, underscores or hyphens. Allow one optional full commit ID. Enforce all
+limits in the write transaction.
+
 Do age cleanup in small transactions, one due note at a time, rechecking after acquiring
 the writer. Keep read checks independent of cleanup progress. No history import, full-text
 index, hook writes, automatic summaries or periodic rewrites of unchanged notes.
@@ -186,8 +206,12 @@ the following page counts. These are sample sizes, excluding WAL, backups and ot
 | 1,024 | 561 | 140.25 |
 | 2,048 | 1,640 | 410 |
 
-At 1,024 bytes that sample used about 2.2 MiB per full scope. Recheck with the production
-schema and Go driver. [Issue #974](https://github.com/mateusz-klatt/iris/issues/974) saw
+At 1,024 bytes that sample used about 2.2 MiB per 16 notes. Repeating the sketch
+with 64 notes used 2,243 extra pages (8.76 MiB) at 1,024 bytes and 7,357 (28.74 MiB)
+at 4,096 bytes. The latter is about 460 KiB per full handoff. The sketch used one kind
+per scope and no separate kind column. Recheck with the production schema and Go driver.
+
+[Issue #974](https://github.com/mateusz-klatt/iris/issues/974) saw
 bursts of many short writes. Explicit saves, daily floor advances and cleanup compete for that
 same writer. Before rollout compare identical fixed arrival schedules with notes off, idle,
 and under edits and cleanup. Keep WAL and FULL synchronization, include callers that leave
@@ -245,7 +269,10 @@ drill. Add the repository handoff through local MCP and the console together beh
 disabled setting. Then add personal preference approval and history. Rehearse upgrades and
 rollback on a copy before enabling either scope.
 
-Use synthetic notes through real entry points. Cover a different client's handoff, hostile
+Use synthetic notes through real entry points. Have a new client discover a task without
+prior mail. Race two creators of one key and two writers of different keys. Deny agent
+creation with reads alone, attempts to address a console-only object, calls from outside
+Git and stale sessions after an opt-in is withdrawn. Cover hostile
 text, two simultaneous writers, lost replies, revoked access, cross-project and cross-account
 reads and writes, disabled accounts, stale Executions, and no leaks through search or counts.
 Check the example above, a clock rollback, tied timestamps, age and count independently
@@ -263,7 +290,7 @@ Run the normal compatibility and coverage checks on every implementing change.
    Sharing with an enrolled agent would need separate consent.
 3. **History.** Use one floor for both times and disallow future intervals. This preserves
    one boundary version at the cost of a shorter valid-time history on busy notes.
-4. **Size.** Start with 30 days, 100 recent revisions, one boundary version, 16 names per
-   scope and 1,024 bytes per body. Link to longer material at its source.
+4. **Size.** Start with 30 days, 100 recent revisions and one boundary version. Allow 64
+   names per repository with up to 4 KiB per handoff and 16 per account at 1 KiB each.
 5. **Recovery.** Cap managed backup age at 30 days and discard notes on a marked restore.
    Preserving them across disaster recovery would need a way to reapply subsequent deletions.
