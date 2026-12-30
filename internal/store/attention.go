@@ -31,8 +31,8 @@ const (
 )
 
 // freedPathsSQL counts the claim_available events addressed to e and gives the newest cursor.
-// Such an event always carries e's agent, which event_agent_seq uses. It stays until retention
-// removes it, even after the path was taken: availability is historical.
+// event_execution seeks to e's events. Each claim_available event carries e's agent and stays
+// until retention removes it, even after the path was taken: availability is historical.
 const freedPathsSQL = `SELECT COUNT(*),MAX(agent_seq) FROM Event WHERE agent_id=? AND kind='claim_available' AND execution_id=?`
 
 // attention counts e's mail that needs a wake and the paths freed for it, says whether an iris

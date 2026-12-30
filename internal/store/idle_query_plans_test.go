@@ -159,7 +159,7 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 				{"console expiry", expireConsoleSessionsSQL, []any{clock.Now().UnixMilli()}, []string{"console_session_expiry"}},
 				{"attention count", pendingDeliveriesSQL, []any{agent}, []string{"delivery_attention_recipient"}},
 				{"pending mail and its identity", pendingMailSQL, []any{agent}, []string{"delivery_attention_recipient"}},
-				{"freed paths and their identity", freedPathsSQL, []any{agent, r.ExecutionID}, []string{"event_agent_seq"}},
+				{"freed paths and their identity", freedPathsSQL, []any{agent, r.ExecutionID}, []string{"SEARCH Event USING INDEX event_execution (execution_id=?)"}},
 				{"event page", fmt.Sprintf(agentEventsSQL, ""), []any{int64(0), agent, r.ExecutionID, 100}, page},
 			} {
 				details := queryPlan(t, s, query.sql, query.args...)
