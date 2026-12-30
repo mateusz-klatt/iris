@@ -89,7 +89,7 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches, missing := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 169, 114, 120)
+		peers, branches, missing := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 172, 120, 126)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 		reviewedMissingReceipts += missing
@@ -97,8 +97,8 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	if reviewedPeerOutputs != 17 {
 		t.Errorf("checked %d #482 peer outputs, want 17", reviewedPeerOutputs)
 	}
-	if reviewedBranchEntries != 27 {
-		t.Errorf("checked %d #480 claim group branch entries, want 27", reviewedBranchEntries)
+	if reviewedBranchEntries != 30 {
+		t.Errorf("checked %d #480 claim group branch entries, want 30", reviewedBranchEntries)
 	}
 	if reviewedMissingReceipts != 4 {
 		t.Errorf("checked %d #1018 snapshots without a receipt, want 4", reviewedMissingReceipts)
@@ -324,6 +324,9 @@ var replayFixtureRequests = map[string]int{
 	"claude/PreToolUse-write-repeat-1-2.1.357.json":      2,
 	"claude/PreToolUse-write-repeat-2-2.1.357.json":      2,
 	"claude/PreToolUse-write-repeat-3-2.1.357.json":      2,
+	"claude/PreToolUse-write-repeat-1-2.1.358.json":      2,
+	"claude/PreToolUse-write-repeat-2-2.1.358.json":      2,
+	"claude/PreToolUse-write-repeat-3-2.1.358.json":      2,
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": 2,
 	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": 2,
 	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  2,
@@ -644,6 +647,9 @@ var replay480BranchEntries = map[string]struct{}{
 	"claude/PreToolUse-write-repeat-1-2.1.357.json":      {},
 	"claude/PreToolUse-write-repeat-2-2.1.357.json":      {},
 	"claude/PreToolUse-write-repeat-3-2.1.357.json":      {},
+	"claude/PreToolUse-write-repeat-1-2.1.358.json":      {},
+	"claude/PreToolUse-write-repeat-2-2.1.358.json":      {},
+	"claude/PreToolUse-write-repeat-3-2.1.358.json":      {},
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": {},
 	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": {},
 	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  {},
