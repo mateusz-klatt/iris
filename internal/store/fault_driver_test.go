@@ -106,6 +106,15 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 	t.Helper()
 	f := &storageFault{}
 	name := registerFaultDriver(f)
+	s.stopCheckpointer()
+	s.stopCheckpoint = nil
+	s.checkpointWake = nil
+	if s.checkpointDB != nil {
+		if err := s.checkpointDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s.checkpointDB = nil
+	}
 	if err := s.db.Close(); err != nil {
 		t.Fatal(err)
 	}

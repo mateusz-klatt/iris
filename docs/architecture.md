@@ -1392,6 +1392,20 @@ Changes from the reference schema:
    first use since the hub started is written at once, later ones at most once a minute per token,
    and also before the hub lists tokens and when it stops. That write waits at most 50 ms. If it
    fails, the request goes on and the count stays in memory. A killed hub loses it.
+7. **Background WAL checkpoint outside the writer lock.** One worker runs
+   `PRAGMA wal_checkpoint(PASSIVE)` on a dedicated writable connection (`PRAGMA synchronous=FULL`,
+   `PRAGMA wal_autocheckpoint=0`), without acquiring `Store.mu`. Commit notifications wake the
+   worker; it starts a checkpoint when the `-wal` file grows by at least 4 MiB (~1,000 pages), and
+   rechecks after 1 s when a checkpoint is incomplete (because a reader holds an older snapshot or
+   writes arrived while it ran) or fails. The writer connection sets `PRAGMA journal_size_limit=0`
+   so a reset WAL truncates on the next commit, and keeps SQLite's own
+   `PRAGMA wal_autocheckpoint=4000` (~16 MiB) as a safety net when the worker fails or falls behind.
+   `Store.Close` cancels the worker and waits for any in-flight checkpoint to finish before closing
+   connections and releasing the database lock. What this cannot do: a `PASSIVE` checkpoint still
+   writes and `fsync`s the database file on the same disk as the WAL, so disk contention can still
+   slow concurrent commits; and while an open read snapshot (such as a console read or `VACUUM INTO`
+   backup) pins an older WAL frame, neither `PASSIVE` nor the writer's automatic checkpoint can move
+   newer frames into the database file, so the WAL continues to grow until that reader closes.
 
 ### D10. Claim semantics
 

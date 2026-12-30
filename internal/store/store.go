@@ -224,6 +224,13 @@ type Store struct {
 	db                       *sql.DB
 	readDB                   *sql.DB
 	authDB                   *sql.DB // checks bearer tokens, apart from the console's reads
+	checkpointDB             *sql.DB // runs PASSIVE WAL checkpoints outside Store.mu
+	walPath                  string
+	checkpointWALBytes       int64
+	checkpointRetry          time.Duration
+	checkpointWake           chan struct{}
+	stopCheckpoint           context.CancelFunc
+	checkpointDone           chan struct{}
 	tokenUses                tokenUses
 	driverName               string
 	agentSearches            agentSearchLimiter
@@ -474,7 +481,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		unlockDatabase(lock)
 		return nil, err
 	}
-	db, err := openSQLite(driverName, sqlitefile.URI(abs), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY")
+	db, err := openSQLite(driverName, sqlitefile.URI(abs), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY", fmt.Sprintf("PRAGMA wal_autocheckpoint=%d", writerSafetyAutocheckpointPages), "PRAGMA journal_size_limit=0")
 	if err != nil {
 		unlockDatabase(lock)
 		return nil, err
@@ -483,6 +490,8 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	s := &Store{
 		db: db, driverName: driverName, lock: lock, clock: clock,
 		changed: make(chan struct{}), reads: reads, stopReads: stopReads,
+		checkpointWALBytes:       defaultCheckpointWALBytes,
+		checkpointRetry:          defaultCheckpointRetry,
 		agentSearchBatchMessages: defaultAgentSearchMaxMessages,
 		agentSearchBatchBytes:    defaultAgentSearchMaxBytes,
 	}
@@ -625,6 +634,12 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		_ = s.Close()
 		return nil, err
 	}
+	s.checkpointDB, err = openSQLite(driverName, sqlitefile.URI(abs), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY", "PRAGMA wal_autocheckpoint=0")
+	if err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	s.startCheckpointer(abs + "-wal")
 	s.setRepositorySearchReads(true)
 	return s, nil
 }
@@ -787,6 +802,7 @@ func (s *Store) Close() error {
 	s.storeTokenUses(context.Background())
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.stopCheckpointer()
 	// Admit no further console read, then cancel the ones already in readTransact.
 	// The flag and the WaitGroup share readMu, so a read cannot pass the gate
 	// after Close has decided to wait and then be missed by that wait.
@@ -802,8 +818,11 @@ func (s *Store) Close() error {
 	// begins, then close the pools and only then drop the database lock.
 	s.readWG.Wait()
 	var readErr error
+	if s.checkpointDB != nil {
+		readErr = s.checkpointDB.Close()
+	}
 	if s.readDB != nil {
-		readErr = s.readDB.Close()
+		readErr = errors.Join(readErr, s.readDB.Close())
 	}
 	if s.authDB != nil {
 		readErr = errors.Join(readErr, s.authDB.Close())
@@ -941,6 +960,9 @@ func (s *Store) transact(ctx context.Context, operation string, f func(*transact
 		}
 		if observeSlow != nil && timing.Held > slowWriteThreshold {
 			observeSlow(timing)
+		}
+		if !timing.Failed {
+			s.wakeCheckpointer()
 		}
 	}()
 	c, err := s.db.Conn(ctx)
