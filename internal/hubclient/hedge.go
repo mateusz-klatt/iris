@@ -15,7 +15,7 @@ const hedgeDelay = 300 * time.Millisecond
 // sentOnce marks a request the hedge must not repeat, whatever path the hub URL puts before its
 // route. A reconcile, full or reduced, compares a snapshot with the last one and stores it, so a
 // second copy finds nothing changed: if it answered first, the hook would lose the first copy's
-// warning. A reconcile has its own short deadline instead.
+// warning. A reconcile can race connections only before the request.
 type sentOnce struct{}
 
 // once marks ctx's request as one to send a single time.
@@ -27,7 +27,9 @@ func once(ctx context.Context) context.Context { return context.WithValue(ctx, s
 // with a second request sent at 300 ms. The hub calls a hook makes can all be
 // repeated safely, except reconcile in either form. See docs/architecture.md, D3.
 func HedgedClient() *http.Client {
-	return &http.Client{Transport: hedge{primary: hedgeTransport(), backup: hedgeTransport(), delay: hedgeDelay}}
+	primary, backup := hedgeTransport(), hedgeTransport()
+	primary.DialContext = reconcileDial(primary.DialContext, backup.DialContext, hedgeDelay)
+	return &http.Client{Transport: hedge{primary: primary, backup: backup, delay: hedgeDelay}}
 }
 
 // hedgeTransport has its own resolver, because one Resolver shares a lookup between
@@ -61,7 +63,8 @@ func (h hedge) RoundTrip(req *http.Request) (*http.Response, error) {
 			req = req.WithContext(trace.withTrace(req.Context()))
 			timings.SelectWinner(trace)
 		}
-		res, err := h.primary.RoundTrip(req)
+		ctx := context.WithValue(req.Context(), reconcileContext{}, req.Context())
+		res, err := h.primary.RoundTrip(req.WithContext(ctx))
 		if err != nil && trace != nil {
 			trace.freeze()
 		}

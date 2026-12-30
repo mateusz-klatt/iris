@@ -348,13 +348,19 @@ registration, `touch` and session end can be repeated. Reconcile is not repeated
 a second copy of a snapshot would find nothing changed and could answer first. A network that is
 down for the whole 1.5 s still fails open, and that is recorded as above.
 
+For reconcile the hook sends the snapshot once. If DNS or TCP setup is still pending at
+300 ms and the deadline leaves time, a second dial uses its own resolver for the same target
+chosen by the HTTP transport, including a proxy. Only the first successful connection goes to
+the transport for any proxy handshake, TLS and the request. DNS and TCP timings can overlap
+and stop at the first successful connection. This cannot help a slow handshake or hub reply.
+
 A shell or Code Mode call is reconciled within its own budget, inside the 1.5 s: 300 ms when the
 hub is on this machine (a loopback address or `localhost`), and 1 s otherwise. A reconcile makes
 several hub calls on a new connection. Across a network the old 300 ms ran out routinely: 32
 times in 45 minutes on a Mac 60 to 80 ms from the hub. Each time, that command's changes went
-unchecked and unclaimed. The larger budget also leaves room for the second request at 300 ms. A
-hub name is not resolved to decide this, so a name that points at this machine gets the larger
-budget, which costs only time.
+unchecked and unclaimed. The larger budget also leaves room for a second connection attempt
+at 300 ms. A hub name is not resolved to decide this, so a name that points at this machine
+gets the larger budget, which costs only time.
 
 Target latency is p95 under 50 ms on Linux and macOS and under 150 ms on Windows, measured in
 CI with the real binary.
