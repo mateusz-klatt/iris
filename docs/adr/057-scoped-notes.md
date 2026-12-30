@@ -56,9 +56,10 @@ Once deployed, project handoffs are available by default to **all authorized age
 assistants in that project**. A new task needs no invitation, per-client allowlist or
 operator-created entry. Existing read-only access stays read-only. The operator can
 turn off MCP updates or all MCP access per repository. These switches leave browser
-rights unchanged. All routes require the feature to be enabled and the scope to be
-out of isolation. MCP updates require reads. A merge or restore blocks MCP sharing
-until reviewed, regardless of the default.
+rights unchanged. Ordinary content routes require the feature to be enabled and the
+scope to be out of isolation. The separate recovery and purge procedures below work
+by ID without showing content. MCP updates require reads. A merge or restore blocks
+MCP sharing until reviewed, regardless of the default.
 
 | Caller | List and read handoffs, including history | Create a task or append a current update |
 | --- | --- | --- |
@@ -91,13 +92,16 @@ on each call and restrict the lookup to that repository even with an opaque note
 Check the resource, grant, account, role and current repository rights on each operation.
 Propose `iris.handoffs.read` for listing and reading and `iris.handoffs.update` for
 recording, in addition to the required `iris.read`. Updates require both handoff scopes.
-Use two connector switches following ADR 053. Disabling reads disables updates too.
-The switches control discovery and the advertised tools. Never consult a project's
-contents, settings or membership to build the catalogue. Give each scope a separate
-unchecked consent box. Explain that consent covers repositories the account can
-access now or later, subject to their restrictions on every call. Existing grants
-and refreshes gain nothing. Disabling a capability removes its tools and effective
-scope. A valid grant missing a required scope gets `insufficient_scope`.
+Use two connector switches following ADR 053. Enforce the read dependency at consent,
+token issuance, refresh and every call. Disabling reads disables updates too. Use the
+ADR 053 rules for disabled tools and new consent. Re-enabling a capability restores
+only prior consent that remains valid. The switches control discovery and the
+advertised tools. Never consult a project's contents, settings or membership to build
+the catalogue. Give each scope a separate unchecked consent box. Explain that consent
+covers repositories the account can access now or later, subject to their restrictions
+on every call. Existing grants and refreshes gain nothing. Disabling a capability
+removes its tools and effective scope. A valid grant missing a required scope gets
+`insufficient_scope`.
 
 Resolve repository access before looking up a task. Hide inaccessible projects and
 objects behind `not_found`. For a readable repository, reject an unauthorized update
@@ -112,12 +116,13 @@ A revoked reader cannot learn a note's existence, size, age, author or revision.
 a shared index and filter afterwards. Start with exact names and a bounded list in one scope.
 Keep notes out of mail search, events, notifications, diagnostics and ordinary logs.
 Use the store's read-only snapshot for lists and reads, including the authorization check.
-Apply this end to end. Today local calls can bind through `ResolveCall` and authentication
-can flush token usage. A note read must validate an existing binding without registration,
-lease renewal or synchronous usage writes. Preserve usage accounting off the read path.
-In the snapshot check host, generation, active state, boot epoch, recovery and lease
-validity explicitly. Actor authorization alone does not reject every ended Execution.
-If the binding is unavailable, refuse the read. Keep normal session recovery separate.
+Apply this end to end, including refusals. Use query-only credential lookup and selection
+of an existing binding for a cold local read. The current `ResolveCall` path can register
+or recover a session, and even `/v1/bind` can acquire the writer for expiry. Defer durable
+token accounting and refusal diagnostics off the note read path, including diagnostic
+lookup on a revoked credential. Refuse an unavailable binding. In the note read snapshot
+check the host, positive matching generation, active state, current boot epoch, recovery
+status and unexpired lease. Keep registration, renewal and session recovery separate.
 
 ### Explicit reads and writes
 
@@ -135,8 +140,9 @@ If the binding is unavailable, refuse the read. Keep normal session recovery sep
   distinct from a person's entries. Lists and reads on every interface return the
   current stream ID. Require that ID on each mutation, including a confirmed purge.
 - A read returns an opaque note ID, durable `head_sequence`, the matching revision if any,
-  the two time bounds, provenance and an optional source commit. Put all supplied text,
-  including names, source labels and author display text, in `untrusted_data` with a notice.
+  the two time bounds, provenance and an optional source commit. Put all supplied text
+  on lists and reads, including task keys, source labels and author display text, in
+  `untrusted_data` with a notice.
   Render plain text. Never resolve a supplied URL or evaluate its content. Allow no secrets,
   credentials, session material, raw tool output or transcripts. The UI can warn about this
   rule. It cannot reliably detect every secret.
@@ -282,12 +288,29 @@ digits, dots, underscores or hyphens. Allow one optional full commit ID. Enforce
 limits in the write transaction.
 
 Do age cleanup one due note per transaction. Recheck under the writer lock. For retirement
-or whole-scope purge, block access and new writes atomically with a durable pending flag.
-Drain in bounded transactions and resume on restart. A purge keeps the account or
-repository. Retirement removes the parent last. Avoid a cascade across every retiring
-repository in one sweep. Include these operations in the writer measurements. Keep
-read checks independent of cleanup progress. No history import, full-text index, hook
-writes, automatic summaries or periodic rewrites of unchanged notes.
+or whole-scope purge, block access to notes and new note writes atomically with a durable
+pending flag. Treat the scope's notes as deleted from that commit, even while rows
+remain. Drain in bounded transactions and resume on restart.
+
+A purge keeps the account or repository. Bind its preview and confirmation to the
+stream and current creation generation. Consume that generation when setting the
+pending flag. A repeated confirmation gets a conflict and leaves any later entries
+alone. Complete by verifying emptiness and clearing the pending flag with a fresh
+generation in one transaction. Reopen an empty isolated scope only after the current
+policy and access checks succeed, with a separate review before MCP sharing resumes.
+
+Retirement removes the parent last. For a repository with notes, make the final
+eligibility check in the transaction setting retirement pending. Registration, use
+or setup committed before that check keeps the repository and its notes. Once pending,
+finish retirement across restarts. A conflicting operation can retry after retirement
+completes, when a registration can recreate the repository with a new ID. Defer new
+automatic retirement of an isolated scope until recovery reconciles it. Resume any
+pending retirement or purge recorded in the restored copy.
+
+Avoid a cascade across every retiring repository in one sweep. Include these operations
+in the writer measurements. Keep read checks independent of cleanup progress. No
+history import, full-text index, hook writes, automatic summaries or periodic rewrites
+of unchanged notes.
 
 A sizing sketch used SQLite 3.46.1 in memory with 4 KiB pages. It inserted 16 repository
 notes of 101 revisions each, one account or repository name index per scope, a due-time
@@ -331,6 +354,8 @@ sketch gives no latency evidence.
   A note cannot keep a silent project alive.
 - Have the owner CLI report a blocking count on merge preview and merge if the source
   owns notes. An operator reviews and removes them in the source console before retrying.
+  Refuse preview and merge while either repository has a pending purge or retirement.
+  Keep the existing review of member grants in both modes and repositories.
   Drop source settings even for an empty source. Keep destination notes under their
   existing owner. Block destination MCP access and rotate creation generations
   in the merge transaction. Moved Executions must wait for an operator to re-enable
@@ -343,10 +368,13 @@ sketch gives no latency evidence.
 A normal restart or forward upgrade preserves notes. A restore can resurrect deleted
 content. For snapshots containing notes, exclude the [plain copy rollback](../deploy.md#going-back-with-a-plain-copy).
 It bypasses the restore marker. At startup `iris serve` cannot distinguish an unmarked
-file swap from an ordinary restart. Require `restore-check` to fail on a missing or
-unreadable marker for a backup with notes in every authentication mode, even with no
-active credentials. Require the operator to verify the marker before startup. Report
-aggregate counts without text.
+file swap from an ordinary restart. Before preparing the scratch copy or starting its
+hub, `restore-check` reads the schema, note state and marker on the unmodified copy in
+read-only mode. For a schema with notes, require a valid readable marker even when
+the feature is disabled or there are no active credentials. Reserve an absent-marker
+warning for a positively identified pre-notes schema under the existing policy.
+Unreadable state or unexpected metadata errors fail the check. The operator verifies
+the marker before startup. Report aggregate counts without text.
 
 On a marked restore, **preserve both scopes in isolation**. Persist isolation for
 each restored scope, block MCP sharing and rotate all creation generations in the
@@ -355,26 +383,34 @@ mutation to the stream observed by the caller, including updates and deletion. A
 ID and head can recur after rollback. Reject the old stream even if both match.
 Failure must abort startup and leave the old stream, marker and notes intact.
 
-An older binary can consume the marker without knowing about notes. Save the stream
-ID with the note schema on migration. On every subsequent start compare it with
-`Meta.stream_id` before allowing access. On mismatch or a missing binding apply the
-same isolation and generation rotation. Record the new binding atomically with that
+An older binary can consume the marker without knowing about notes. In the transaction
+that creates the note schema, seed the stream binding from `Meta.stream_id` after the
+metadata row exists and before accepting any notes.
+On every subsequent start compare it with `Meta.stream_id` before allowing access.
+On mismatch or a missing binding apply the same isolation and generation rotation,
+including when notes are disabled. Record the new binding atomically with that
 protection. A matching stream alone cannot establish backup provenance.
 
 Isolation survives restarts and feature toggles. It blocks ordinary reads, edits and
-discovery in the console and both MCP endpoints. Pause compaction of isolated notes until
-the live retention policy has been recovered. Otherwise an older, stricter policy can
-destroy history during review. Before reopening, the operator must verify current
-access independently of the restored grants and reapply deletions through the last
-committed write, including a deletion whose reply was lost. Include account removal, repository
-retirement, forget and whole-scope purges. Match immutable scope and note IDs from the
-same deployment lineage. Never match reused names, paths or timestamps.
+discovery in the console and both MCP endpoints. Suspend advancement of the note day
+and age cutoff until the verified live policy, clock and durable cutoff are installed.
+Keep compaction and count cleanup paused for every isolated scope until its effective
+floors are reconciled. A count sweep can progress on accessible scopes and reaches
+durable completion after each remaining scope is reconciled or purged.
+The restored policy could otherwise expire history at midnight even before compaction.
+Before reopening, the operator must verify current access independently of the restored
+grants and reapply deletions through the last committed write, including a deletion
+whose reply was lost. Include account removal, repository retirement, forget and
+whole-scope purges. Match immutable scope and note IDs from the same deployment
+lineage. Never match reused names, paths or timestamps.
 
 Use a verified final snapshot including committed WAL data to remove restored IDs
-missing from the final state, or an independently preserved, complete deletion record
-from backup to shutdown. A restored audit alone cannot prove continuity. If evidence
-is missing or has expired, keep that scope isolated. A confirmed purge can make an
-empty scope usable again. Recovery must work by ID without exposing note text.
+missing from the final logical state, or an independently preserved, complete deletion
+record from backup to shutdown. When interpreting a final snapshot, treat the notes
+in a pending purge or retirement as deleted even if their rows remain. A restored audit
+alone cannot prove continuity. If evidence is missing or has expired, keep that scope
+isolated. A confirmed purge can make an empty scope usable again. Recovery must work
+by ID without exposing note text.
 Prove that the evidence covers the authoritative history from the backup to the final
 commit. Matching IDs cannot distinguish a fork. For every surviving note reconstruct
 the last effective F, including the durable age cutoff and a tightened count limit
@@ -390,10 +426,9 @@ Check MCP sharing separately. Report that later edits and withdrawals are lost.
 
 ## Migration and rollback
 
-At the reviewed base `60c83caf` the schema is 53. If it is unchanged at implementation,
-add `054.sql` and advance to 54 atomically. Otherwise allocate the next migration and record
-the actual source and target numbers in the rehearsal. Add tables and indexes and
-initialize the stream binding atomically.
+The reviewed `main` at `0c94d0cc` uses schema 54. Allocate the next migration at
+implementation and record the actual source and target numbers in the rehearsal. Add
+tables and indexes and initialize the stream binding atomically.
 Do not reinterpret mail, claims or grants. An interrupted migration must leave a usable prior
 schema or a complete new one. Test both outcomes and rerun startup. Ship behind a
 deployment switch for rehearsal. Initialize creation generations for existing scopes
@@ -404,7 +439,7 @@ on an older hub reports the feature unavailable and leaves ordinary coordination
 Turning off notes stops reads and edits. Retention continues outside isolation. Keep
 deletion available to the account holder for preferences and to the operator for
 repository notes. Offer a confirmed whole-scope purge without reading names or bodies.
-Return the current stream ID in the authorized purge preview.
+Return the current stream ID and creation generation in the authorized purge preview.
 
 For a binary rollback across this migration, follow the
 [compatibility procedure](../compatibility.md) and [restore runbook](../deploy.md#retention-and-restore-adr-006).
@@ -431,11 +466,12 @@ write with read rights alone. Exercise remote access with old grants, refresh, s
 removal, role downgrade and a disabled server switch. Try an ID from another readable
 project. Block MCP in one project and keep it available in another without changing
 catalogue discovery. Compare local and remote member reads with `ro`. Hold the writer
-through a read with token usage due and a cold binding. Verify no queued write or
-implicit session recovery. Repeat through each interface with a valid session. Check
-that an eligible local agent and connected assistant can exchange a new task without
-an operator creating it. Deny attempts to address a console-only object, calls outside
-Git and stale sessions after access is withdrawn. Cover hostile
+and try cold local reads with valid, stale and revoked credentials and token usage due.
+Verify that each outcome completes through the query-only path and leaves the binding
+and durable token diagnostics unchanged. Repeat through each interface with a valid
+session. Check that an eligible local agent and connected assistant can exchange a
+new task without an operator creating it. Deny attempts to address a console-only
+object, calls outside Git and stale sessions after access is withdrawn. Cover hostile
 text, two simultaneous writers, lost replies, revoked access, cross-project and cross-account
 reads and writes, disabled accounts, stale Executions, and no leaks through search or counts.
 Check the example above, a clock rollback, tied timestamps, age and count independently
@@ -443,7 +479,14 @@ and together, an old current version, reads exactly at and immediately before th
 a correction that would expire itself, deletion followed by historical lookup, merge,
 retirement and restore. Test a delayed create after deletion and rate limits.
 
-Test creation at capacity, refreshing a generation from a later page and a delayed retry.
+With a count limit of two, record open A at `t1`, then open B and a withdrawal at
+`t2`, then open C at `t3`. Expect floor `t2` and the withdrawal as the boundary.
+Queries for `(valid_at, recorded_at)` at `(t3,t2)` and `(t2,t3)` return withdrawn,
+and `(t3,t3)` returns C. Either argument before `t2` returns `history_expired`.
+
+Test both scope quotas and exact UTF-8 byte limits. Verify that a withdrawal retains
+its slot, existing entries remain writable and deletion frees a slot for a new key.
+Refresh a creation generation from a later page and check a delayed retry.
 Check explicit timestamps against a retained head timestamp after rolling the clock back.
 Test the midnight timer, coalescing and a failed advance. Start with a clock ahead by
 more than the age limit. Verify no expiry before confirmation. Try a mismatched day.
@@ -458,10 +501,25 @@ head after pruning. Disable destination sharing on merge even when the source ha
 no notes. Fail the restore transaction once and retry. Restart and toggle the feature
 while isolated. Test missing evidence, recreated names, changes in access, a pre-restore
 update with the same head and a purged scope. Verify text remains hidden until clearance
-and a later deletion still applies to every historical read. Exercise pending count
-cleanup, a stricter backup policy across midnight and a lost deletion reply. Try an
-older binary consuming the marker. Rehearse a reviewed candidate followed by another
-backup and a second marker on the target. Reject clearance for the previous stream.
+and a later deletion still applies to every historical read. Cross midnight on a
+restored copy with a stricter backup policy and pending count cleanup. Verify that only
+the recovered live policy and effective floors can advance retention.
+
+Exercise a lost deletion reply and a final snapshot between purge or retirement
+batches. Restart during the drain and verify that the pending scope stays inaccessible
+and its notes stay logically deleted. Race registration and setup against the start
+of retirement. Restore with an eligible isolated scope and a separate pending drain.
+Verify that the drain resumes and automatic retirement of the other scope waits.
+Lose a purge reply, repopulate the scope and retry the original
+confirmation. Verify that the new entries survive.
+
+Check a marked note backup and copies with missing or unreadable markers, with notes
+disabled. Check that an invalid note backup fails before preparation or startup.
+Verify that only an identified pre-notes backup can take the existing warning path.
+Start an older binary on a marked note copy and verify it consumes the marker. Then
+start the note-aware binary and check isolation. Rehearse a reviewed candidate
+followed by another backup and a second marker on the target. Reject clearance for
+the previous stream.
 Run the normal compatibility and coverage checks on every implementing change.
 
 ## Owner decisions and proposed details
