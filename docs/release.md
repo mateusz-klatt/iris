@@ -386,10 +386,12 @@ plugin's hooks, its MCP server and its `iris watch` monitor all name one absolut
 `C:\Users\<user>\go\bin\iris.exe`. Find yours in the plugin's `hooks/hooks.json` and `.mcp.json`
 before replacing anything.
 
-Windows does not let a running executable be overwritten, but it lets it be renamed. Set the
-paths below to the integrated executable and the `iris.exe` from the verified release archive.
-The procedure copies and checks the replacement in the destination directory before renaming the
-old file. If moving the replacement into place fails, it tries to restore the previous file.
+Windows protects running executables from overwrite. Renaming one can succeed while it runs, but a
+file lock can refuse the rename. Set the paths below to the integrated executable and the
+`iris.exe` from the verified release archive. The procedure copies and checks the replacement in
+the destination directory before renaming the old file. If that first move fails, the current
+executable stays in place. If moving the replacement into place fails, the procedure tries to
+restore the previous file.
 
 ```powershell
 $irisExe = 'C:\Users\<user>\go\bin\iris.exe'
@@ -453,9 +455,10 @@ try {
 What changes at once, and what only after a restart:
 
 - Each hook starts a new process, so the next hook runs the new binary.
-- The MCP server and the monitor keep the process they started with, from the renamed file. They
-  run the new binary only after the client session restarts. `Get-Process iris` still reports the
-  original path for those processes, so compare their start time with the time of the install.
+- The MCP server and monitor use the new binary when those processes restart. A persistent Codex
+  app-server can keep the old MCP process when a session or window reopens. Follow
+  [After an update](join-hub.md#after-an-update) for that case. `Get-Process iris` can still report
+  the original path for an old process, so compare its start time with the installation time.
 - The renamed file is the rollback. Keep it until the new version has run for a while.
 
 After reviewing the doctor output from that exact path, check the hooks with one headless turn
