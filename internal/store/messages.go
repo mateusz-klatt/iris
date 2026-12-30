@@ -235,7 +235,7 @@ func (t *transaction) inbox(r Request) (map[string]any, error) {
 	visible, args := t.scope.sql("m.repository_id", false)
 	args = append(append([]any{e.AgentID, e.ID}, args...), boundedLimit(r.Limit, 20, 100))
 	// The sender's repository comes from its Execution, never from the message (ADR 004).
-	rows, err := t.rows(`SELECT d.id,d.attempt,`+mailAgentLabel+`,m.subject,m.body,m.created_ms,m.id,m.thread_id,m.repository_id,COALESCE(r.name,''),COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution sender ON sender.id=m.sender_execution_id JOIN Agent a ON a.id=sender.agent_id LEFT JOIN Repository r ON r.id=m.repository_id WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack) AND (d.execution_id IS NULL OR d.execution_id=?) AND `+visible+` ORDER BY m.created_ms,d.id LIMIT ?`, args...)
+	rows, err := t.rows(`SELECT d.id,d.attempt,`+mailAgentLabel+`,m.subject,m.body,m.created_ms,m.id,m.thread_id,m.repository_id,COALESCE(r.name,''),COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution sender ON sender.id=m.sender_execution_id JOIN Agent a ON a.id=sender.agent_id LEFT JOIN Repository r ON r.id=m.repository_id WHERE d.recipient_agent_id=? AND d.acked=0 AND (d.execution_id IS NULL OR d.execution_id=?) AND `+visible+` ORDER BY m.created_ms,d.id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +287,7 @@ func (t *transaction) inbox(r Request) (map[string]any, error) {
 	}
 	// more says mail is waiting beyond this page. The page stays the caller's until it is
 	// acknowledged, so the next page comes from fetching again after the acknowledgements.
-	waiting, err := t.countMail(`SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack) AND (execution_id IS NULL OR execution_id=?)`, e.AgentID, e.ID)
+	waiting, err := t.countMail(`SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND acked=0 AND (execution_id IS NULL OR execution_id=?)`, e.AgentID, e.ID)
 	if err != nil {
 		return nil, err
 	}
