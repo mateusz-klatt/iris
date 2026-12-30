@@ -39,10 +39,10 @@ type Options struct {
 	HostTokenMarker string
 }
 
-// Run copies backup into the empty or missing directory scratch and reports two things
-// separately. First, whether the destination's startup would accept the untouched snapshot under
+// Run copies a stable, standalone backup into the empty or missing directory scratch. It first
+// reports whether the destination's startup would accept the untouched snapshot under
 // its host-token policy: the snapshot's saved policy, the deployment marker or the flag in opts.
-// Then a recovery rehearsal: a hub on the copy, on a loopback port, and how it treats what it
+// Then it reports a recovery rehearsal: a hub on the copy, on a loopback port, and how it treats what it
 // holds. An enforced rehearsal revokes the copied credentials in scratch and probes with bound
 // scratch bearers it enrolls itself; its owner bearer only reads status. Run writes one line per
 // check to out and fails if any check fails. Nothing outside scratch is changed: the backup and
@@ -59,9 +59,12 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 			return fmt.Errorf("read the destination's host token marker: %w", err)
 		}
 	}
-	original := digest(backup)
-	db, err := prepare(backup, scratch)
+	copied, err := prepare(backup, scratch)
 	if err != nil {
+		return err
+	}
+	db := copied.path
+	if err := checkScratchIntegrity(ctx, db); err != nil {
 		return err
 	}
 	at := now()
@@ -220,7 +223,11 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 
 	removed, err := s.Sweep(ctx)
 	c.check(err == nil, "the first retention sweep on the copy would remove %d events, %d idempotency records, %d finished claims, %d past waits, %d Executions, retire %d Agents and remove %d repositories", removed["events"], removed["operations"], removed["claims"], removed["waits"], removed["executions"], removed["agents"], removed["repositories"])
-	c.check(digest(backup) == original, "the backup is unchanged")
+	if err := copied.verifySource(backup); err != nil {
+		c.check(false, "verify that the backup is unchanged: %v", err)
+	} else {
+		c.check(true, "the backup is unchanged")
+	}
 	if c.failed > 0 {
 		return fmt.Errorf("%d of the restore checks failed", c.failed)
 	}
@@ -243,8 +250,40 @@ func (c *checker) check(ok bool, format string, args ...any) {
 	c.line(mark+" "+format, args...)
 }
 
-// prepare copies the backup into an empty or missing scratch directory and returns its path.
-func prepare(backup, scratch string) (string, error) {
+// checkScratchIntegrity inspects the isolated copy before the rehearsal can open it for writes.
+func checkScratchIntegrity(ctx context.Context, path string) error {
+	// An OS-level read-only SQLite connection skips CHECK validation in integrity_check.
+	// Open only the scratch file with query_only enabled. The driver reports open errors on the query.
+	db, _ := sql.Open("sqlite", sqlitefile.URI(path)+"?mode=rw&_pragma=query_only(1)&_pragma=temp_store(2)")
+	defer func() { _ = db.Close() }()
+	var result string
+	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
+		return fmt.Errorf("run SQLite's integrity check on the scratch copy: %w", err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("the scratch copy failed SQLite's integrity check: %s", result)
+	}
+	return nil
+}
+
+// requireStandaloneBackup refuses to silently omit a journal from the copy.
+func requireStandaloneBackup(path string) error {
+	for _, suffix := range []string{"-wal", "-journal"} {
+		info, err := os.Lstat(path + suffix)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			return fmt.Errorf("inspect the backup's %s sidecar: %w", suffix, err)
+		case !info.Mode().IsRegular() || info.Size() != 0:
+			return fmt.Errorf("the backup has a non-empty or non-regular %s sidecar. Make a standalone backup with iris admin backup", suffix)
+		}
+	}
+	return nil
+}
+
+// standaloneBackupPath checks both the name the operator gave and the database it resolves to.
+func standaloneBackupPath(backup string) (string, error) {
 	info, err := os.Stat(backup)
 	if err != nil {
 		return "", err
@@ -252,10 +291,49 @@ func prepare(backup, scratch string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", errors.New("the backup is not a regular file")
 	}
+	if err := requireStandaloneBackup(backup); err != nil {
+		return "", err
+	}
+	resolved, err := resolveBackupPath(backup)
+	if err != nil || resolved == backup {
+		return resolved, err
+	}
+	return resolved, requireStandaloneBackup(resolved)
+}
+
+type preparedCopy struct {
+	path, source string
+	digest       [sha256.Size]byte
+}
+
+func (p preparedCopy) verifySource(backup string) error {
+	resolved, err := standaloneBackupPath(backup)
+	if err != nil {
+		return err
+	}
+	if resolved != p.source {
+		return errors.New("the backup resolves to a different file")
+	}
+	raw, err := os.ReadFile(resolved)
+	if err != nil {
+		return err
+	}
+	if sha256.Sum256(raw) != p.digest {
+		return errors.New("the backup's contents changed")
+	}
+	return nil
+}
+
+// prepare copies the backup into an empty or missing scratch directory and records the bytes copied.
+func prepare(backup, scratch string) (preparedCopy, error) {
+	resolved, err := standaloneBackupPath(backup)
+	if err != nil {
+		return preparedCopy{}, err
+	}
 	// An empty argument names no directory. filepath.Abs would turn it into the working
 	// directory and write the copy there.
 	if scratch == "" {
-		return "", errors.New("the scratch directory is not named")
+		return preparedCopy{}, errors.New("the scratch directory is not named")
 	}
 	// One absolute path names the copy for every reader and writer below. Under a symlinked
 	// working directory a relative one resolves one way through the operating system and
@@ -263,21 +341,24 @@ func prepare(backup, scratch string) (string, error) {
 	scratch, absErr := filepath.Abs(scratch)
 	entries, err := os.ReadDir(scratch)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("list the scratch directory: %w", err)
+		return preparedCopy{}, fmt.Errorf("list the scratch directory: %w", err)
 	}
 	if len(entries) > 0 {
-		return "", errors.New("the scratch directory is not empty")
+		return preparedCopy{}, errors.New("the scratch directory is not empty")
 	}
 	// An Abs failure leaves scratch empty, which MkdirAll also refuses.
 	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
-		return "", err
+		return preparedCopy{}, err
 	}
-	raw, err := os.ReadFile(backup)
+	raw, err := os.ReadFile(resolved)
 	if err != nil {
-		return "", err
+		return preparedCopy{}, err
 	}
 	db := filepath.Join(scratch, "hub.db")
-	return db, writeScratchCopy(db, raw)
+	if err := writeScratchCopy(db, raw); err != nil {
+		return preparedCopy{}, err
+	}
+	return preparedCopy{path: db, source: resolved, digest: sha256.Sum256(raw)}, nil
 }
 
 // protectCopy applies the Windows DACL. Tests can simulate a permission failure.
@@ -388,13 +469,6 @@ func snapshotConnectorGrants(ctx context.Context, path string, at time.Time) (in
 	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the query reports open errors
 	defer func() { _ = db.Close() }()
 	return store.CountCopiedConnectorGrants(ctx, db, at)
-}
-
-// digest is the backup's content, to show the check left it as it was. An unreadable file
-// digests as empty, which does not match a backup that was read.
-func digest(path string) [sha256.Size]byte {
-	raw, _ := os.ReadFile(path)
-	return sha256.Sum256(raw)
 }
 
 // restoreState reads, before the copy is opened, the stream it was backed up on and whether it

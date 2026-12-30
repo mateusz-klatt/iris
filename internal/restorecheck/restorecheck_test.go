@@ -252,7 +252,8 @@ func TestScratchCopyRefusesAFileCreatedAfterListing(t *testing.T) {
 }
 
 func TestScratchCopyRemovesTheEmptyFileIfProtectionFails(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "hub.db")
+	scratch := t.TempDir()
+	path := filepath.Join(scratch, "hub.db")
 	failed := errors.New("cannot protect scratch copy")
 	real := protectCopy
 	t.Cleanup(func() { protectCopy = real })
@@ -262,7 +263,7 @@ func TestScratchCopyRemovesTheEmptyFileIfProtectionFails(t *testing.T) {
 		}
 		return failed
 	}
-	if err := writeScratchCopy(path, []byte("backup bytes")); !errors.Is(err, failed) {
+	if err := Run(t.Context(), backup(t, false), scratch, Options{}, io.Discard); !errors.Is(err, failed) {
 		t.Fatalf("expected protection failure, got %v", err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -289,6 +290,11 @@ func TestACopyThatIsNotAHubOrNoPortIsAnError(t *testing.T) {
 	var out bytes.Buffer
 	if err := run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "s"), "256.0.0.1:0", Options{}, &out); err == nil {
 		t.Fatal("a hub with no port to listen on passed")
+	}
+	unrelated := filepath.Join(t.TempDir(), "unrelated.db")
+	execBackup(t, unrelated, "CREATE TABLE Unrelated (value TEXT)")
+	if err := Run(t.Context(), unrelated, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil || !strings.Contains(err.Error(), "read the copy") {
+		t.Fatalf("an intact SQLite database without hub tables returned %v", err)
 	}
 	odd := filepath.Join(t.TempDir(), "odd.db")
 	db, err := sql.Open("sqlite", odd)
