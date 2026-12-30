@@ -92,29 +92,14 @@ func TestRestoreCheckRevalidatesWindowsJunction(t *testing.T) {
 	}
 	link := filepath.Join(root, "input")
 	source := filepath.Join(link, "backup.db")
-	t.Cleanup(func() {
-		if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Error(err)
-		}
-	})
-	// Give the junction an absolute target. Keep the path in the environment so CMD
-	// can expand it inside quotes without treating a temporary directory name as syntax.
 	makeJunction := func(target string) {
 		dir := filepath.Join(root, target)
-		cmd := exec.CommandContext(t.Context(), "cmd.exe")
-		cmd.Dir = root
-		cmd.Env = append(cmd.Environ(), "IRIS_RESTORECHECK_JUNCTION_TARGET="+dir)
-		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /v:off /c mklink /J input "%IRIS_RESTORECHECK_JUNCTION_TARGET%"`}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("create junction to %s: %v\n%s", target, err, out)
-		}
-		want, err := resolveOpenedBackupPath(filepath.Join(dir, "backup.db"))
+		createBackupJunction(t, link, dir)
+		resolved, err := resolveBackupPath(source)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resolved, err := resolveBackupPath(source); err != nil || resolved != want {
-			t.Fatalf("junction resolved to %q, want %q: %v", resolved, want, err)
-		}
+		assertSameWindowsBackup(t, resolved, filepath.Join(dir, "backup.db"))
 	}
 	makeJunction("original")
 	var out bytes.Buffer
@@ -138,7 +123,57 @@ func TestRestoreCheckRevalidatesWindowsJunction(t *testing.T) {
 	}
 }
 
-func TestResolveOpenedBackupPathKeepsLongWindowsPaths(t *testing.T) {
+func TestRestoreCheckOpensTheWindowsPathWithDotDot(t *testing.T) {
+	// This Go setting lets its path walker follow the junction before applying the parent component.
+	t.Setenv("GODEBUG", os.Getenv("GODEBUG")+",winsymlink=0")
+	expected := backup(t, true)
+	other := backup(t, false)
+	target := filepath.Join(filepath.Dir(other), "child")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(filepath.Dir(expected), "input")
+	createBackupJunction(t, link, target)
+
+	// Preserve the parent component so Win32 receives the original path.
+	source := link + `\..\backup.db`
+	assertSameWindowsBackup(t, source, expected)
+	var out bytes.Buffer
+	err := Run(t.Context(), source, filepath.Join(t.TempDir(), "scratch"), Options{}, &out)
+	if err != nil || !strings.Contains(out.String(), "ok   1 of 1 sessions active at backup time are recovering, none live") {
+		t.Fatalf("restore-check did not rehearse the backup Win32 opens: %v\n%s", err, &out)
+	}
+}
+
+func createBackupJunction(t *testing.T, link, target string) {
+	t.Helper()
+	// Use absolute paths through quoted environment expansion. A temporary directory
+	// name is data even if it contains CMD metacharacters.
+	cmd := exec.CommandContext(t.Context(), "cmd.exe")
+	cmd.Env = append(cmd.Environ(), "IRIS_RESTORECHECK_JUNCTION_LINK="+link, "IRIS_RESTORECHECK_JUNCTION_TARGET="+target)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /v:off /c mklink /J "%IRIS_RESTORECHECK_JUNCTION_LINK%" "%IRIS_RESTORECHECK_JUNCTION_TARGET%"`}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("create junction %q to %q: %v\n%s", link, target, err, out)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Error(err)
+		}
+	})
+}
+
+func assertSameWindowsBackup(t *testing.T, path, expected string) {
+	t.Helper()
+	want, err := os.Stat(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual, err := os.Stat(path); err != nil || !os.SameFile(want, actual) {
+		t.Fatalf("path %q did not identify backup %q: %v", path, expected, err)
+	}
+}
+
+func TestResolveBackupPathKeepsLongWindowsPaths(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), strings.Repeat("a", 130), strings.Repeat("b", 130))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -147,21 +182,15 @@ func TestResolveOpenedBackupPathKeepsLongWindowsPaths(t *testing.T) {
 	if err := os.WriteFile(path, []byte("backup"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := resolveOpenedBackupPath(path)
+	resolved, err := resolveBackupPath(path)
 	if err != nil || !strings.HasPrefix(resolved, `\\?\`) {
 		t.Fatalf("resolve long file path: %q, %v", resolved, err)
 	}
-	original, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if actual, err := os.Stat(resolved); err != nil || !os.SameFile(original, actual) {
-		t.Fatalf("resolved long path does not identify the backup: %v", err)
-	}
+	assertSameWindowsBackup(t, resolved, path)
 }
 
-func TestResolveOpenedBackupPathReportsUnavailableInput(t *testing.T) {
-	if _, err := resolveOpenedBackupPath(filepath.Join(t.TempDir(), "missing.db")); !errors.Is(err, os.ErrNotExist) {
+func TestResolveBackupPathReportsUnavailableInput(t *testing.T) {
+	if _, err := resolveBackupPath(filepath.Join(t.TempDir(), "missing.db")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing backup: %v", err)
 	}
 	if _, err := resolvedBackupHandlePath(windows.InvalidHandle); !errors.Is(err, windows.ERROR_INVALID_HANDLE) {

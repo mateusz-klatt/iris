@@ -2,21 +2,13 @@ package restorecheck
 
 import (
 	"os"
-	"path/filepath"
 
 	"golang.org/x/sys/windows"
 )
 
 func resolveBackupPath(path string) (string, error) {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved, nil
-	}
-	// Go's path walk can reject a directory junction that Windows follows when opening
-	// the file. The handle still lets us inspect sidecars beside the actual target.
-	return resolveOpenedBackupPath(path)
-}
-
-func resolveOpenedBackupPath(path string) (string, error) {
+	// Resolve the file Windows actually opens. A path walk can follow an alias before
+	// handling a .. component and resolve to a different file.
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err

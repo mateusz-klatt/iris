@@ -79,7 +79,7 @@ func TestRestoreCheckRefusesWhenSidecarsCannotBeInspected(t *testing.T) {
 }
 
 func TestRestoreCheckAcceptsEmptyRegularSidecars(t *testing.T) {
-	src, err := filepath.EvalSymlinks(backup(t, false))
+	src, err := resolveBackupPath(backup(t, false))
 	if err != nil {
 		t.Fatal(err)
 	}
