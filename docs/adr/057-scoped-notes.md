@@ -99,12 +99,14 @@ Do not pass through a preliminary writer transaction to refresh a lease or count
   A matching name on a console-only note grants no access. Bind each call as an Execution
   tool. No caller-supplied recipient, account, repository or author. List at most 16 task
   keys per page in key order without bodies. Check access again on the next page. Use
-  a single read for text and history bounds.
+  a single read by key or ID for text and history bounds.
 - Enabling agent reads allows all eligible project Executions to list and read handoffs.
   Enabling updates requires reads. With both on, `record_handoff` can explicitly create
   a new task key or update an existing ID at its expected head. No operator seed is needed.
-  Operators can withdraw finished tasks and delete reviewed entries to free capacity.
-  Until deletion they count toward the cap. A full scope refuses creation without eviction.
+  Reject backdated corrections, withdrawals and deletion through this tool. Operators
+  can withdraw finished tasks and delete reviewed entries in the console. Withdrawal
+  still occupies a key. At 64 keys, new tasks must wait for an operator to delete an
+  entry. Current tasks can still be updated.
 - The console uses separate account and repository views with the usual named-session and
   action checks. Show the scope and exact text before saving. Keep agent updates visibly
   distinct from a person's entries.
@@ -115,8 +117,11 @@ Do not pass through a preliminary writer transaction to refresh a lease or count
   credentials, session material, raw tool output or transcripts. The UI can warn about this
   rule. It cannot reliably detect every secret.
 - Creation requires an explicit create operation on an unused key. For an eligible writer
-  the list returns an opaque creation generation for this scope and kind. Require a match
-  and rotate it atomically on create or delete. Retain the generation even when empty.
+  every list page, including an empty first page, returns the current opaque creation
+  generation for this scope and kind. A single fresh page suffices to refresh a stale
+  generation. Check the intended key by exact lookup before retrying. Never automatically
+  replay a create with the new generation. Require a match and rotate it atomically on
+  create or delete. Retain the generation even when empty.
   Initialize fresh generations for a new scope and rotate on restore, purge or changes to
   sharing. A lost create reply followed by deletion and a late retry cannot resurrect the
   body. Independent creators can refresh a stale generation after checking their own keys.
@@ -139,9 +144,10 @@ Do not pass through a preliminary writer transaction to refresh a lease or count
 ## Two clocks, one answer
 
 **Valid time** says when a fact applies. **Recorded time** says when Iris learned it. The
-hub records each accepted change as an immutable version. Within a note, clamp recorded time
-to at least the previous recorded time and the stored retention floor if the clock moves back.
-Use the same effective clock for the default read and retention.
+hub records each accepted change as an immutable version. Use one deployment clock for
+the daily age cutoff. Within a note, `effective_now` is the latest of that clock, the
+note's stored floor and its last assigned recorded timestamp. Keep that timestamp with
+the head sequence even if its version is pruned. Assign it from `effective_now` on write.
 
 An ordinary update applies from recording onward. A correction names a start in the retained
 past and optionally an exclusive end. The start must precede the end. Neither endpoint can
@@ -151,8 +157,10 @@ authorship and older history. Validate all interval ends and starts inside the w
 against the assigned recorded time, including on withdrawals. Deletion has separate
 semantics below.
 
-A read accepts `valid_at` and `recorded_at`. Each defaults independently to now. Reject
-future times. To reconstruct what was known then about that same instant, set both times.
+A read accepts `valid_at` and `recorded_at`. Each defaults independently to the note's
+`effective_now`. Reject explicit times later than that same value. After a clock rollback
+a client can still query the time Iris assigned to that note. To reconstruct what was
+known then about that same instant, set both times.
 For valid time V and recorded time R, choose the highest sequence recorded by R whose
 interval contains V, including its start and excluding its end. At a millisecond tie all
 edits in that millisecond participate, and the highest matching sequence wins. Show an
@@ -200,11 +208,14 @@ Recheck the day at least once per minute to catch a clock jump or missed timer. 
 the bound is overdue, retry a failed advance at most once per minute and report the
 delay without note data. The ordinary scheduling target is one minute plus writer
 queue and commit time. A stalled writer or unavailable storage can extend that delay
-indefinitely. Never publish a later expiry from a volatile clock alone. When the observed day is ahead of
-the committed day, a read returns `temporarily_unavailable` until maintenance commits.
-It takes no writer lock and reveals no provisional boundary. A crash before commit
-therefore cannot reverse an expiry the hub has already reported. After commit a backwards
-clock step cannot undo it either. Tightening age advances the cutoff transactionally.
+indefinitely. Never publish a later expiry from a volatile clock alone.
+
+When the observed day is ahead of the committed day, all note lists and reads across
+accounts and repositories return `temporarily_unavailable` until the new day commits.
+These reads take no writer lock and reveal no provisional boundary. A crash before
+commit therefore cannot reverse a reported expiry. A clock set too far forward can
+permanently expire history early once the higher cutoff commits. Correcting the clock
+cannot bring those intervals back. Tightening age advances the cutoff transactionally.
 Allow 1–30 days and 1–100 recent revisions. Reject other values. On a lower count,
 persist the new policy and a pending cleanup generation together. From that commit onward
 reads enforce the stricter formula, including on untouched notes. Transactions creating
@@ -256,6 +267,11 @@ with 64 notes used 2,243 extra pages (8.76 MiB) at 1,024 bytes and 7,357 (28.74 
 at 4,096 bytes. The latter is about 460 KiB per full handoff. The sketch used one kind
 per scope and no separate kind column. Recheck with the production schema and Go driver.
 
+The size difference reflects how rows fit into 4 KiB pages. In this sample SQLite's
+`dbstat` showed one 2,048-byte body per revision leaf page, leaving about 1,891 bytes
+unused. With 4,096-byte bodies, eight row headers and local payloads shared each leaf
+page on average, with one additional overflow page per revision.
+
 [Issue #974](https://github.com/mateusz-klatt/iris/issues/974) saw
 bursts of many short writes. Explicit saves, the daily clock update and cleanup compete for that
 same writer. Before rollout compare identical fixed arrival schedules with notes off, idle,
@@ -288,9 +304,10 @@ sketch gives no latency evidence.
 
 A normal restart or forward upgrade preserves notes. A restore can resurrect deleted
 content. For snapshots containing notes, exclude the [plain copy rollback](../deploy.md#going-back-with-a-plain-copy).
-It bypasses the restore marker. Require a verified marker before starting any restored
-copy with notes, even if a check only warns when the marker is absent. Have restore checks
-report aggregate counts without text.
+It bypasses the restore marker. At startup `iris serve` cannot distinguish an unmarked
+file swap from an ordinary restart. The operator must verify the marker before starting
+any restored copy with notes, even if the check only warns when the marker is absent.
+Have restore checks report aggregate counts without text.
 
 On a marked restore, clear both sharing settings and rotate all creation generations
 in the transaction consuming `RestoreMarker`, even when notes are disabled. Include the
@@ -348,7 +365,9 @@ and together, an old current version, reads exactly at and immediately before th
 a correction that would expire itself, deletion followed by historical lookup, merge,
 retirement and restore. Test a delayed create after deletion and rate limits.
 
-Test the midnight timer, a skipped day, coalescing and recovery after a failed advance.
+Test creation at capacity, refreshing a generation from a later page and a delayed retry.
+Check explicit timestamps against a retained head timestamp after rolling the clock back.
+Test the midnight timer, a committed forward jump, coalescing and a failed advance.
 At UTC rollover, assert that a read returns `temporarily_unavailable` without changing
 the stored day or writing anything. Crash before maintenance commits and reopen with
 the clock set back. Only the previous durable floor applies. Repeat after maintenance
