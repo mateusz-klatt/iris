@@ -481,6 +481,97 @@ resetReady:
 	}
 }
 
+func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
+	s, _, file := testStore(t)
+	a, _ := session(t, s, 1)
+	_, br := session(t, s, 2)
+	recipient := br["agent"].(map[string]any)["name"].(string)
+
+	// Pin an early snapshot so a separate FULL checkpoint holds WAL_CKPT_LOCK in its busy handler.
+	sendPaddedMessage(t, s, a, recipient, 1)
+	readerConn, err := s.readDB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = readerConn.Close() }()
+	if _, err := readerConn.ExecContext(t.Context(), "BEGIN DEFERRED"); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := readerConn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM Message").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+
+	s.stopCheckpointer()
+	for seq := 2; s.walSize() < 24<<10; seq++ {
+		sendPaddedMessage(t, s, a, recipient, seq)
+	}
+
+	contender, err := openSQLite("sqlite", sqlitefile.URI(file), 1, "PRAGMA busy_timeout=2000", "PRAGMA temp_store=MEMORY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = contender.Close() }()
+	contenderCtx, cancelContender := context.WithCancel(t.Context())
+	defer cancelContender()
+	contenderStarted := make(chan struct{})
+	contenderDone := make(chan string, 1)
+	go func() {
+		close(contenderStarted)
+		var b, l, c int
+		qErr := contender.QueryRowContext(contenderCtx, "PRAGMA wal_checkpoint(RESTART)").Scan(&b, &l, &c)
+		contenderDone <- fmt.Sprintf("busy=%d log=%d ckpt=%d err=%v", b, l, c, qErr)
+	}()
+	<-contenderStarted
+	time.Sleep(15 * time.Millisecond)
+
+	busyCh := make(chan checkpointResult, 4)
+	fullCh := make(chan checkpointResult, 8)
+	installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, 10*time.Millisecond, &checkpointHook{
+		after: func(r checkpointResult) {
+			if r.err == nil && r.busy != 0 {
+				select {
+				case busyCh <- r:
+				default:
+				}
+			} else if r.err == nil && r.busy == 0 && r.logged > 0 && r.checkpointed == r.logged {
+				select {
+				case fullCh <- r:
+				default:
+				}
+			}
+		},
+	})
+
+	select {
+	case got := <-busyCh:
+		if got.busy != 1 || got.logged != -1 || got.checkpointed != -1 {
+			t.Fatalf("expected SQLite PASSIVE busy tuple (1,-1,-1), got %+v", got)
+		}
+	case outcome := <-contenderDone:
+		t.Fatalf("contender exited early without holding WAL_CKPT_LOCK: %s", outcome)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for PASSIVE busy tuple while RESTART held WAL_CKPT_LOCK")
+	}
+
+	cancelContender()
+	<-contenderDone
+	if _, err := readerConn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+
+	// With no new writes, the scheduled retry must recover from (1,-1,-1) and finish the checkpoint.
+	select {
+	case <-fullCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("checkpointer did not retry after PASSIVE returned busy=1")
+	}
+	call(t, s, "heartbeat", heartbeatReq(a))
+	if size := s.walSize(); size >= 24<<10 {
+		t.Fatalf("expected WAL to truncate below 24 KiB after busy recovery, got %d bytes", size)
+	}
+}
+
 func TestCheckpointSafetyNetBoundsWALWhenWorkerFails(t *testing.T) {
 	s, _, file := testStore(t)
 	a, _ := session(t, s, 1)

@@ -98,7 +98,7 @@ func (s *Store) runCheckpointer(ctx context.Context) {
 		}
 		lastSize = size
 
-		if size < nextPromptBytes && !(timerFired && needsCatchup) {
+		if size < nextPromptBytes && (!timerFired || !needsCatchup) {
 			if needsCatchup && retryCh == nil {
 				retryTimer = time.NewTimer(s.checkpointRetry)
 				retryCh = retryTimer.C
@@ -107,18 +107,19 @@ func (s *Store) runCheckpointer(ctx context.Context) {
 		}
 
 		stopTimer()
-		_, logged, checkpointed, err := s.passiveCheckpoint()
+		busy, logged, checkpointed, err := s.passiveCheckpoint()
 		sizeAfter := s.walSize()
-		// When no reader blocked PASSIVE but concurrent writes appended a short tail while
-		// main.db synced, one bounded catch-up pass lets the next commit reset the WAL early.
-		if err == nil && logged > 0 && checkpointed == logged && sizeAfter > size {
+		// When no reader or competing checkpointer blocked PASSIVE, but concurrent writes appended
+		// a short tail while main.db synced, one bounded catch-up pass lets the next commit reset
+		// the WAL early.
+		if err == nil && busy == 0 && logged > 0 && checkpointed == logged && sizeAfter > size {
 			size = sizeAfter
-			_, logged, checkpointed, err = s.passiveCheckpoint()
+			busy, logged, checkpointed, err = s.passiveCheckpoint()
 			sizeAfter = s.walSize()
 		}
 		lastSize = max(size, sizeAfter)
 		nextPromptBytes = lastSize + s.checkpointWALBytes
-		needsCatchup = err != nil || checkpointed < logged || sizeAfter > size
+		needsCatchup = err != nil || busy != 0 || logged < 0 || checkpointed < logged || sizeAfter > size
 		if needsCatchup {
 			retryTimer = time.NewTimer(s.checkpointRetry)
 			retryCh = retryTimer.C
