@@ -194,8 +194,13 @@ correct [1,2). That fourth edit would move F from 1 to 2.
 
 Maintain one durable UTC day and a nondecreasing age cutoff for the deployment. Startup,
 the daily maintenance job and note mutations can advance them in a writer transaction.
-Use a monotonic clock within a boot and resume at least at the persisted day. Never
-publish a later expiry from a volatile clock alone. When the observed day is ahead of
+Use a monotonic clock within a boot and resume at least at the persisted day. Schedule
+one coalesced maintenance attempt at 00:00 UTC, independently of the hourly sweep.
+Recheck the day at least once per minute to catch a clock jump or missed timer. While
+the bound is overdue, retry a failed advance at most once per minute and report the
+delay without note data. The ordinary scheduling target is one minute plus writer
+queue and commit time. A stalled writer or unavailable storage can extend that delay
+indefinitely. Never publish a later expiry from a volatile clock alone. When the observed day is ahead of
 the committed day, a read returns `temporarily_unavailable` until maintenance commits.
 It takes no writer lock and reveals no provisional boundary. A crash before commit
 therefore cannot reverse an expiry the hub has already reported. After commit a backwards
@@ -343,6 +348,7 @@ and together, an old current version, reads exactly at and immediately before th
 a correction that would expire itself, deletion followed by historical lookup, merge,
 retirement and restore. Test a delayed create after deletion and rate limits.
 
+Test the midnight timer, a skipped day, coalescing and recovery after a failed advance.
 At UTC rollover, assert that a read returns `temporarily_unavailable` without changing
 the stored day or writing anything. Crash before maintenance commits and reopen with
 the clock set back. Only the previous durable floor applies. Repeat after maintenance
