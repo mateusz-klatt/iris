@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/sqlitefile"
@@ -101,7 +102,7 @@ func installCheckpointHook(t *testing.T, s *Store, file string, walBytes int64, 
 	}
 	name := fmt.Sprintf("iris-ckpt-hook-%d", checkpointDriverSeq.Add(1))
 	sql.Register(name, checkpointHookDriver{hook: hook})
-	ckptDB, err := openSQLite(name, sqlitefile.URI(file), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY", "PRAGMA wal_autocheckpoint=0")
+	ckptDB, err := openWALPool(name, file, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +150,71 @@ func sendPaddedMessage(t *testing.T, s *Store, sender Request, recipient string,
 	msg.Body = fmt.Sprintf("msg-%04d-", seq) + strings.Repeat("x", 3500)
 	out := call(t, s, "messages", msg)
 	return out["message_id"].(string)
+}
+
+// A failed assertion must not leave the worker holding up the store's cleanup.
+func pauseCheckpoint(t *testing.T) (before func() error, entered <-chan struct{}, resume func()) {
+	t.Helper()
+	started, release := make(chan struct{}), make(chan struct{})
+	resume = sync.OnceFunc(func() { close(release) })
+	t.Cleanup(resume)
+	pause := sync.OnceFunc(func() {
+		close(started)
+		<-release
+	})
+	return func() error { pause(); return nil }, started, resume
+}
+
+func waitCheckpoint[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case result := <-ch:
+		return result
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+func requireWALReset(t *testing.T, s *Store) {
+	t.Helper()
+	if size := s.walSize(); size < 0 || size >= 24<<10 {
+		t.Fatalf("expected WAL below 24 KiB after reset, got %d bytes", size)
+	}
+}
+
+func TestCheckpointReplacementConnections(t *testing.T) {
+	s, _, _ := testStore(t)
+	s.stopCheckpointer()
+	for _, tc := range []struct {
+		name  string
+		db    *sql.DB
+		pages int
+	}{
+		{"writer", s.db, writerSafetyAutocheckpointPages},
+		{"checkpointer", s.checkpointDB, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, err := tc.db.Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conn.Raw(func(any) error { return driver.ErrBadConn }); !errors.Is(err, driver.ErrBadConn) {
+				t.Fatalf("discard connection: %v", err)
+			}
+			want := map[string]int{"foreign_keys": 1, "synchronous": 2, "temp_store": 2, "busy_timeout": 5000, "wal_autocheckpoint": tc.pages}
+			if tc.db == s.db {
+				want["journal_size_limit"] = 0
+			}
+			for setting, value := range want {
+				var got int
+				if err := tc.db.QueryRow("PRAGMA " + setting).Scan(&got); err != nil || got != value {
+					t.Errorf("replacement %s=%d, err=%v, want %d", setting, got, err, value)
+				}
+			}
+		})
+	}
 }
 
 func TestCheckpointPragmasAndOpenFailure(t *testing.T) {
@@ -199,18 +265,14 @@ func TestCheckpointRunsByWALSizeAndAllowsWritesDuringCheckpoint(t *testing.T) {
 	_, br := session(t, s, 2)
 	recipient := br["agent"].(map[string]any)["name"].(string)
 
-	entered := make(chan struct{})
-	release := make(chan struct{})
+	s.stopCheckpointer()
+	if _, err := s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	before, entered, resume := pauseCheckpoint(t)
 	results := make(chan checkpointResult, 16)
-	var firstOnce sync.Once
 	installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, time.Hour, &checkpointHook{
-		before: func() error {
-			firstOnce.Do(func() {
-				close(entered)
-				<-release
-			})
-			return nil
-		},
+		before: before,
 		after: func(r checkpointResult) {
 			select {
 			case results <- r:
@@ -227,21 +289,12 @@ func TestCheckpointRunsByWALSizeAndAllowsWritesDuringCheckpoint(t *testing.T) {
 		idsMu.Unlock()
 	}
 
-	seq := 0
-	for {
-		seq++
-		recordID(sendPaddedMessage(t, s, a, recipient, seq))
-		select {
-		case <-entered:
-			goto inFlight
-		default:
-		}
-		if seq > 40 {
-			t.Fatal("WAL size trigger did not start background PASSIVE checkpoint")
-		}
+	recordID(sendPaddedMessage(t, s, a, recipient, 1))
+	if size := s.walSize(); size < 24<<10 {
+		t.Fatalf("first message did not reach WAL threshold: %d bytes", size)
 	}
+	waitCheckpoint(t, entered, "WAL size trigger")
 
-inFlight:
 	// While the checkpointer is paused inside its call (outside Store.mu), concurrent writers must not block.
 	var wg sync.WaitGroup
 	for w := range 4 {
@@ -254,10 +307,12 @@ inFlight:
 			}
 		}(w)
 	}
-	wg.Wait()
-	close(release)
+	writersDone := make(chan struct{})
+	go func() { wg.Wait(); close(writersDone) }()
+	waitCheckpoint(t, writersDone, "writes during PASSIVE")
+	resume()
 
-	res := <-results
+	res := waitCheckpoint(t, results, "first checkpoint result")
 	if res.err != nil || res.busy != 0 || res.checkpointed <= 0 {
 		t.Fatalf("unexpected first checkpoint result: %+v", res)
 	}
@@ -317,9 +372,7 @@ inFlight:
 		t.Fatal("background checkpointer did not catch up frames written during checkpoint")
 	}
 	call(t, s, "heartbeat", heartbeatReq(a))
-	if size := s.walSize(); size >= 24<<10 {
-		t.Fatalf("expected reset WAL to truncate below 24 KiB, got %d bytes", size)
-	}
+	requireWALReset(t, s)
 }
 
 func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
@@ -408,25 +461,15 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 		t.Fatal("checkpointer did not catch up after long reader closed")
 	}
 	call(t, s, "heartbeat", heartbeatReq(a))
-	if size := s.walSize(); size >= 24<<10 {
-		t.Fatalf("expected WAL to truncate below 24 KiB after reader release, got %d bytes", size)
-	}
+	requireWALReset(t, s)
 
 	// Sub-case B: a reader opens at the tail of an uncheckpointed WAL (taking WAL_READ_LOCK(1..4)),
 	// PASSIVE then backfills 100% of those frames (checkpointed == logged, so retryTimer stays off),
 	// and the next commit cannot reset -wal while the reader still holds its WAL read lock, arming
 	// the catch-up retry timer.
-	holdPassive := make(chan struct{})
-	passiveReady := make(chan struct{})
-	var holdOnce sync.Once
+	before, passiveReady, resume := pauseCheckpoint(t)
 	installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, 15*time.Millisecond, &checkpointHook{
-		before: func() error {
-			holdOnce.Do(func() {
-				close(passiveReady)
-				<-holdPassive
-			})
-			return nil
-		},
+		before: before,
 		after: func(r checkpointResult) {
 			if r.err == nil && r.logged > 0 && r.checkpointed == r.logged {
 				select {
@@ -437,17 +480,15 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 		},
 	})
 	drainFull()
-	for seq := 20; s.walSize() < 24<<10; seq++ {
-		sendPaddedMessage(t, s, a, recipient, seq)
-	}
-	<-passiveReady
+	sendPaddedMessage(t, s, a, recipient, 20)
+	waitCheckpoint(t, passiveReady, "checkpoint before blocked reset")
 	if _, err := readerConn.ExecContext(t.Context(), "BEGIN DEFERRED"); err != nil {
 		t.Fatal(err)
 	}
 	if err := readerConn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM Message").Scan(&snapshotCount); err != nil {
 		t.Fatal(err)
 	}
-	close(holdPassive)
+	resume()
 
 	var settled checkpointResult
 	select {
@@ -476,9 +517,50 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 	}
 resetReady:
 	call(t, s, "heartbeat", heartbeatReq(a))
-	if size := s.walSize(); size >= 24<<10 {
-		t.Fatalf("expected WAL to truncate below 24 KiB after catch-up, got %d bytes", size)
-	}
+	requireWALReset(t, s)
+}
+
+func TestCheckpointRetriesAfterMissingSize(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _, file := testStore(t)
+		a, _ := session(t, s, 1)
+		_, br := session(t, s, 2)
+		sendPaddedMessage(t, s, a, br["agent"].(map[string]any)["name"].(string), 1)
+		s.stopCheckpointer()
+		s.walPath = filepath.Join(t.TempDir(), "absent-wal")
+		if got := s.walSize(); got != 0 {
+			t.Fatalf("absent WAL size = %d, want 0", got)
+		}
+
+		// Fail the size check on the pending retry. With no further commits,
+		// only another timer can finish the interrupted checkpoint.
+		attempts := 0
+		const retry = time.Second
+		installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, retry, &checkpointHook{
+			before: func() error {
+				attempts++
+				if attempts == 1 {
+					return errors.New("transient checkpoint failure")
+				}
+				return nil
+			},
+		})
+		synctest.Wait()
+		s.walPath = "\x00"
+		time.Sleep(retry)
+		synctest.Wait()
+		if attempts != 1 {
+			t.Fatalf("attempts while WAL size unknown = %d, want 1", attempts)
+		}
+		s.walPath = file + "-wal"
+		time.Sleep(retry)
+		synctest.Wait()
+		if attempts != 2 {
+			t.Fatalf("attempts after WAL became readable = %d, want 2", attempts)
+		}
+		call(t, s, "heartbeat", heartbeatReq(a))
+		requireWALReset(t, s)
+	})
 }
 
 func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
@@ -487,7 +569,7 @@ func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
 	_, br := session(t, s, 2)
 	recipient := br["agent"].(map[string]any)["name"].(string)
 
-	// Pin an early snapshot so a separate FULL checkpoint holds WAL_CKPT_LOCK in its busy handler.
+	// Pin an early snapshot so RESTART holds WAL_CKPT_LOCK in its busy handler.
 	sendPaddedMessage(t, s, a, recipient, 1)
 	readerConn, err := s.readDB.Conn(t.Context())
 	if err != nil {
@@ -503,27 +585,30 @@ func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
 	}
 
 	s.stopCheckpointer()
-	for seq := 2; s.walSize() < 24<<10; seq++ {
-		sendPaddedMessage(t, s, a, recipient, seq)
-	}
+	// Ensure any PASSIVE that beats RESTART to the lock is partial and retries.
+	sendPaddedMessage(t, s, a, recipient, 2)
 
 	contender, err := openSQLite("sqlite", sqlitefile.URI(file), 1, "PRAGMA busy_timeout=2000", "PRAGMA temp_store=MEMORY")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = contender.Close() }()
-	contenderCtx, cancelContender := context.WithCancel(t.Context())
+	contenderCtx, cancelContender := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancelContender()
-	contenderStarted := make(chan struct{})
 	contenderDone := make(chan string, 1)
 	go func() {
-		close(contenderStarted)
-		var b, l, c int
-		qErr := contender.QueryRowContext(contenderCtx, "PRAGMA wal_checkpoint(RESTART)").Scan(&b, &l, &c)
-		contenderDone <- fmt.Sprintf("busy=%d log=%d ckpt=%d err=%v", b, l, c, qErr)
+		for {
+			var b, l, c int
+			qErr := contender.QueryRowContext(contenderCtx, "PRAGMA wal_checkpoint(RESTART)").Scan(&b, &l, &c)
+			if qErr == nil && b == 1 && l == -1 && c == -1 {
+				// PASSIVE got the checkpoint lock first. RESTART does not
+				// invoke the busy handler for this particular lock.
+				continue
+			}
+			contenderDone <- fmt.Sprintf("busy=%d log=%d ckpt=%d err=%v", b, l, c, qErr)
+			return
+		}
 	}()
-	<-contenderStarted
-	time.Sleep(15 * time.Millisecond)
 
 	busyCh := make(chan checkpointResult, 4)
 	fullCh := make(chan checkpointResult, 8)
@@ -555,10 +640,10 @@ func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
 	}
 
 	cancelContender()
-	<-contenderDone
 	if _, err := readerConn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
+	waitCheckpoint(t, contenderDone, "RESTART to finish")
 
 	// With no new writes, the scheduled retry must recover from (1,-1,-1) and finish the checkpoint.
 	select {
@@ -567,9 +652,7 @@ func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
 		t.Fatal("checkpointer did not retry after PASSIVE returned busy=1")
 	}
 	call(t, s, "heartbeat", heartbeatReq(a))
-	if size := s.walSize(); size >= 24<<10 {
-		t.Fatalf("expected WAL to truncate below 24 KiB after busy recovery, got %d bytes", size)
-	}
+	requireWALReset(t, s)
 }
 
 func TestCheckpointSafetyNetBoundsWALWhenWorkerFails(t *testing.T) {
@@ -580,10 +663,13 @@ func TestCheckpointSafetyNetBoundsWALWhenWorkerFails(t *testing.T) {
 
 	errWorkerBroken := errors.New("injected passive checkpoint failure")
 	var failures atomic.Int32
+	retried := make(chan struct{})
 	// Worker tries at 16 KiB and fails; writer safety net is set to 32 pages (~131 KiB).
 	installCheckpointHook(t, s, file, 16<<10, 32, 5*time.Millisecond, &checkpointHook{
 		before: func() error {
-			failures.Add(1)
+			if failures.Add(1) == 2 {
+				close(retried)
+			}
 			return errWorkerBroken
 		},
 	})
@@ -593,11 +679,10 @@ func TestCheckpointSafetyNetBoundsWALWhenWorkerFails(t *testing.T) {
 	const totalMessages = 80 // >1.5 MiB of dirty B-tree + FTS5 page writes across 80 transactions
 	for seq := 1; seq <= totalMessages; seq++ {
 		sendPaddedMessage(t, s, a, recipient, seq)
-		if seq == 20 {
-			// Let the retry timer fire at least once while the worker is failing.
-			time.Sleep(15 * time.Millisecond)
-		}
 		sz := s.walSize()
+		if sz < 0 {
+			t.Fatal("cannot read WAL size")
+		}
 		if sz < prevWAL {
 			resets++
 		}
@@ -606,9 +691,7 @@ func TestCheckpointSafetyNetBoundsWALWhenWorkerFails(t *testing.T) {
 			maxWAL = sz
 		}
 	}
-	if failures.Load() < 2 {
-		t.Fatalf("expected failing worker to attempt multiple checkpoints, got %d", failures.Load())
-	}
+	waitCheckpoint(t, retried, "worker retry after failure")
 	if resets < 3 || maxWAL > 400<<10 {
 		t.Fatalf("writer safety-net autocheckpoint did not bound WAL growth: resets=%d, maxWAL=%d bytes", resets, maxWAL)
 	}
@@ -631,51 +714,57 @@ func TestCheckpointCloseWaitsForInFlightWorker(t *testing.T) {
 	_, br := session(t, s, 2)
 	recipient := br["agent"].(map[string]any)["name"].(string)
 
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
+	before, entered, resume := pauseCheckpoint(t)
+	var passes atomic.Int32
 	installCheckpointHook(t, s, file, 16<<10, writerSafetyAutocheckpointPages, time.Hour, &checkpointHook{
 		before: func() error {
-			once.Do(func() {
-				close(entered)
-				<-release
-			})
-			return nil
+			passes.Add(1)
+			return before()
 		},
 	})
 
-	written := 0
-	for {
-		written++
-		sendPaddedMessage(t, s, a, recipient, written)
-		select {
-		case <-entered:
-			goto closing
-		default:
-		}
-		if written > 30 {
-			t.Fatal("checkpoint worker did not start")
-		}
+	sendPaddedMessage(t, s, a, recipient, 1)
+	waitCheckpoint(t, entered, "first checkpoint")
+	// This write queues another wake and grows the WAL during the first pass.
+	// Without cancellation a successful first pass would start a catch-up.
+	size := s.walSize()
+	sendPaddedMessage(t, s, a, recipient, 2)
+	if s.walSize() <= size {
+		t.Fatal("WAL did not grow during checkpoint")
 	}
 
-closing:
+	held := holdConsoleRead(s)
+	defer held.finish()
+	held.waitEntered(t)
+	stopped := make(chan struct{})
+	cancel := s.stopCheckpoint
+	s.stopCheckpoint = sync.OnceFunc(func() { cancel(); close(stopped) })
 	closeDone := make(chan error, 1)
 	go func() {
 		closeDone <- s.Close()
+		close(closeDone)
 	}()
-	select {
-	case err := <-closeDone:
-		t.Fatalf("Close returned (%v) before in-flight checkpoint worker finished", err)
-	case <-time.After(25 * time.Millisecond):
+	defer func() {
+		resume()
+		held.finish()
+		waitCheckpoint(t, closeDone, "Close cleanup")
+	}()
+	waitCheckpoint(t, stopped, "worker cancellation")
+	waitCheckpoint(t, held.sawCancel, "read cancellation during PASSIVE")
+	if err := s.readTransact(t.Context(), func(*transaction) error { return nil }); !errors.Is(err, errStoreClosed) {
+		t.Fatalf("new read admitted during shutdown: %v", err)
 	}
-	close(release)
-	select {
-	case err := <-closeDone:
-		if err != nil {
-			t.Fatalf("Close failed after checkpoint worker finished: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("Close did not finish after checkpoint worker completed")
+	held.finish()
+	if err := waitCheckpoint(t, held.done, "console read"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("read returned %v", err)
+	}
+	assertCloseStillWaiting(t, closeDone)
+	resume()
+	if err := waitCheckpoint(t, closeDone, "Close after PASSIVE"); err != nil {
+		t.Fatal(err)
+	}
+	if got := passes.Load(); got != 1 {
+		t.Fatalf("shutdown ran %d PASSIVE calls, want only the in-flight call", got)
 	}
 
 	// Because Close waited for the worker and closed all handles before unlocking, MarkRestored succeeds at once.
@@ -690,8 +779,8 @@ closing:
 	if !reopened.Restored() {
 		t.Fatal("expected Restored() == true after MarkRestored")
 	}
-	if got := rowCount(t, reopened, "SELECT COUNT(*) FROM Message"); got != written {
-		t.Fatalf("messages=%d after shutdown during checkpoint, want %d", got, written)
+	if got := rowCount(t, reopened, "SELECT COUNT(*) FROM Message"); got != 2 {
+		t.Fatalf("messages=%d after shutdown during checkpoint, want 2", got)
 	}
 }
 
@@ -770,7 +859,7 @@ func runAbruptCheckpointChild() {
 			}
 		},
 	}})
-	ckptDB, err := openSQLite(name, sqlitefile.URI(file), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY", "PRAGMA wal_autocheckpoint=0")
+	ckptDB, err := openWALPool(name, file, 0)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ckpt open:", err)
 		os.Exit(2)

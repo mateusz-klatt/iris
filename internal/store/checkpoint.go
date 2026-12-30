@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 )
@@ -11,8 +12,8 @@ const (
 	// roughly SQLite's 1,000-page mark (~4 MiB), outside Store.mu (#974).
 	defaultCheckpointWALBytes = 4 << 20
 	// writerSafetyAutocheckpointPages keeps SQLite's synchronous automatic checkpoint on the
-	// writer connection at a 4x higher ceiling (~16 MiB) so the WAL cannot grow without bound
-	// if the background worker fails or falls behind.
+	// writer connection at a higher threshold (~16 MiB) if the worker falls behind.
+	// A pinned read snapshot can still prevent progress beyond that threshold.
 	writerSafetyAutocheckpointPages = 4000
 	// defaultCheckpointRetry bounds how soon the worker rechecks after a partial checkpoint
 	// or a transient checkpoint failure.
@@ -47,14 +48,22 @@ func (s *Store) wakeCheckpointer() {
 }
 
 func (s *Store) walSize() int64 {
-	var size int64
-	if info, err := os.Stat(s.walPath); err == nil {
-		size = info.Size()
+	info, err := os.Stat(s.walPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
 	}
-	return size
+	if err != nil {
+		return -1 // A failed observation must not be mistaken for a reset.
+	}
+	return info.Size()
 }
 
-func (s *Store) passiveCheckpoint() (busy, logged, checkpointed int, err error) {
+func (s *Store) passiveCheckpoint(ctx context.Context) (busy, logged, checkpointed int, err error) {
+	// A wake can win the select alongside cancellation. Check admission
+	// for each pass, then let SQLite finish a sync already in progress.
+	if err = ctx.Err(); err != nil {
+		return
+	}
 	err = s.checkpointDB.QueryRowContext(context.Background(), "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logged, &checkpointed)
 	return busy, logged, checkpointed, err
 }
@@ -76,8 +85,14 @@ func (s *Store) runCheckpointer(ctx context.Context) {
 		}
 	}
 	defer stopTimer()
+	scheduleRetry := func() {
+		if retryCh == nil {
+			retryTimer = time.NewTimer(s.checkpointRetry)
+			retryCh = retryTimer.C
+		}
+	}
 
-	for {
+	for ctx.Err() == nil {
 		timerFired := false
 		select {
 		case <-ctx.Done():
@@ -89,6 +104,10 @@ func (s *Store) runCheckpointer(ctx context.Context) {
 			timerFired = true
 		}
 		size := s.walSize()
+		if size < 0 {
+			scheduleRetry()
+			continue
+		}
 		if size < lastSize {
 			nextPromptBytes = s.checkpointWALBytes
 			needsCatchup = false
@@ -99,30 +118,28 @@ func (s *Store) runCheckpointer(ctx context.Context) {
 		lastSize = size
 
 		if size < nextPromptBytes && (!timerFired || !needsCatchup) {
-			if needsCatchup && retryCh == nil {
-				retryTimer = time.NewTimer(s.checkpointRetry)
-				retryCh = retryTimer.C
+			if needsCatchup {
+				scheduleRetry()
 			}
 			continue
 		}
 
 		stopTimer()
-		busy, logged, checkpointed, err := s.passiveCheckpoint()
+		busy, logged, checkpointed, err := s.passiveCheckpoint(ctx)
 		sizeAfter := s.walSize()
 		// When no reader or competing checkpointer blocked PASSIVE, but concurrent writes appended
 		// a short tail while main.db synced, one bounded catch-up pass lets the next commit reset
 		// the WAL early.
 		if err == nil && busy == 0 && logged > 0 && checkpointed == logged && sizeAfter > size {
 			size = sizeAfter
-			busy, logged, checkpointed, err = s.passiveCheckpoint()
+			busy, logged, checkpointed, err = s.passiveCheckpoint(ctx)
 			sizeAfter = s.walSize()
 		}
 		lastSize = max(size, sizeAfter)
 		nextPromptBytes = lastSize + s.checkpointWALBytes
-		needsCatchup = err != nil || busy != 0 || logged < 0 || checkpointed < logged || sizeAfter > size
+		needsCatchup = err != nil || busy != 0 || logged < 0 || checkpointed < logged || sizeAfter < 0 || sizeAfter > size
 		if needsCatchup {
-			retryTimer = time.NewTimer(s.checkpointRetry)
-			retryCh = retryTimer.C
+			scheduleRetry()
 		}
 	}
 }

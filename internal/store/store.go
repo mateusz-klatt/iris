@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -481,7 +482,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		unlockDatabase(lock)
 		return nil, err
 	}
-	db, err := openSQLite(driverName, sqlitefile.URI(abs), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY", fmt.Sprintf("PRAGMA wal_autocheckpoint=%d", writerSafetyAutocheckpointPages), "PRAGMA journal_size_limit=0")
+	db, err := openWALPool(driverName, abs, writerSafetyAutocheckpointPages)
 	if err != nil {
 		unlockDatabase(lock)
 		return nil, err
@@ -634,7 +635,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		_ = s.Close()
 		return nil, err
 	}
-	s.checkpointDB, err = openSQLite(driverName, sqlitefile.URI(abs), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY", "PRAGMA wal_autocheckpoint=0")
+	s.checkpointDB, err = openWALPool(driverName, abs, 0)
 	if err != nil {
 		_ = s.Close()
 		return nil, err
@@ -643,6 +644,24 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	s.setRepositorySearchReads(true)
 	return s, nil
 }
+
+// The pool can replace its single connection. Like readOnlyDSN, carry the
+// settings in the URI for every open and check them eagerly at startup.
+func openWALPool(driverName, abs string, autoPages int) (*sql.DB, error) {
+	settings := []string{
+		"foreign_keys=ON", "synchronous=FULL", "busy_timeout=5000", "temp_store=MEMORY",
+		fmt.Sprintf("wal_autocheckpoint=%d", autoPages),
+	}
+	if autoPages > 0 {
+		settings = append(settings, "journal_size_limit=0")
+	}
+	dsn := sqlitefile.URI(abs) + "?" + url.Values{"_pragma": settings}.Encode()
+	for i := range settings {
+		settings[i] = "PRAGMA " + settings[i]
+	}
+	return openSQLite(driverName, dsn, 1, settings...)
+}
+
 func readOnlyDSN(abs string) string {
 	return sqlitefile.URI(abs) + "?_pragma=foreign_keys(ON)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 }
@@ -799,10 +818,6 @@ func checkStartupSchema(ctx context.Context, db *sql.DB) error {
 var errStoreClosed = errors.New("store closed")
 
 func (s *Store) Close() error {
-	s.storeTokenUses(context.Background())
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.stopCheckpointer()
 	// Admit no further console read, then cancel the ones already in readTransact.
 	// The flag and the WaitGroup share readMu, so a read cannot pass the gate
 	// after Close has decided to wait and then be missed by that wait.
@@ -813,6 +828,12 @@ func (s *Store) Close() error {
 	if s.stopReads != nil {
 		s.stopReads()
 	}
+	// Both a pending writer and an in-flight PASSIVE can take time. Close
+	// the read gate and cancel snapshots before waiting for either.
+	s.storeTokenUses(context.Background())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopCheckpointer()
 	// sql.DB.Close does not wait for a Conn readTransact has checked out, and
 	// those reads do not hold Store.mu. Wait while still holding mu, so no writer
 	// begins, then close the pools and only then drop the database lock.
