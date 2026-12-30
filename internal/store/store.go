@@ -226,7 +226,7 @@ type Store struct {
 	readDB                   *sql.DB
 	authDB                   *sql.DB // checks bearer tokens, apart from the console's reads
 	checkpointDB             *sql.DB // runs PASSIVE WAL checkpoints outside Store.mu
-	walPath                  string
+	walSize                  func() int64
 	checkpointWALBytes       int64
 	checkpointRetry          time.Duration
 	checkpointWake           chan struct{}
@@ -640,7 +640,9 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		_ = s.Close()
 		return nil, err
 	}
-	s.startCheckpointer(abs + "-wal")
+	walPath := abs + "-wal"
+	s.walSize = func() int64 { return walFileSize(walPath) }
+	s.startCheckpointer()
 	s.setRepositorySearchReads(true)
 	return s, nil
 }

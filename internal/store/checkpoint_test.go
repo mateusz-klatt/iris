@@ -109,7 +109,7 @@ func installCheckpointHook(t *testing.T, s *Store, file string, walBytes int64, 
 	s.checkpointDB = ckptDB
 	s.checkpointWALBytes = walBytes
 	s.checkpointRetry = retry
-	s.startCheckpointer(file + "-wal")
+	s.startCheckpointer()
 }
 
 type failCheckpointOpenDriver struct {
@@ -527,36 +527,42 @@ func TestCheckpointRetriesAfterMissingSize(t *testing.T) {
 		_, br := session(t, s, 2)
 		sendPaddedMessage(t, s, a, br["agent"].(map[string]any)["name"].(string), 1)
 		s.stopCheckpointer()
-		s.walPath = filepath.Join(t.TempDir(), "absent-wal")
-		if got := s.walSize(); got != 0 {
+		if got := walFileSize(filepath.Join(t.TempDir(), "absent-wal")); got != 0 {
 			t.Fatalf("absent WAL size = %d, want 0", got)
 		}
 
 		// Fail the size check on the pending retry. With no further commits,
 		// only another timer can finish the interrupted checkpoint.
-		attempts := 0
+		var failNext atomic.Bool
+		size := s.walSize
+		s.walSize = func() int64 {
+			if failNext.Swap(false) {
+				return walFileSize("\x00")
+			}
+			return size()
+		}
+		var attempts atomic.Int32
 		const retry = time.Second
 		installCheckpointHook(t, s, file, 24<<10, writerSafetyAutocheckpointPages, retry, &checkpointHook{
 			before: func() error {
-				attempts++
-				if attempts == 1 {
+				if attempts.Add(1) == 1 {
 					return errors.New("transient checkpoint failure")
 				}
 				return nil
 			},
 		})
 		synctest.Wait()
-		s.walPath = "\x00"
-		time.Sleep(retry)
-		synctest.Wait()
-		if attempts != 1 {
-			t.Fatalf("attempts while WAL size unknown = %d, want 1", attempts)
+		failNext.Store(true)
+		synctest.Sleep(retry)
+		if failNext.Load() {
+			t.Fatal("retry did not check the WAL size")
 		}
-		s.walPath = file + "-wal"
-		time.Sleep(retry)
-		synctest.Wait()
-		if attempts != 2 {
-			t.Fatalf("attempts after WAL became readable = %d, want 2", attempts)
+		if got := attempts.Load(); got != 1 {
+			t.Fatalf("attempts while WAL size unknown = %d, want 1", got)
+		}
+		synctest.Sleep(retry)
+		if got := attempts.Load(); got != 2 {
+			t.Fatalf("attempts after WAL became readable = %d, want 2", got)
 		}
 		call(t, s, "heartbeat", heartbeatReq(a))
 		requireWALReset(t, s)
@@ -747,7 +753,9 @@ func TestCheckpointCloseWaitsForInFlightWorker(t *testing.T) {
 	defer func() {
 		resume()
 		held.finish()
-		waitCheckpoint(t, closeDone, "Close cleanup")
+		if err := waitCheckpoint(t, closeDone, "Close cleanup"); err != nil {
+			t.Errorf("Close during cleanup: %v", err)
+		}
 	}()
 	waitCheckpoint(t, stopped, "worker cancellation")
 	waitCheckpoint(t, held.sawCancel, "read cancellation during PASSIVE")
@@ -867,7 +875,7 @@ func runAbruptCheckpointChild() {
 	s.checkpointDB = ckptDB
 	s.checkpointWALBytes = 20 << 10
 	s.checkpointRetry = 2 * time.Millisecond
-	s.startCheckpointer(file + "-wal")
+	s.startCheckpointer()
 
 	regA, err := s.Call(context.Background(), "sessions", Request{
 		Client: "codex", Host: "host", Cwd: "/repo/a", Worktree: "/repo/a",

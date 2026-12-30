@@ -20,9 +20,8 @@ const (
 	defaultCheckpointRetry = time.Second
 )
 
-func (s *Store) startCheckpointer(walPath string) {
+func (s *Store) startCheckpointer() {
 	ctx, cancel := context.WithCancel(context.Background())
-	s.walPath = walPath
 	s.checkpointWake = make(chan struct{}, 1)
 	s.stopCheckpoint = cancel
 	s.checkpointDone = make(chan struct{})
@@ -47,8 +46,8 @@ func (s *Store) wakeCheckpointer() {
 	}
 }
 
-func (s *Store) walSize() int64 {
-	info, err := os.Stat(s.walPath)
+func walFileSize(path string) int64 {
+	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0
 	}
