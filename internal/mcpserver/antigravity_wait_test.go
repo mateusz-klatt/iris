@@ -1402,7 +1402,7 @@ func TestAntigravityWaitIgnoresNonRootConversation(t *testing.T) {
 		Timeout:   time.Second,
 	})
 	rootCanceled := false
-	w.activate(func() { rootCanceled = true })
+	w.activate(func() { rootCanceled = true }, hook.AntigravityWaiterOwner{})
 
 	raw, err := w.Wait(t.Context(), nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-sub"})
 	if err != nil {
@@ -1601,7 +1601,7 @@ func TestAntigravityWaitDoesNotCancelAcceptedReplacementAfterRootChange(t *testi
 	releaseOnce = sync.Once{}
 	var prevCanceled atomic.Int32
 	a2Done := make(chan map[string]any, 1)
-	w.activate(func() { prevCanceled.Add(1) })
+	w.activate(func() { prevCanceled.Add(1) }, hook.AntigravityWaiterOwner{})
 	go func() {
 		raw, err := w.Wait(t.Context(), nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-a"})
 		if err != nil {
@@ -1757,11 +1757,211 @@ func TestAntigravityWaitQueuedCancellationPreservesIncumbent(t *testing.T) {
 		t.Fatal("incumbent A did not wake on mail")
 	}
 
-	// Cancellation arriving during publish must exit at the loop-top check without entering ResolveCall.
+	// Cancellation arriving during publish must clear its waiter record and exit before activation without entering ResolveCall.
 	ctxC, cancelC := context.WithCancel(t.Context())
 	cancelOnPub = cancelC
 	if _, err := w.Wait(ctxC, nil, "", mcp.Meta{"antigravity.google/conversation_id": "conv-q"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("post-publish canceled C err = %v, want context.Canceled", err)
+	}
+	if convC, ok := hook.ReadAntigravityConvState(configDir, "conv-q"); !ok || convC.Waiter != nil {
+		t.Fatalf("conv-q after idle canceled C = %+v, ok=%v; want nil waiter", convC, ok)
+	}
+}
+
+func TestAntigravityWaitCanceledOrFailedReplacementPreservesRunningWait(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.WriteFile(hook.AntigravityWakePath(configDir), []byte("mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	anc := proc.Ancestor{PID: 570, StartMS: 5700, Name: "agy"}
+	lookup := func(pid int) (proc.Snapshot, bool) {
+		switch pid {
+		case 570:
+			return proc.Snapshot{PID: 570, StartMS: 5700}, true
+		case 580:
+			return proc.Snapshot{PID: 580, StartMS: 5800}, true
+		default:
+			return proc.Snapshot{}, false
+		}
+	}
+
+	wsReady := make(chan struct{}, 2)
+	frameCh := make(chan string, 2)
+	var hasMail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-inc","generation":1,"repository_id":"rp-1"}`))
+		case "/v1/heartbeat":
+			_, _ = w.Write([]byte(`{"execution_id":"ex-inc","generation":1}`))
+		case "/v1/events":
+			var id any
+			unread := 0
+			if hasMail.Load() {
+				id = map[string]any{"stream": "st-inc", "cursor": 3}
+				unread = 1
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stream":     "st-inc",
+				"high_water": 3,
+				"attention":  map[string]any{"unread": unread, "available": 0, "high_water": 3, "identity": id},
+			})
+		case "/v1/watch":
+			c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.CloseNow() }()
+			select {
+			case wsReady <- struct{}{}:
+			default:
+			}
+			for {
+				select {
+				case <-req.Context().Done():
+					return
+				case f := <-frameCh:
+					_ = c.Write(req.Context(), websocket.MessageText, []byte(f))
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	origPublish := publishAntigravityWaiter
+	t.Cleanup(func() { publishAntigravityWaiter = origPublish })
+	origClaim := claimAntigravityWaitWake
+	t.Cleanup(func() { claimAntigravityWaitWake = origClaim })
+
+	var (
+		claimCount    atomic.Int32
+		claimedWaitMu sync.Mutex
+		claimedWaitID string
+	)
+	claimAntigravityWaitWake = func(dir string, owner hook.AntigravityWaiterOwner, stream string, cur, hw int64, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		claimed, err := origClaim(dir, owner, stream, cur, hw, l)
+		if err == nil && claimed {
+			claimCount.Add(1)
+			claimedWaitMu.Lock()
+			claimedWaitID = owner.WaitID
+			claimedWaitMu.Unlock()
+		}
+		return claimed, err
+	}
+
+	newRes := func() *binding.Resolver {
+		r := testResolver(srv.URL, srv.Client())
+		r.Ancestor = func() (proc.Ancestor, error) { return anc, nil }
+		return r
+	}
+	w := newAntigravityWaiter(AntigravityWaitConfig{
+		ConfigDir:     configDir,
+		Ancestor:      func() (proc.Ancestor, error) { return anc, nil },
+		Lookup:        lookup,
+		SelfPID:       func() int { return 580 },
+		Timeout:       5 * time.Second,
+		CheckInterval: 15 * time.Millisecond,
+		BackoffBase:   5 * time.Millisecond,
+		BackoffMax:    20 * time.Millisecond,
+	})
+	meta := mcp.Meta{"antigravity.google/conversation_id": "conv-inc"}
+
+	aDone := make(chan map[string]any, 1)
+	aErr := make(chan error, 1)
+	go func() {
+		raw, err := w.Wait(t.Context(), newRes(), "", meta)
+		if err != nil {
+			aErr <- err
+			return
+		}
+		aDone <- raw.(map[string]any)
+	}()
+	select {
+	case <-wsReady:
+	case err := <-aErr:
+		t.Fatalf("incumbent A failed before websocket ready: %v", err)
+	case res := <-aDone:
+		t.Fatalf("incumbent A exited before websocket ready: %+v", res)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for incumbent A websocket")
+	}
+
+	convBefore, ok := hook.ReadAntigravityConvState(configDir, "conv-inc")
+	if !ok || convBefore.Waiter == nil || convBefore.Waiter.WaitID == "" {
+		t.Fatalf("incumbent A conv state = %+v, ok=%v", convBefore, ok)
+	}
+	incumbentWaitID := convBefore.Waiter.WaitID
+
+	// 1. Replacement B cancels during publish: B returns context.Canceled, A stays active and owns conv-inc.
+	ctxB, cancelB := context.WithCancel(t.Context())
+	publishAntigravityWaiter = func(dir string, owner hook.AntigravityWaiterOwner, l func(int) (proc.Snapshot, bool)) (bool, error) {
+		already, err := origPublish(dir, owner, l)
+		cancelB()
+		return already, err
+	}
+	if _, err := w.Wait(ctxB, nil, "", meta); !errors.Is(err, context.Canceled) {
+		t.Fatalf("mid-publish canceled B err = %v, want context.Canceled", err)
+	}
+	select {
+	case err := <-aErr:
+		t.Fatalf("incumbent A failed after canceled B: %v", err)
+	case res := <-aDone:
+		t.Fatalf("incumbent A stopped early after canceled B: %+v", res)
+	default:
+	}
+	convAfterCancel, ok := hook.ReadAntigravityConvState(configDir, "conv-inc")
+	if !ok || convAfterCancel.Waiter == nil || convAfterCancel.Waiter.WaitID != incumbentWaitID {
+		t.Fatalf("conv-inc after canceled B = %+v, ok=%v; want incumbent WaitID=%q", convAfterCancel, ok, incumbentWaitID)
+	}
+	if helpers, err := hook.InspectAntigravityHelpers(configDir, lookup); err != nil || len(helpers) != 1 || helpers[0].WaiterStatus != "waiting" || helpers[0].WaiterPID != 580 {
+		t.Fatalf("helpers after canceled B = %+v, err=%v; want waiting PID 580", helpers, err)
+	}
+
+	// 2. Replacement C fails to publish: C returns the publish error, A stays active and owns conv-inc.
+	pubErr := errors.New("proc rename failed")
+	publishAntigravityWaiter = func(string, hook.AntigravityWaiterOwner, func(int) (proc.Snapshot, bool)) (bool, error) {
+		return false, pubErr
+	}
+	if _, err := w.Wait(t.Context(), nil, "", meta); !errors.Is(err, pubErr) {
+		t.Fatalf("failed-publish C err = %v, want %v", err, pubErr)
+	}
+	select {
+	case err := <-aErr:
+		t.Fatalf("incumbent A failed after failed C: %v", err)
+	case res := <-aDone:
+		t.Fatalf("incumbent A stopped early after failed C: %+v", res)
+	default:
+	}
+	convAfterFail, ok := hook.ReadAntigravityConvState(configDir, "conv-inc")
+	if !ok || convAfterFail.Waiter == nil || convAfterFail.Waiter.WaitID != incumbentWaitID {
+		t.Fatalf("conv-inc after failed C = %+v, ok=%v; want incumbent WaitID=%q", convAfterFail, ok, incumbentWaitID)
+	}
+	if helpers, err := hook.InspectAntigravityHelpers(configDir, lookup); err != nil || len(helpers) != 1 || helpers[0].WaiterStatus != "waiting" || helpers[0].WaiterPID != 580 {
+		t.Fatalf("helpers after failed C = %+v, err=%v; want waiting PID 580", helpers, err)
+	}
+
+	// 3. Inject one attention event: running incumbent A claims it exactly once.
+	publishAntigravityWaiter = origPublish
+	hasMail.Store(true)
+	frameCh <- `{"stream":"st-inc","cursor":3,"kind":"inbox_changed"}`
+	select {
+	case err := <-aErr:
+		t.Fatalf("incumbent A wake error: %v", err)
+	case aRes := <-aDone:
+		if aRes["attention"] != true {
+			t.Fatalf("incumbent A = %+v, want attention=true", aRes)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("incumbent A did not wake on mail")
+	}
+	if got := claimCount.Load(); got != 1 {
+		t.Fatalf("claimCount = %d, want 1", got)
+	}
+	claimedWaitMu.Lock()
+	gotWaitID := claimedWaitID
+	claimedWaitMu.Unlock()
+	if gotWaitID != incumbentWaitID {
+		t.Fatalf("claimed WaitID = %q, want incumbent %q", gotWaitID, incumbentWaitID)
 	}
 }
 

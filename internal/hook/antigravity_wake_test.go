@@ -2815,3 +2815,186 @@ func TestAntigravityMCPWakeStopLifecycleOwnershipAndDoctorState(t *testing.T) {
 		t.Fatalf("expected 2 Stop failures recorded in hook-failures.log, got %q (err=%v)", failuresRaw, err)
 	}
 }
+
+func TestPublishAntigravityWaiterRollsBackOnSecondWriteFailure(t *testing.T) {
+	configDir := t.TempDir()
+	helperDir := filepath.Join(configDir, antigravityHelperDirName)
+	procs := map[int]proc.Snapshot{
+		200: {PID: 200, StartMS: 2000},
+		201: {PID: 201, StartMS: 2001},
+		300: {PID: 300, StartMS: 3000},
+	}
+	lookup := func(pid int) (proc.Snapshot, bool) {
+		snap, ok := procs[pid]
+		return snap, ok
+	}
+
+	// Seed an existing conversation record and publish the running incumbent A.
+	ownerA := AntigravityWaiterOwner{
+		AgyPID:     200,
+		AgyStartMS: 2000,
+		MCPPID:     300,
+		MCPStartMS: 3000,
+		SessionID:  "conv-rb",
+		WaitID:     "w-incumbent",
+	}
+	if already, err := PublishAntigravityWaiter(configDir, ownerA, lookup); err != nil || already {
+		t.Fatalf("seed PublishAntigravityWaiter(A) = %v, %v", already, err)
+	}
+	convPath := antigravityConvFile(helperDir, ownerA.SessionID)
+	seededConv, err := readAntigravityConvFile(convPath)
+	if err != nil {
+		t.Fatalf("read seeded conv: %v", err)
+	}
+	seededConv.TranscriptPath = "/tmp/conv-rb.jsonl"
+	if err := writeAntigravityJSON(helperDir, convPath, seededConv); err != nil {
+		t.Fatalf("write seeded conv metadata: %v", err)
+	}
+
+	origRename := renameAntigravityStateFile
+	t.Cleanup(func() { renameAntigravityStateFile = origRename })
+
+	procErr := errors.New("proc rename failed")
+	procTarget := antigravityProcFile(helperDir, ownerA.AgyPID, ownerA.AgyStartMS)
+	renameAntigravityStateFile = func(src, dst string) error {
+		if dst == procTarget {
+			return procErr
+		}
+		return os.Rename(src, dst)
+	}
+
+	// Replacement B writes conv-rb first, then fails the proc rename; conv-rb must roll back to A.
+	ownerB := AntigravityWaiterOwner{
+		AgyPID:     200,
+		AgyStartMS: 2000,
+		MCPPID:     300,
+		MCPStartMS: 3000,
+		SessionID:  "conv-rb",
+		WaitID:     "w-replacement",
+	}
+	if already, err := PublishAntigravityWaiter(configDir, ownerB, lookup); !errors.Is(err, procErr) || already {
+		t.Fatalf("PublishAntigravityWaiter(B) = %v, %v; want false, %v", already, err, procErr)
+	}
+	renameAntigravityStateFile = origRename
+
+	convAfter, ok := ReadAntigravityConvState(configDir, ownerA.SessionID)
+	if !ok || convAfter.Waiter == nil || convAfter.Waiter.WaitID != ownerA.WaitID || convAfter.TranscriptPath != "/tmp/conv-rb.jsonl" {
+		t.Fatalf("conv-rb after second-write rollback = %+v, ok=%v; want incumbent WaitID=%q and preserved transcript path", convAfter, ok, ownerA.WaitID)
+	}
+	procAfter := readAntigravityProcState(helperDir, ownerA.AgyPID, ownerA.AgyStartMS)
+	if procAfter.Waiter == nil || procAfter.Waiter.WaitID != ownerA.WaitID {
+		t.Fatalf("proc state after second-write rollback = %+v; want incumbent WaitID=%q", procAfter.Waiter, ownerA.WaitID)
+	}
+
+	// Running incumbent A must still claim the next attention event exactly once.
+	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerA, "st-rb", 1, 1, lookup); err != nil || !claimed {
+		t.Fatalf("incumbent ClaimAntigravityWaitWake #1 = %v, %v; want true, nil", claimed, err)
+	}
+	if claimed, err := ClaimAntigravityWaitWake(configDir, ownerA, "st-rb", 1, 1, lookup); err != nil || claimed {
+		t.Fatalf("incumbent ClaimAntigravityWaitWake #2 = %v, %v; want false, nil", claimed, err)
+	}
+
+	// When no prior conv record existed, a second-write failure must remove the newly written conv file.
+	procNewTarget := antigravityProcFile(helperDir, 201, 2001)
+	renameAntigravityStateFile = func(src, dst string) error {
+		if dst == procNewTarget {
+			return procErr
+		}
+		return os.Rename(src, dst)
+	}
+	ownerNew := AntigravityWaiterOwner{
+		AgyPID:     201,
+		AgyStartMS: 2001,
+		MCPPID:     300,
+		MCPStartMS: 3000,
+		SessionID:  "conv-rb-new",
+		WaitID:     "w-new",
+	}
+	if already, err := PublishAntigravityWaiter(configDir, ownerNew, lookup); !errors.Is(err, procErr) || already {
+		t.Fatalf("PublishAntigravityWaiter(new) = %v, %v; want false, %v", already, err, procErr)
+	}
+	renameAntigravityStateFile = origRename
+	if _, ok := ReadAntigravityConvState(configDir, ownerNew.SessionID); ok {
+		t.Fatalf("conv-rb-new should have been removed after second-write failure")
+	}
+
+	// If restoring the previous conv record also fails, both errors must be reported explicitly.
+	if already, err := PublishAntigravityWaiter(configDir, ownerA, lookup); err != nil || already {
+		t.Fatalf("re-seed PublishAntigravityWaiter(A) = %v, %v", already, err)
+	}
+	restoreErr := errors.New("conv restore rename failed")
+	convRenames := 0
+	renameAntigravityStateFile = func(src, dst string) error {
+		if dst == procTarget {
+			return procErr
+		}
+		if dst == convPath {
+			convRenames++
+			if convRenames == 2 {
+				return restoreErr
+			}
+		}
+		return os.Rename(src, dst)
+	}
+	_, err = PublishAntigravityWaiter(configDir, ownerB, lookup)
+	renameAntigravityStateFile = origRename
+	if !errors.Is(err, procErr) || !errors.Is(err, restoreErr) {
+		t.Fatalf("PublishAntigravityWaiter(restore fail) err = %v; want both %v and %v", err, procErr, restoreErr)
+	}
+}
+
+func TestRestoreAntigravityWaiterOwnership(t *testing.T) {
+	configDir := t.TempDir()
+	helperDir := filepath.Join(configDir, antigravityHelperDirName)
+	procs := map[int]proc.Snapshot{
+		200: {PID: 200, StartMS: 2000},
+		300: {PID: 300, StartMS: 3000},
+	}
+	lookup := func(pid int) (proc.Snapshot, bool) {
+		snap, ok := procs[pid]
+		return snap, ok
+	}
+
+	ownerA := AntigravityWaiterOwner{AgyPID: 200, AgyStartMS: 2000, MCPPID: 300, MCPStartMS: 3000, SessionID: "conv-rest", WaitID: "w-a"}
+	ownerB := AntigravityWaiterOwner{AgyPID: 200, AgyStartMS: 2000, MCPPID: 300, MCPStartMS: 3000, SessionID: "conv-rest", WaitID: "w-b"}
+	if already, err := PublishAntigravityWaiter(configDir, ownerB, lookup); err != nil || already {
+		t.Fatalf("PublishAntigravityWaiter(B) = %v, %v", already, err)
+	}
+
+	// Mismatched owner must not disturb B's record.
+	wrongOwner := ownerB
+	wrongOwner.WaitID = "w-wrong"
+	if err := RestoreAntigravityWaiter(configDir, wrongOwner, ownerA); err != nil {
+		t.Fatalf("mismatched RestoreAntigravityWaiter = %v", err)
+	}
+	if conv, ok := ReadAntigravityConvState(configDir, "conv-rest"); !ok || conv.Waiter == nil || conv.Waiter.WaitID != "w-b" {
+		t.Fatalf("mismatched restore altered conv: %+v, ok=%v", conv, ok)
+	}
+	if st := readAntigravityProcState(helperDir, 200, 2000); st.Waiter == nil || st.Waiter.WaitID != "w-b" {
+		t.Fatalf("mismatched restore altered proc: %+v", st.Waiter)
+	}
+
+	// Matching owner restores A in both conv and proc records.
+	if err := RestoreAntigravityWaiter(configDir, ownerB, ownerA); err != nil {
+		t.Fatalf("matching RestoreAntigravityWaiter = %v", err)
+	}
+	if conv, ok := ReadAntigravityConvState(configDir, "conv-rest"); !ok || conv.Waiter == nil || conv.Waiter.WaitID != "w-a" || conv.Waiter.Status != "waiting" {
+		t.Fatalf("conv after restore = %+v, ok=%v; want w-a waiting", conv, ok)
+	}
+	if st := readAntigravityProcState(helperDir, 200, 2000); st.Waiter == nil || st.Waiter.WaitID != "w-a" || st.Waiter.Status != "waiting" {
+		t.Fatalf("proc after restore = %+v; want w-a waiting", st.Waiter)
+	}
+
+	// Invalid or cross-session previous falls back to clearing only the matching owner's record.
+	otherSession := ownerB
+	otherSession.SessionID = "conv-other"
+	if err := RestoreAntigravityWaiter(configDir, ownerA, otherSession); err != nil {
+		t.Fatalf("cross-session RestoreAntigravityWaiter = %v", err)
+	}
+	if conv, ok := ReadAntigravityConvState(configDir, "conv-rest"); !ok || conv.Waiter != nil {
+		t.Fatalf("conv after fallback clear = %+v, ok=%v; want nil waiter", conv, ok)
+	}
+	if st := readAntigravityProcState(helperDir, 200, 2000); st.Waiter != nil {
+		t.Fatalf("proc after fallback clear = %+v; want nil waiter", st.Waiter)
+	}
+}
