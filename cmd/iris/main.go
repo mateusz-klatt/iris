@@ -283,6 +283,7 @@ func run(args []string) error {
 		case <-done:
 		}
 	}()
+	stopWriterSummaries := handler.StartWriterSummaries(ctx)
 	// Retention (ADR 006): sweep at start, then hourly, until the hub stops.
 	sweepsCtx, stopSweeps := context.WithCancel(ctx)
 	sweepsDone := make(chan struct{})
@@ -307,6 +308,7 @@ func run(args []string) error {
 	<-searchDone
 	stopSweeps()
 	<-sweepsDone
+	stopWriterSummaries()
 	saveClocks(s, os.Stderr)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil

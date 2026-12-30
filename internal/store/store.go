@@ -307,6 +307,7 @@ type Store struct {
 	lastExpireTick     int64
 	observeLeaseExpiry func(LeaseExpiry)
 	observeSlowWrite   func(SlowWrite)
+	writerStats        writerSummaries
 	// Wake reports and their cleanup tick are guarded by the writer lock.
 	wakeReports map[string]wakeReport
 	wakeSweepAt int64
@@ -957,8 +958,10 @@ func (s *Store) transact(ctx context.Context, operation string, f func(*transact
 	}
 	requested := time.Now()
 	if err := s.mu.lock(ctx); err != nil {
+		wait := time.Since(requested)
+		s.writerStats.abandoned(operation, wait, err)
 		if hasObserver {
-			observer.afterUnlock(time.Since(requested), 0)
+			observer.afterUnlock(wait, 0)
 		}
 		return err
 	}
@@ -977,6 +980,9 @@ func (s *Store) transact(ctx context.Context, operation string, f func(*transact
 		observe := s.observeLeaseExpiry
 		s.mu.Unlock()
 		timing.Held = released.Sub(acquired)
+		// On success the final nextPhase(nil) left started at the end of COMMIT.
+		// Neither publication nor connection cleanup counts toward a late commit.
+		s.writerStats.acquired(ctx, timing, started)
 		if hasObserver {
 			observer.afterUnlock(timing.Wait, timing.Held)
 		}
