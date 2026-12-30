@@ -64,14 +64,24 @@ preferences would need a separate, revocable choice. Database and backup adminis
 still see stored text.
 
 [ADR 014](014-operator-accounts.md) gives `rw` members send and reply rights. Publishing a note
-would expand those rights. Keep that decision explicit. For local MCP require a bound host,
-a live non-human Execution on that host and the existing machine actor and repository checks
+would expand those rights. Keep that decision explicit. In every authentication mode require
+a currently valid host-bound `HostPrincipal` for local MCP, a live non-human Execution on
+that host and the existing machine actor and repository checks
 ([ADR 040](040-host-bound-tokens.md), [ADR 051](051-account-scoped-host-tokens.md)). Derive the
 repository from the Execution. An account-bound member token still needs the existing write
 grant for that actor, even on an agent read. A fleet token has no personal identity. Neither
 token can select another repository by ID. Exclude the shared resources record and
-`outside:<host>` contexts, which can combine unrelated work outside Git. No existing
-[connector grant](053-connector-console-tools.md) gains access.
+`outside:<host>` contexts on every note route. An outside context can combine unrelated
+work on a host. No existing
+[connector grant](053-connector-console-tools.md) gains access. Any later remote read
+needs an explicit scope, fresh consent and live grants.
+
+Keep local MCP notes unavailable to unbound credentials, including the owner bearer
+in compatibility mode. Existing coordination keeps working. An operator can enroll
+a bound computer. This deliberately leaves an asymmetry for `rw` members. Enabling
+machine updates allows an eligible Execution to publish an attributed checkpoint.
+The same person's browser keeps its existing member rights. Giving members a new console
+action would require amending ADR 014.
 
 Inside the same store transaction, recheck current credentials, scope, object and operation
 on every lookup, page, prior revision, replay and mutation. Check visibility before evaluating
@@ -79,6 +89,8 @@ a conflict or returning history bounds. Invisible and missing objects have the s
 A revoked reader cannot learn a note's existence, size, age, author or revision. Never search
 a shared index and filter afterwards. Start with exact names and a bounded list in one scope.
 Keep notes out of mail search, events, notifications, diagnostics and ordinary logs.
+Use the store's read-only snapshot for lists and reads, including the authorization check.
+Do not pass through a preliminary writer transaction to refresh a lease or count a read.
 
 ### Explicit reads and writes
 
@@ -96,14 +108,19 @@ Keep notes out of mail search, events, notifications, diagnostics and ordinary l
 - The console uses separate account and repository views with the usual named-session and
   action checks. Show the scope and exact text before saving. Keep agent updates visibly
   distinct from a person's entries.
-- A read returns an opaque note ID, the latest revision, the matching revision if any,
+- A read returns an opaque note ID, durable `head_sequence`, the matching revision if any,
   the two time bounds, provenance and an optional source commit. Put all supplied text,
   including names, source labels and author display text, in `untrusted_data` with a notice.
   Render plain text. Never resolve a supplied URL or evaluate its content. Allow no secrets,
   credentials, session material, raw tool output or transcripts. The UI can warn about this
   rule. It cannot reliably detect every secret.
-- Create requires an unused scope and name and an explicit create operation. Subsequent
-  writes require the note ID and expected **head** revision. Check and append under the
+- Creation requires an explicit create operation on an unused key. For an eligible writer
+  the list returns an opaque creation generation for this scope and kind. Require a match
+  and rotate it atomically on create or delete. Retain the generation even when empty.
+  Initialize fresh generations for a new scope and rotate on restore, purge or changes to
+  sharing. A lost create reply followed by deletion and a late retry cannot resurrect the
+  body. Independent creators can refresh a stale generation after checking their own keys.
+- Subsequent writes require the note ID and expected **head** revision. Check and append under the
   writer lock. Two writers at the same head yield one success and one conflict. Re-read
   and review before changing a newer head. If the reply is lost, read back before retrying.
   Store no replay copy of note text. Recreating a deleted name gives it a new ID.
@@ -112,7 +129,12 @@ Keep notes out of mail search, events, notifications, diagnostics and ordinary l
   the credential itself. Attribute machine writes to the selected Execution and client.
   A host credential can act for multiple eligible Executions on its host. Attribution
   cannot prove which process wrote the text. Keep provenance independent of session
-  retention. The source commit is a claim by that author. Iris does not verify it.
+  retention. Accept `source_commit` only if absent or exactly 40 or 64 lowercase hexadecimal
+  digits. The source commit is a claim by that author. Iris does not verify it.
+- Limit agent updates, including creates, to six attempts per Execution in a rolling minute.
+  Reject excess calls before they queue for the writer. Use bounded in-memory accounting,
+  shared across connections, and check the actor again in the transaction. This reduces
+  accidental loops. Restart resets the counter and separate Executions have separate limits.
 
 ## Two clocks, one answer
 
@@ -125,14 +147,20 @@ An ordinary update applies from recording onward. A correction names a start in 
 past and optionally an exclusive end. The start must precede the end. Neither endpoint can
 be in the future. Omitting the end means the change continues indefinitely. An invalidation
 is a version with no text that explicitly withdraws the fact over its interval. It keeps
-authorship and older history. Deletion has separate semantics below.
+authorship and older history. Validate all interval ends and starts inside the writer
+against the assigned recorded time, including on withdrawals. Deletion has separate
+semantics below.
 
 A read accepts `valid_at` and `recorded_at`. Each defaults independently to now. Reject
 future times. To reconstruct what was known then about that same instant, set both times.
 For valid time V and recorded time R, choose the highest sequence recorded by R whose
 interval contains V, including its start and excluding its end. At a millisecond tie all
 edits in that millisecond participate, and the highest matching sequence wins. Show an
-invalidation as withdrawn. No match means no fact was recorded for that pair of times.
+invalidation as `withdrawn`. A visible note with no match returns `no_fact` for that pair
+of times. An absent or invisible note returns `not_found`. The chosen revision can be
+older than the head used for concurrency control. For example, a finite correction at
+sequence 2 can age out while the original open version at sequence 1 survives. The next
+writer must still present head 2 and receive sequence 3.
 
 | Recorded | Change | What a reader learns |
 | --- | --- | --- |
@@ -162,11 +190,23 @@ correct [1,2). That fourth edit would move F from 1 to 2.
    recent versions. The current answer survives even if it is years old.
 3. For either time before F return `history_expired` with the earliest supported instant.
    Refuse a correction that starts before F. Never silently shorten it. At F itself answer
-   normally. If a read would advance the age bound ahead of cleanup, recheck access and
-   the bound under the writer and persist it before returning a result or an expiry.
-   Fail the read if that step fails. A restart or backwards clock jump must never reveal
-   expired history again. A daily boundary limits this work to one advance per note per
-   UTC day in steady state.
+   normally. Compute F using the durable age cutoff even if physical cleanup is behind.
+
+Maintain one durable UTC day and a nondecreasing age cutoff for the deployment. Startup,
+the daily maintenance job and note mutations can advance them in a writer transaction.
+Use a monotonic clock within a boot and resume at least at the persisted day. Never
+publish a later expiry from a volatile clock alone. When the observed day is ahead of
+the committed day, a read returns `temporarily_unavailable` until maintenance commits.
+It takes no writer lock and reveals no provisional boundary. A crash before commit
+therefore cannot reverse an expiry the hub has already reported. After commit a backwards
+clock step cannot undo it either. Tightening age advances the cutoff transactionally.
+Allow 1–30 days and 1–100 recent revisions. Reject other values. On a lower count,
+persist the new policy and a pending cleanup generation together. From that commit onward
+reads enforce the stricter formula, including on untouched notes. Transactions creating
+or changing notes also persist their new floor. The sweep records the tighter floor on
+the remaining notes in small batches. Refuse another count change until that sweep has
+completed durably. A later increase cannot revive a discarded interval. Raising age
+leaves the persisted cutoff in place until the new window catches up.
 
 This works because every finite interval recorded by F has ended by F. Every open interval
 recorded by F has already started. The winner among older versions is therefore constant for
@@ -179,9 +219,9 @@ could require many older segments. Either extension needs a different storage bo
 One additive migration creates `ScopedNote` with exactly one owning account or repository,
 an opaque ID, an immutable kind, a name unique within its scope and kind, a head sequence,
 floor and next cleanup time. Index scope, kind and name separately for each scope and
-index cleanup time. A child
-`NoteRevision` stores the fields above with a unique index on note ID and sequence. A
-repository setting records the two opt-ins, both off initially. Use restrictive owner
+index cleanup time. A child `NoteRevision` stores the fields above with a unique index
+on note ID and sequence. A repository setting records the two opt-ins, both off initially. Keep scope generations,
+clock state and the content-free deletion audit in the same migration. Use restrictive owner
 references and cascade revisions when their note is removed. Never store a second current
 body. Scan at most one note's retained versions in descending sequence for an as-of read.
 
@@ -212,7 +252,7 @@ at 4,096 bytes. The latter is about 460 KiB per full handoff. The sketch used on
 per scope and no separate kind column. Recheck with the production schema and Go driver.
 
 [Issue #974](https://github.com/mateusz-klatt/iris/issues/974) saw
-bursts of many short writes. Explicit saves, daily floor advances and cleanup compete for that
+bursts of many short writes. Explicit saves, the daily clock update and cleanup compete for that
 same writer. Before rollout compare identical fixed arrival schedules with notes off, idle,
 and under edits and cleanup. Keep WAL and FULL synchronization, include callers that leave
 the queue, compare wait and hold times, and measure HTTP first byte separately. The sizing
@@ -224,19 +264,40 @@ sketch gives no latency evidence.
   Older reads then see the same missing result. A minimal audit entry can retain the actor,
   opaque object ID, time and action for 30 days. Keep names, source references and text out
   of that entry. A deleted ID cannot be the target of an update.
-- Disable access immediately on loss of rights. On account removal, repository forget or
-  [retirement](006-retention-and-restore.md), purge its notes and sharing choices. A note
-  does not keep a silent project alive. Reject a repository merge while the source owns
-  notes until an operator reviews and deletes them. Never move notes or sharing choices
-  silently to the destination or a reused name.
-- Logical deletion cannot remove old database pages, WAL, exported text or backup copies.
-  Propose a maximum 30-day lifetime for operator-managed backups containing notes. Enable
-  notes only where the operator can enforce and document that limit. Unmanaged copies can
-  survive indefinitely. A restore can resurrect deleted or revoked data. For this first
-  release, purge **all** account and repository notes and sharing choices in the transaction
-  that consumes `RestoreMarker`, even when notes are disabled. On failure roll back, keep
-  the marker and abort startup. This sacrifices even wanted notes on disaster recovery.
-  An unmarked database copy bypasses this protection.
+- Disable access immediately on loss of rights. Disabling an account keeps its preferences
+  under retention until re-enabled. Any future account removal, explicit repository forget
+  and automatic [retirement](006-retention-and-restore.md) purge the respective scope
+  and settings before dropping the parent. Forgetting one agent keeps project notes.
+  A note cannot keep a silent project alive.
+- Have the owner CLI report a blocking count on merge preview and merge if the source
+  owns notes. An operator reviews and removes them in the source console before retrying.
+  Drop source settings even for an empty source. Keep destination notes under their
+  existing owner, but disable both destination opt-ins and rotate creation generations
+  in the merge transaction. Moved Executions must wait for an operator to re-enable
+  access. Never copy settings to a reused name.
+- Ordinary SQLite deletion can leave bytes on free pages until reuse and in the WAL.
+  Propose a 30-day limit on operator-managed backups, including preserved database and
+  WAL copies before rollback.
+  Enable notes only where the operator can enforce and document that limit. Unmanaged
+  copies and exports can survive indefinitely.
+
+A normal restart or forward upgrade preserves notes. A restore can resurrect deleted
+content. For snapshots containing notes, exclude the [plain copy rollback](../deploy.md#going-back-with-a-plain-copy).
+It bypasses the restore marker. Require a verified marker before starting any restored
+copy with notes, even if a check only warns when the marker is absent. Have restore checks
+report aggregate counts without text.
+
+On a marked restore, clear both sharing settings and rotate all creation generations
+in the transaction consuming `RestoreMarker`, even when notes are disabled. Include the
+chosen content treatment in that transaction. Failure must abort startup and leave the
+old stream, marker and notes intact. Two choices remain for the owner.
+
+- **Purge both scopes** prevents deleted content resurfacing. It loses wanted preferences
+  and handoffs at the point when recovery might need them most.
+- **Preserve both scopes in isolation** keeps the backup's notes. Keep ordinary access off
+  until restored rights and post-backup deletions have been reviewed and reapplied.
+  An incomplete deletion record can bring old information back. If a scope cannot be
+  reconciled, purge it before reopening.
 
 ## Migration and rollback
 
@@ -249,15 +310,17 @@ disabled before clients can opt in. Old clients keep their existing contracts. A
 on an older hub reports the feature unavailable and leaves ordinary coordination usable.
 
 Turning off notes stops reads and edits. Retention continues. Keep deletion available to
-the owning person for their account and to the operator for repository notes.
+the owning person for their account and to the operator for repository notes. Offer a
+confirmed whole-scope purge without reading names or bodies when reads are disabled.
 
 For a binary rollback across this migration, follow the
 [compatibility procedure](../compatibility.md) and [restore runbook](../deploy.md#retention-and-restore-adr-006).
-Record both image digests, migration files and schema versions. Verify a pre-upgrade backup
-with the target binary before rollout. Stop the hub, preserve the current database separately,
-and restore an isolated copy of the pre-upgrade backup. Keep host-token enforcement and its
-marker. On the enforced deployment use the rollback binary's
-`iris admin mark-restored --require-host-tokens <database>` on that stopped copy. Complete
+Record both image digests, migration files and schema versions. Rehearse the whole procedure
+with the target binary on an isolated copy before rollout. For rollback, stop the hub,
+preserve the current database separately and prepare a copy of the pre-upgrade backup.
+Keep host-token enforcement and its deployment marker. On the enforced deployment use
+the rollback binary's `iris admin mark-restored --require-host-tokens <database>` on
+that stopped copy before running the restore check. Verify the marker. Complete
 [named-console recovery](../console-activation.md#restore-a-database-with-browser-access-isolated)
 and verify the new stream, grants, clients and health before reopening. This loses **all**
 post-backup writes, including mail. Never put the old image on the migrated database.
@@ -279,7 +342,11 @@ Check the example above, a clock rollback, tied timestamps, age and count indepe
 and together, an old current version, reads exactly at and immediately before the cutoff,
 a correction that would expire itself, deletion followed by historical lookup, merge,
 retirement and restore. Force a restart with a backwards clock after a read advances the
-floor. Fail the restore purge once, retry and re-enable notes with no surviving text.
+floor. Test a read while the day update is pending, a delayed create after deletion,
+rate limits and a rollback before maintenance. Lower and raise limits around repeat sweeps,
+restart midway and update at the durable head after pruning. Disable destination sharing
+on merge even when the source has no notes. Fail the restore transaction once, retry
+and verify the selected content policy before re-enabling notes.
 Run the normal compatibility and coverage checks on every implementing change.
 
 ## Five choices for the owner
@@ -292,5 +359,5 @@ Run the normal compatibility and coverage checks on every implementing change.
    one boundary version at the cost of a shorter valid-time history on busy notes.
 4. **Size.** Start with 30 days, 100 recent revisions and one boundary version. Allow 64
    names per repository with up to 4 KiB per handoff and 16 per account at 1 KiB each.
-5. **Recovery.** Cap managed backup age at 30 days and discard notes on a marked restore.
-   Preserving them across disaster recovery would need a way to reapply subsequent deletions.
+5. **Recovery.** Cap managed backup age at 30 days. Prefer a purge on marked restore
+   unless subsequent deletions can be reliably reapplied before reopening either scope.
