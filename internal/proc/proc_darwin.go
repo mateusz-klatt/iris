@@ -5,6 +5,8 @@ package proc
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -112,6 +114,18 @@ const noDevice = -1
 
 // kinfoProc reads a process's kinfo_proc. Tests replace it.
 var kinfoProc = func(pid int) (*unix.KinfoProc, error) { return unix.SysctlKinfoProc("kern.proc.pid", pid) }
+
+func selfStartTimeOS() (time.Time, bool) {
+	k, err := kinfoProc(os.Getpid())
+	if err != nil || k == nil {
+		return time.Time{}, false
+	}
+	ns := k.Proc.P_starttime.Sec*1e9 + int64(k.Proc.P_starttime.Usec)*1e3
+	if ns <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, ns), true
+}
 
 // readsTerminalOS reports whether the process has a controlling terminal. macOS gives no cheap view
 // of another process's standard input, and Grok 1.0.77 starts its hooks without its terminal, so

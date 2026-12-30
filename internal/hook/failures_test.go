@@ -175,13 +175,158 @@ func TestUnwritableFailureLogStillAllows(t *testing.T) {
 
 func TestNormalAllowsDoNotLogFailures(t *testing.T) {
 	getenv := failureEnv(t)
+	var startupLookups atomic.Int32
+	processStart := func() (time.Time, bool) {
+		startupLookups.Add(1)
+		return time.Now(), true
+	}
+	mainAt := time.Now()
 	for _, payload := range []string{`{"session_id":"s","cwd":"/outside","tool_name":"Read"}`, `{"session_id":"s","cwd":"/outside","tool_name":"Write","tool_input":{"path":"file"}}`} {
-		out := (Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(payload), Getenv: getenv, Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo }, after: never, lockClock: stands}).Run()
+		out := (Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(payload), Getenv: getenv, MainAt: mainAt, ProcessStart: processStart, Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo }, after: never, lockClock: stands}).Run()
 		assertAllow(t, ClientClaude, out)
 	}
 	entries, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10)
 	if err != nil || len(entries) != 0 {
 		t.Fatal(entries, err)
+	}
+	if got := startupLookups.Load(); got != 0 {
+		t.Fatalf("success looked up startup time %d times", got)
+	}
+}
+
+func TestFailureLogReadsOldAndNewTimingsTogether(t *testing.T) {
+	token := failureEnv(t)("IRIS_TOKEN_FILE")
+	const old = `{"time":"2026-01-01T00:00:00Z","client":"codex","stage":"read","timings":{"phase":"local","local_ms":17}}`
+	const detailed = `{"time":"2026-01-01T00:00:01Z","client":"codex","stage":"read","timings":{"phase":"local","startup_ms":5,"local_ms":17,"local":{"input_ms":14,"other_ms":3}}}`
+	if err := os.WriteFile(failurePath(token), []byte(old+"\n"+detailed+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ReadRecentFailures(token, 2)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("read both entries: %v, %v", entries, err)
+	}
+	legacy, current := entries[0].Timings, entries[1].Timings
+	if legacy == nil || legacy.LocalMS == nil || *legacy.LocalMS != 17 || legacy.Local != nil || legacy.StartupMS != nil {
+		t.Fatalf("unexpected legacy timings: %+v", legacy)
+	}
+	if current == nil || current.LocalMS == nil || *current.LocalMS != 17 ||
+		current.StartupMS == nil || *current.StartupMS != 5 ||
+		current.Local == nil || current.Local.InputMS == nil || *current.Local.InputMS != 14 || current.Local.OtherMS != 3 {
+		t.Fatalf("unexpected detailed timings: %+v", current)
+	}
+}
+
+func TestFailureRecorderAddsStartupToTimedFailures(t *testing.T) {
+	const wantStartup = int64(17)
+	mainAt := time.Unix(1, 0)
+	for _, tc := range []struct {
+		name      string
+		lookup    func() (time.Time, bool)
+		available bool
+	}{
+		{"available", func() (time.Time, bool) { return mainAt.Add(-17 * time.Millisecond), true }, true},
+		{"unavailable", func() (time.Time, bool) { return time.Time{}, false }, false},
+		{"zero", func() (time.Time, bool) { return time.Time{}, true }, false},
+		{"backward clock", func() (time.Time, bool) { return mainAt.Add(time.Millisecond), true }, false},
+		{"panic", func() (time.Time, bool) { panic("startup lookup failed") }, false},
+		{"OS process started after main timestamp", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := failureEnv(t)
+			synctest.Test(t, func(t *testing.T) {
+				r := Runner{ClientName: "claude", Getenv: getenv, MainAt: mainAt, ProcessStart: tc.lookup}
+				local, firstByte := int64(23), int64(5)
+				snapshot := hubclient.RequestTimings{Phase: hubclient.PhaseFirstByte, Attempt: 2, LocalMS: &local, FirstByteMS: &firstByte}
+				r.recordEntries(Failure{Stage: "session", Timings: &snapshot})
+				entries, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 1)
+				if err != nil || len(entries) != 1 || entries[0].Timings == nil {
+					t.Fatalf("failed to record timings: %v, %v", entries, err)
+				}
+				got := entries[0].Timings
+				if tc.available {
+					if got.StartupMS == nil || *got.StartupMS != wantStartup {
+						t.Fatalf("startup = %v, want %d ms", got.StartupMS, wantStartup)
+					}
+				} else if got.StartupMS != nil {
+					t.Fatalf("startup = %d ms, want omitted", *got.StartupMS)
+				}
+				if got.Phase != snapshot.Phase || got.Attempt != snapshot.Attempt || got.LocalMS == nil ||
+					*got.LocalMS != local || got.FirstByteMS == nil || *got.FirstByteMS != firstByte || snapshot.StartupMS != nil {
+					t.Fatalf("startup lookup changed the snapshot or existing timing fields: got %+v, snapshot %+v", got, snapshot)
+				}
+			})
+		})
+	}
+}
+
+func TestStartupLookupTimeoutPreservesFailureAndHookOutput(t *testing.T) {
+	getenv := failureEnv(t)
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+		now := time.Now()
+		r := Runner{
+			ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader("{"), Getenv: getenv,
+			MainAt: now,
+			ProcessStart: func() (time.Time, bool) {
+				close(entered)
+				<-release
+				return now, true
+			},
+		}
+		assertAllow(t, ClientClaude, r.Run())
+		select {
+		case <-entered:
+		default:
+			t.Fatal("startup lookup was not attempted")
+		}
+		if elapsed := time.Since(now); elapsed != failureStartupBudget {
+			t.Fatalf("hook waited %v for startup lookup, want %v", elapsed, failureStartupBudget)
+		}
+		entries, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 1)
+		if err != nil || len(entries) != 1 || entries[0].Stage != "decode" || entries[0].Timings == nil {
+			t.Fatalf("blocked startup lookup lost base diagnostic: %v, %v", entries, err)
+		}
+		timings := entries[0].Timings
+		if timings.StartupMS != nil || timings.LocalMS == nil || timings.Local == nil {
+			t.Fatalf("blocked startup lookup changed the available timings: %+v", timings)
+		}
+	})
+}
+
+func TestFailureRecorderSkipsOptionalStartupWhenBudgetIsSpent(t *testing.T) {
+	getenv := failureEnv(t)
+	workDeadline := time.Now().Add(time.Hour)
+	ctx, cancel := context.WithDeadline(t.Context(), workDeadline)
+	defer cancel()
+	var tokenResolved bool
+	var startupLookups atomic.Int32
+	r := Runner{
+		ClientName: "claude", MainAt: workDeadline,
+		Getenv: func(key string) string {
+			tokenResolved = true
+			return getenv(key)
+		},
+		Now: func() time.Time {
+			if tokenResolved {
+				return workDeadline.Add(failureLogBudget - time.Nanosecond)
+			}
+			return workDeadline
+		},
+		ProcessStart: func() (time.Time, bool) {
+			startupLookups.Add(1)
+			return workDeadline, true
+		},
+		logAfter: never,
+	}
+	local := int64(23)
+	r.recordEntriesDeadline(ctx, Failure{Stage: "session", Timings: &hubclient.RequestTimings{LocalMS: &local}})
+	entries, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 1)
+	if err != nil || len(entries) != 1 || entries[0].Timings == nil || entries[0].Timings.StartupMS != nil {
+		t.Fatalf("expected base diagnostic with startup omitted: %v, %v", entries, err)
+	}
+	if got := startupLookups.Load(); got != 0 {
+		t.Fatalf("ran the optional startup lookup %d times with no lookup budget", got)
 	}
 }
 

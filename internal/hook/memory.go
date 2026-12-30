@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
@@ -56,6 +57,7 @@ type fileMemory struct {
 	mono     func() time.Time
 	restrict func(string) error
 	pause    func(time.Duration)
+	timings  *hubclient.Timings
 }
 
 func (m fileMemory) clock() func() time.Time {
@@ -595,6 +597,8 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 }
 
 func (m fileMemory) lockAcquireWithGrant(mode lockHoldMode) (func(), time.Time, error) {
+	m.timings.BeginLocal(hubclient.LocalState)
+	defer m.timings.EndLocal(hubclient.LocalState)
 	now := m.monoClock()
 	fullHold := !mode.holdDeadline.IsZero()
 	if fullHold && deadlineExpired(now, mode.holdDeadline) {
@@ -674,6 +678,8 @@ func (m fileMemory) lockAcquireWithGrant(mode lockHoldMode) (func(), time.Time, 
 
 // takeSessionsLock owns f on failure. A successful caller closes it to release the lock.
 func (m fileMemory) takeSessionsLock(f *os.File, deadline time.Time, tryOnce bool) bool {
+	m.timings.BeginLocal(hubclient.LocalLockWait)
+	defer m.timings.EndLocal(hubclient.LocalLockWait)
 	if tryOnce {
 		return closeIfLockFailed(f, tryLockFile(f) == nil)
 	}
@@ -1198,5 +1204,5 @@ func (r Runner) memory() Memory {
 	if err != nil || token == "" {
 		return nil
 	}
-	return fileMemory{dir: filepath.Join(filepath.Dir(token), "sessions"), now: time.Now, mono: r.lockClock, restrict: config.OwnerOnly}
+	return fileMemory{dir: filepath.Join(filepath.Dir(token), "sessions"), now: time.Now, mono: r.lockClock, restrict: config.OwnerOnly, timings: r.timings}
 }

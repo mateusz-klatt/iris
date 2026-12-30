@@ -215,29 +215,40 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    When a hook run times out or fails, its `hook-failures.log` line also carries `timings` (always
    on, no switch; a hook that finishes in time writes nothing new): `phase` (`local`, `dns`,
    `connect`, `tls`, `first_byte`, or `read`), `attempt` (the 1-based hedged attempt that answered,
-   or `1` when none did), and whole-millisecond durations (`local_ms`, `dns_ms`, `connect_ms`,
-   `tls_ms`, `first_byte_ms`, `read_ms`). `local_ms` covers all time outside hub requests (before
-   the first request, between requests, and after a completed answer is read);
+   or `1` when none did), optional `startup_ms` (from OS process creation to `main()`), and
+   whole-millisecond durations (`local_ms`, `dns_ms`, `connect_ms`, `tls_ms`,
+   `first_byte_ms`, `read_ms`). From the start of the tracker in `Runner.Run`, `local_ms` covers
+   time before, between and after hub requests. The `local` object attributes that time to input
+   and decoding (`input_ms`), repository discovery (`repo_ms`), git status up to process start
+   (`git_status_start_ms`) and from start through waiting for the result (`git_status_run_ms`),
+   listing gitlinks (`git_links_ms`), reading the staged diff (`git_diff_ms`), client process
+   lookup (`client_proc_ms`), lock acquisition (`lock_wait_ms`), state files (`state_ms`), and
+   the remainder (`other_ms`). Every interval is assigned once. A lock wait inside a state-file
+   operation counts toward `lock_wait_ms`. Git invocation counts (`git_status_count`,
+   `git_links_count`, `git_diff_count`) include launch failures. The durations sum to `local_ms`,
+   with rounding differences included in `other_ms`. `startup_ms` is measured separately.
+   The recorder gives its lookup up to 5 ms of its existing budget and can omit the field
+   if process creation time is unavailable or appears later than entry to `main()`.
    `net/http/httptrace` provides the HTTP phases (`connect` counts overlapping dial attempts so it
    starts at the first attempt and ends when a connection succeeds or the last attempt fails;
    `first_byte_ms` starts when the request is written without error and ends at the first response
-   byte; `read_ms` covers reading the response body). The phases do not add up to the total elapsed
-   time because request writing and the interval between the first byte and completed headers are
-   not measured. An attempt whose transport returns an error stops its open spans immediately and
-   ignores later callbacks. Once a response body finishes reading without error, `phase` returns to
-   `local`; on a transport or read error, `local_ms` still resumes counting while `phase` keeps the
-   phase in which the request failed. If a hook makes a second hub request (such as a shell reconcile fallback),
-   `timings` describes the last request started while `local_ms` still covers all time outside
-   requests. When Go's HTTP/2 transport retries a request by itself inside one attempt (for example
-   after `GOAWAY` or `REFUSED_STREAM`), the recorded phases are approximate. A phase that never
-   began is omitted, whereas a phase that began and finished in less
-   than a millisecond is `0`. Callbacks are tracked per attempt under a lock, and on timeout the
-   snapshot uses `TryLock` so it returns immediately without waiting for any callback, lookup, or
-   handshake (omitting `timings` if a lock is held). The object contains
-   only fixed words and numbers (never URLs, paths, commands, names, or external error text). These
-   phases show where the time went, not why (for example, `connect_ms` cannot distinguish packet
-   loss from a slow peer, and `first_byte_ms` cannot distinguish CPU contention from a database
-   lock).
+   byte; `read_ms` covers reading the response body). The HTTP phases do not add up to the total
+   elapsed time because request writing and the interval between the first byte and completed
+   headers are not measured. An attempt whose transport returns an error stops its open spans
+   immediately and ignores later callbacks. Once a response body finishes reading without error,
+   `phase` returns to `local`; on a transport or read error, `local_ms` still resumes counting
+   while `phase` keeps the phase in which the request failed. If a hook makes a second hub request
+   (such as a shell reconcile fallback), `timings` describes the last request started while
+   `local_ms` still covers all time outside requests. When Go's HTTP/2 transport retries a request
+   by itself inside one attempt (for example after `GOAWAY` or `REFUSED_STREAM`), the recorded
+   phases are approximate. A phase that never began is omitted, whereas a phase that began and
+   finished in less than a millisecond is `0`. Callbacks are tracked per attempt under a lock, and
+   on timeout the snapshot uses `TryLock` so it returns immediately without waiting for any
+   callback, lookup, or handshake (omitting `timings` if a lock is held). The object contains only
+   fixed words and numbers (never URLs, paths, commands, names, or external error text). These
+   durations describe wall time. They cannot establish whether a slow git status was caused by
+   scheduling, antivirus scanning or repository I/O, whether a slow connection was caused by
+   packet loss or a slow peer, or whether the hub spent time on CPU or waiting for a database lock.
    In a Windows directory whose path has a name ending in a dot or a space, Iris doesn't start
    `git`, because Git for Windows fails there or answers for the directory without that ending,
    whether `core.protectNTFS` is on or off (#768). The log then says `git cannot work in a Windows

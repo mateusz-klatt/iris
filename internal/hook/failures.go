@@ -20,12 +20,14 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
 const (
-	failureLogLimit     = 64 << 10
-	failureLogBudget    = 50 * time.Millisecond
-	failureConfigBudget = 15 * time.Millisecond
+	failureLogLimit      = 64 << 10
+	failureLogBudget     = 50 * time.Millisecond
+	failureConfigBudget  = 15 * time.Millisecond
+	failureStartupBudget = 5 * time.Millisecond
 )
 
 // Failure is a payload-free diagnostic for doctor. Time is in UTC.
@@ -530,6 +532,30 @@ func (r Runner) recordEntries(entries ...Failure) {
 	r.recordEntriesDeadline(context.Background(), entries...)
 }
 
+// readStartupMS gives the optional OS lookup its own short wait so a stuck or panicking lookup
+// can leave startup_ms out while the rest of the entry is still written.
+func (r Runner) readStartupMS(budget time.Duration) *int64 {
+	procStart := r.ProcessStart
+	if procStart == nil {
+		procStart = proc.SelfStartTime
+	}
+	result := make(chan *int64, 1)
+	go func() {
+		defer close(result)
+		defer func() { _ = recover() }()
+		if created, ok := procStart(); ok && !created.IsZero() && !r.MainAt.Before(created) {
+			ms := r.MainAt.Sub(created).Milliseconds()
+			result <- &ms
+		}
+	}()
+	select {
+	case ms := <-result:
+		return ms
+	case <-time.After(budget):
+		return nil
+	}
+}
+
 func (r Runner) recordEntriesDeadline(ctx context.Context, entries ...Failure) {
 	budget := failureLogBudget
 	var logDeadline time.Time
@@ -544,6 +570,7 @@ func (r Runner) recordEntriesDeadline(ctx context.Context, entries ...Failure) {
 	}
 	// Logging is best effort. A slow disk, permissions failure or competing writer
 	// must not delay the allow response beyond this small, fixed budget.
+	started := time.Now()
 	done := make(chan struct{})
 	go func() {
 		if r.logged != nil {
@@ -567,8 +594,24 @@ func (r Runner) recordEntriesDeadline(ctx context.Context, entries ...Failure) {
 		if open == nil {
 			open = openFailureLog
 		}
+		var startupMS *int64
+		if !r.MainAt.IsZero() && slices.ContainsFunc(entries, func(entry Failure) bool { return entry.Timings != nil }) {
+			remaining := budget - time.Since(started)
+			if !logDeadline.IsZero() {
+				remaining = min(remaining, logDeadline.Sub(r.now()))
+			}
+			// Leave at least half the remaining budget for the log itself.
+			if lookupBudget := min(failureStartupBudget, remaining/2); lookupBudget > 0 {
+				startupMS = r.readStartupMS(lookupBudget)
+			}
+		}
 		for _, entry := range entries {
 			entry.Time, entry.Client, entry.Event = now, client, event
+			if entry.Timings != nil && startupMS != nil {
+				timings := *entry.Timings
+				timings.StartupMS = startupMS
+				entry.Timings = &timings
+			}
 			if err := appendFailureOpen(open, token, entry, r.now, logDeadline); err == os.ErrDeadlineExceeded {
 				return
 			}

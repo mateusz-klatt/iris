@@ -86,6 +86,8 @@ func (m fileMemory) Capable(hub string) bool { return m.read(m.capability(hub)) 
 // down again, because every hook that registers comes here, and on Windows a write takes about a
 // millisecond.
 func (m fileMemory) SetCapable(hub string, capable bool) {
+	m.timings.BeginLocal(hubclient.LocalState)
+	defer m.timings.EndLocal(hubclient.LocalState)
 	switch {
 	case !capable:
 		_ = os.Remove(m.capability(hub))
@@ -97,6 +99,8 @@ func (m fileMemory) SetCapable(hub string, capable bool) {
 // Breaker reads a worktree's breaker. A file that is missing, unreadable or not this version's
 // is no breaker: the worktree runs full, as before.
 func (m fileMemory) Breaker(worktree string) (breaker, bool) {
+	m.timings.BeginLocal(hubclient.LocalState)
+	defer m.timings.EndLocal(hubclient.LocalState)
 	return readBreaker(m.breakerFile(worktree))
 }
 
@@ -143,10 +147,14 @@ func readFullDueSince(path string, b breaker) int64 {
 }
 
 func (m fileMemory) FullDueSince(worktree string, b breaker) int64 {
+	m.timings.BeginLocal(hubclient.LocalState)
+	defer m.timings.EndLocal(hubclient.LocalState)
 	return readFullDueSince(m.breakerFile(worktree), b)
 }
 
 func (m fileMemory) NoteFullDue(worktree string, b breaker, at time.Time) {
+	m.timings.BeginLocal(hubclient.LocalState)
+	defer m.timings.EndLocal(hubclient.LocalState)
 	note := fullDueNoteFor(b, at.UnixMilli())
 	raw, _ := json.Marshal(note)
 	_ = m.write(m.breakerFile(worktree)+waitingNoteSuffix, string(raw))
@@ -244,6 +252,8 @@ func ScopeHints(tokenPath string, now time.Time) []ScopeHint {
 // SetBreaker replaces the breaker whole, through a temporary file and a rename, never in place.
 // A caller booking a full try needs to know whether the write succeeded.
 func (m fileMemory) SetBreaker(worktree string, b breaker) error {
+	m.timings.BeginLocal(hubclient.LocalState)
+	defer m.timings.EndLocal(hubclient.LocalState)
 	raw, _ := json.Marshal(b) // strings and integers always encode
 	return m.write(m.breakerFile(worktree), string(raw))
 }
@@ -646,6 +656,8 @@ func (r Runner) indexID(path string) (gitinfo.IndexID, error) {
 }
 
 func (r Runner) gitlinks(ctx context.Context, root string) ([]string, error) {
+	r.timings.BeginLocal(hubclient.LocalGitLinks)
+	defer r.timings.EndLocal(hubclient.LocalGitLinks)
 	if r.Gitlinks != nil {
 		return r.Gitlinks(ctx, root)
 	}

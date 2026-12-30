@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ErrNotFound means the walk ran out of ancestors before it found one.
@@ -56,6 +57,10 @@ type Snapshot struct {
 
 // Lookup returns one live process using the same platform evidence as the ancestor walk.
 func Lookup(pid int) (Snapshot, bool) { return lookupOS(pid) }
+
+// SelfStartTime reports when the current process started according to the OS, or false when
+// unavailable. Hook timings call it lazily on failure so successful hooks do no extra syscall.
+func SelfStartTime() (time.Time, bool) { return selfStartTimeOS() }
 
 // Args returns the arguments of the live process (pid, startMS), argv[0] first. The identity is
 // checked before and after the read, so a reused pid never lends its arguments. A process can

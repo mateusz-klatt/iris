@@ -21,12 +21,14 @@ const (
 
 // Attempt is what a status records for its caller while it runs: whether git started, how much
 // of the deadline was left when it did, whether git ended, and whether the output cap was passed.
-// ADR 018's breaker reads it while git may still be running, so every field is atomic.
+// ADR 018's breaker reads that evidence while git may still be running.
 type Attempt struct {
 	started   atomic.Bool
 	allowance atomic.Int64
 	ended     atomic.Bool
 	capped    atomic.Bool
+	onStart   func()
+	onWait    func()
 }
 
 // Started is whether git was started.
@@ -41,6 +43,12 @@ func (a *Attempt) Allowance() time.Duration { return time.Duration(a.allowance.L
 // Capped is whether git's output passed statusLimit.
 func (a *Attempt) Capped() bool { return a.capped.Load() }
 
+// ObserveProcess sets optional callbacks on the worker that runs this attempt.
+// Install them before starting git. The breaker does not use them.
+func (a *Attempt) ObserveProcess(start, wait func()) {
+	a.onStart, a.onWait = start, wait
+}
+
 // Begin records that git started at the given time under ctx; the allowance is what was left of
 // ctx's deadline then. It is stored first, so a reader that sees Started also sees it. A
 // stand-in for git calls it as git would.
@@ -49,13 +57,25 @@ func (a *Attempt) Begin(ctx context.Context, at time.Time) {
 		a.allowance.Store(int64(deadline.Sub(at)))
 	}
 	a.started.Store(true)
+	if a.onStart != nil {
+		a.onStart()
+	}
 }
 
 // Cap records that git's output passed statusLimit.
 func (a *Attempt) Cap() { a.capped.Store(true) }
 
 // End records that git has ended before the caller processes its result.
-func (a *Attempt) End() { a.ended.Store(true) }
+func (a *Attempt) End() { a.finish(true) }
+
+func (a *Attempt) finish(ended bool) {
+	if ended {
+		a.ended.Store(true)
+	}
+	if a.onWait != nil {
+		a.onWait()
+	}
+}
 
 // Status reads NUL-delimited porcelain in full scope, preserving spaces, newlines and both
 // rename ends.
@@ -85,9 +105,7 @@ func StatusScope(ctx context.Context, root string, scope Scope, a *Attempt) (map
 	err = wait(ctx, cmd)
 	// A status stopped by the deadline still counts as running at the deadline. On Windows,
 	// wait can also return while git's launcher has left a pipe open in a descendant.
-	if err == nil || ctx.Err() == nil {
-		a.End()
-	}
+	a.finish(err == nil || ctx.Err() == nil)
 	finish()
 	if err != nil {
 		if a.Capped() {

@@ -31,6 +31,10 @@ import (
 // exitProcess is the process boundary. Tests replace it so main can be called.
 var exitProcess = os.Exit
 
+// hookMainAt captures when main() began so failed or late hook runs can report startup_ms
+// lazily without adding any OS query to successful hooks.
+var hookMainAt time.Time
+
 // serveListen is the listener boundary for tests of serving failures.
 var serveListen = net.Listen
 
@@ -41,6 +45,7 @@ var serveContext = func() (context.Context, context.CancelFunc) {
 }
 
 func main() {
+	hookMainAt = time.Now()
 	// Before any command runs, so every hub request and the Windows probe are covered.
 	log.SetOutput(hubclient.IdleLogFilter{W: log.Writer()})
 	exitProcess(dispatch(os.Args[1:]))

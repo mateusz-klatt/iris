@@ -48,6 +48,8 @@ const secondNoteAfter = 10 * time.Minute
 // repository discovery and any network call, so a hub outage or a failed registration cannot
 // leave an executed wake unconsumed (ADR 017, decision 3).
 func (r Runner) consumeWake(ev Event) {
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	wm, ok := r.memory().(wakeMemory)
 	if !ok {
 		return
@@ -61,6 +63,8 @@ func (r Runner) consumeWake(ev Event) {
 // the lock kept from being read is fromReplay, so that answer is no evidence of a restore, and
 // the failure goes to the log doctor reads. When ctx has expired, reading is skipped.
 func (r Runner) toldRevision(ctx context.Context, ev Event) int64 {
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	if ctx.Err() != nil {
 		return fromReplay
 	}
@@ -88,6 +92,8 @@ const fromReplay int64 = -1
 // the log doctor reads (D3). If ctx is already done when it is checked under the lock, no note is
 // decided and the told state is not written: the caller would not show the note.
 func (r Runner) attentionNote(ctx context.Context, ev Event, now hubclient.Attention, said bool, rev int64) string {
+	r.timings.BeginLocal(hubclient.LocalState)
+	defer r.timings.EndLocal(hubclient.LocalState)
 	if ctx.Err() != nil {
 		return ""
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -61,12 +62,9 @@ func TestRequestTimingsControlledClockAndEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var localFields map[string]any
-	if err := json.Unmarshal(rawLocal, &localFields); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := localFields["attempt"]; ok {
-		t.Fatalf("pure local snapshot must omit attempt: %s", rawLocal)
+	const emptyLocalSnapshot = `{"phase":"local","local_ms":0,"local":{"other_ms":0}}`
+	if string(rawLocal) != emptyLocalSnapshot {
+		t.Fatalf("unclassified local snapshot = %s, want %s", rawLocal, emptyLocalSnapshot)
 	}
 
 	advance(7 * time.Millisecond)
@@ -635,5 +633,168 @@ func TestRequestTimingsConcurrentCallbacksDoNotRaceOrBlock(t *testing.T) {
 	snap := timings.Snapshot()
 	if snap == nil || snap.Attempt != 1 || snap.LocalMS == nil {
 		t.Fatalf("unexpected concurrent snapshot: %+v", snap)
+	}
+}
+
+func requireLocalTimings(t *testing.T, snap *RequestTimings, total int64, want map[string]int64) {
+	t.Helper()
+	if snap == nil || snap.LocalMS == nil || *snap.LocalMS != total || snap.Local == nil {
+		t.Fatalf("want local timings with local_ms=%d, got %+v", total, snap)
+	}
+	raw, err := json.Marshal(snap.Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]int64
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(fields, want) {
+		t.Fatalf("local breakdown = %s, want %v", raw, want)
+	}
+	var sum int64
+	for name, value := range fields {
+		if strings.HasSuffix(name, "_ms") {
+			sum += value
+		}
+	}
+	if sum != total {
+		t.Fatalf("local durations sum to %d, want local_ms=%d", sum, total)
+	}
+}
+
+func TestRequestTimingsLocalBreakdownCountsUnclassifiedTime(t *testing.T) {
+	now := time.Unix(100, 0)
+	timings := newTimingsWithClock(func() time.Time { return now })
+	now = now.Add(3 * time.Millisecond)
+	invalid := localSpanCount + 1
+	timings.BeginLocal(invalid)
+	timings.SwitchLocal(invalid, LocalRepo)
+	timings.EndLocal(invalid)
+	requireLocalTimings(t, timings.Snapshot(), 3, map[string]int64{"other_ms": 3})
+}
+
+func TestRequestTimingsLocalBreakdownUsesExclusiveWholeMilliseconds(t *testing.T) {
+	now := time.Unix(100, 0)
+	timings := newTimingsWithClock(func() time.Time { return now })
+	advance := func(d time.Duration) { now = now.Add(d) }
+
+	advance(300 * time.Microsecond)
+	timings.BeginLocal(LocalInput)
+	advance(1700 * time.Microsecond)
+	timings.EndLocal(LocalInput)
+	timings.BeginLocal(LocalRepo)
+	advance(2600 * time.Microsecond)
+	timings.EndLocal(LocalRepo)
+
+	// A lock inside process lookup inside state work steals time from both enclosing
+	// categories. A nested lock span keeps the category active until both spans end.
+	timings.BeginLocal(LocalState)
+	advance(1400 * time.Microsecond)
+	timings.BeginLocal(LocalClientProc)
+	advance(2200 * time.Microsecond)
+	timings.BeginLocal(LocalLockWait)
+	advance(600 * time.Microsecond)
+	timings.BeginLocal(LocalLockWait)
+	advance(1200 * time.Microsecond)
+	requireLocalTimings(t, timings.Snapshot(), 10, map[string]int64{
+		"input_ms": 1, "repo_ms": 2, "state_ms": 1, "client_proc_ms": 2, "lock_wait_ms": 1, "other_ms": 3,
+	})
+	timings.EndLocal(LocalLockWait)
+	advance(400 * time.Microsecond)
+	timings.EndLocal(LocalLockWait)
+	advance(500 * time.Microsecond)
+	timings.EndLocal(LocalClientProc)
+	advance(1100 * time.Microsecond)
+
+	timings.BeginLocal(LocalGitStatusStart)
+	advance(600 * time.Microsecond)
+	timings.SwitchLocal(LocalGitStatusStart, LocalGitStatusRun)
+	advance(3900 * time.Microsecond)
+	timings.EndLocal(LocalGitStatusRun)
+
+	timings.BeginLocal(LocalGitLinks)
+	advance(1400 * time.Microsecond)
+	timings.EndLocal(LocalGitLinks)
+	timings.BeginLocal(LocalGitDiff)
+	advance(2400 * time.Microsecond)
+	timings.EndLocal(LocalGitDiff)
+	advance(400 * time.Microsecond)
+	timings.EndLocal(LocalState)
+
+	// A second git-status attempt fails to start and increments the count without opening
+	// another run span. Its sub-millisecond start time is present on the wire as zero.
+	timings.BeginLocal(LocalGitStatusStart)
+	advance(200 * time.Microsecond)
+	timings.EndLocal(LocalGitStatusStart)
+	advance(900 * time.Microsecond)
+
+	requireLocalTimings(t, timings.Snapshot(), 21, map[string]int64{
+		"input_ms": 1, "repo_ms": 2, "state_ms": 2, "client_proc_ms": 2, "lock_wait_ms": 2,
+		"git_status_count": 2, "git_status_start_ms": 0, "git_status_run_ms": 3,
+		"git_links_count": 1, "git_links_ms": 1, "git_diff_count": 1, "git_diff_ms": 2,
+		"other_ms": 6,
+	})
+}
+
+func TestRequestTimingsLocalBreakdownClipsToLocalIntervalsAcrossFallback(t *testing.T) {
+	now := time.Unix(100, 0)
+	timings := newTimingsWithClock(func() time.Time { return now })
+	advance := func(ms int) { now = now.Add(time.Duration(ms) * time.Millisecond) }
+
+	timings.BeginLocal(LocalState)
+	advance(3)
+	timings.BeginRequest()
+	failed := timings.StartAttempt(1)
+	failed.begin(spanTLS)
+	advance(5)
+
+	// This repository lookup starts during the request. Only its tail after the
+	// failure belongs to local_ms.
+	timings.BeginLocal(LocalRepo)
+	advance(7)
+	failed.freeze()
+	timings.resumeLocal(false)
+	advance(4)
+	timings.EndLocal(LocalRepo)
+
+	// A busy attempt must still suppress the snapshot even when local timing is available.
+	failed.mu.Lock()
+	busy := timings.Snapshot()
+	failed.mu.Unlock()
+	if busy != nil {
+		t.Fatalf("expected no snapshot under attempt lock, got %+v", busy)
+	}
+	snap := timings.Snapshot()
+	requireLocalTimings(t, snap, 7, map[string]int64{"repo_ms": 4, "state_ms": 3, "other_ms": 0})
+	if snap.Phase != PhaseTLS || snap.Attempt != 1 || snap.TLSMS == nil || *snap.TLSMS != 12 {
+		t.Fatalf("failed request snapshot = %+v", snap)
+	}
+
+	// A fallback resets the network metrics while keeping the local breakdown.
+	timings.BeginRequest()
+	snap = timings.Snapshot()
+	requireLocalTimings(t, snap, 7, map[string]int64{"repo_ms": 4, "state_ms": 3, "other_ms": 0})
+	if snap.Phase != PhaseLocal || snap.Attempt != 0 || snap.TLSMS != nil {
+		t.Fatalf("fallback reset snapshot = %+v", snap)
+	}
+
+	answered := timings.StartAttempt(1)
+	timings.SelectWinner(answered)
+	timings.BeginLocal(LocalGitDiff)
+	timings.beginRead()
+	advance(8)
+	timings.EndLocal(LocalGitDiff)
+	timings.endRead()
+	timings.resumeLocal(true)
+	advance(5)
+	timings.EndLocal(LocalState)
+
+	snap = timings.Snapshot()
+	requireLocalTimings(t, snap, 12, map[string]int64{
+		"repo_ms": 4, "state_ms": 8, "git_diff_count": 1, "git_diff_ms": 0, "other_ms": 0,
+	})
+	if snap.Phase != PhaseLocal || snap.Attempt != 1 || snap.TLSMS != nil || snap.ReadMS == nil || *snap.ReadMS != 8 {
+		t.Fatalf("completed fallback snapshot = %+v", snap)
 	}
 }

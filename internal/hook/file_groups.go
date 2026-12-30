@@ -64,6 +64,8 @@ func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup,
 
 // placeOf is the checkout that holds dir, as gitinfo.Place finds it, read with the runner's finder.
 func (r Runner) placeOf(dir string, repo gitinfo.Repo, places map[string]gitinfo.Repo) gitinfo.Repo {
+	r.timings.BeginLocal(hubclient.LocalRepo)
+	defer r.timings.EndLocal(hubclient.LocalRepo)
 	find := r.Find
 	if find == nil {
 		find = gitinfo.Find
