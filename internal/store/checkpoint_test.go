@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -376,7 +377,7 @@ func TestCheckpointRunsByWALSizeAndAllowsWritesDuringCheckpoint(t *testing.T) {
 }
 
 func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
-	s, _, file := testStore(t)
+	s, clock, file := testStore(t)
 	a, _ := session(t, s, 1)
 	_, br := session(t, s, 2)
 	recipient := br["agent"].(map[string]any)["name"].(string)
@@ -460,6 +461,7 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("checkpointer did not catch up after long reader closed")
 	}
+	clock.advance(time.Millisecond)
 	call(t, s, "heartbeat", heartbeatReq(a))
 	requireWALReset(t, s)
 
@@ -497,9 +499,13 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 		t.Fatal("timed out waiting for full checkpoint before blocked-reset sub-case")
 	}
 	// This write cannot reset -wal because readerConn holds a WAL read mark on frames 1..settled.logged.
+	beforeHeartbeat := s.walSize()
+	clock.advance(time.Millisecond)
 	call(t, s, "heartbeat", heartbeatReq(a))
 	if size := s.walSize(); size < 24<<10 {
 		t.Fatalf("expected pinned reader to prevent WAL truncation, got %d bytes", size)
+	} else if size <= beforeHeartbeat {
+		t.Fatalf("heartbeat did not append to the pinned WAL: before %d bytes, after %d", beforeHeartbeat, size)
 	}
 	drainFull()
 	if _, err := readerConn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
@@ -516,8 +522,177 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 		}
 	}
 resetReady:
+	clock.advance(time.Millisecond)
 	call(t, s, "heartbeat", heartbeatReq(a))
 	requireWALReset(t, s)
+}
+
+func TestCheckpointCatchesCommitAfterObservingWALGrowth(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		failStat    bool
+		coalesced   bool
+		wakeAtRetry bool
+	}{
+		{name: "same size"},
+		{name: "failed commit Stat", failStat: true},
+		{name: "coalesced commit wake", coalesced: true},
+		{name: "wake during retry", wakeAtRetry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testCheckpointCommitAfterGrowth(t, tc.failStat, tc.coalesced, tc.wakeAtRetry)
+		})
+	}
+}
+
+func testCheckpointCommitAfterGrowth(t *testing.T, failStat, coalesced, wakeAtRetry bool) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		s, _, file := testStore(t)
+		s.stopCheckpointer()
+		ctx := t.Context()
+		for _, sql := range []string{
+			"CREATE TABLE checkpoint_test (value INTEGER)",
+			"PRAGMA wal_checkpoint(TRUNCATE)",
+			"INSERT INTO checkpoint_test VALUES (1)",
+		} {
+			if _, err := s.db.ExecContext(ctx, sql); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reader, err := s.readDB.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = reader.Close() }()
+		if _, err := reader.ExecContext(ctx, "BEGIN"); err != nil {
+			t.Fatal(err)
+		}
+		var value int
+		if err := reader.QueryRowContext(ctx, "SELECT value FROM checkpoint_test").Scan(&value); err != nil || value != 1 {
+			t.Fatalf("reader value = %d, err = %v, want 1", value, err)
+		}
+		var pageBytes int64
+		if err := s.db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageBytes); err != nil {
+			t.Fatal(err)
+		}
+		const retry = time.Second
+		realSize := s.walSize
+		initialSize := realSize()
+		grownSize := initialSize + pageBytes + 24 // one page and its WAL frame header
+		var passes []checkpointResult
+		var passesMu sync.Mutex
+		readPasses := func() []checkpointResult {
+			passesMu.Lock()
+			defer passesMu.Unlock()
+			return slices.Clone(passes)
+		}
+		holdSample, sampleHeld, releaseSample := pauseCheckpoint(t)
+		// Model the writer extending the file before publishing its commit. SQLite still
+		// runs both PASSIVE calls against the real, older committed WAL snapshot.
+		var observeGrowth atomic.Bool
+		var postCommitStats atomic.Int32
+		s.walSize = func() int64 {
+			if observeGrowth.Load() {
+				if coalesced && len(passes) == 2 {
+					_ = holdSample()
+				}
+				return grownSize
+			}
+			if len(passes) >= 2 {
+				stats := postCommitStats.Add(1)
+				if failStat && stats == 1 {
+					return walFileSize("\x00")
+				}
+				if wakeAtRetry && stats == 2 {
+					_ = holdSample()
+				}
+			}
+			return realSize()
+		}
+		before, entered, resume := pauseCheckpoint(t)
+		installCheckpointHook(t, s, file, initialSize, 0, retry, &checkpointHook{
+			before: before,
+			after: func(r checkpointResult) {
+				passesMu.Lock()
+				passes = append(passes, r)
+				passesMu.Unlock()
+			},
+		})
+		waitCheckpoint(t, entered, "first checkpoint")
+
+		written, commit := make(chan struct{}), make(chan struct{})
+		commitWrite := sync.OnceFunc(func() { close(commit) })
+		t.Cleanup(commitWrite)
+		writeDone := make(chan error, 1)
+		go func() {
+			writeDone <- s.transact(ctx, "checkpoint test", func(tx *transaction) error {
+				if _, err := tx.conn.ExecContext(ctx, "UPDATE checkpoint_test SET value = 2"); err != nil {
+					return err
+				}
+				close(written)
+				<-commit
+				return nil
+			})
+		}()
+		waitCheckpoint(t, written, "uncommitted write")
+		observeGrowth.Store(true)
+		resume()
+		synctest.Wait()
+		old := checkpointResult{logged: 1, checkpointed: 1}
+		if passes := readPasses(); !slices.Equal(passes, []checkpointResult{old, old}) {
+			t.Fatalf("initial and immediate catch-up passes = %+v, want two passes over the old frame", passes)
+		}
+
+		if coalesced {
+			waitCheckpoint(t, sampleHeld, "post-checkpoint size sample")
+			s.wakeCheckpointer() // the writer's upcoming wake must coalesce into this one
+		}
+		observeGrowth.Store(false)
+		commitWrite()
+		if err := waitCheckpoint(t, writeDone, "commit"); err != nil {
+			t.Fatal(err)
+		}
+		if size := realSize(); size != grownSize {
+			t.Fatalf("committed WAL size = %d, want the size already observed (%d)", size, grownSize)
+		}
+		if _, err := reader.ExecContext(ctx, "ROLLBACK"); err != nil {
+			t.Fatal(err)
+		}
+		if coalesced {
+			if got := len(s.checkpointWake); got != 1 {
+				t.Fatalf("pending wakes = %d, want one coalesced wake", got)
+			}
+			releaseSample()
+		}
+		synctest.Wait()
+		if passes, stats := readPasses(), postCommitStats.Load(); len(passes) != 2 || stats != 1 {
+			t.Fatalf("before retry: passes = %+v, size checks since commit = %d, want two passes and one size check", passes, stats)
+		}
+		synctest.Sleep(retry) // advance the fake retry clock
+		if wakeAtRetry {
+			waitCheckpoint(t, sampleHeld, "retry size sample")
+			s.wakeCheckpointer()
+			releaseSample()
+			synctest.Wait()
+		}
+		caughtUp := checkpointResult{logged: 2, checkpointed: 2}
+		if passes := readPasses(); len(passes) != 3 || passes[2] != caughtUp {
+			t.Fatalf("passes after commit wake and retry = %+v, want both frames checkpointed", passes)
+		}
+		expectedPasses := 3
+		if wakeAtRetry {
+			synctest.Sleep(retry)
+			expectedPasses++ // the queued wake can schedule one extra pass
+			if passes := readPasses(); len(passes) != expectedPasses || passes[3] != caughtUp {
+				t.Fatalf("passes after queued wake = %+v, want one additional full pass", passes)
+			}
+		}
+		synctest.Sleep(2 * retry)
+		if passes := readPasses(); len(passes) != expectedPasses {
+			t.Fatalf("idle checkpointer kept retrying: %+v", passes)
+		}
+	})
 }
 
 func TestCheckpointRetriesAfterMissingSize(t *testing.T) {
@@ -566,6 +741,60 @@ func TestCheckpointRetriesAfterMissingSize(t *testing.T) {
 		}
 		call(t, s, "heartbeat", heartbeatReq(a))
 		requireWALReset(t, s)
+	})
+}
+
+func TestCheckpointResetDiscardsRetryForOldWAL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, clock, file := testStore(t)
+		a, _ := session(t, s, 1)
+		_, br := session(t, s, 2)
+		recipient := br["agent"].(map[string]any)["name"].(string)
+		sendPaddedMessage(t, s, a, recipient, 1)
+		s.stopCheckpointer()
+
+		size := s.walSize
+		var sizeChecks atomic.Int32
+		s.walSize = func() int64 {
+			sizeChecks.Add(1)
+			return size()
+		}
+		var attempts atomic.Int32
+		const retry = time.Second
+		installCheckpointHook(t, s, file, 24<<10, 0, retry, &checkpointHook{
+			before: func() error {
+				if attempts.Add(1) == 1 {
+					return errors.New("transient checkpoint failure")
+				}
+				return nil
+			},
+		})
+		synctest.Wait()
+		if got := attempts.Load(); got != 1 {
+			t.Fatalf("initial checkpoint attempts = %d, want 1", got)
+		}
+
+		var busy, logged, copied int
+		if err := s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &copied); err != nil || busy != 0 || size() != 0 {
+			t.Fatalf("could not reset WAL outside the worker: busy=%d logged=%d copied=%d err=%v", busy, logged, copied, err)
+		}
+		clock.advance(time.Millisecond)
+		call(t, s, "heartbeat", heartbeatReq(a))
+		synctest.Wait()
+		if got := size(); got <= 0 || got >= 24<<10 {
+			t.Fatalf("first write after reset left %d bytes, want a WAL below the checkpoint threshold", got)
+		}
+		checksAfterReset := sizeChecks.Load()
+		synctest.Sleep(2 * retry)
+		if got, extraChecks := attempts.Load(), sizeChecks.Load()-checksAfterReset; got != 1 || extraChecks != 0 {
+			t.Fatalf("reset kept the old retry: attempts=%d, extra size checks=%d", got, extraChecks)
+		}
+
+		sendPaddedMessage(t, s, a, recipient, 2)
+		synctest.Wait()
+		if got := attempts.Load(); got != 2 {
+			t.Fatalf("checkpoint attempts after reaching the threshold again = %d, want 2", got)
+		}
 	})
 }
 

@@ -1395,11 +1395,13 @@ Changes from the reference schema:
 7. **Background WAL checkpoint outside the writer lock.** One worker runs
    `PRAGMA wal_checkpoint(PASSIVE)` on a dedicated writable connection (`PRAGMA synchronous=FULL`,
    `PRAGMA wal_autocheckpoint=0`), without acquiring `Store.mu`. Commit notifications wake the
-   worker; it starts a checkpoint when the `-wal` file grows by at least 4 MiB (~1,000 pages), and
-   rechecks after 1 s when a checkpoint is incomplete (because a reader holds an older snapshot or
-   writes arrived while it ran) or fails. Under steady writes, new WAL frames can leave a tail
-   during a background pass. The worker copies most frames ahead of time, and the writer's
-   automatic checkpoint (`PRAGMA wal_autocheckpoint=4000`, about 15.7 MiB with 4 KiB pages)
+   worker. It starts a checkpoint when the `-wal` file grows by at least 4 MiB (~1,000 pages).
+   It rechecks after 1 s when a checkpoint is incomplete or fails, when the WAL size cannot be
+   read, or when a commit wake sees a WAL of at least 4 MiB without starting an immediate pass.
+   A commit can publish frames whose bytes were already counted during a checkpoint. Under steady
+   writes, new WAL frames can leave a tail during a background pass. The worker copies most
+   frames ahead of time. The writer's automatic checkpoint
+   (`PRAGMA wal_autocheckpoint=4000`, about 15.7 MiB with 4 KiB pages)
    typically copies the remaining frames and makes the WAL eligible for reset. The writer's
    commit therefore still syncs the database file from time to time. With
    `PRAGMA journal_size_limit=0`, SQLite truncates the WAL when the next writer reuses it

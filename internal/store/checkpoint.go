@@ -16,8 +16,8 @@ const (
 	// a tail for the writer to copy and sync at commit before the WAL can reset.
 	// A pinned read snapshot can still prevent progress beyond this threshold.
 	writerAutocheckpointPages = 4000
-	// defaultCheckpointRetry bounds how soon the worker rechecks after a partial checkpoint
-	// or a transient checkpoint failure.
+	// defaultCheckpointRetry bounds how soon the worker rechecks after a possible committed
+	// tail, a partial checkpoint, or a transient failure.
 	defaultCheckpointRetry = time.Second
 )
 
@@ -105,6 +105,8 @@ func (s *Store) runCheckpointer(ctx context.Context) {
 		}
 		size := s.walSize()
 		if size < 0 {
+			// A failed Stat can hide the only wake for a tail above the threshold.
+			needsCatchup = needsCatchup || lastSize >= s.checkpointWALBytes
 			scheduleRetry()
 			continue
 		}
@@ -112,7 +114,9 @@ func (s *Store) runCheckpointer(ctx context.Context) {
 			nextPromptBytes = s.checkpointWALBytes
 			needsCatchup = false
 			stopTimer()
-		} else if size > lastSize && lastSize >= s.checkpointWALBytes {
+		} else if !timerFired && size >= s.checkpointWALBytes {
+			// A commit can publish frames that were already counted in the file size.
+			// Only wakes can flag such a tail; an idle timer must not rearm itself.
 			needsCatchup = true
 		}
 		lastSize = size
