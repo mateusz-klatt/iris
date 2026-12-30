@@ -55,7 +55,7 @@ func TestScratchCopyHasAProtectedOwnerOnlyDACL(t *testing.T) {
 	if err := config.OwnerOnly(scratch); err != nil {
 		t.Fatal(err)
 	}
-	db, err := prepare(src, scratch)
+	copied, err := prepare(src, scratch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestScratchCopyHasAProtectedOwnerOnlyDACL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, err := windows.GetNamedSecurityInfo(db, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	actual, err := windows.GetNamedSecurityInfo(copied.path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}

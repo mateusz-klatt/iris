@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/sqlitefile"
 )
@@ -80,6 +81,48 @@ func TestRestoreCheckAcceptsEmptyRegularSidecars(t *testing.T) {
 			t.Fatalf("restore-check changed the empty sidecar %q", path)
 		}
 	}
+}
+
+func TestRestoreCheckFailsIfTheCopiedSourceChangesOrDisappears(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		change       func(string) error
+	}{
+		{"contents change", "the backup's contents changed", func(path string) error {
+			return os.WriteFile(path, []byte("different bytes"), 0o600)
+		}},
+		{"source disappears", "", os.Remove},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := backup(t, false)
+			changeSourceAfterCopy(t, func() {
+				if err := tc.change(src); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			var out bytes.Buffer
+			err := Run(t.Context(), src, filepath.Join(t.TempDir(), "scratch"), Options{}, &out)
+			reason := tc.reason
+			if reason == "" {
+				reason = src
+			}
+			_, detail, found := strings.Cut(out.String(), "FAIL verify that the backup is unchanged: ")
+			if err == nil || !found || !strings.Contains(detail, reason) {
+				t.Fatalf("restore-check did not fail the final source check: %v\n%s", err, &out)
+			}
+		})
+	}
+}
+
+func changeSourceAfterCopy(t *testing.T, change func()) {
+	t.Helper()
+	real := now
+	now = func() time.Time {
+		change()
+		return real()
+	}
+	t.Cleanup(func() { now = real })
 }
 
 func TestRestoreCheckRejectsInconsistentBackupBeforeRehearsal(t *testing.T) {

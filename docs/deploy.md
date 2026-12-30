@@ -613,9 +613,10 @@ To test a restore, never use the live volume. Copy a backup out of the archive, 
 iris admin restore-check /path/to/backup-copy.db /path/to/empty-scratch-dir
 ```
 
-Use a standalone backup file. The command refuses a non-empty or non-regular `-wal` or
-`-journal` beside the source. If a sidecar contains data, keep the files together and use
-`iris admin backup` on a healthy source to create a standalone backup.
+Use a standalone backup file and keep it stable throughout the check. The command refuses a
+non-empty or non-regular `-wal` or `-journal` beside the supplied path or its resolved target.
+If a sidecar contains data, keep the files together and use `iris admin backup` on a healthy
+source to create a standalone backup.
 
 The command copies the backup into an empty or new scratch directory. It must be able to list
 an existing directory and refuses to overwrite a `hub.db` another process has created there. It
@@ -633,7 +634,7 @@ a loopback port with a token of its own. It then checks:
 - that a monitor whose cursor is ahead of the restored history gets a reset;
 - for a backup with a restore marker, that the restored hub runs on a new stream. A backup without
   one gets a warning instead of this check, which names `iris admin mark-restored` (below);
-- that the backup is unchanged.
+- that the same backup is still readable, matches the bytes copied, and passes the sidecar check again.
 
 Before that rehearsal, it reports whether the destination would start this copy under its host-token
 policy (ADR 040). Name the destination's policy with `--require-host-tokens`, or with

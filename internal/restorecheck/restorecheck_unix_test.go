@@ -101,6 +101,78 @@ func TestRestoreCheckFindsSidecarsBesideLinkedBackup(t *testing.T) {
 	}
 }
 
+func TestRestoreCheckRevalidatesLinkedSourceAfterCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, source, link string) error
+		want   string
+	}{
+		{
+			name: "WAL beside the supplied path",
+			change: func(_ *testing.T, _, link string) error {
+				return os.WriteFile(link+"-wal", []byte("new WAL"), 0o600)
+			},
+			want: "-wal sidecar",
+		},
+		{
+			name: "rollback journal beside the resolved path",
+			change: func(_ *testing.T, source, _ string) error {
+				return os.WriteFile(source+"-journal", []byte("new journal"), 0o600)
+			},
+			want: "-journal sidecar",
+		},
+		{
+			name: "link retargeted to a byte-identical database",
+			change: func(t *testing.T, source, link string) error {
+				raw, err := os.ReadFile(source)
+				if err != nil {
+					return err
+				}
+				replacement := filepath.Join(t.TempDir(), "replacement.db")
+				if err := os.WriteFile(replacement, raw, 0o600); err != nil {
+					return err
+				}
+				if err := os.Remove(link); err != nil {
+					return err
+				}
+				return os.Symlink(replacement, link)
+			},
+			want: "the backup resolves to a different file",
+		},
+		{
+			name: "the backup can no longer be read",
+			change: func(t *testing.T, source, _ string) error {
+				if os.Geteuid() == 0 {
+					t.Skip("root can read the backup regardless of mode bits")
+				}
+				return os.Chmod(source, 0)
+			},
+			want: os.ErrPermission.Error(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := backup(t, false)
+			dir := t.TempDir()
+			link := filepath.Join(dir, "snapshot.db")
+			if err := os.Symlink(source, link); err != nil {
+				t.Fatal(err)
+			}
+			changeSourceAfterCopy(t, func() {
+				if err := tc.change(t, source, link); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			var out bytes.Buffer
+			err := Run(t.Context(), link, filepath.Join(dir, "scratch"), Options{}, &out)
+			_, detail, found := strings.Cut(out.String(), "FAIL verify that the backup is unchanged: ")
+			if err == nil || !found || !strings.Contains(detail, tc.want) {
+				t.Fatalf("restore-check did not fail its final source check with %q: %v\n%s", tc.want, err, out.String())
+			}
+		})
+	}
+}
+
 func TestRestoreCheckRefusesWhenSidecarsCannotBeInspected(t *testing.T) {
 	// The input name fits in a directory entry, but adding a SQLite suffix does not.
 	src := filepath.Join(t.TempDir(), strings.Repeat("x", 255))
