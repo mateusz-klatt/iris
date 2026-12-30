@@ -1,0 +1,117 @@
+package restorecheck
+
+import (
+	"bytes"
+	"database/sql"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mateusz-klatt/iris/internal/sqlitefile"
+)
+
+func TestRestoreCheckRejectsBackupSidecars(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		suffix    string
+		directory bool
+	}{
+		{name: "nonempty WAL", suffix: "-wal"},
+		{name: "nonempty rollback journal", suffix: "-journal"},
+		{name: "nonregular sidecar", suffix: "-wal", directory: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := backup(t, false)
+			before, err := os.ReadFile(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sidecar := src + tc.suffix
+			sidecarData := []byte("preserve the source sidecar")
+			if tc.directory {
+				if err := os.Mkdir(sidecar, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				sidecar = filepath.Join(sidecar, "keep")
+			}
+			if err := os.WriteFile(sidecar, sidecarData, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			scratch := filepath.Join(t.TempDir(), "scratch")
+			err = Run(t.Context(), src, scratch, Options{}, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "sidecar") || !strings.Contains(err.Error(), tc.suffix) {
+				t.Fatalf("restore-check did not identify the %s sidecar: %v", tc.suffix, err)
+			}
+			if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("sidecar refusal created scratch: %v", err)
+			}
+			if after, err := os.ReadFile(src); err != nil || !bytes.Equal(after, before) {
+				t.Fatalf("sidecar refusal changed the source: %v", err)
+			}
+			if after, err := os.ReadFile(sidecar); err != nil || !bytes.Equal(after, sidecarData) {
+				t.Fatalf("sidecar refusal changed the source sidecar: %v", err)
+			}
+		})
+	}
+}
+
+func TestRestoreCheckAcceptsEmptyRegularSidecars(t *testing.T) {
+	src := backup(t, false)
+	paths := []string{src + "-wal", src + "-journal"}
+	for _, path := range paths {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	if err := Run(t.Context(), src, scratch, Options{}, io.Discard); err != nil {
+		t.Fatalf("restore-check refused empty sidecars: %v", err)
+	}
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() != 0 {
+			t.Fatalf("restore-check changed the empty sidecar %q", path)
+		}
+	}
+}
+
+func TestRestoreCheckRejectsInconsistentBackupBeforeRehearsal(t *testing.T) {
+	src := backup(t, false)
+	db, err := sql.Open("sqlite", sqlitefile.URI(src)+"?_pragma=ignore_check_constraints(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The invalid audit row stays readable but fails SQLite's integrity check. Ordinary
+	// restore rehearsal does not inspect the console audit log.
+	_, err = db.ExecContext(t.Context(), `INSERT INTO ConsoleAction(action,outcome,created_ms,actor_kind) VALUES('probe','ok',1,'invalid')`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	var out bytes.Buffer
+	err = Run(t.Context(), src, scratch, Options{}, &out)
+	if err == nil || !strings.Contains(err.Error(), "integrity check") || !strings.Contains(err.Error(), "ConsoleAction") {
+		t.Fatalf("restore-check did not report the failed integrity check: %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "== recovery rehearsal") {
+		t.Fatalf("restore-check began rehearsal on an inconsistent copy:\n%s", out.String())
+	}
+	if after, err := os.ReadFile(src); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("integrity refusal changed the source: %v", err)
+	}
+	if copied, err := os.ReadFile(filepath.Join(scratch, "hub.db")); err != nil || !bytes.Equal(copied, before) {
+		t.Fatalf("integrity refusal changed the scratch copy: %v", err)
+	}
+}

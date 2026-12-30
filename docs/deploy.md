@@ -613,9 +613,15 @@ To test a restore, never use the live volume. Copy a backup out of the archive, 
 iris admin restore-check /path/to/backup-copy.db /path/to/empty-scratch-dir
 ```
 
-It copies the backup into an empty or new scratch directory. It must be able to list an existing
-directory and refuses to overwrite a `hub.db` another process has created there. It opens the
-copy in a throwaway hub on a loopback port with a token of its own. It then checks:
+Use a standalone backup file. The command refuses a non-empty or non-regular `-wal` or
+`-journal` beside the source. If a sidecar contains data, keep the files together and use
+`iris admin backup` on a healthy source to create a standalone backup.
+
+The command copies the backup into an empty or new scratch directory. It must be able to list
+an existing directory and refuses to overwrite a `hub.db` another process has created there. It
+runs SQLite's `PRAGMA integrity_check` on the scratch copy through a read-only connection before
+the rehearsal writes to the copy. If the check passes, it opens the copy in a throwaway hub on
+a loopback port with a token of its own. It then checks:
 
 - that every session active at backup time is recovering, none live. Sessions whose recovery window
   had already passed are counted on a line of their own and do not fail the check;
@@ -642,8 +648,6 @@ snapshot's saved policy applies.
 - The check knows only the policy you name and the snapshot's own. Pass the destination's real
   setting. The check does not inspect the destination's service, or whether its marker is
   published there.
-- Like the restore itself, it checks the database file alone. A `-wal` or `-journal` file beside a
-  copy is not part of what goes into place.
 
 An enforced rehearsal revokes the copied credentials in scratch, then starts an enforced hub. Its
 own owner bearer only reads status, and the check confirms that the hub refuses that bearer for a
@@ -667,21 +671,24 @@ schema 33 silently, then fail on new `Agent` inserts (positional 7-value insert 
 a committed sweep, and restoring the pre-deploy backup loses all mail and other writes committed
 after that backup.
 
-A failed check prints `FAIL` and exits
-non-zero. This checks agent recovery, not named browser authentication. Before a real
-restore, stop the hub and follow [console isolation, fresh-key activation and grant
-review](console-activation.md#restore-a-database-with-browser-access-isolated). Then, with the hub
-still stopped:
+A failed run exits non-zero. A failed rehearsal check prints `FAIL`. Before a real restore, stop
+the hub and follow [console isolation, fresh-key activation and grant
+review](console-activation.md#restore-a-database-with-browser-access-isolated). That procedure
+checks named browser authentication. With the hub still stopped, do the following.
 
-1. Back up the current database with `iris admin backup` to a separate private place, and go on only
-   if it succeeds. Keep that backup: the last step replaces the database, so it is then the only
-   copy of the writes made since the older backup.
+1. Back up the current database with `iris admin backup` to a separate private place. Keep that
+   backup because it holds the writes made since the older backup.
+   - If verified database damage prevents that backup from succeeding, keep the hub stopped.
+     Copy the current `iris.db` and each existing `iris.db-wal`, `iris.db-shm`, and
+     `iris.db-journal` to a separate private directory before replacing anything. Verify that
+     all copies succeeded and keep them together for diagnosis and possible recovery.
+   - For any other failure, stop the restore until `iris admin backup` succeeds.
 2. Prepare a copy of the reviewed backup as described below, and require `restore-check` to pass on
    it, with the binary of the version that will run and the destination's host-token policy.
-3. Copy the checked file over `iris.db`, removing the old `-wal` and `-shm` files. Their leftovers make
-   the hub fail at start with `database disk image is malformed`. In a container, the file must
-   belong to the service's UID and GID (by default `65532:65532`) with mode `0600`, or the hub cannot
-   open it. The Iris image has no shell: use a helper image as in
+3. Copy the checked file over `iris.db`. Remove any old `-wal`, `-shm`, or `-journal` from the
+   active database directory after preserving the files required in step 1. In a container, the
+   file must belong to the service's UID and GID (by default `65532:65532`) with mode `0600`, or
+   the hub cannot open it. The Iris image has no shell. Use a helper image as in
    [step 6 of the host-token cutover](host-token-cutover.md#6-stop-rotate-and-start-with-enforcement).
 
 Never move the backup file itself into place: the first start consumes the restore marker of the

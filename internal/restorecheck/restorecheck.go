@@ -59,9 +59,12 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 			return fmt.Errorf("read the destination's host token marker: %w", err)
 		}
 	}
-	original := digest(backup)
 	db, err := prepare(backup, scratch)
 	if err != nil {
+		return err
+	}
+	original := digest(db)
+	if err := checkScratchIntegrity(ctx, db); err != nil {
 		return err
 	}
 	at := now()
@@ -243,14 +246,61 @@ func (c *checker) check(ok bool, format string, args ...any) {
 	c.line(mark+" "+format, args...)
 }
 
-// prepare copies the backup into an empty or missing scratch directory and returns its path.
-func prepare(backup, scratch string) (string, error) {
+// checkScratchIntegrity inspects the isolated copy before the rehearsal can open it for writes.
+func checkScratchIntegrity(ctx context.Context, path string) error {
+	// The driver reports open errors on the query.
+	db, _ := sql.Open("sqlite", sqlitefile.URI(path)+"?mode=ro&immutable=1&_pragma=temp_store(2)")
+	defer func() { _ = db.Close() }()
+	var result string
+	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
+		return fmt.Errorf("run SQLite's integrity check on the scratch copy: %w", err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("the scratch copy failed SQLite's integrity check: %s", result)
+	}
+	return nil
+}
+
+// requireStandaloneBackup refuses to silently omit a journal from the copy.
+func requireStandaloneBackup(path string) error {
+	for _, suffix := range []string{"-wal", "-journal"} {
+		info, err := os.Lstat(path + suffix)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			return fmt.Errorf("inspect the backup's %s sidecar: %w", suffix, err)
+		case !info.Mode().IsRegular() || info.Size() != 0:
+			return fmt.Errorf("the backup has a non-empty or non-regular %s sidecar. Make a standalone backup with iris admin backup", suffix)
+		}
+	}
+	return nil
+}
+
+// standaloneBackupPath checks both the name the operator gave and the database it resolves to.
+func standaloneBackupPath(backup string) (string, error) {
 	info, err := os.Stat(backup)
 	if err != nil {
 		return "", err
 	}
 	if !info.Mode().IsRegular() {
 		return "", errors.New("the backup is not a regular file")
+	}
+	if err := requireStandaloneBackup(backup); err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(backup)
+	if err != nil || resolved == backup {
+		return resolved, err
+	}
+	return resolved, requireStandaloneBackup(resolved)
+}
+
+// prepare copies the backup into an empty or missing scratch directory and returns its path.
+func prepare(backup, scratch string) (string, error) {
+	resolved, err := standaloneBackupPath(backup)
+	if err != nil {
+		return "", err
 	}
 	// An empty argument names no directory. filepath.Abs would turn it into the working
 	// directory and write the copy there.
@@ -272,7 +322,7 @@ func prepare(backup, scratch string) (string, error) {
 	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
 		return "", err
 	}
-	raw, err := os.ReadFile(backup)
+	raw, err := os.ReadFile(resolved)
 	if err != nil {
 		return "", err
 	}
