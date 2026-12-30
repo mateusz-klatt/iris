@@ -1090,6 +1090,22 @@ can add up to less than `held_ms`. Time spent waiting alone triggers no line. Th
 contains no identifiers, paths or error text, and it locates elapsed time without identifying
 its cause.
 
+The hub also logs a `writer summary` once a minute for each nonempty group. Both reconcile
+routes share one group. Heartbeat and history sweep each have their own, and all remaining
+operations share `other`. Each attempt enters one interval when the caller leaves the queue
+or releases the writer. A request can make several attempts. A busy writer that has not yet
+finished is absent until a later interval. Startup discards earlier counts and shutdown can
+lose the last partial interval.
+
+The summary separates callers canceled or timed out before acquisition from those that took
+the writer, including failed writes. Queue exits contribute only to `abandoned_wait`. Acquired
+waits over 100 and 500 ms are counted separately from holds over 500 ms. Each duration has a
+total and a maximum in whole milliseconds, converted after aggregation. The hub counts a
+successful commit as late only if COMMIT returned after the store context's known deadline.
+Cleanup and response delivery can still miss a deadline after an on-time commit. A request
+can have no server deadline, and a heartbeat can have its own budget. These counters cannot
+recover the caller's deadline from the network.
+
 Changes from the reference schema:
 
 1. Delivery has a recipient, and a message can have several.
