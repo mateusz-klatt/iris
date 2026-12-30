@@ -295,13 +295,22 @@ func (t *transaction) shellBaseline(id string) (map[string]string, string, bool,
 
 // keepShellSnapshot makes a snapshot the Execution's baseline. A full one goes to ShellSnapshot,
 // which an older hub reads too; a reduced one goes to ReducedShellSnapshot, which an older hub
-// never reads, so it never takes a reduced map for a full one. Each write deletes the other
-// kind's row in the same transaction.
+// never reads. Each call deletes the other kind's row in the same transaction and keeps a row
+// whose serialized status and scope already match.
 func (t *transaction) keepShellSnapshot(id string, status map[string]string, scope *ShellScope) error {
 	encoded, _ := json.Marshal(status) // a map of strings is always JSON encodable
-	drop, keep, args := "ReducedShellSnapshot", "INSERT INTO ShellSnapshot VALUES(?,?) ON CONFLICT(execution_id) DO UPDATE SET status_json=excluded.status_json", []any{id, string(encoded)}
+	drop := "ReducedShellSnapshot"
+	keep := `INSERT INTO ShellSnapshot VALUES(?,?)
+ON CONFLICT(execution_id) DO UPDATE SET status_json=excluded.status_json
+WHERE ShellSnapshot.status_json IS NOT excluded.status_json`
+	args := []any{id, string(encoded)}
 	if scope != nil {
-		drop, keep, args = "ShellSnapshot", "INSERT INTO ReducedShellSnapshot VALUES(?,?,?) ON CONFLICT(execution_id) DO UPDATE SET status_json=excluded.status_json,scope_json=excluded.scope_json", []any{id, string(encoded), scopeKey(scope)}
+		drop = "ShellSnapshot"
+		keep = `INSERT INTO ReducedShellSnapshot VALUES(?,?,?)
+ON CONFLICT(execution_id) DO UPDATE SET status_json=excluded.status_json,scope_json=excluded.scope_json
+WHERE ReducedShellSnapshot.status_json IS NOT excluded.status_json
+   OR ReducedShellSnapshot.scope_json IS NOT excluded.scope_json`
+		args = append(args, scopeKey(scope))
 	}
 	if _, err := t.exec("DELETE FROM "+drop+" WHERE execution_id=?", id); err != nil {
 		return err

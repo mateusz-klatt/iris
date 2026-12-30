@@ -60,6 +60,74 @@ func TestAChangeOfScopeOnlySetsABaseline(t *testing.T) {
 	}
 }
 
+func TestShellSnapshotOnlyUpdatesWhenStatusOrScopeChanges(t *testing.T) {
+	s, _, _ := testStore(t)
+	shell, _ := session(t, s, 1)
+	// An unconditional UPSERT fires these triggers even when all stored values are equal.
+	if _, err := s.db.Exec(`
+CREATE TABLE TestShellSnapshotUpdate (kind TEXT NOT NULL);
+CREATE TRIGGER test_full_snapshot_update AFTER UPDATE ON ShellSnapshot BEGIN
+ INSERT INTO TestShellSnapshotUpdate VALUES ('full');
+END;
+CREATE TRIGGER test_reduced_snapshot_update AFTER UPDATE ON ReducedShellSnapshot BEGIN
+ INSERT INTO TestShellSnapshotUpdate VALUES ('reduced');
+END;
+`); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		firstStatus   = `{"src/a":" M"}`
+		changedStatus = `{"src/a":"M "}`
+		firstScope    = `{"mode":"dirty","submodules":["lib"]}`
+		changedScope  = `{"mode":"dirty","submodules":["other"]}`
+	)
+	first := map[string]string{"src/a": " M"}
+	changed := map[string]string{"src/a": "M "}
+	type snapshotState struct {
+		fullStatus, reducedStatus, reducedScope string
+		fullUpdates, reducedUpdates             int
+	}
+	steps := []struct {
+		name, route string
+		request     Request
+		want        snapshotState
+	}{
+		{"insert full", "reconcile", full(shell, "before", first),
+			snapshotState{fullStatus: firstStatus}},
+		{"same full status", "reconcile", full(shell, "after", first),
+			snapshotState{fullStatus: firstStatus}},
+		{"changed full status", "reconcile", full(shell, "after", changed),
+			snapshotState{fullStatus: changedStatus, fullUpdates: 1}},
+		{"switch to reduced", "reconcile_scoped", reduced(shell, "before", changed, "lib"),
+			snapshotState{reducedStatus: changedStatus, reducedScope: firstScope, fullUpdates: 1}},
+		{"same reduced status and scope", "reconcile_scoped", reduced(shell, "after", changed, "lib"),
+			snapshotState{reducedStatus: changedStatus, reducedScope: firstScope, fullUpdates: 1}},
+		{"changed reduced status", "reconcile_scoped", reduced(shell, "after", first, "lib"),
+			snapshotState{reducedStatus: firstStatus, reducedScope: firstScope, fullUpdates: 1, reducedUpdates: 1}},
+		{"changed reduced scope", "reconcile_scoped", reduced(shell, "after", first, "other"),
+			snapshotState{reducedStatus: firstStatus, reducedScope: changedScope, fullUpdates: 1, reducedUpdates: 2}},
+		{"switch to full", "reconcile", full(shell, "before", first),
+			snapshotState{fullStatus: firstStatus, fullUpdates: 1, reducedUpdates: 2}},
+	}
+	for _, step := range steps {
+		call(t, s, step.route, step.request)
+		var got snapshotState
+		err := s.db.QueryRow(`SELECT
+ COALESCE((SELECT status_json FROM ShellSnapshot WHERE execution_id=?1),''),
+ COALESCE((SELECT status_json FROM ReducedShellSnapshot WHERE execution_id=?1),''),
+ COALESCE((SELECT scope_json FROM ReducedShellSnapshot WHERE execution_id=?1),''),
+ (SELECT COUNT(*) FROM TestShellSnapshotUpdate WHERE kind='full'),
+ (SELECT COUNT(*) FROM TestShellSnapshotUpdate WHERE kind='reduced')`, shell.ExecutionID).
+			Scan(&got.fullStatus, &got.reducedStatus, &got.reducedScope, &got.fullUpdates, &got.reducedUpdates)
+		if err != nil {
+			t.Fatalf("%s: read snapshot state: %v", step.name, err)
+		}
+		if got != step.want {
+			t.Fatalf("%s: snapshot state = %+v, want %+v", step.name, got, step.want)
+		}
+	}
+}
+
 // A worktree without submodules sends an empty set, which JSON can carry as null or as []. The
 // two compare as one scope in either order, so the command's change is still attributed.
 func TestAnEmptySetIsOneScopeHoweverItIsSent(t *testing.T) {
