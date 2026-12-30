@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,6 +225,13 @@ type Store struct {
 	db                       *sql.DB
 	readDB                   *sql.DB
 	authDB                   *sql.DB // checks bearer tokens, apart from the console's reads
+	checkpointDB             *sql.DB // runs PASSIVE WAL checkpoints outside Store.mu
+	walSize                  func() int64
+	checkpointWALBytes       int64
+	checkpointRetry          time.Duration
+	checkpointWake           chan struct{}
+	stopCheckpoint           context.CancelFunc
+	checkpointDone           chan struct{}
 	tokenUses                tokenUses
 	driverName               string
 	agentSearches            agentSearchLimiter
@@ -474,7 +482,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		unlockDatabase(lock)
 		return nil, err
 	}
-	db, err := openSQLite(driverName, sqlitefile.URI(abs), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY")
+	db, err := openWALPool(driverName, abs, writerAutocheckpointPages)
 	if err != nil {
 		unlockDatabase(lock)
 		return nil, err
@@ -483,6 +491,8 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	s := &Store{
 		db: db, driverName: driverName, lock: lock, clock: clock,
 		changed: make(chan struct{}), reads: reads, stopReads: stopReads,
+		checkpointWALBytes:       defaultCheckpointWALBytes,
+		checkpointRetry:          defaultCheckpointRetry,
 		agentSearchBatchMessages: defaultAgentSearchMaxMessages,
 		agentSearchBatchBytes:    defaultAgentSearchMaxBytes,
 	}
@@ -625,9 +635,37 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		_ = s.Close()
 		return nil, err
 	}
+	s.checkpointDB, err = openWALPool(driverName, abs, 0)
+	if err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	walPath := abs + "-wal"
+	s.walSize = func() int64 { return walFileSize(walPath) }
+	s.startCheckpointer()
 	s.setRepositorySearchReads(true)
 	return s, nil
 }
+
+// The pool can replace its single connection. Like readOnlyDSN, carry the
+// settings in the URI for every open and check them eagerly at startup.
+func openWALPool(driverName, abs string, autoPages int) (*sql.DB, error) {
+	settings := []string{
+		"foreign_keys=ON", "synchronous=FULL", "busy_timeout=5000", "temp_store=MEMORY",
+		fmt.Sprintf("wal_autocheckpoint=%d", autoPages),
+	}
+	if autoPages > 0 {
+		// Truncate the WAL when the writer reuses it after a reset. Commits extend
+		// the file again as they append new frames.
+		settings = append(settings, "journal_size_limit=0")
+	}
+	dsn := sqlitefile.URI(abs) + "?" + url.Values{"_pragma": settings}.Encode()
+	for i := range settings {
+		settings[i] = "PRAGMA " + settings[i]
+	}
+	return openSQLite(driverName, dsn, 1, settings...)
+}
+
 func readOnlyDSN(abs string) string {
 	return sqlitefile.URI(abs) + "?_pragma=foreign_keys(ON)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 }
@@ -784,9 +822,6 @@ func checkStartupSchema(ctx context.Context, db *sql.DB) error {
 var errStoreClosed = errors.New("store closed")
 
 func (s *Store) Close() error {
-	s.storeTokenUses(context.Background())
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	// Admit no further console read, then cancel the ones already in readTransact.
 	// The flag and the WaitGroup share readMu, so a read cannot pass the gate
 	// after Close has decided to wait and then be missed by that wait.
@@ -797,13 +832,22 @@ func (s *Store) Close() error {
 	if s.stopReads != nil {
 		s.stopReads()
 	}
+	// Both a pending writer and an in-flight PASSIVE can take time. Close
+	// the read gate and cancel snapshots before waiting for either.
+	s.storeTokenUses(context.Background())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopCheckpointer()
 	// sql.DB.Close does not wait for a Conn readTransact has checked out, and
 	// those reads do not hold Store.mu. Wait while still holding mu, so no writer
 	// begins, then close the pools and only then drop the database lock.
 	s.readWG.Wait()
 	var readErr error
+	if s.checkpointDB != nil {
+		readErr = s.checkpointDB.Close()
+	}
 	if s.readDB != nil {
-		readErr = s.readDB.Close()
+		readErr = errors.Join(readErr, s.readDB.Close())
 	}
 	if s.authDB != nil {
 		readErr = errors.Join(readErr, s.authDB.Close())
@@ -941,6 +985,9 @@ func (s *Store) transact(ctx context.Context, operation string, f func(*transact
 		}
 		if observeSlow != nil && timing.Held > slowWriteThreshold {
 			observeSlow(timing)
+		}
+		if !timing.Failed {
+			s.wakeCheckpointer()
 		}
 	}()
 	c, err := s.db.Conn(ctx)
