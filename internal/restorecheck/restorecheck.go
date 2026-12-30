@@ -294,7 +294,7 @@ func standaloneBackupPath(backup string) (string, error) {
 	if err := requireStandaloneBackup(backup); err != nil {
 		return "", err
 	}
-	resolved, err := filepath.EvalSymlinks(backup)
+	resolved, err := resolveBackupPath(backup)
 	if err != nil || resolved == backup {
 		return resolved, err
 	}

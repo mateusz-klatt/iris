@@ -614,7 +614,8 @@ iris admin restore-check /path/to/backup-copy.db /path/to/empty-scratch-dir
 ```
 
 Use a standalone backup file and keep it stable throughout the check. The command refuses a
-non-empty or non-regular `-wal` or `-journal` beside the supplied path or its resolved target.
+non-empty or non-regular `-wal` or `-journal` beside the supplied path or its target after
+following symlinks or Windows junctions.
 If a sidecar contains data, keep the files together and use `iris admin backup` on a healthy
 source to create a standalone backup. Use an independent file for the check. A hard link to a
 live database shares its main file while leaving the WAL or journal beside the original name,
