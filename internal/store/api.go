@@ -320,9 +320,10 @@ func (t *transaction) pendingDeliveries(agent string) (int, error) {
 	return t.countMail(pendingDeliveriesSQL, agent)
 }
 
-// unreadMail counts the agent's mail that nobody has acknowledged.
+// unreadMail counts unsettled deliveries, including fetched mail. The partial
+// index from migration 050 keeps session renewal independent of settled mail.
 func (t *transaction) unreadMail(agent string) (int, error) {
-	return t.countMail("SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", agent)
+	return t.countMail("SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND acked=0", agent)
 }
 
 // countMail runs a count on Delivery over the mail that the token may see.
