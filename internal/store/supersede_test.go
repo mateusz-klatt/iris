@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -873,5 +875,186 @@ func TestMemberHostTokenScopeProtectsSupersessionAndSessionsEnd(t *testing.T) {
 	endedM2, err := s.CallAuthorized(ctx, memberPrincipal, "sessions_end", Request{Client: "kimi", Host: "host", SessionID: "m2", Generation: 0})
 	if err != nil || endedM2["ended"] != true {
 		t.Fatalf("member sessions_end failed: %+v, %v", endedM2, err)
+	}
+}
+
+func TestAntigravitySubagentsKeepMainActiveAndBindUnique(t *testing.T) {
+	s, _, file := testStore(t)
+	mainOut := call(t, s, "sessions", singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, true))
+	mainID := mainOut["execution_id"].(string)
+
+	// Subagent and nested subagent share the parent agy process with parent_session_id set,
+	// single_session true (preserving exact child bind), and supersede_process false.
+	sub1Req := singleHookReq("antigravity", "host", "conv-sub-1", "/repo/w", 5500, 88000, false)
+	sub1Req.ParentSessionID = "conv-main"
+	sub1Out := call(t, s, "sessions", sub1Req)
+	sub1ID := sub1Out["execution_id"].(string)
+
+	sub2Req := singleHookReq("antigravity", "host", "conv-sub-2", "/repo/w", 5500, 88000, false)
+	sub2Req.ParentSessionID = "conv-main"
+	sub2Out := call(t, s, "sessions", sub2Req)
+	sub2ID := sub2Out["execution_id"].(string)
+
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id=? AND state='active'", mainID) != 1 {
+		t.Fatal("subagents ended the main conversation")
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id IN (?,?) AND state='active' AND parent_id=?", sub1ID, sub2ID, mainID) != 2 {
+		t.Fatal("subagents were not linked as active children of the main conversation")
+	}
+
+	// Process bind without session_id uniquely resolves to the main conversation (never ambiguous).
+	bound := call(t, s, "bind", Request{Client: "antigravity", Host: "host", Cwd: "/repo/w", ClientPID: 5500, ClientPIDStartMS: 88000})
+	if bound["execution_id"] != mainID {
+		t.Fatalf("bind returned %v, want main %s", bound["execution_id"], mainID)
+	}
+
+	// Exact session+process bind still resolves linked Antigravity children.
+	for _, want := range []struct {
+		session string
+		id      string
+	}{{"conv-sub-1", sub1ID}, {"conv-sub-2", sub2ID}} {
+		got := call(t, s, "bind", Request{
+			Client: "antigravity", Host: "host", Cwd: "/repo/w", SessionID: want.session,
+			ClientPID: 5500, ClientPIDStartMS: 88000,
+		})
+		if got["execution_id"] != want.id {
+			t.Fatalf("exact bind for %s returned %v, want %s", want.session, got["execution_id"], want.id)
+		}
+	}
+
+	// A newer linked Antigravity child must not make checkProcessSuperseded reject root reattach.
+	reattach := singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, false)
+	reattach.Source = "shim"
+	reattach.Generation = 1
+	reattach.ProcessBound = true
+	gotMain := call(t, s, "sessions", reattach)
+	if gotMain["execution_id"] != mainID || gotMain["generation"] != int64(1) {
+		t.Fatalf("root shim reattach failed with active subagents: %v", gotMain)
+	}
+
+	// A real new top-level conversation still replaces main and ends both child subagents.
+	nextOut := call(t, s, "sessions", singleHookReq("antigravity", "host", "conv-next", "/repo/w", 5500, 88000, true))
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id IN (?,?,?) AND state='ended'", mainID, sub1ID, sub2ID) != 3 {
+		t.Fatal("real new conversation did not end main and child subagents")
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id=? AND state='active'", nextOut["execution_id"]) != 1 {
+		t.Fatal("real new conversation is not active")
+	}
+
+	// Retrying the superseded main conversation returns lost with details.reason=superseded_process.
+	retryMain := singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, false)
+	retryMain.RetryGeneration = 1
+	_, err := s.Call(context.Background(), "sessions", retryMain)
+	var refusal *Error
+	if !errors.As(err, &refusal) || refusal.Code != "lost" {
+		t.Fatalf("expected lost refusal, got %v", err)
+	}
+	details, _ := refusal.Details.(map[string]any)
+	if details["reason"] != "superseded_process" || details["highest_generation"] != int64(1) {
+		t.Fatalf("unexpected refusal details: %#v", refusal.Details)
+	}
+
+	exactChild := sub1Req
+	exactChild.Generation = 1
+	retryChild := sub2Req
+	retryChild.RetryGeneration = 1
+	beforeChildren := databaseState(t, s)
+	for _, tc := range []struct {
+		name, op string
+		req      Request
+	}{
+		{"remembered generation", "sessions", exactChild},
+		{"retry without a live generation", "sessions", retryChild},
+		{"full snapshot", "reconcile", full(exactChild, "before", map[string]string{})},
+		{"reduced snapshot", "reconcile_scoped", reduced(retryChild, "before", map[string]string{}, "sub")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.Call(context.Background(), tc.op, tc.req)
+			var refusal *Error
+			if !errors.As(err, &refusal) || refusal.Code != "lost" {
+				t.Fatalf("expected lost refusal, got %v", err)
+			}
+			details, _ := refusal.Details.(map[string]any)
+			if details["reason"] != "superseded_process" || details["highest_generation"] != int64(1) {
+				t.Fatalf("unexpected refusal details: %#v", refusal.Details)
+			}
+		})
+	}
+
+	unknownChild := sub1Req
+	unknownChild.SessionID = "conv-unknown"
+	wrongParent := sub1Req
+	wrongParent.ParentSessionID = "conv-unrelated"
+	wrongCheckout := sub1Req
+	wrongCheckout.Cwd, wrongCheckout.Worktree = "/repo/other", "/repo/other"
+	wrongRepository := sub1Req
+	wrongRepository.RootCommit = "different-root"
+	wrongRepository.RemoteURL = "https://example.com/team/other.git"
+	wrongProcess := sub1Req
+	wrongProcess.ClientPIDStartMS++
+	for _, tc := range []struct {
+		name string
+		req  Request
+	}{
+		{"unknown child of the ended root", unknownChild},
+		{"known child naming a different root", wrongParent},
+		{"known child from another checkout", wrongCheckout},
+		{"known child from a different repository at the same path", wrongRepository},
+		{"known child with a different process start", wrongProcess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expectError(t, s, "sessions", tc.req, "bad_request")
+		})
+	}
+	if databaseState(t, s) != beforeChildren {
+		t.Fatal("refused child admission changed the database")
+	}
+
+	t.Run("child history read failure", func(t *testing.T) {
+		fault := installFaultDriver(t, s, file)
+		_, err := s.Call(t.Context(), "sessions", exactChild)
+		assertRegistrationLost(t, err, 1)
+		var at int
+		for i, query := range fault.trace {
+			if strings.Contains(query, "SELECT child.repository_id") {
+				at = i + 1
+				break
+			}
+		}
+		if at == 0 {
+			t.Fatal("registration did not check retained child history")
+		}
+		before := databaseState(t, s)
+		fault.count, fault.at = 0, at
+		out, err := s.Call(t.Context(), "sessions", exactChild)
+		fault.at = 0
+		if !errors.Is(err, errStorageFault) || out != nil || databaseState(t, s) != before {
+			t.Fatalf("failed child history read exposed state or authority: %v, %v", out, err)
+		}
+	})
+}
+
+func TestAntigravitySubagentWithExpiredParentKeepsOrdinaryRefusal(t *testing.T) {
+	s, clock, _ := testStore(t)
+	root := singleHookReq("antigravity", "host", "conv-main", "/repo/w", 5500, 88000, true)
+	rootID := call(t, s, "sessions", root)["execution_id"].(string)
+	child := root
+	child.SessionID, child.ParentSessionID, child.SupersedeProcess = "conv-child", root.SessionID, false
+	childID := call(t, s, "sessions", child)["execution_id"].(string)
+
+	clock.advance(16 * time.Minute)
+	call(t, s, "expire", Request{})
+	if rowCount(t, s, "SELECT COUNT(*) FROM Execution WHERE id IN (?,?) AND state='lost'", rootID, childID) != 2 {
+		t.Fatal("expected ordinary expiry of both conversations")
+	}
+	next := root
+	next.SessionID = "conv-next"
+	call(t, s, "sessions", next)
+
+	before := databaseState(t, s)
+	child.RetryGeneration = 1
+	expectError(t, s, "sessions", child, "bad_request")
+	if databaseState(t, s) != before {
+		t.Fatal("refused admission after ordinary expiry changed the database")
 	}
 }

@@ -413,6 +413,12 @@ func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
 			continue
 		}
 		client, file, _ := strings.Cut(name, "/")
+		// Antigravity's 1.6.5 subagent captures exercise the new parent mapping.
+		// The v0.1.15 hook treats those children as roots. The current decoder
+		// and TestAntigravitySubagentCapturedFixtures cover these captures.
+		if client == "antigravity" && strings.HasSuffix(file, "_1.6.5.json") {
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join("testdata", client, file))
 		if err != nil {
 			t.Fatal(err)

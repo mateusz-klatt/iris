@@ -367,6 +367,9 @@ func (e *Error) HighestGeneration() (generation int, valid, present bool) {
 // EndedThroughReason identifies a strict local-end floor refusal in error details.
 const EndedThroughReason = "ended_through"
 
+// SupersededProcessReason identifies a refusal because a newer session owns this client process.
+const SupersededProcessReason = "superseded_process"
+
 // ExecutionUnavailableReason is a host-bound credential's refusal to act for an Execution that is
 // missing at the hub or belongs to another host. A legacy credential is told lost instead.
 const ExecutionUnavailableReason = "execution_unavailable"
@@ -389,6 +392,10 @@ func (e *Error) Reason() string {
 
 func (e *Error) HasEndedThroughReason() bool {
 	return e.Reason() == EndedThroughReason
+}
+
+func (e *Error) HasSupersededProcessReason() bool {
+	return e.Reason() == SupersededProcessReason
 }
 
 // IsEndedThroughRefusal also recognizes an older hub's inclusive refusal below the sent end floor.

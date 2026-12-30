@@ -513,6 +513,34 @@ mode also on its heartbeat tick (see below):
    because a second thread that has not registered yet would bind to the first one. For Claude
    this rung is what ties an MCP server to its hooks: on `--continue` Claude Code starts the MCP
    server with another session id than its hooks get (`docs/research/clients/claude-code.md`).
+
+   For Antigravity, the hook adapter decodes `rootConversationId` and sets `ParentSessionID` when it
+   is non-empty and differs from `conversationId`, attaching direct and nested subagents under the
+   root conversation without superseding it or mutating the process wake state. Rung 3 and
+   `checkProcessSuperseded` leave linked Antigravity children out while keeping exact
+   `session+process` lookup working; on older hubs (`v1.9.4`/`v1.10.0`) a linked `single_session`
+   child still appears in Rung 3, so a process-only lookup returns `ambiguous` while the child is
+   active (swap the hub first). On the MCP side, `wait_for_attention` rejects a non-root
+   `antigravity.google/conversation_id` under `setupMu` (which also stops a stale conversation from
+   cancelling a replacement after `/clear` and drops a request already cancelled while queued).
+   Limits: a payload without `rootConversationId` is still treated as a new top-level conversation;
+   without an active main conversation in the same repository, the child stays unregistered and its
+   hooks fail open; a finished hook-only child remains visible as a peer until its 15-minute lease
+   expires or a genuine new root ends the family; and an MCP call without conversation metadata
+   falls back to the main conversation (measured on `agy 1.6.5`: direct and nested subagent MCP
+   `tools/call` `_meta` include `antigravity.google/conversation_id`,
+   `antigravity.google/parent_conversation_id` and `antigravity.google/root_conversation_id`, while
+   main calls include `conversation_id` and `root_conversation_id` without `parent_conversation_id`;
+   if a future call omits `conversation_id`, `wait_for_attention` still falls back to the main
+   conversation and would replace its wait). A delayed registration or session-addressed shell
+   reconcile for a retained, ended Antigravity child returns `lost` with `superseded_process`
+   when the ended root and child match the checkout and exact process and a newer hook-attested
+   root now owns that process. Already-affected Antigravity sessions persisted
+   `parent_id = NULL` and require restarting `agy`.
+
+   Follow the [deployment runbook](deploy.md#deploying-the-public-hub-from-a-release-image)
+   when rolling back this support to v1.10.1. That hub can count a retained linked child as a
+   newer conversation and refuse warm reattachment of its root even when the migrations match.
 4. An explicit handle. The `SessionStart` context gives the model its handle, and every Iris
    tool accepts an optional `execution` argument.
 5. Otherwise the tool returns a typed `unbound` error that says how to proceed. Iris never guesses.

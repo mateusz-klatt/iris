@@ -24,7 +24,10 @@ import (
 // AntigravityWaitTool is the Antigravity-only read-only MCP tool that waits for new Iris attention.
 const AntigravityWaitTool = hook.AntigravityWaitTool
 
-var claimAntigravityWaitWake = hook.ClaimAntigravityWaitWake
+var (
+	claimAntigravityWaitWake = hook.ClaimAntigravityWaitWake
+	publishAntigravityWaiter = hook.PublishAntigravityWaiter
+)
 
 const (
 	defaultAntigravityWaitTimeout  = 4 * time.Hour
@@ -60,6 +63,7 @@ func WithAntigravityWait(cfg AntigravityWaitConfig) Option {
 type antigravityWaiter struct {
 	cfg AntigravityWaitConfig
 
+	setupMu      sync.Mutex
 	mu           sync.Mutex
 	activeSeq    uint64
 	activeCancel context.CancelFunc
@@ -145,6 +149,14 @@ func waitDuplicateResult() map[string]any {
 	}
 }
 
+func waitNotRootResult() map[string]any {
+	return map[string]any{
+		"attention": false,
+		"stopped":   true,
+		"message":   "Iris attention wait belongs to this process's active root conversation.",
+	}
+}
+
 func waitTimedOutResult() map[string]any {
 	return map[string]any{
 		"attention": false,
@@ -224,7 +236,7 @@ func (w *antigravityWaiter) resolveOwner(meta mcp.Meta) (owner hook.AntigravityW
 			SessionID:  convID,
 			WaitID:     binding.Key(),
 		}
-		already, err := hook.PublishAntigravityWaiter(w.cfg.ConfigDir, owner, w.cfg.Lookup)
+		already, err := publishAntigravityWaiter(w.cfg.ConfigDir, owner, w.cfg.Lookup)
 		if err == nil && already {
 			return owner, anc, hasAnc, true, cleanup
 		}
@@ -252,25 +264,55 @@ func (w *antigravityWaiter) sessionSuperseded(convID string, anc proc.Ancestor, 
 	return cur != "" && cur != convID
 }
 
+func (w *antigravityWaiter) isNonRoot(meta mcp.Meta) bool {
+	convID, _ := meta["antigravity.google/conversation_id"].(string)
+	if convID == "" || w.cfg.ConfigDir == "" || w.cfg.Ancestor == nil {
+		return false
+	}
+	a, err := w.cfg.Ancestor()
+	if err != nil || a.PID <= 0 || a.StartMS <= 0 || !proc.SingleSession(a, "antigravity") {
+		return false
+	}
+	cur, _ := hook.ReadAntigravitySession(w.cfg.ConfigDir, a.PID, a.StartMS, w.cfg.Lookup)
+	return cur != "" && cur != convID
+}
+
 func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver, execution string, meta mcp.Meta) (any, error) {
 	waitCtx, waitCancel := context.WithTimeout(ctx, w.cfg.Timeout)
 	defer waitCancel()
 
 	runCtx, runCancel := context.WithCancel(waitCtx)
+	w.setupMu.Lock()
+	if runCtx.Err() != nil {
+		w.setupMu.Unlock()
+		runCancel()
+		return w.contextResult(ctx, waitCtx)
+	}
+	if w.isNonRoot(meta) {
+		w.setupMu.Unlock()
+		runCancel()
+		return waitNotRootResult(), nil
+	}
+	owner, anc, hasAnc, duplicate, cleanup := w.resolveOwner(meta)
+	if duplicate {
+		notRoot := w.isNonRoot(meta)
+		w.setupMu.Unlock()
+		runCancel()
+		if notRoot {
+			return waitNotRootResult(), nil
+		}
+		return waitDuplicateResult(), nil
+	}
 	seq, prevCancel := w.activate(runCancel)
+	w.setupMu.Unlock()
 	if prevCancel != nil {
 		prevCancel()
 	}
 	defer func() {
+		cleanup()
 		runCancel()
 		w.deactivate(seq)
 	}()
-
-	owner, anc, hasAnc, duplicate, cleanup := w.resolveOwner(meta)
-	defer cleanup()
-	if duplicate {
-		return waitDuplicateResult(), nil
-	}
 
 	var (
 		currentExec string

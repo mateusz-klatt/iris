@@ -270,6 +270,28 @@ func TestEndedThroughReason(t *testing.T) {
 	}
 }
 
+func TestSupersededProcessReason(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		details any
+		want    bool
+	}{
+		{name: "superseded process", details: json.RawMessage(`{"reason":"superseded_process","highest_generation":2}`), want: true},
+		{name: "ordinary recovery", details: json.RawMessage(`{"highest_generation":3}`)},
+		{name: "other reason", details: json.RawMessage(`{"reason":"ended_through"}`)},
+		{name: "malformed details", details: json.RawMessage(`{`)},
+		{name: "programmatic error", details: map[string]any{"reason": SupersededProcessReason}},
+		{name: "missing details"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &Error{Code: "lost", Details: tc.details}
+			if got := err.HasSupersededProcessReason(); got != tc.want {
+				t.Fatalf("HasSupersededProcessReason() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestEndedThroughRefusalEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

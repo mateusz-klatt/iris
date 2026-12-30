@@ -28,9 +28,61 @@ func (t *transaction) refuseStaleProcessSession(r Request) error {
 		return err
 	}
 	if stale {
-		return fail("lost", "a newer session is active on this client process")
+		return supersededProcessRefusal()
 	}
 	return nil
+}
+
+func supersededProcessRefusal() error {
+	return &Error{Code: "lost", Message: "a newer session is active on this client process", Details: map[string]any{"reason": "superseded_process"}}
+}
+
+// refuseSupersededAntigravityChild recognizes a delayed hook from an ended
+// family only when the old child and root were seen on this exact process
+// and a later, hook-attested root now owns it. A missing parent alone is
+// insufficient: newly seen children and expired families keep normal admission.
+func (t *transaction) refuseSupersededAntigravityChild(r Request, writableCheckout bool) error {
+	if !writableCheckout || r.Client != "antigravity" || r.Source != "hook" || r.ParentSessionID == "" ||
+		!r.SingleSession || r.ClientPID <= 0 || r.ClientPIDStartMS <= 0 {
+		return nil
+	}
+	visible, scopeArgs := t.scope.sql("newer.repository_id", true)
+	args := []any{r.Host, r.SessionID, r.ClientPID, r.ClientPIDStartMS, r.Worktree,
+		max(r.EndedThrough, r.RetryGeneration), r.Generation, r.Generation, r.ParentSessionID}
+	var repo string
+	err := t.row(`SELECT child.repository_id
+ FROM Execution child
+ JOIN Execution root ON root.id=child.parent_id
+ WHERE child.id=(
+  SELECT id FROM Execution WHERE host_id=? AND client='antigravity' AND session_id=?
+  ORDER BY generation DESC LIMIT 1
+ )
+ AND child.state='ended' AND child.single_session=1 AND child.hook_seen_ms>0
+ AND child.client_pid=? AND child.client_pid_start_ms=? AND child.worktree=?
+ AND child.generation>=? AND (?=0 OR child.generation=?)
+ AND root.session_id=? AND root.host_id=child.host_id AND root.client=child.client
+ AND root.repository_id=child.repository_id AND root.parent_id IS NULL
+ AND root.state='ended' AND root.single_session=1 AND root.hook_seen_ms>0
+ AND root.client_pid=child.client_pid AND root.client_pid_start_ms=child.client_pid_start_ms
+ AND EXISTS (
+  SELECT 1 FROM Execution newer
+  WHERE newer.host_id=child.host_id AND newer.client=child.client
+   AND newer.client_pid=child.client_pid AND newer.client_pid_start_ms=child.client_pid_start_ms
+   AND newer.parent_id IS NULL AND newer.state='active' AND newer.single_session=1
+   AND newer.hook_seen_ms>0 AND newer.session_id<>root.session_id AND newer.rowid>child.rowid
+   AND `+visible+`
+ )`, append(args, scopeArgs...)...).Scan(&repo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	resolved, ambiguous, err := t.resolveRepository(r)
+	if err != nil || ambiguous || resolved != repo {
+		return err
+	}
+	return supersededProcessRefusal()
 }
 
 func eligibleProcessSupersession(r Request) bool {

@@ -701,6 +701,14 @@ func PublishAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, lo
 	}
 	defer unlock()
 
+	var procState antigravityProcState
+	hasProc := owner.AgyPID > 0 && owner.AgyStartMS > 0
+	if hasProc {
+		procState = readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
+		if procState.CurrentSessionID != "" && procState.CurrentSessionID != owner.SessionID {
+			return true, nil
+		}
+	}
 	convPath := antigravityConvFile(m.dir, owner.SessionID)
 	conv, _ := readAntigravityConvFile(convPath)
 	if conv.Waiter != nil && conv.Waiter.SessionID == owner.SessionID &&
@@ -719,14 +727,12 @@ func PublishAntigravityWaiter(configDir string, owner AntigravityWaiterOwner, lo
 	if err := writeAntigravityJSON(m.dir, convPath, conv); err != nil {
 		return false, err
 	}
-	if owner.AgyPID > 0 && owner.AgyStartMS > 0 {
-		st := readAntigravityProcState(m.dir, owner.AgyPID, owner.AgyStartMS)
-		if !slices.Contains(st.SupersededSessionIDs, owner.SessionID) && st.CurrentSessionID != owner.SessionID {
-			st.SupersededSessionIDs = pushSupersededSession(st.SupersededSessionIDs, st.CurrentSessionID)
-			st.CurrentSessionID = owner.SessionID
+	if hasProc {
+		if procState.CurrentSessionID == "" {
+			procState.CurrentSessionID = owner.SessionID
 		}
-		st.Waiter = rec
-		return false, writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), st)
+		procState.Waiter = rec
+		return false, writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, owner.AgyPID, owner.AgyStartMS), procState)
 	}
 	return false, nil
 }
@@ -1087,7 +1093,7 @@ func (r Runner) antigravityAncestor() (proc.Ancestor, bool) {
 // model to start the helper. Only an interactive session is asked (ADR 031); for any other, note
 // gets the reason, and no request is recorded.
 func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)) (Output, bool) {
-	if ev.Client != ClientAntigravity || ev.SessionID == CanarySession || !validGrokSession(ev.SessionID) {
+	if ev.Client != ClientAntigravity || ev.ParentSessionID != "" || ev.SessionID == CanarySession || !validGrokSession(ev.SessionID) {
 		return Output{}, false
 	}
 	r.timings.BeginLocal(hubclient.LocalState)
