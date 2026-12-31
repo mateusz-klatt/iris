@@ -19,6 +19,15 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
+// buildMeasuredBinary builds ./cmd/iris with -modcacherw because TestMain points HOME at a
+// temporary directory and CleanupTestDir cannot remove a read-only module cache left there.
+func buildMeasuredBinary(t *testing.T, output string) {
+	t.Helper()
+	if out, err := exec.Command("go", "build", "-trimpath", "-modcacherw", "-o", output, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v: %s", err, out)
+	}
+}
+
 // TestHookLatency measures process startup, decoding, repository discovery and real
 // hub transactions. Opt in because this builds a binary and launches 100 processes.
 func TestHookLatency(t *testing.T) {
@@ -29,11 +38,7 @@ func TestHookLatency(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	// The module cache is in the temporary home, and TestMain cannot remove a read-only one.
-	build := exec.Command("go", "build", "-trimpath", "-modcacherw", "-o", binary, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
-	}
+	buildMeasuredBinary(t, binary)
 	repo := t.TempDir()
 	init := exec.Command("git", "init", repo)
 	if out, err := init.CombinedOutput(); err != nil {
