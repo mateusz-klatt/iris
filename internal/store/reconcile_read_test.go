@@ -149,6 +149,145 @@ func TestUnchangedShellFallsBackWhenBranchOrCredentialChanges(t *testing.T) {
 	machineTestError(t, err, "unauthorized", "")
 }
 
+func TestUnchangedShellReadStorageFailuresFallBackToTheWriter(t *testing.T) {
+	s, clock, p, req := shellReadFixture(t)
+	req.Kind = "after"
+	ctx := WithAuthorization(t.Context(), p)
+	var file string
+	if err := s.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&file); err != nil {
+		t.Fatal(err)
+	}
+	fault := &storageFault{}
+	reader, err := openSQLite(registerFaultDriver(fault), readOnlyDSN(file), 4, "PRAGMA query_only=ON")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.readDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.readDB = reader
+	fault.count, fault.trace = 0, nil
+	if _, ok := s.readUnchangedShell(ctx, req); !ok {
+		t.Fatal("expected the healthy reader to answer before injecting faults")
+	}
+	trace := fault.trace
+	for i, operation := range trace {
+		clock.advance(time.Millisecond)
+		fault.at, fault.count, fault.trace = i+1, 0, nil
+		out, err := s.Call(ctx, "reconcile", req)
+		if err != nil {
+			t.Fatalf("read step %d (%s) prevented the writer from replying: %v", i+1, operation, err)
+		}
+		var renewed int64
+		if err := s.db.QueryRow("SELECT lease_renewed_tick_ms FROM Execution WHERE session_id='shell'").Scan(&renewed); err != nil || renewed != clock.Tick() {
+			t.Fatalf("read step %d (%s) did not renew through the writer: %d, %v", i+1, operation, renewed, err)
+		}
+		policy, _ := out["case_policy"].(string)
+		if number(out["session"].(map[string]any)["lease_ms"]) != 900000 || policy == "" || out["claim_auto_scope"] != "repository" {
+			t.Fatalf("read step %d (%s) lost fields in the writer reply: %#v", i+1, operation, out)
+		}
+	}
+}
+
+func TestUnchangedShellUsesCurrentMemberRightsAndDoesNotLearnAnUnwritableCheckout(t *testing.T) {
+	s, clock, p, req := shellReadFixture(t)
+	ctx := WithAuthorization(t.Context(), p)
+	member := newSessionAccount(t, s, "shell-reader", "member")
+	if _, err := s.db.Exec("UPDATE HostToken SET owner_account_id=? WHERE name='shell-desk'", member.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Call(ctx, "reconcile", req)
+	machineTestError(t, err, "forbidden", "")
+	if _, err := s.db.Exec(`INSERT INTO ConsoleRepositoryAccess(account_id,repository_id,mode)
+ SELECT ?,repository_id,'rw' FROM Execution WHERE session_id='shell'`, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	req.Cwd, req.Worktree, req.CommonDir = "/foreign", "/foreign", "/foreign/.git"
+	req.WorktreeID, req.RemoteURL, req.RootCommit = "dev:2", "https://example.com/team/foreign.git", "foreign-root"
+	clock.advance(time.Millisecond)
+	machineTestCall(t, s, p, "reconcile", req)
+	var learned bool
+	var renewed int64
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM WorktreeAlias WHERE host_id='desk' AND worktree_id='dev:2'),
+ lease_renewed_tick_ms FROM Execution WHERE session_id='shell'`).Scan(&learned, &renewed); err != nil || learned || renewed != clock.Tick() {
+		t.Fatalf("foreign checkout was learned or the writer did not renew: learned=%v, renewal=%d, error=%v", learned, renewed, err)
+	}
+}
+
+func TestUnchangedShellLeavesCheckoutLearningAndRootConflictsToTheWriter(t *testing.T) {
+	s, clock, p, req := shellReadFixture(t)
+	ctx := WithAuthorization(t.Context(), p)
+	wrongRoot := req
+	wrongRoot.WorktreeID = ""
+	wrongRoot.RootCommit = "another-root"
+	_, err := s.Call(ctx, "reconcile", wrongRoot)
+	machineTestError(t, err, "conflict", "")
+
+	req.WorktreeID = "dev:2"
+	clock.advance(time.Millisecond)
+	machineTestCall(t, s, p, "reconcile", req)
+	var learned bool
+	var renewed int64
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM WorktreeAlias WHERE host_id='desk' AND worktree_id='dev:2'),
+ lease_renewed_tick_ms FROM Execution WHERE session_id='shell'`).Scan(&learned, &renewed); err != nil || !learned || renewed != clock.Tick() {
+		t.Fatalf("new checkout was not learned by the writer: learned=%v, renewal=%d, error=%v", learned, renewed, err)
+	}
+}
+
+func TestUnchangedShellKeepsLegacyRemoteCleaningAndPathReports(t *testing.T) {
+	s, clock, p, req := shellReadFixture(t)
+	req.RemoteURL = "https://synthetic-user:synthetic-secret@example.com/team/project.git"
+	clock.advance(time.Millisecond)
+	reply := machineTestCall(t, s, p, "reconcile", req)
+	var rawAlias bool
+	var renewed int64
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM WorktreeAlias WHERE remote_url LIKE '%synthetic-secret%'),
+ lease_renewed_tick_ms FROM Execution WHERE session_id='shell'`).Scan(&rawAlias, &renewed); err != nil || rawAlias || renewed != clock.Tick() || reply["message"] != "" {
+		t.Fatalf("legacy remote did not use the normal writer and cleaning: raw=%v, renewal=%d, error=%v", rawAlias, renewed, err)
+	}
+
+	req.RemoteURL = "https://example.com/team/project.git"
+	req.Status = map[string]string{"../old-path": " M"}
+	if _, err := s.db.Exec(`UPDATE ShellSnapshot SET status_json='{"../old-path":" M"}'
+ WHERE execution_id=(SELECT id FROM Execution WHERE session_id='shell')`); err != nil {
+		t.Fatal(err)
+	}
+	reply = machineTestCall(t, s, p, "reconcile", req)
+	if paths := reply["unchecked_paths"]; !reflect.DeepEqual(paths, []string{"../old-path"}) {
+		t.Fatalf("legacy invalid pathname went unreported: %#v", reply)
+	}
+}
+
+func TestUnchangedShellLeavesStagedScopeAndSharedCheckoutChangesToTheWriter(t *testing.T) {
+	s, clock, p, req := shellReadFixture(t)
+	req.Kind, req.StagedVerified = "after", true
+	clock.advance(time.Millisecond)
+	reply := machineTestCall(t, s, p, "reconcile", req)
+	if got := number(reply["session"].(map[string]any)["lease_ms"]); got != 900000 {
+		t.Fatalf("staged evidence was not processed by the writer: lease=%d", got)
+	}
+
+	req.Kind, req.StagedVerified = "before", false
+	req.Scope = &ShellScope{Mode: "dirty", Submodules: []string{"dependency"}}
+	machineTestCall(t, s, p, "reconcile_scoped", req)
+	req.Scope = nil
+	clock.advance(time.Millisecond)
+	reply = machineTestCall(t, s, p, "reconcile", req)
+	if got := number(reply["session"].(map[string]any)["lease_ms"]); got != 900000 {
+		t.Fatalf("switching from a reduced baseline skipped the writer: lease=%d", got)
+	}
+
+	peer := req
+	peer.SessionID, peer.Generation, peer.ClientPID = "peer", 0, 21
+	machineTestCall(t, s, p, "sessions", peer)
+	machineTestCall(t, s, p, "reconcile", req)
+	var baseline bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ShellSnapshot
+ WHERE execution_id=(SELECT id FROM Execution WHERE session_id='shell'))`).Scan(&baseline); err != nil || baseline {
+		t.Fatalf("shared checkout retained its previous baseline: %v, %v", baseline, err)
+	}
+}
+
 func TestUnchangedShellMatchesWriterAcrossStatusSequences(t *testing.T) {
 	s, clock, p, req := shellReadFixture(t)
 	ctx := WithAuthorization(t.Context(), p)
