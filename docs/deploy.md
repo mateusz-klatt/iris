@@ -1292,8 +1292,8 @@ opens none of them. The notes stay in the database, and nobody can read them.
    iris admin notes reconcile iris.db --no-final --days 30 --versions 100
    ```
 
-   This changes nothing. It shows what it would do, and its last line is a value that stands for the state that it
-   looked at. Run it again with that value to make the change:
+   This changes nothing. It shows the limits before and after, and its last line is a value that stands for the
+   state that it looked at. Run it again with that value to make the change:
 
    ```sh
    iris admin notes reconcile iris.db --no-final --days 30 --versions 100 --apply --reviewed 5c1f...
@@ -1308,9 +1308,13 @@ opens none of them. The notes stay in the database, and nobody can read them.
    iris admin notes reopen iris.db --all --access-reviewed --reviewed 90ab...
    ```
 
-   With `--access-reviewed` you say that you have done the review of step 1. Iris can't check that. If anything has
-   changed since the preview, a role or a grant too, the value doesn't fit any more, and the command changes nothing.
-   Look at a new preview.
+   It also lists who can reach these projects: accounts, computers and connected assistants, and the addresses by
+   which Iris knows each project. A path on a computer appears only as a reference, because anybody who sees your
+   terminal could read it.
+
+   With `--access-reviewed` you say that you have looked at this list and done the review of step 1. Iris can't check
+   that. If anything has changed since the preview, a role or a grant too, the value doesn't fit any more, and the
+   command changes nothing. Look at a new preview.
 4. **Start the hub and open the public address.** Then turn sharing on again in the console, for each repository
    whose handoffs agents and assistants may use.
 
