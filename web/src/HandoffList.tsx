@@ -1,0 +1,90 @@
+import { useCallback, useRef, useState, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
+
+import { CreateHandoff } from "./HandoffForm";
+import { Author, Refused, State, Status } from "./HandoffParts";
+import { refusalOf } from "./handoffRefusals";
+import { DeleteAll, Sharing } from "./HandoffScope";
+import { formatWhen, formatWhenShort } from "./i18n";
+import { listHandoffs, type HandoffsPage } from "./notesApi";
+import { useNotePages } from "./useNotePages";
+
+/** Whether the hub still deletes all handoffs of a repository that it doesn't list for this reason. */
+function canStillPurge(error: unknown): boolean {
+  const { code, details } = refusalOf(error);
+  return code === "temporarily_unavailable" || (code === "scope_closed" && details?.reason === "isolated");
+}
+
+interface ListProps {
+  repositoryId: string;
+  repository: string;
+  isOperator: boolean;
+  heading: RefObject<HTMLHeadingElement | null>;
+  onOpen: (noteId: string, savedAs?: number) => void;
+}
+
+export function HandoffList({ repositoryId, repository, isOperator, heading, onOpen }: ListProps) {
+  const { t, i18n } = useTranslation();
+  const section = useRef<HTMLElement>(null);
+  const list = useNotePages(section, useCallback(
+    (before: string | undefined, signal: AbortSignal) => listHandoffs({ repository_id: repositoryId, before }, signal),
+    [repositoryId],
+  ));
+  const { last, pages, failure, busy } = list;
+  // The page that the form was opened for. The form keeps its draft whatever the hub answers.
+  const [creating, setCreating] = useState<HandoffsPage | null>(null);
+  const current = last !== undefined && failure === null && !busy;
+  const handoffs = pages.flatMap((page) => page.handoffs);
+  const focusHeading = () => heading.current!.focus();
+  return (
+    <section ref={section} aria-label={t("handoffs.list")} aria-busy={busy}>
+      <div className="panel-heading">
+        <h2 ref={heading} tabIndex={-1}><bdi>{repository}</bdi></h2>
+        <div className="handoff-buttons">
+          {last?.can_record && creating === null ? <button type="button" className="secondary-button" onClick={() => setCreating(last)}>{t("handoffs.create")}</button> : null}
+          <button type="button" className="secondary-button" onClick={list.refresh}>{t("handoffs.refresh")}</button>
+        </div>
+      </div>
+      <Status>{busy ? t("handoffs.loading") : failure !== null ? "" : t(pages.length > 1 ? "handoffs.grown" : "handoffs.loaded")}</Status>
+      {last?.can_manage && last.sharing_review ? <p className="readonly-notice handoff-review">{t("handoffs.sharingReview")}</p> : null}
+      {creating === null ? null : (
+        <CreateHandoff
+          repositoryId={repositoryId} repository={repository} page={last ?? creating} current={current}
+          onOpen={onOpen} onCancel={() => { setCreating(null); focusHeading(); }}
+        />
+      )}
+      {last !== undefined && handoffs.length === 0 ? <p className="state-panel">{t("handoffs.empty")}</p> : null}
+      {handoffs.length === 0 ? null : (
+        <ul className="vote-list">
+          {handoffs.map((handoff) => {
+            const { note_id, state, version, bytes, untrusted_data } = handoff;
+            return (
+              <li key={note_id} className="vote-row">
+                <div>
+                  <button type="button" className="vote-question" data-new={handoff === last!.handoffs[0] ? "" : undefined} onClick={() => onOpen(note_id)}><bdi>{untrusted_data.task}</bdi></button>
+                  {version === undefined ? null : (
+                    <time dateTime={version.recorded_at} title={formatWhen(version.recorded_at, i18n.language)}>{formatWhenShort(version.recorded_at, i18n.language)}</time>
+                  )}
+                </div>
+                <p>
+                  <strong><State of={state} /></strong>
+                  {version === undefined ? null : <>
+                    <span><Author version={version} untrusted={untrusted_data} /></span>
+                    <span>{t("handoffs.version", { number: version.sequence })}</span>
+                  </>}
+                  {bytes === undefined ? null : <span>{t("handoffs.bytes", { number: bytes })}</span>}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {failure !== null ? <Refused error={failure.error} subject="repository" onRetry={list.retry} />
+        : last?.next ? <button type="button" className="back-link" disabled={busy} onClick={() => list.more(last.next!)}>{t("handoffs.more")}</button> : null}
+      {last?.can_manage ? <Sharing repositoryId={repositoryId} page={last} current={current} onSaved={list.refresh} /> : null}
+      {last?.can_manage || (last === undefined && isOperator && failure !== null && canStillPurge(failure.error)) ? (
+        <DeleteAll repositoryId={repositoryId} repository={repository} onDeleted={() => { focusHeading(); list.refresh(); }} />
+      ) : null}
+    </section>
+  );
+}

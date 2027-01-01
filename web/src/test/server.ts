@@ -131,7 +131,7 @@ const handoffVersion: NoteVersion = {
 };
 
 export const handoffsPage: HandoffsPage = {
-  stream: "st_1",
+  stream: "st_1", can_record: true, creation_generation: "gen_1", can_manage: true, sharing: "update", sharing_review: false,
   handoffs: [{
     note_id: "nt_42", head_sequence: 7, state: "fact", version: handoffVersion, bytes: 812,
     untrusted_data: { task: "issue-42", author_name: "claude-host", client: "claude" },
@@ -139,8 +139,9 @@ export const handoffsPage: HandoffsPage = {
 };
 
 export const handoffDetail: Handoff = {
-  stream: "st_1", note_id: "nt_42", head_sequence: 7, state: "fact", version: handoffVersion,
+  stream: "st_1", can_record: true, note_id: "nt_42", head_sequence: 7, state: "fact", version: handoffVersion,
   earliest: "2026-12-02T00:00:00.000Z", latest: "2027-01-01T10:00:00.000Z",
+  valid_at: "2027-01-01T10:00:00.000Z", recorded_at: "2027-01-01T10:00:00.000Z",
   untrusted_data: { task: "issue-42", text: "The parser tests passed.", author_name: "claude-host", client: "claude" },
 };
 
@@ -149,7 +150,7 @@ export const handoffHistory: HandoffHistoryPage = {
   versions: [{ ...handoffVersion, state: "fact", untrusted_data: { text: "The parser tests passed.", author_name: "claude-host", client: "claude" } }],
 };
 
-let claims: Claim[] =sessionOverview.claims.map((claim) => ({ ...claim }));
+let claims: Claim[] = sessionOverview.claims.map((claim) => ({ ...claim }));
 let humanUnread = sessionOverview.human_unread;
 let profile = { ...operatorSession.account };
 

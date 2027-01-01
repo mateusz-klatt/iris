@@ -1,7 +1,7 @@
 /** What the hub says about a request that it refused. */
 export interface Refusal {
   code?: string;
-  details?: { reason?: string };
+  details?: { reason?: string; limit?: string; max?: number; earliest?: string; note_id?: string };
 }
 
 export class ApiError extends Error {
@@ -465,8 +465,11 @@ async function postJson(path: string, body: unknown, signal?: AbortSignal): Prom
   });
 }
 
-/** Reads with a POST, for what may not be in an address. An error says why the hub refused. */
-export async function readByPost<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
+/**
+ * Posts and returns the hub's answer: for reads of what may not be in an address, and for changes
+ * that answer. An error says why the hub refused.
+ */
+export async function readByPost<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const token = consoleCsrf;
   const response = await request(path, {
     method: "POST",

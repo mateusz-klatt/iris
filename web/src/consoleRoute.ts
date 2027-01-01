@@ -37,7 +37,7 @@ export interface RoutePermissions {
   member: boolean;
   isOperator: boolean;
   canSend: boolean | null;
-  /** Whether the hub serves handoffs. */
+  /** Whether the account has the page of handoffs. */
   notes: boolean;
 }
 

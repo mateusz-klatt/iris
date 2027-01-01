@@ -102,7 +102,7 @@ import { ThreadRow } from "./ThreadRow";
 import { VoteResult } from "./VoteResult";
 import { VotesPanel } from "./VotesPanel";
 import { HandoffsPanel } from "./HandoffsPanel";
-import { servesHandoffs } from "./notesApi";
+import { hasHandoffsPage, servesHandoffs } from "./notesApi";
 import "./app.css";
 import "./console.css";
 
@@ -429,7 +429,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const me = session.account.id;
   const member = session.account.role === "member";
   const isOperator = session.account.role === "operator";
-  const notes = servesHandoffs(session);
+  const notes = hasHandoffsPage(session);
   const [locale, setLocale] = useState<SupportedLocale>("en");
   const quietSettingsId = useId();
   const quietSettingsButton = useRef<HTMLButtonElement>(null);
@@ -2343,7 +2343,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             {hubListsVotes ? <div hidden={activeView !== "votes"} className="console-view">
               <VotesPanel active={activeView === "votes"} repositories={overview.repositories} revision={threadRevision} onOpenThread={openVoteThread} />
             </div> : null}
-            {activeView === "handoffs" ? <div className="console-view"><HandoffsPanel repositories={overview.repositories} target={handoff} onNavigate={openHandoffs} /></div> : null}
+            {activeView === "handoffs" ? <div className="console-view"><HandoffsPanel repositories={overview.repositories} served={servesHandoffs(session)} isOperator={isOperator} target={handoff} onNavigate={openHandoffs} /></div> : null}
             {canCompose ? <section id="compose" hidden={activeView !== "compose"} className="panel console-view" aria-labelledby="compose-title">
               <div className="panel-heading">
                 <h2 id="compose-title">{t("operator.compose")}</h2>

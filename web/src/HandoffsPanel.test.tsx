@@ -1,63 +1,26 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
-import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
 
-import type { Repository } from "./api";
 import type { HandoffTarget } from "./consoleRoute";
 import { HandoffsPanel } from "./HandoffsPanel";
 import { formatWhen, formatWhenShort } from "./i18n";
-import type { Handoff, HandoffHistoryPage, HandoffHistoryVersion, HandoffItem, HandoffsPage } from "./notesApi";
-import { handoffDetail, handoffHistory, handoffsPage, server } from "./test/server";
+import type { HandoffHistoryVersion, HandoffItem } from "./notesApi";
+import { asked, fact, held, history, hub, installHub, list, one, open, openOne, refusal, repositories, said } from "./test/handoffHub";
+import { handoffDetail, handoffHistory, handoffsPage } from "./test/server";
 
-const repositories: Repository[] = [
-  { id: "rp_iris", name: "iris" },
-  { id: "rp_other", name: "other" },
-  { id: "rp_outside", name: "", kind: "outside", host: "laptop" },
-];
 const item = handoffsPage.handoffs[0]!;
 const version = item.version!;
 const named = (task: string, change: Partial<HandoffItem> = {}): HandoffItem => ({
   ...item, note_id: `nt_${task}`, ...change, untrusted_data: { ...item.untrusted_data, ...change.untrusted_data, task },
 });
-
-type Body = { repository_id: string; note_id?: string; before?: string };
-type Answer = (body: Body) => unknown;
-// What the hub answers, and every request that it got.
-let hub: { list: Answer; read: Answer; history: Answer };
-let asked: { list: Body[]; read: Body[]; history: Body[] };
-
-function refusal(status: number, code: string, details: unknown = {}) {
-  return HttpResponse.json({ error: { code, message: "refused", details } }, { status });
-}
-
-beforeEach(() => {
-  hub = { list: () => handoffsPage, read: () => handoffDetail, history: () => handoffHistory };
-  asked = { list: [], read: [], history: [] };
-  server.use(...(["list", "read", "history"] as const).map((route) => http.post(`*/v1/ui/handoffs/${route}`, async ({ request }) => {
-    const body = await request.json() as Body;
-    asked[route].push(body);
-    const answer = await hub[route](body);
-    return answer instanceof Response ? answer : HttpResponse.json(answer as HandoffsPage | Handoff | HandoffHistoryPage);
-  })));
+const entry = (sequence: number, change: Partial<HandoffHistoryVersion> = {}): HandoffHistoryVersion => ({
+  ...version, sequence, state: "fact", untrusted_data: { text: `Text ${sequence}`, author_name: "claude-host" }, ...change,
 });
+/** A browser takes the focus from a control that is disabled. This DOM doesn't. */
+const loseFocus = () => act(() => (document.activeElement as HTMLElement).blur());
 
-function Page({ first, onNavigate }: { first: HandoffTarget; onNavigate: (target: HandoffTarget) => void }) {
-  const [target, setTarget] = useState(first);
-  return <HandoffsPanel repositories={repositories} target={target} onNavigate={(next) => { onNavigate(next); setTarget(next); }} />;
-}
-
-function open(first: HandoffTarget = { repositoryId: "rp_iris" }) {
-  const onNavigate = vi.fn<(target: HandoffTarget) => void>();
-  return { onNavigate, user: userEvent.setup(), ...render(<Page first={first} onNavigate={onNavigate} />) };
-}
-
-const openOne = () => open({ repositoryId: "rp_iris", noteId: "nt_42" });
-const list = () => within(screen.getByRole("region", { name: "List of handoffs" }));
-const one = () => within(screen.getByRole("region", { name: "Handoff" }));
-const history = () => within(screen.getByRole("region", { name: "History" }));
-const fact = (scope: ReturnType<typeof within>, name: string) => scope.getByText(name, { selector: "dt" }).nextElementSibling;
+beforeEach(installHub);
 
 describe("the choice of a repository", () => {
   it("reads nothing before one is chosen, and offers no context outside Git", async () => {
@@ -83,7 +46,7 @@ describe("the choice of a repository", () => {
     open({ repositoryId: "rp_gone" });
     expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("rp_gone");
     expect(screen.getByRole("heading", { name: "rp_gone" })).toBeVisible();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Iris can't find this.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Iris doesn't know this repository, or you may not read it.");
   });
 
   it("shows the handoffs of the new one only, after a change", async () => {
@@ -100,20 +63,20 @@ describe("the list of handoffs", () => {
   it("shows the task, state, author, time, version and size of each", async () => {
     hub.list = () => ({ ...handoffsPage, handoffs: [
       item,
-      named("person", { state: "withdrawn", bytes: 0, version: { ...version, sequence: 3, author: { kind: "person", account_id: "ca_1" } }, untrusted_data: { task: "", author_name: "Anna" } }),
+      named("person", { state: "withdrawn", bytes: undefined, version: { ...version, sequence: 3, author: { kind: "person", account_id: "ca_1" } }, untrusted_data: { task: "", author_name: "Anna" } }),
       named("assistant", { version: { ...version, author: { kind: "assistant", account_id: "ca_1" } }, untrusted_data: { task: "", author_name: "Anna", connector: "ChatGPT" } }),
-      named("none", { state: "no_fact", bytes: 0, version: undefined }),
+      named("none", { state: "no_fact", bytes: undefined, version: undefined }),
     ] });
     open();
-    expect(screen.getByRole("status")).toHaveTextContent("Loading handoffs…");
+    expect(said(list())).toHaveTextContent("Loading handoffs…");
     await screen.findByRole("button", { name: "issue-42" });
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(said(list())).toHaveTextContent("The handoffs are loaded.");
     const rows = list().getAllByRole("listitem");
     const parts = (row: HTMLElement) => Array.from(row.querySelectorAll("p > *"), (part) => part.textContent);
     expect(parts(rows[0]!)).toEqual(["Applies now", "Agent · claude-host", "Version 7", "Bytes: 812"]);
-    expect(parts(rows[1]!)).toEqual(["Withdrawn", "Person · Anna", "Version 3", "Bytes: 0"]);
+    expect(parts(rows[1]!)).toEqual(["Withdrawn", "Person · Anna", "Version 3"]);
     expect(parts(rows[2]!)).toEqual(["Applies now", "Assistant · Anna · ChatGPT", "Version 7", "Bytes: 812"]);
-    expect(parts(rows[3]!)).toEqual(["Nothing applies now", "Bytes: 0"]);
+    expect(parts(rows[3]!)).toEqual(["Nothing applies now"]);
     const time = rows[0]!.querySelector("time")!;
     expect(time).toHaveTextContent(formatWhenShort(version.recorded_at, "en").replace(/\s/g, " "));
     expect(time).toHaveAttribute("datetime", version.recorded_at);
@@ -134,57 +97,115 @@ describe("the list of handoffs", () => {
     hub.list = ({ before }) => before === "cur/2" ? { ...handoffsPage, handoffs: [named("second")] } : { ...handoffsPage, handoffs: [named("first")], next: "cur/2" };
     const { user } = open();
     await user.click(await screen.findByRole("button", { name: "Show more" }));
-    expect(await screen.findByRole("button", { name: "second" })).toBeVisible();
+    // The button has gone, so the first new row has the focus.
+    expect(await screen.findByRole("button", { name: "second" })).toHaveFocus();
+    expect(said(list())).toHaveTextContent("More handoffs are shown.");
     expect(screen.getByRole("button", { name: "first" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByRole("button", { name: "Show more" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh" })).toHaveFocus();
     expect(screen.queryByRole("button", { name: "second" })).toBeNull();
     expect(asked.list).toEqual([{ repository_id: "rp_iris" }, { repository_id: "rp_iris", before: "cur/2" }, { repository_id: "rp_iris" }]);
   });
 
-  it("keeps the pages it has when the next one fails, and asks for that one again", async () => {
-    let broken = true;
-    hub.list = ({ before }) => before === undefined ? { ...handoffsPage, next: "cur_2" } : broken ? refusal(503, "temporarily_unavailable") : { ...handoffsPage, handoffs: [named("second")] };
+  it("focuses the heading when the last page turns out to be empty", async () => {
+    hub.list = ({ before }) => before === undefined ? { ...handoffsPage, next: "cur_2" } : { ...handoffsPage, handoffs: [] };
     const { user } = open();
     await user.click(await screen.findByRole("button", { name: "Show more" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Iris can't show handoffs at the moment. Try again in a minute.");
-    expect(screen.getByRole("button", { name: "issue-42" })).toBeVisible();
-    broken = false;
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: "second" })).toBeVisible();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(asked.list.map(({ before }) => before)).toEqual([undefined, "cur_2", "cur_2"]);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "iris" })).toHaveFocus());
   });
 
-  it("takes the handoffs off the screen when a refresh is refused", async () => {
+  it("asks for one page at a time", async () => {
+    const answer = held();
+    hub.list = async ({ before }) => {
+      if (before !== undefined) await answer.waiting;
+      return before === undefined ? { ...handoffsPage, next: "cur_2" } : { ...handoffsPage, handoffs: [named("second")] };
+    };
     const { user } = open();
-    await screen.findByRole("button", { name: "issue-42" });
-    hub.list = () => refusal(403, "forbidden");
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("You may not read the handoffs of this repository.");
+    const more = await screen.findByRole("button", { name: "Show more" });
+    await user.click(more);
+    expect(more).toBeDisabled();
+    answer.release();
+    expect(await screen.findByRole("button", { name: "second" })).toBeVisible();
+    expect(asked.list).toHaveLength(2);
+  });
+
+  it("starts over when the next page comes from another stream", async () => {
+    hub.list = ({ before }) => before === undefined
+      ? asked.list.length === 1 ? { ...handoffsPage, next: "cur_2" } : { ...handoffsPage, stream: "st_2", handoffs: [named("restored")] }
+      : { ...handoffsPage, stream: "st_2", handoffs: [named("second")] };
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    expect(await screen.findByRole("button", { name: "restored" })).toBeVisible();
+    expect(list().getAllByRole("listitem")).toHaveLength(1);
+    expect(asked.list.map(({ before }) => before)).toEqual([undefined, "cur_2", undefined]);
+  });
+
+  it.each([
+    ["a pause of the hub", () => refusal(503, "temporarily_unavailable"), "Iris can't show handoffs at the moment. Try again in a minute."],
+    ["a broken gateway", () => HttpResponse.text("bad gateway", { status: 502 }), "Iris could not load this. Try again."],
+    ["a lost connection", () => HttpResponse.error(), "Iris could not load this. Try again."],
+  ])("keeps what it shows after %s, and asks for that page again", async (_name, failure, text) => {
+    let broken = true;
+    hub.list = ({ before }) => before === undefined ? { ...handoffsPage, next: "cur_2" } : broken ? failure() : { ...handoffsPage, handoffs: [named("second")] };
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    const first = await screen.findByRole("alert");
+    expect(first).toHaveTextContent(text);
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "issue-42" })).toBeVisible();
+
+    // A new element makes a screen reader say the same failure again.
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(asked.list).toHaveLength(3));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus());
+    expect(screen.getByRole("alert")).not.toBe(first);
+
+    broken = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "second" })).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(asked.list.map(({ before }) => before)).toEqual([undefined, "cur_2", "cur_2", "cur_2"]);
+  });
+
+  it("starts over when the note that the cursor names was deleted", async () => {
+    hub.list = ({ before }) => before === undefined ? { ...handoffsPage, next: "nt_gone" } : refusal(400, "bad_request");
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "issue-42" })).toBeVisible();
+    expect(asked.list.map(({ before }) => before)).toEqual([undefined, "nt_gone", undefined]);
+  });
+
+  it("takes the handoffs off the screen when a later page is refused", async () => {
+    hub.list = ({ before }) => before === undefined ? { ...handoffsPage, next: "cur_2" } : refusal(404, "not_found");
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Iris doesn't know this repository");
     expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull();
+    expect(said(list())).toBeEmptyDOMElement();
   });
 
   it("does not take a read that a refresh replaced for a failure", async () => {
-    let answer = () => {};
-    const held = new Promise<void>((resolve) => { answer = resolve; });
-    hub.list = async () => { await held; return handoffsPage; };
+    const answer = held();
+    hub.list = async () => { await answer.waiting; return handoffsPage; };
     const { user } = open();
     await waitFor(() => expect(asked.list).toHaveLength(1));
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(asked.list).toHaveLength(2));
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Loading handoffs…");
-    answer();
+    expect(said(list())).toHaveTextContent("Loading handoffs…");
+    answer.release();
     expect(await screen.findByRole("button", { name: "issue-42" })).toBeVisible();
   });
 
   it("says that an empty list proves little", async () => {
     hub.list = () => ({ ...handoffsPage, handoffs: [] });
     open();
-    expect(await screen.findByText("Nobody left a handoff here. Somebody may still have begun a task.")).toBeVisible();
+    expect(await screen.findByText("There are no handoffs here. Somebody may still have begun a task.")).toBeVisible();
     expect(list().queryByRole("list")).toBeNull();
   });
 });
@@ -192,14 +213,14 @@ describe("the list of handoffs", () => {
 describe("a refusal", () => {
   it.each([
     ["notes_off", 403, {}, "Handoffs are turned off on this hub."],
-    ["forbidden", 403, {}, "You may not read the handoffs of this repository."],
-    ["not_found", 404, {}, "Iris can't find this. It may have been deleted, or you may not have access to it."],
+    ["not_found", 404, {}, "Iris doesn't know this repository, or you may not read it."],
     ["scope_closed", 409, { reason: "isolated" }, "The handoffs of this repository are closed until an operator has checked them."],
-    ["scope_closed", 409, { reason: "purge" }, "The handoffs of this repository are being deleted."],
+    ["scope_closed", 409, { reason: "purge" }, "Iris is deleting these handoffs. This page opens again when it has finished."],
     ["scope_closed", 409, { reason: "retirement" }, "This repository is being retired, so its handoffs are closed."],
+    ["scope_closed", 409, { reason: "recovery_pending" }, "The hub was restored, and an operator has to finish the recovery. Until then, its handoffs are closed."],
     ["temporarily_unavailable", 503, {}, "Iris can't show handoffs at the moment. Try again in a minute."],
-    ["history_expired", 410, { earliest: "2026-12-02T00:00:00.000Z" }, "Iris no longer keeps what applied at that time."],
     ["scope_closed", 409, null, "Iris could not load this. Try again."],
+    ["forbidden", 403, {}, "Iris could not load this. Try again."],
     ["new_code", 400, {}, "Iris could not load this. Try again."],
   ])("of %s (%i, %j) has its own text", async (code, status, details, text) => {
     hub.list = () => refusal(status, code, details);
@@ -214,8 +235,7 @@ describe("a refusal", () => {
     hub.list = () => HttpResponse.error();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(asked.list).toHaveLength(2));
-    await waitFor(() => expect(screen.getByRole("region", { name: "List of handoffs" })).toHaveAttribute("aria-busy", "false"));
-    expect(screen.getByText("Iris could not load this. Try again.")).toBeVisible();
+    expect(await screen.findByText("Iris could not load this. Try again.")).toBeVisible();
   });
 });
 
@@ -232,7 +252,7 @@ describe("an open handoff", () => {
       expect(shown.firstElementChild!.tagName).toBe("BDI");
     }
     expect(container.querySelector("a, img, h1")).toBeNull();
-    expect(one().getByText("An agent or a person wrote this text. Iris doesn't check it.")).toBeVisible();
+    expect(one().getByText("A session, a person or an assistant wrote this text. Iris doesn't check it.")).toBeVisible();
   });
 
   it("shows when it applies, who wrote it, from what, and the times that Iris can answer for", async () => {
@@ -240,20 +260,22 @@ describe("an open handoff", () => {
     const commit = "9f312ba49f312ba49f312ba49f312ba49f312ba4";
     hub.read = () => ({ ...handoffDetail, version: { ...version, valid_until: until }, untrusted_data: { ...handoffDetail.untrusted_data, source_commit: commit } });
     openOne();
-    expect(screen.getByRole("status")).toHaveTextContent("Loading the handoff…");
+    expect(said(one())).toHaveTextContent("Loading the handoff…");
     expect(await screen.findByRole("heading", { name: "issue-42" })).toBeVisible();
+    expect(said(one())).toHaveTextContent("The handoff is loaded.");
     expect(fact(one(), "State")).toHaveTextContent("Applies now");
     expect(fact(one(), "Author")).toHaveTextContent("Agent · claude-host");
     expect(fact(one(), "Client")).toHaveTextContent("claude");
     expect(fact(one(), "Source commit")!.innerHTML).toBe(`<bdi>${commit}</bdi>`);
     for (const [name, at] of [
       ["Applies from", version.valid_from], ["Applies until", until], ["Recorded", version.recorded_at],
-      ["Earliest time kept", handoffDetail.earliest], ["Latest time", handoffDetail.latest],
     ] as const) {
       const time = fact(one(), name)!.querySelector("time")!;
       expect(time).toHaveAttribute("datetime", at);
       expect(time.textContent).toBe(formatWhen(at, "en"));
     }
+    expect(one().getByText(/^Iris answers for times from/).textContent)
+      .toBe(`Iris answers for times from ${formatWhen(handoffDetail.earliest, "en")} to ${formatWhen(handoffDetail.latest, "en")}.`);
     expect(asked.read).toEqual([{ repository_id: "rp_iris", note_id: "nt_42" }]);
   });
 
@@ -270,9 +292,9 @@ describe("an open handoff", () => {
     hub.read = () => ({ ...handoffDetail, state: "no_fact", version: undefined, untrusted_data: { task: "issue-42" } });
     openOne();
     expect(await screen.findByText("There is no text.")).toBeVisible();
+    expect(one().queryByText(/Iris doesn't check it/)).toBeNull();
     expect(fact(one(), "State")).toHaveTextContent("Nothing applies now");
     expect(one().queryByText("Author")).toBeNull();
-    expect(fact(one(), "Latest time")).toBeVisible();
   });
 
   it("is read again with its history on a refresh, and goes with both when it was deleted", async () => {
@@ -284,22 +306,18 @@ describe("an open handoff", () => {
 
     hub.read = () => refusal(404, "not_found");
     await user.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await one().findByRole("alert")).toHaveTextContent("It may have been deleted");
+    expect(await one().findByRole("alert")).toHaveTextContent("This handoff doesn't exist any more.");
     expect(screen.queryByText("The parser tests passed.")).toBeNull();
     expect(screen.queryByRole("region", { name: "History" })).toBeNull();
 
     hub.read = () => handoffDetail;
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("heading", { name: "issue-42" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "issue-42" })).toHaveFocus();
     expect(await screen.findByRole("region", { name: "History" })).toBeVisible();
   });
 });
 
 describe("the history of a handoff", () => {
-  const entry = (sequence: number, change: Partial<HandoffHistoryVersion> = {}): HandoffHistoryVersion => ({
-    ...version, sequence, state: "fact", untrusted_data: { text: `Text ${sequence}`, author_name: "claude-host" }, ...change,
-  });
-
   it("shows each version with its state, times, author and text, and adds older ones", async () => {
     const until = "2026-12-31T00:00:00.000Z";
     hub.history = ({ before }) => before === undefined
@@ -309,9 +327,13 @@ describe("the history of a handoff", () => {
       ], next: "cur_6" }
       : { ...handoffHistory, versions: [entry(5)] };
     const { user } = openOne();
-    await user.click(await screen.findByRole("button", { name: "Show older" }));
+    const older = await screen.findByRole("button", { name: "Show older" });
+    expect(said(history())).toHaveTextContent("The history is loaded.");
+    await user.click(older);
     await screen.findByText("Text 5");
+    expect(said(history())).toHaveTextContent("Older versions are shown.");
     const versions = history().getAllByRole("listitem");
+    expect(versions[2]).toHaveFocus();
     expect(versions.map((row) => row.firstElementChild!.textContent)).toEqual(["Version 7 · Withdrawal", "Version 6 · Entry", "Version 5 · Entry"]);
     expect(within(versions[0]!).getByText("There is no text.")).toBeVisible();
     expect(fact(within(versions[0]!), "Author")).toHaveTextContent("Person · Anna");
@@ -323,25 +345,66 @@ describe("the history of a handoff", () => {
     expect(asked.history).toEqual([{ repository_id: "rp_iris", note_id: "nt_42" }, { repository_id: "rp_iris", note_id: "nt_42", before: "cur_6" }]);
   });
 
-  it("can fail alone, and be asked for again", async () => {
-    hub.history = () => refusal(410, "history_expired");
+  it("can fail alone for a while, and be asked for again", async () => {
+    hub.history = () => refusal(503, "temporarily_unavailable");
     const { user } = openOne();
-    expect(await screen.findByText("Iris no longer keeps what applied at that time.")).toBeVisible();
+    expect(await screen.findByText("Iris can't show handoffs at the moment. Try again in a minute.")).toBeVisible();
     expect(screen.getByText("The parser tests passed.")).toBeVisible();
     hub.history = () => ({ ...handoffHistory, versions: [] });
     await user.click(history().getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Iris keeps no version of this handoff.")).toBeVisible();
   });
 
-  it("says that it is loading", async () => {
-    let answer = () => {};
-    const held = new Promise<void>((resolve) => { answer = resolve; });
-    hub.history = async () => { await held; return handoffHistory; };
-    openOne();
-    expect(await screen.findByText("Loading the history…")).toBeVisible();
-    answer();
-    expect(await screen.findByText("Version 7")).toBeVisible();
-    expect(screen.queryByText("Loading the history…")).toBeNull();
+  it.each([
+    [404, "not_found", {}, "This handoff doesn't exist any more."],
+    [403, "notes_off", {}, "Handoffs are turned off on this hub."],
+    [409, "scope_closed", { reason: "purge" }, "Iris is deleting these handoffs. This page opens again when it has finished."],
+  ])("takes the handoff's text away as well after %i %s", async (status, code, details, text) => {
+    hub.history = ({ before }) => before === undefined ? { ...handoffHistory, next: "cur_6" } : refusal(status, code, details);
+    const { user } = openOne();
+    const older = await screen.findByRole("button", { name: "Show older" });
+    await user.click(older);
+    expect(await one().findByRole("alert")).toHaveTextContent(text);
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "issue-42" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "History" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+
+    // Everything is read again, and the history from its first page.
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Show older" })).toBeVisible();
+    expect(one().getByText("The parser tests passed.")).toBeVisible();
+    expect(asked.history.map(({ before }) => before)).toEqual([undefined, "cur_6", undefined]);
+  });
+
+  it("leaves the handoff alone after a bad request, and starts over when it is asked again", async () => {
+    hub.history = ({ before }) => before === undefined ? { ...handoffHistory, next: "gone" } : refusal(400, "bad_request");
+    const { user } = openOne();
+    await user.click(await screen.findByRole("button", { name: "Show older" }));
+    expect(await history().findByRole("alert")).toHaveTextContent("Iris could not load this. Try again.");
+    expect(one().getByText("The parser tests passed.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Show older" })).toBeVisible();
+    expect(asked.history.map(({ before }) => before)).toEqual([undefined, "gone", undefined]);
+    expect(asked.read).toHaveLength(1);
+  });
+
+  it("says that it is loading, and asks for one page at a time", async () => {
+    const answer = held();
+    hub.history = async ({ before }) => {
+      if (before !== undefined) await answer.waiting;
+      return before === undefined ? { ...handoffHistory, next: "cur_6" } : { ...handoffHistory, versions: [entry(5)], next: "cur_5" };
+    };
+    const { user } = openOne();
+    const older = await screen.findByRole("button", { name: "Show older" });
+    await user.click(older);
+    expect(older).toBeDisabled();
+    expect(said(history())).toHaveTextContent("Loading the history…");
+    loseFocus();
+    answer.release();
+    await screen.findByText("Text 5");
+    expect(history().getAllByRole("listitem")[1]).toHaveFocus();
+    expect(older).toBeEnabled();
   });
 });
 
@@ -365,10 +428,11 @@ describe("the focus", () => {
     expect(picker).toHaveFocus();
   });
 
-  it("is left alone when the address no longer names a repository", async () => {
-    const page = (target: HandoffTarget) => <HandoffsPanel repositories={repositories} target={target} onNavigate={() => {}} />;
+  it("is left alone by the first answer, and when the address no longer names a repository", async () => {
+    const page = (target: HandoffTarget) => <HandoffsPanel repositories={repositories} served isOperator target={target} onNavigate={() => {}} />;
     const view = render(page({ repositoryId: "rp_iris", noteId: "nt_42" }));
     await screen.findByRole("heading", { name: "issue-42" });
+    expect(document.body).toHaveFocus();
     view.rerender(page({}));
     expect(screen.getByText("Choose a repository to see its handoffs.")).toBeVisible();
     expect(document.body).toHaveFocus();

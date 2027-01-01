@@ -63,6 +63,71 @@
   overflow-wrap: anywhere;
 }
 
+.operator-console .handoff-status {
+  margin: 0.4rem 1.2rem;
+}
+
+.operator-console .handoff-buttons,
+.operator-console .handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.operator-console .handoff-actions,
+.operator-console .handoffs-panel section > .handoff-deletion {
+  border-top: 1px solid var(--line);
+  padding: 1rem 1.2rem;
+}
+
+.operator-console .handoff-review {
+  margin: 1rem;
+}
+
+.operator-console .handoff-form {
+  border-top: 1px solid var(--line);
+  padding: 1rem 1.2rem;
+}
+
+.operator-console .handoff-form h3,
+.operator-console .handoff-form > p,
+.operator-console .handoff-form .handoff-text,
+.operator-console .handoff-form .handoff-status {
+  margin: 0;
+}
+
+.operator-console .handoff-form small[data-state="error"] {
+  color: #7b3011;
+  font-weight: 700;
+}
+
+.operator-console .handoff-choices {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.operator-console .handoff-choices legend {
+  padding: 0;
+  font-weight: 800;
+}
+
+.operator-console .handoff-choices label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.operator-console .handoff-choices input {
+  width: auto;
+}
+
 @media (max-width: 640px) {
   .operator-console .handoff-facts {
     grid-template-columns: minmax(0, 1fr);

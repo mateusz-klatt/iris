@@ -1,8 +1,8 @@
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setConsoleCsrf } from "./api";
-import { listHandoffs, readHandoff, readHandoffHistory, servesHandoffs } from "./notesApi";
+import { hasHandoffsPage, listHandoffs, readHandoff, readHandoffHistory, servesHandoffs } from "./notesApi";
 import { handoffDetail, handoffHistory, handoffsPage, operatorSession, server } from "./test/server";
 
 const { signal } = new AbortController();
@@ -45,6 +45,26 @@ describe("the reads of handoffs", () => {
     }));
     await expect(listHandoffs({ repository_id: "rp_iris" }, signal)).rejects.toMatchObject({ name: "AbortError" });
   });
+});
+
+it("reports a session that is over, like every other read", async () => {
+  setConsoleCsrf("notes-csrf");
+  const unauthorized = vi.fn();
+  window.addEventListener("iris:unauthorized", unauthorized);
+  server.use(http.post("*/v1/ui/handoffs/:route", () => new HttpResponse(null, { status: 401 })));
+  await expect(listHandoffs({ repository_id: "rp_iris" }, signal)).rejects.toMatchObject({ status: 401 });
+  await expect(readHandoff({ repository_id: "rp_iris", note_id: "nt_42" }, signal)).rejects.toMatchObject({ status: 401 });
+  await expect(readHandoffHistory({ repository_id: "rp_iris", note_id: "nt_42" }, signal)).rejects.toMatchObject({ status: 401 });
+  expect(unauthorized).toHaveBeenCalledTimes(3);
+  window.removeEventListener("iris:unauthorized", unauthorized);
+});
+
+it("leaves the page to an operator where handoffs are turned off, but not on an older hub", () => {
+  const member = { ...operatorSession, account: { ...operatorSession.account, role: "member" } };
+  expect(hasHandoffsPage({ ...member, notes: true })).toBe(true);
+  expect(hasHandoffsPage({ ...operatorSession, notes: false })).toBe(true);
+  expect(hasHandoffsPage({ ...member, notes: false })).toBe(false);
+  expect(hasHandoffsPage(operatorSession)).toBe(false);
 });
 
 it("finds handoffs only on a hub that says it serves them", () => {

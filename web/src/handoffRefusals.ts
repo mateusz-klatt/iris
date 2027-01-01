@@ -1,0 +1,61 @@
+import type { TFunction } from "i18next";
+
+import { ApiError, type Refusal } from "./api";
+import { formatWhen } from "./i18n";
+
+/** What a request was about, which decides what `not_found` means. */
+export type Subject = "repository" | "handoff";
+
+const sharedKeys = new Map([
+  ["notes_off", "handoffs.refused.notesOff"],
+  ["not_found repository", "handoffs.refused.noRepository"],
+  ["not_found handoff", "handoffs.refused.noHandoff"],
+  ["scope_closed isolated", "handoffs.refused.isolated"],
+  ["scope_closed purge", "handoffs.refused.purge"],
+  ["scope_closed retirement", "handoffs.refused.retirement"],
+  ["scope_closed recovery_pending", "handoffs.refused.recovery"],
+  ["temporarily_unavailable", "handoffs.refused.unavailable"],
+] as const);
+
+const changeKeys = new Map([
+  ["forbidden", "handoffs.unsaved.forbidden"],
+  ["stale_stream", "handoffs.unsaved.staleStream"],
+  ["too_large note_text_limit", "handoffs.unsaved.textLimit"],
+  ["too_large note_count_limit", "handoffs.unsaved.countLimit"],
+] as const);
+
+/** What the hub said about its refusal. Empty when the failure is not the hub's. */
+export function refusalOf(error: unknown): Refusal {
+  return (error instanceof ApiError ? error.refusal : undefined) ?? {};
+}
+
+/** The code, with the detail that makes the difference for a reader. */
+function refusalName(error: unknown, subject: Subject): string {
+  const { code, details } = refusalOf(error);
+  switch (code) {
+    case "scope_closed": return `${code} ${details?.reason}`;
+    case "too_large": return `${code} ${details?.limit}`;
+    case "not_found": return `${code} ${subject}`;
+    default: return String(code);
+  }
+}
+
+/** Why a list, a handoff or a preview can't be shown. */
+export function refusalText(error: unknown, subject: Subject, t: TFunction): string {
+  return t(sharedKeys.get(refusalName(error, subject) as never) ?? "handoffs.failed");
+}
+
+/** Why a change was not made, or that this isn't known. */
+export function changeText(error: unknown, subject: Subject, t: TFunction, language: string): string {
+  const name = refusalName(error, subject);
+  const { details } = refusalOf(error);
+  if (name === "history_expired" && details?.earliest !== undefined) {
+    return t("handoffs.startEarly", { earliest: formatWhen(details.earliest, language) });
+  }
+  const key = changeKeys.get(name as never) ?? sharedKeys.get(name as never);
+  if (key !== undefined) {
+    return t(key, { max: details?.max });
+  }
+  // Without an answer of the hub, the change may have been made.
+  return t(error instanceof ApiError && error.status < 500 ? "handoffs.unsaved.rejected" : "handoffs.unsaved.unsure");
+}

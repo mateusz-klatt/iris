@@ -94,10 +94,41 @@ describe("the page of handoffs", () => {
   });
 });
 
+it("signs out when a read of handoffs says that the session is over", async () => {
+  const user = userEvent.setup();
+  open("#/handoffs?repository_id=rp_iris");
+  await screen.findByRole("button", { name: "issue-42" });
+  server.use(http.post("*/v1/ui/handoffs/list", () => new HttpResponse(null, { status: 401 })));
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByLabelText("Username")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull();
+});
+
+it("gives a member no tools of an operator", async () => {
+  server.use(http.post("*/v1/ui/handoffs/list", () => HttpResponse.json({ ...handoffsPage, can_manage: false })));
+  open("#/handoffs?repository_id=rp_iris&note_id=nt_42", { notes: true, role: "member" });
+  expect(await screen.findByRole("button", { name: "Update" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+});
+
+describe("a hub with handoffs turned off", () => {
+  it("leaves an operator the page, with one tool only", async () => {
+    const user = userEvent.setup();
+    open("", { notes: false });
+    await screen.findByRole("heading", { level: 1, name: "My messages" });
+    await user.click(menuItem());
+    await hashIs("#/handoffs");
+    expect(screen.getByText("Handoffs are turned off on this hub. You can still delete all handoffs of a repository.")).toBeVisible();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "iris");
+    expect(await screen.findByRole("button", { name: "Delete all" })).toBeVisible();
+    expect(asked).toEqual([]);
+  });
+});
+
 describe("a hub without handoffs", () => {
-  it.each([{ notes: false }, {}])("does not offer the page, and leaves its address (session: %j)", async (session) => {
+  it.each([{ notes: false, role: "member" }, { notes: false, role: "viewer" }, {}])("does not offer the page, and leaves its address (session: %j)", async (session) => {
     open("#/handoffs?repository_id=rp_iris", session);
-    expect(await screen.findByRole("heading", { level: 1, name: "My messages" })).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: /^(My messages|Messages)$/ })).toBeVisible();
     await hashIs("#/messages");
     expect(screen.queryByRole("button", { name: "Handoffs" })).toBeNull();
     follow("#/handoffs");
