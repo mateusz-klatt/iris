@@ -1045,6 +1045,9 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
 - **Vote** and **VoteBallot**: the options and the deadline of a message that asks for a vote, and one
   place for each voter ([ADR 052](adr/052-votes.md)). Iris counts the ballots, and a result decides
   nothing.
+- **ScopedNote** and **NoteRevision**: a handoff of a repository or a preference of a console account, and one
+  row for each of its versions ([D18](#d18-notes)). `NoteRevision` is an ordinary table with a unique index on
+  note and sequence, and its rows never change.
 - **PersonDelivery**: one per console account a message names
   ([ADR 046](adr/046-mail-to-a-person.md)), with when that person read it. It reaches no agent,
   and every use rechecks that the account can read the message's current repository.
@@ -1454,7 +1457,8 @@ Changes from the reference schema:
    revocation between the two still refuses it. `last_used_ms` and `requests` are bookkeeping: the
    first use since the hub started is written at once, later ones at most once a minute per token,
    and also before the hub lists tokens and when it stops. That write waits at most 50 ms. If it
-   fails, the request goes on and the count stays in memory. A killed hub loses it.
+   fails, the request goes on and the count stays in memory. A killed hub loses it. Listing and reading
+   handoffs isn't counted (D18).
 7. **Background WAL checkpoint outside the writer lock.** One worker runs
    `PRAGMA wal_checkpoint(PASSIVE)` on a dedicated writable connection (`PRAGMA synchronous=FULL`,
    `PRAGMA wal_autocheckpoint=0`), without acquiring `Store.mu`. Commit notifications wake the
@@ -1854,7 +1858,8 @@ ADR 014's named console uses a separate typed account path in the store.
 It rechecks the persisted session, authentication version, enabled role and
 repository predicates in the same transaction as the object operation. Members
 default to no access; strict `ro` grants read, and `rw` adds send/reply with `rw`
-on the explicit origin and every immutable agent recipient. Operators retain
+on the explicit origin and every immutable agent recipient, and with `--notes`
+recording handoffs (D18). Operators retain
 global console authority but gain no owner-token powers. Access edits revoke
 sessions atomically and cannot remove the last enabled operator. The named
 transport boundary refuses mixed bearer/session credentials and bearer-only
@@ -1920,10 +1925,13 @@ grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_agents`,
 `fence` projection in `ui_overview`, `ui_agent` and `ui_claims` when the live account is an
 operator) with `--connector-operate`, `iris.access` adds operator-only `ui_accounts` and
 `ui_access` (refusing self-modification over `/mcp`) with `--connector-access`
-([ADR 053](adr/053-connector-console-tools.md)), and every other operation is
+([ADR 053](adr/053-connector-console-tools.md)), `iris.handoffs.read` adds listing and reading handoffs
+with `--connector-handoffs`, `iris.handoffs.update` adds recording them with
+`--connector-handoff-updates` (D18), and every other operation is
 `insufficient_scope`. Accepted connector state changes are bounded by per-grant one-minute write
-windows (`30/min` for `iris.mark_read`, `20/min` for `iris.operate`, `10/min` for `iris.access`)
-and record the client's frozen name in `ConsoleAction.actor_connector`. A connector never acts as
+windows (`30/min` for `iris.mark_read`, `20/min` for `iris.operate`, `10/min` for `iris.access`,
+`6/min` for `iris.handoffs.update`) and record the client's frozen name, a handoff with its version and
+the others in `ConsoleAction.actor_connector`. A connector never acts as
 an Execution and has no machine authority: it cannot acquire claims, settle agent `Delivery` rows,
 open or cast votes, or manage OAuth grants, passwords or host enrollment. Only a
 signed-in console session approves or denies a request, and no bearer can. A connector token cannot
@@ -2026,6 +2034,8 @@ and text-free wake frames.
     errors return names, clients, holders, repositories, hosts, branches, worktrees and paths as
     plain fields under a leading top-level `notice`, so existing agents and scripts can read them
     where they are.
+  - **Notes, on both.** The store already puts names, texts, sources and author names inside
+    `untrusted_data`, and both surfaces add a `notice` (D18).
   Neither `untrusted_data` nor any `notice` controls how a model treats the data. They are advice
   to the model, not enforcement. Wake frames carry no text.
 - **Denial of service.** Limits on claims per Execution, leases on everything, and a web UI that
@@ -2600,7 +2610,8 @@ nobody wants. `iris admin forget` removes one repository, or one agent whose ses
 with everything that refers to it, in one transaction. Alongside the automatic retention sweep of
 [ADR 006](adr/006-retention-and-restore.md) (which prunes aged coordination records, retires
 qualifying agents as tombstones, and removes repositories that have been empty or silent for 30 days
-while preserving mail), it is the only operation that deletes mail and arbitrary non-empty records,
+while preserving mail) and the routes that delete [notes](#d18-notes), it is the only operation that
+deletes mail and arbitrary non-empty records,
 so it is narrow: owner token only, a dry run first, and a refusal while anything it would remove is
 in use.
 
@@ -2608,6 +2619,87 @@ R4 still holds. A delivery is never lost by accident; this removes it because th
 and reports how many. The event log stays consistent: events of the removed agent go, and other
 agents' events about removed deliveries read as settled, so a watcher is neither woken nor reset.
 The search index is updated in the same transaction.
+
+### D18. Notes
+
+Iris keeps two kinds of notes ([ADR 057](adr/057-scoped-notes.md)). A **handoff** belongs to a repository and
+says where the work on one task stands. A **preference** belongs to a console account. A new session can have
+another agent name, client and computer, and message history belongs to one agent, so history can't carry this.
+The routes, limits and refusals are in [api.md](api.md#notes).
+
+**Notes are off by default.** `iris serve --notes` turns them on for the whole hub. Without it nobody can read or
+record one. Turning them off deletes nothing. The limits on history go on applying, and deleting and purging
+still work.
+
+**Where they live.** In the hub's database, in tables of their own. `ScopedNote` has one row for each note, with
+exactly one owner: a repository or an account. `NoteRevision` has one row for each version. All notes of one
+owner are a **scope**. The hub stores for each scope its creation generation, whether it is isolated and whether
+it is being purged, and for a repository also what agents and assistants may do there. The store has one entry
+point for them, `Store.Notes`. The local tools, the console and the connector all go through it, so all of them
+check in [the same order](api.md#the-order-of-the-checks). No other request has a field for a note.
+
+| Caller | Reads handoffs | Records handoffs |
+|---|---|---|
+| A live session with a host-bound token | in its own repository. A member's computer needs `rw` | the same |
+| A person in the console | an operator, or a member with `ro` or `rw` | an operator, or a member with `rw` |
+| A person's assistant | as its account, with `iris.read` and `iris.handoffs.read` | as its account, with `iris.handoffs.update` as well |
+
+Only an operator in the console corrects, withdraws, deletes or purges handoffs, or changes what agents and
+assistants may do with them. Preferences are open to their own account in the console and to nobody else. The
+owner's token, tokens without a host, sessions outside Git (ADR 034) and the record of shared resources
+(ADR 056) have no notes.
+
+**What a note never does:**
+
+- **It decides nothing.** No hook, guard, claim or permission check reads one. It authorizes no command, lifts no
+  refusal, moves no claim and starts no session.
+- **It reaches nobody by itself.** Hooks neither read nor write notes. A change makes no event, no mail and no
+  wake. The tools and their descriptions are the same whether a repository has handoffs or not.
+- **It shows up nowhere else.** Mail search, diagnostics and ordinary logs contain no note, and no refusal
+  contains a name, a text or a source.
+- **It proves nothing.** The author is the session or account that the hub accepted, not the process that wrote
+  the text. Iris checks neither the text nor the commit that it names, and can't tell reliably whether a text
+  holds a secret.
+
+**A read doesn't wait for the writer.** Lists and reads run in a read-only snapshot, their access check included.
+They write nothing, also when they are refused. So they don't count the use of a token, and a tool that reads
+never registers, renews or recovers a session, as other tools do (D6).
+
+**Versions, two times and one floor.** A change adds a version and alters none. A read takes the newest version
+that was recorded by `recorded_at` and applies at `valid_at`. One lower bound, the floor, holds for both times.
+It is the latest of its previous value, the start of the last recorded UTC day minus the age limit, and the
+recorded time of the newest version that the count limit leaves out. Iris keeps every version recorded after the
+floor and at most one older one, the one that applies at the floor. So what applies now survives, however old it
+is. This holds only because no version can start or end in the future.
+
+**The clock.** Only the hub's maintenance records a new UTC day, and the floor by age moves with it. Until then
+lists, reads and changes answer `temporarily_unavailable`. If the clock is ahead by more than the age limit,
+maintenance stops, and an operator has to [check the clock](deploy.md#when-the-clock-has-jumped). Iris doesn't
+notice a smaller error, which can expire history early.
+
+**Two writers.** A change needs the current stream, and either the creation generation for a new name or the head
+of an existing note. Of two changes at the same head one succeeds and one gets `conflict`. There is no retry key
+(D9) and no stored copy of a text for a repeat. After a lost answer the caller has to read before it writes again.
+Each local session and each assistant's grant can make six changes a minute. The count is in memory, so a restart
+resets it.
+
+**Restore, merge and removal:**
+
+- **A restore isolates every scope.** That happens at the first start on a marked backup, and at any start on a
+  database whose notes belong to another stream, for example because an older hub has used it meanwhile. Nobody can
+  then read or change the notes, sharing is off, and every creation generation changes. It happens with notes off
+  too, and lasts over restarts until an operator [opens the scope again](deploy.md#restoring-a-backup-with-notes).
+- **A merge** is refused while the source owns notes. The notes of the destination stay, and its sharing goes off
+  until an operator turns it on again.
+- **A purge, `iris admin forget` of a repository and the end of a silent repository** close the scope first. Then
+  the hub deletes the notes in small transactions, and goes on after a restart. A repository that is being removed
+  goes last, so with notes that takes more than the one transaction of D17. From the first commit on, the notes
+  count as deleted.
+- **Forgetting one agent** keeps the handoffs that it recorded.
+
+**Deletion ends at the database.** SQLite can keep deleted bytes on free pages and in the WAL until it uses them
+again, and a backup holds what was there when it was made. So notes belong only on a hub whose operator
+[removes backups after 30 days](deploy.md#backups-with-notes).
 
 ## 3. Client capability matrix
 
@@ -2773,6 +2865,23 @@ On `modernc.org/sqlite`, with real concurrency:
   expiry revokes the whole grant.
   Disabling the account, changing its password, an owner recovery or activation, and consuming
   a restore marker each leave no connector grant of it usable (ADR 045).
+- Notes (D18, ADR 057):
+  - Only a caller who may read a scope now sees anything of it. The check runs in the same transaction as the read,
+    for every page and every version. Without access the answer is the same whether a note exists or not.
+  - Only the account itself, signed in to the console, reaches its preferences. No operator, machine credential or
+    connector does.
+  - Listing and reading handoffs write nothing, refusals included: no token use, no session, no expiry.
+  - No event, mail, wake, hook output, search result, diagnosis, refusal or log line contains a note's name, text or
+    source.
+  - Of two changes at the same head exactly one succeeds. A create needs a free name and the current creation
+    generation, so a late one can't bring a deleted note back. Every change needs the current stream.
+  - Versions never change, and no sequence is used twice. The floor never moves back. A time before it is refused
+    and never answered from what is left. What applies now survives both limits.
+  - Only maintenance records a UTC day. A gap longer than the age limit waits for an operator, also at startup.
+  - A start on a marked backup, or on a database whose notes belong to another stream, isolates every scope, turns
+    sharing off and changes all creation generations in one transaction, also with notes off. If it fails, the
+    stream, the marker and the notes stay as they were. Restarts and the switch don't end isolation.
+  - Once a purge or a removal has begun, its notes count as deleted, also while rows remain and after a restart.
 - In member thread searches, ordering, snippets and cursors are based on visible messages in
   chronological order. Changes in unreadable mail cannot affect a returned cursor through
   the FTS index's corpus-wide BM25 scores.
