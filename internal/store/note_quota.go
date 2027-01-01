@@ -33,7 +33,8 @@ func (l *noteWriteLimits) charge(clock Clock, key string) error {
 		}
 	}
 	if wait := slots[0] - now; wait > 0 {
-		return &Error{"rate_limited", "too many handoff attempts", map[string]any{"retry_after_s": (wait + 999) / 1000}}
+		// The HTTP adapter expects an int. A slot lasts at most 60 seconds.
+		return &Error{"rate_limited", "too many handoff attempts", map[string]any{"retry_after_s": int((wait + 999) / 1000)}}
 	}
 	copy(slots[:], slots[1:])
 	slots[len(slots)-1] = now + 60_000

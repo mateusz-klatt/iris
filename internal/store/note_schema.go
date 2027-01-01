@@ -30,12 +30,16 @@ func (t *transaction) createNoteSchema(now time.Time) error {
 // reconcileNoteStream runs after startup decides the stream, even with notes
 // disabled. An older hub can consume a restore marker or merge projects
 // without turning off sharing, even on an otherwise unchanged stream.
-// Never rebind the scopes until isolation and the clock pause have succeeded.
+// Only an older epoch on the same stream identifies a missed boot without a
+// restore. Review sharing in that case, preserving any existing isolation.
 func (t *transaction) reconcileNoteStream(restored bool) error {
-	var matches bool
-	if err := t.row(`SELECT EXISTS(SELECT 1 FROM NoteStream n JOIN Meta m
- ON n.id=m.id AND n.stream_id=m.stream_id JOIN FeatureEpoch f
- ON f.feature='notes' AND f.boot_epoch=m.boot_epoch WHERE n.id=1) FROM NotePolicy WHERE id=1`).Scan(&matches); err != nil {
+	var matches, older bool
+	if err := t.row(`SELECT coalesce(f.boot_epoch=m.boot_epoch,0),
+ coalesce(f.boot_epoch>=0 AND f.boot_epoch<m.boot_epoch,0)
+ FROM NotePolicy p JOIN Meta m USING(id)
+ LEFT JOIN NoteStream n ON n.id=m.id AND n.stream_id=m.stream_id
+ LEFT JOIN FeatureEpoch f ON n.id IS NOT NULL AND f.feature='notes'
+ WHERE p.id=1`).Scan(&matches, &older); err != nil {
 		return err
 	}
 	// Startup advances Meta once later in this same transaction. An aborted
@@ -47,13 +51,14 @@ func (t *transaction) reconcileNoteStream(restored bool) error {
 	if matches && !restored {
 		return nil
 	}
+	isolate := restored || !older
 	for _, q := range []string{
-		`UPDATE NotePolicy SET recovery_pending=1 WHERE id=1`,
-		`UPDATE RepositoryNoteScope SET isolated=1,mcp_read=0,mcp_update=0,sharing_review=1,generation=lower(hex(randomblob(16)))`,
-		`UPDATE AccountNoteScope SET isolated=1,generation=lower(hex(randomblob(16)))`,
-		`INSERT OR REPLACE INTO NoteStream SELECT id,stream_id FROM Meta WHERE id=1`,
+		`UPDATE NotePolicy SET recovery_pending=1 WHERE id=1 AND ?`,
+		`UPDATE RepositoryNoteScope SET isolated=isolated OR ?,mcp_read=0,mcp_update=0,sharing_review=1,generation=lower(hex(randomblob(16)))`,
+		`UPDATE AccountNoteScope SET isolated=isolated OR ?,generation=lower(hex(randomblob(16)))`,
+		`INSERT OR REPLACE INTO NoteStream SELECT id,stream_id FROM Meta WHERE id=1 AND ?`,
 	} {
-		if _, err := t.execQuiet(q); err != nil {
+		if _, err := t.execQuiet(q, isolate); err != nil {
 			return err
 		}
 	}

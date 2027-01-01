@@ -160,11 +160,28 @@ func TestNotePolicyStartupJumpAndRestore(t *testing.T) {
 	execAll(t, s, "INSERT INTO RestoreMarker VALUES(1,100)")
 	s = restart(t, s, file, c)
 	before := tableState(t, s, "NotePolicy")
+	// A restored hub can start with an incorrect clock. The operator fixes
+	// it before verifying the policy, without another process restart.
+	c.wall = day.AddDate(0, 0, 2)
 	checkNoteLimits(t, s, NoteLimits{1, 1}, NoteLimits{7, 100})
 	_, err = readPolicyWindow(t.Context(), s)
-	noteRefusal(t, err, "temporarily_unavailable")
+	if d := noteRefusal(t, err, "scope_closed"); d["reason"] != "recovery_pending" || len(d) != 1 {
+		t.Fatalf("recovery requires an operator, got %v", d)
+	}
+	c.wall = day.Add(time.Hour)
+	account := newSessionAccount(t, s, "after-restore", "operator")
+	ctx := WithAuthorization(t.Context(), consoleTestPrincipal(t, s, account))
+	out, err := s.Notes(ctx, "preferences/list", NoteRequest{})
+	machineTestError(t, err, "scope_closed", "recovery_pending")
+	if out != nil {
+		t.Fatal("new scope returned preferences before recovery")
+	}
 	if tableState(t, s, "NotePolicy") != before {
 		t.Fatal("startup changed the policy before restore recovery")
+	}
+	execAll(t, s, "UPDATE NotePolicy SET recovery_pending=0 WHERE id=1")
+	if w := currentPolicyWindow(t, s); w.observedMS != c.Now().UnixMilli() || w.cutoffMS != day.AddDate(0, 0, -7).UnixMilli() {
+		t.Fatalf("recovery inherited an unverified clock: %+v", w)
 	}
 }
 
