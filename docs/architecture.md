@@ -1114,6 +1114,10 @@ Cleanup and response delivery can still miss a deadline after an on-time commit.
 can have no server deadline, and a heartbeat can have its own budget. These counters cannot
 recover the caller's deadline from the network.
 
+Reconciles answered without the writer are not in that summary. At the same interval a
+`shell read summary` line counts them, and the reason for each one that went to the writer
+([ADR 058](adr/058-unchanged-shell-reconciles.md)).
+
 Changes from the reference schema:
 
 1. Delivery has a recipient, and a message can have several.
