@@ -60,7 +60,7 @@ func (t *transaction) noteHistory(head noteHead, window noteWindow) (noteHistory
 	if err != nil {
 		return noteHistory{}, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var revisions []notehistory.Revision
 	for rows.Next() {
 		var r notehistory.Revision
@@ -99,13 +99,10 @@ func (h noteHistory) selectAt(valid, recorded *int64) (noteSelection, error) {
 	return q, nil
 }
 
-// appendNoteRevision runs under the writer lock after checking the scope,
-// quota and author. The proposed revision participates in the
-// count limit. A rejected correction leaves even the durable floor unchanged.
-func (t *transaction) appendNoteRevision(h noteHistory, expected int64, edit noteEdit) (noteHead, error) {
-	if h.head.sequence != expected {
-		return noteHead{}, h.head.conflict()
-	}
+// saveNote has checked the head, scope, quota and author under the writer
+// lock. Include the proposed revision in the count limit. A rejected
+// correction leaves even the durable floor unchanged.
+func (t *transaction) appendNoteRevision(h noteHistory, edit noteEdit) (noteHead, error) {
 	start := h.nowMS
 	if edit.fromMS != nil {
 		start = *edit.fromMS

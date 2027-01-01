@@ -157,6 +157,25 @@ func TestNoteMutationRefusals(t *testing.T) {
 	}
 	_, err := fixtureDeletion(t, s, o, m)
 	noteRefusal(t, err, "bad_request")
+	for _, invalid := range []noteMutation{
+		{stream: s.stream, name: "no-generation"},
+		{stream: s.stream, name: "ambiguous", noteID: "nt_1", generation: m.generation},
+		{stream: s.stream, noteID: "nt_1", expectedHead: -1},
+		{stream: s.stream, noteID: "nt_1", expectedHead: 1, generation: m.generation},
+	} {
+		_, err = fixtureSave(t, s, o, invalid, new("invalid"))
+		noteRefusal(t, err, "bad_request")
+	}
+	err = s.transact(t.Context(), "test_write", func(tx *transaction) error {
+		_, err := tx.saveNote(o, m, noteWindow{observedMS: 1, limit: 1}, noteEdit{
+			body: new("text"), sourceCommit: strings.Repeat("A", 40), author: noteAuthor{kind: "person", id: "a"},
+		})
+		return err
+	})
+	noteRefusal(t, err, "bad_request")
+	if currentNoteGeneration(t, s, o) != m.generation {
+		t.Fatal("invalid source or target consumed the creation generation")
+	}
 	_, err = fixtureSave(t, s, noteOwner{id: "missing"}, m, new("test"))
 	noteRefusal(t, err, "not_found")
 	m.stream = "old"

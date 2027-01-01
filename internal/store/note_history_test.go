@@ -44,11 +44,8 @@ func readFixtureHistory(t *testing.T, s *Store, w noteWindow) noteHistory {
 func editFixtureHistory(t *testing.T, s *Store, w noteWindow, expected int64, e noteEdit) error {
 	t.Helper()
 	return s.transact(t.Context(), "test_write", func(tx *transaction) error {
-		h, err := fixtureHistory(tx, w)
-		if err != nil {
-			return err
-		}
-		_, err = tx.appendNoteRevision(h, expected, e)
+		m := noteMutation{noteID: "nt_1", stream: s.stream, expectedHead: expected}
+		_, err := tx.saveNote(noteOwner{id: "r"}, m, w, e)
 		return err
 	})
 }

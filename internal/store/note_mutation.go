@@ -171,7 +171,7 @@ func (t *transaction) saveNote(o noteOwner, m noteMutation, w noteWindow, edit n
 	if err != nil {
 		return noteResult{}, err
 	}
-	result.head, err = t.appendNoteRevision(history, m.expectedHead, edit)
+	result.head, err = t.appendNoteRevision(history, edit)
 	if err != nil {
 		return noteResult{}, err
 	}
