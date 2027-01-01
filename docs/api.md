@@ -360,8 +360,9 @@ lookups above.
 registers, renews and recovers no session and writes nothing. `iris mcp` calls it to read a
 [handoff](#handoffs-for-local-agents) when it has no binding for the session of the call, and doesn't keep the
 answer as its binding. It needs the `session_id` to see whether that session has ended on its own computer. The
-route refuses what `/v1/bind` refuses. `succession_proof` and `wake_successor` are unknown fields here, so they
-are `bad_request`.
+route answers only a token that is bound to a host. It refuses any other credential before it looks at a session,
+with the same answer whatever session the request names. Otherwise it refuses what `/v1/bind` refuses.
+`succession_proof` and `wake_successor` are unknown fields here, so they are `bad_request`.
 
 `POST /v1/executions/{id}/heartbeat` takes `{"generation":1,"source":"shim"}`, where `source` is
 `shim`, `watch` or `hook`. Without `"succession_proof":true`, it returns the byte-compatible legacy
@@ -1091,7 +1092,8 @@ Session A works on issue 42 and has to stop. Session B goes on, with another cli
 {"stream":"7d2e...","can_record":true,"creation_generation":"c1...","handoffs":[]}
 ```
 
-An empty list means that nobody left a handoff. It doesn't mean that nobody has begun.
+An empty first page means that nobody has left a handoff. It doesn't mean that nobody has begun. A later page can
+be empty too, if its handoffs were deleted after the page before.
 
 **2. A leaves a handoff.** The task is new, so A sends `task` and the `creation_generation` of the list.
 `POST /v1/handoffs/record`:
