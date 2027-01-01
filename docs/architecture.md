@@ -2702,10 +2702,13 @@ no such limit. The count is in memory, so a restart resets it.
   does.
 - **A merge** is refused while the source owns notes. The notes of the destination stay, and its sharing goes off
   until an operator turns it on again.
-- **A purge, `iris admin forget` of a repository and the end of a silent repository** close the scope first. Then
-  the hub deletes the notes in small transactions, and goes on after a restart. A repository that is being removed
-  goes last, so with notes that takes more than the one transaction of D17. From the first commit on, the notes
-  count as deleted.
+- **A purge** closes the scope first. Then the hub deletes the notes in small transactions, and goes on after a
+  restart. From the first commit on, the notes count as deleted.
+- **A repository that ends,** by `iris admin forget` or because it was silent, is unknown to everybody from the
+  first commit on. Its aliases, grants and sessions are gone, so a session from the same checkout starts a new
+  repository with a new ID and no notes. The old row stays hidden until its last handoff is deleted. So with
+  handoffs this takes more than the one transaction of D17. After a restore a silent repository whose handoffs are
+  still closed doesn't end by itself.
 - **Forgetting one agent** keeps the handoffs that it recorded.
 
 **Deletion ends at the database.** SQLite can keep deleted bytes on free pages and in the WAL until it uses them

@@ -871,7 +871,8 @@ history and must never be used as a substitute.
    needed, and delete them in the source. The merge is also refused while notes of
    either repository are still being deleted. It turns off what agents and
    assistants may do with the handoffs of the destination, also if the source had
-   none. An operator turns it on again in the console.
+   none. `handoff_sharing_stops` in the plan says whether that changes anything. An
+   operator turns it on again in the console.
 
 2. Take a new database backup using `iris admin backup` as above, and separately
    secure the owner token. Run `iris admin restore-check` on the backup with a new

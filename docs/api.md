@@ -1225,7 +1225,7 @@ everything is checked again. So an attempt that fails in steps 9 to 12 counts to
 
 Three of these steps don't stop everything:
 
-| | Notes off | Isolated after a restore | Being purged or removed | New day not recorded |
+| | Notes off | Isolated after a restore | Being purged | New day not recorded |
 |---|---|---|---|---|
 | List, read, history, record, correct, withdraw | `notes_off` | `scope_closed` | `scope_closed` | `temporarily_unavailable` |
 | Share more | `notes_off` | `scope_closed` | `scope_closed` | `temporarily_unavailable` |
@@ -1253,7 +1253,9 @@ The `reason` of `scope_closed` is one of these:
 - **`recovery_pending`:** the scope is newer than such a restore, and an operator hasn't
   [finished the recovery](deploy.md#restoring-a-backup-with-notes) yet.
 - **`purge`:** all notes of the scope are being deleted.
-- **`retirement`:** the hub is removing the repository or account that the scope belongs to.
+
+A repository that `iris admin forget` or the retention sweep has ended is unknown at once. Every route answers as
+for an ID that never existed, also while the hub still deletes its handoffs.
 
 **No message and no `details` contains a name, a text or a source,** not even one that the caller has just
 sent, because errors end up in logs.
@@ -3166,6 +3168,11 @@ or recovering session, or a live claim in it, and with `bad_request` a pair that
 project and a context. `POST /v1/admin/merge` refuses any pair with a context. Only the owner
 token may call it. `iris admin merge --outside --from <id> --into <id> [--dry-run]` prints the
 response.
+
+Neither route moves [handoffs](#notes). Both refuse with `conflict` while the source has some, with their number in
+`details.handoffs`, and while a purge runs on either side. A merge turns off what agents and assistants may do with
+the handoffs of the destination. `handoff_sharing_stops` in the answer, and in a dry run, says whether they can read
+them until then.
 
 ## Removing records
 

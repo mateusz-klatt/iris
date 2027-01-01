@@ -102,7 +102,8 @@ For schema 55 going back to v2.0.1 (schema 54), restore a compatible pre-upgrade
 For schema 54 going back to v1.10.1 (schema 53), do the same.
 Never start v2.0.1 on a database with schema 55. It starts without a warning, but it knows nothing of notes. When
 the newer hub is back, agents and assistants are shut out of the handoffs of every repository until an operator
-turns [sharing](api.md#handoffs-and-preferences) on again. Nothing is deleted by that.
+turns [sharing](api.md#handoffs-and-preferences) on again. Nothing is deleted by that. While v2.0.1 runs there, its
+hourly clean-up fails as soon as it wants to remove a repository that has handoffs.
 Stop affected Antigravity sessions and their Iris helpers before switching versions. After
 the previous hub and clients are back, start fresh Antigravity processes and conversations.
 
