@@ -40,6 +40,10 @@ func TestWriterSummariesExcludeStartupAndLimitOutput(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, server := idleMemoryHubClock(t, &generationClock{now: time.Unix(1800000000, 0)})
 		id := register(t, server, 1)["execution_id"].(string)
+		// A reconcile before the first interval belongs to no report.
+		if _, err := h.store.Call(t.Context(), "reconcile", store.Request{ExecutionID: id, Generation: 1, Kind: "before"}); err != nil {
+			t.Fatal(err)
+		}
 		var out summaryLog
 		h.Log = log.New(&out, "", 0)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -48,6 +52,9 @@ func TestWriterSummariesExcludeStartupAndLimitOutput(t *testing.T) {
 		defer stop()
 		if got := h.store.DrainWriterSummaries(); len(got) != 0 {
 			t.Fatalf("startup counts remained after StartWriterSummaries returned: %v", got)
+		}
+		if got := h.store.DrainShellReads(); len(got) != 0 {
+			t.Fatalf("startup reads remained after StartWriterSummaries returned: %v", got)
 		}
 		advance := func() {
 			time.Sleep(time.Minute)
@@ -76,7 +83,7 @@ func TestWriterSummariesExcludeStartupAndLimitOutput(t *testing.T) {
 		}
 		advance()
 		got := out.String()
-		if strings.Count(got, "\n") != 4 || strings.Contains(got, private) || strings.Contains(got, id) {
+		if strings.Count(got, "\n") != 5 || strings.Contains(got, private) || strings.Contains(got, id) {
 			t.Fatalf("unbounded output or private data: %s", got)
 		}
 		for _, fields := range []string{
@@ -88,6 +95,12 @@ func TestWriterSummariesExcludeStartupAndLimitOutput(t *testing.T) {
 			if !strings.Contains(got, "writer summary: operation="+fields) {
 				t.Fatalf("missing %q in %s", fields, got)
 			}
+		}
+		// The call carries no host credential, so the read path refuses it.
+		if want := "shell read summary: interval_ms=60000 hit=0 request=0 credential=1 no_session=0 identity=0" +
+			" lease=0 stale=0 checkout=0 other_checkout=0 shared=0 claim=0 baseline=0 status=0 path=0" +
+			" expiry=0 read_error=0\n"; !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
 		}
 		advance()
 		if out.String() != got {

@@ -22,6 +22,27 @@ type rollbackClock struct{ now time.Time }
 func (c *rollbackClock) Now() time.Time { return c.now }
 func (c *rollbackClock) Tick() int64    { return c.now.UnixMilli() }
 
+func TestCompatV200UnmarkedBackupStillWarns(t *testing.T) {
+	bin := compattest.BuildHistorical(t, compattest.RepoRoot(t), compattest.Ref{
+		Name: "v2.0.0", Commit: "0c94d0cc209809c5a6ec14a4e5eb709574a16d6e",
+	})
+	dir := t.TempDir()
+	live := compattest.StartHubAt(t, bin, dir)
+	source := filepath.Join(t.TempDir(), "schema54.db")
+	compatBackupCommand(t, bin, "backup", filepath.Join(dir, "iris.db"), source)
+	live.Stop()
+	// Retain the genuine historical schema while exercising an unmarked copy.
+	execBackup(t, source, "DELETE FROM RestoreMarker")
+	if version, err := scalar(source, "PRAGMA user_version"); err != nil || version != 54 {
+		t.Fatalf("historical database has schema %d instead of 54: %v", version, err)
+	}
+	var out bytes.Buffer
+	if err := Run(t.Context(), source, filepath.Join(t.TempDir(), "scratch"), Options{}, &out); err != nil ||
+		!strings.Contains(out.String(), "warn the backup has no restore marker") {
+		t.Fatalf("historical pre-notes restore report: %v\n%s", err, &out)
+	}
+}
+
 func TestCompatM2fPre029BackupRollback(t *testing.T) {
 	ctx := t.Context()
 	bin := compattest.BuildHistorical(t, compattest.RepoRoot(t), compattest.HistoricalRefs["v0.1.15"])

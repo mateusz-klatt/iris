@@ -22,6 +22,10 @@ import (
 	"modernc.org/sqlite"
 )
 
+// checkpointTimeout is reached only if something never happens. One wait covers several syncs, and
+// on a busy hosted Windows runner each of them can take a second.
+const checkpointTimeout = 30 * time.Second
+
 type checkpointResult struct {
 	busy, logged, checkpointed int
 	err                        error
@@ -171,7 +175,7 @@ func waitCheckpoint[T any](t *testing.T, ch <-chan T, what string) T {
 	select {
 	case result := <-ch:
 		return result
-	case <-time.After(5 * time.Second):
+	case <-time.After(checkpointTimeout):
 		t.Fatalf("timed out waiting for %s", what)
 		var zero T
 		return zero
@@ -369,7 +373,7 @@ func TestCheckpointRunsByWALSizeAndAllowsWritesDuringCheckpoint(t *testing.T) {
 	})
 	select {
 	case <-caughtUp:
-	case <-time.After(3 * time.Second):
+	case <-time.After(checkpointTimeout):
 		t.Fatal("background checkpointer did not catch up frames written during checkpoint")
 	}
 	call(t, s, "heartbeat", heartbeatReq(a))
@@ -430,7 +434,7 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 		if partial.checkpointed >= partial.logged {
 			t.Fatalf("expected partial checkpoint behind long reader, got %+v", partial)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(checkpointTimeout):
 		t.Fatal("timed out waiting for partial checkpoint behind long reader")
 	}
 
@@ -458,7 +462,7 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 		if full.checkpointed < partial.logged {
 			t.Fatalf("expected catch-up checkpoint >= %d frames, got %+v", partial.logged, full)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(checkpointTimeout):
 		t.Fatal("checkpointer did not catch up after long reader closed")
 	}
 	clock.advance(time.Millisecond)
@@ -495,7 +499,7 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 	var settled checkpointResult
 	select {
 	case settled = <-fullCh:
-	case <-time.After(3 * time.Second):
+	case <-time.After(checkpointTimeout):
 		t.Fatal("timed out waiting for full checkpoint before blocked-reset sub-case")
 	}
 	// This write cannot reset -wal because readerConn holds a WAL read mark on frames 1..settled.logged.
@@ -517,7 +521,7 @@ func TestCheckpointLongReaderAndPostCheckpointBlockedReset(t *testing.T) {
 			if caught.checkpointed > settled.checkpointed {
 				goto resetReady
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(checkpointTimeout):
 			t.Fatal("timed out waiting for catch-up checkpoint after blocked-reset reader closed")
 		}
 	}
@@ -828,7 +832,7 @@ func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = contender.Close() }()
-	contenderCtx, cancelContender := context.WithTimeout(t.Context(), 5*time.Second)
+	contenderCtx, cancelContender := context.WithTimeout(t.Context(), checkpointTimeout)
 	defer cancelContender()
 	contenderDone := make(chan string, 1)
 	go func() {
@@ -870,7 +874,7 @@ func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
 		}
 	case outcome := <-contenderDone:
 		t.Fatalf("contender exited early without holding WAL_CKPT_LOCK: %s", outcome)
-	case <-time.After(3 * time.Second):
+	case <-time.After(checkpointTimeout):
 		t.Fatal("timed out waiting for PASSIVE busy tuple while RESTART held WAL_CKPT_LOCK")
 	}
 
@@ -883,7 +887,7 @@ func TestCheckpointRetriesAfterBusyContention(t *testing.T) {
 	// With no new writes, the scheduled retry must recover from (1,-1,-1) and finish the checkpoint.
 	select {
 	case <-fullCh:
-	case <-time.After(3 * time.Second):
+	case <-time.After(checkpointTimeout):
 		t.Fatal("checkpointer did not retry after PASSIVE returned busy=1")
 	}
 	call(t, s, "heartbeat", heartbeatReq(a))

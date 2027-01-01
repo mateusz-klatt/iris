@@ -172,13 +172,15 @@ export function getConnectorRequest(request: string, signal?: AbortSignal): Prom
   return accessJson<ConnectorConsent>("/v1/ui/connector/request", "POST", { request }, signal);
 }
 
-/** The person's optional permission ticks on the connector consent page (ADR 045 / ADR 053). */
+/** The person's optional permission ticks on the connector consent page (ADR 045, ADR 053, ADR 057). */
 export interface ConnectorDecision {
   allowSend: boolean;
   allowPeople?: boolean;
   allowMarkRead?: boolean;
   allowOperate?: boolean;
   allowAccess?: boolean;
+  allowHandoffsRead?: boolean;
+  allowHandoffsUpdate?: boolean;
 }
 
 /** Records the person's answer and returns the assistant's callback URL to navigate to. */
@@ -187,11 +189,13 @@ export async function decideConnectorRequest(request: string, approve: boolean, 
     ? {
         request,
         allow_send: decision.allowSend,
-        // Hubs from before ADR 046 and ADR 053 refuse fields they do not know.
+        // Hubs from before ADR 046, ADR 053 and ADR 057 refuse fields they do not know.
         ...(decision.allowPeople ? { allow_people: true } : {}),
         ...(decision.allowMarkRead ? { allow_mark_read: true } : {}),
         ...(decision.allowOperate ? { allow_operate: true } : {}),
         ...(decision.allowAccess ? { allow_access: true } : {}),
+        ...(decision.allowHandoffsRead ? { allow_handoffs_read: true } : {}),
+        ...(decision.allowHandoffsUpdate ? { allow_handoffs_update: true } : {}),
       }
     : { request };
   const result = await accessJson<{ redirect_to: string }>(`/v1/ui/connector/${approve ? "approve" : "deny"}`, "POST", body);

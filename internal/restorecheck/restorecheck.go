@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -59,7 +60,7 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 			return fmt.Errorf("read the destination's host token marker: %w", err)
 		}
 	}
-	copied, err := prepare(backup, scratch)
+	copied, err := prepare(ctx, backup, scratch)
 	if err != nil {
 		return err
 	}
@@ -72,7 +73,7 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	if err != nil {
 		return err
 	}
-	backedUp, marked := restoreState(db)
+	backedUp, marked := copied.restore.stream, copied.restore.marked
 	saved, err := snapshotPolicy(db)
 	if err != nil {
 		return fmt.Errorf("read the copy's credentials: %w", err)
@@ -90,6 +91,10 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	}
 	enforced := len(sources) > 0
 	c.line("== production startup on the destination")
+	if copied.restore.scoped {
+		c.line("the backup carries %d scoped note record(s), %d repository note scope(s), and %d account note scope(s)",
+			copied.restore.notes, copied.restore.repositoryScopes, copied.restore.accountScopes)
+	}
 	switch {
 	case !enforced:
 		c.line("the destination runs in compatibility mode, where the %d active copied credentials keep working. If it enforces host-bound credentials, pass --require-host-tokens or --host-token-marker (ADR 040).", saved.active)
@@ -128,6 +133,12 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 		return fmt.Errorf("open the copy: %w", err)
 	}
 	defer func() { _ = s.Close() }()
+	if copied.restore.scoped {
+		if err := checkRestoredNotes(ctx, db, copied.restore); err != nil {
+			return err
+		}
+		c.line("ok   the restored copy preserves the note records and isolates their scopes")
+	}
 
 	recovering, _ := scalar(db, "SELECT COUNT(*) FROM Execution WHERE state='active' AND recovery_deadline IS NOT NULL") // the copy just opened
 	c.check(recovering == active, "%d of %d sessions active at backup time are recovering, none live", recovering, active)
@@ -222,7 +233,11 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	}
 
 	removed, err := s.Sweep(ctx)
-	c.check(err == nil, "the first retention sweep on the copy would remove %d events, %d idempotency records, %d finished claims, %d past waits, %d Executions, retire %d Agents and remove %d repositories", removed["events"], removed["operations"], removed["claims"], removed["waits"], removed["executions"], removed["agents"], removed["repositories"])
+	if err != nil {
+		c.check(false, "the first retention sweep on the copy failed (%v)", err)
+	} else {
+		c.check(true, "the first retention sweep on the copy would remove %d events, %d idempotency records, %d finished claims, %d past waits, %d Executions, retire %d Agents and remove %d repositories", removed["events"], removed["operations"], removed["claims"], removed["waits"], removed["executions"], removed["agents"], removed["repositories"])
+	}
 	if err := copied.verifySource(backup); err != nil {
 		c.check(false, "verify that the backup is unchanged: %v", err)
 	} else {
@@ -283,31 +298,32 @@ func requireStandaloneBackup(path string) error {
 }
 
 // standaloneBackupPath checks both the name the operator gave and the database it resolves to.
-func standaloneBackupPath(backup string) (string, error) {
+func standaloneBackupPath(backup string) (string, fs.FileInfo, error) {
 	info, err := os.Stat(backup)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("the backup is not a regular file")
+		return "", nil, errors.New("the backup is not a regular file")
 	}
 	if err := requireStandaloneBackup(backup); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	resolved, err := resolveBackupPath(backup)
 	if err != nil || resolved == backup {
-		return resolved, err
+		return resolved, info, err
 	}
-	return resolved, requireStandaloneBackup(resolved)
+	return resolved, info, requireStandaloneBackup(resolved)
 }
 
 type preparedCopy struct {
 	path, source string
 	digest       [sha256.Size]byte
+	restore      backupRestoreState
 }
 
 func (p preparedCopy) verifySource(backup string) error {
-	resolved, err := standaloneBackupPath(backup)
+	resolved, _, err := standaloneBackupPath(backup)
 	if err != nil {
 		return err
 	}
@@ -325,8 +341,8 @@ func (p preparedCopy) verifySource(backup string) error {
 }
 
 // prepare copies the backup into an empty or missing scratch directory and records the bytes copied.
-func prepare(backup, scratch string) (preparedCopy, error) {
-	resolved, err := standaloneBackupPath(backup)
+func prepare(ctx context.Context, backup, scratch string) (preparedCopy, error) {
+	resolved, info, err := standaloneBackupPath(backup)
 	if err != nil {
 		return preparedCopy{}, err
 	}
@@ -346,19 +362,23 @@ func prepare(backup, scratch string) (preparedCopy, error) {
 	if len(entries) > 0 {
 		return preparedCopy{}, errors.New("the scratch directory is not empty")
 	}
-	// An Abs failure leaves scratch empty, which MkdirAll also refuses.
-	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
-		return preparedCopy{}, err
-	}
 	raw, err := os.ReadFile(resolved)
 	if err != nil {
+		return preparedCopy{}, err
+	}
+	restore, err := inspectRestoreBackup(ctx, raw, info)
+	if err != nil {
+		return preparedCopy{}, fmt.Errorf("read the backup's restore metadata: %w", err)
+	}
+	// An Abs failure leaves scratch empty, which MkdirAll also refuses.
+	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
 		return preparedCopy{}, err
 	}
 	db := filepath.Join(scratch, "hub.db")
 	if err := writeScratchCopy(db, raw); err != nil {
 		return preparedCopy{}, err
 	}
-	return preparedCopy{path: db, source: resolved, digest: sha256.Sum256(raw)}, nil
+	return preparedCopy{path: db, source: resolved, digest: sha256.Sum256(raw), restore: restore}, nil
 }
 
 // protectCopy applies the Windows DACL. Tests can simulate a permission failure.
@@ -469,18 +489,6 @@ func snapshotConnectorGrants(ctx context.Context, path string, at time.Time) (in
 	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the query reports open errors
 	defer func() { _ = db.Close() }()
 	return store.CountCopiedConnectorGrants(ctx, db, at)
-}
-
-// restoreState reads, before the copy is opened, the stream it was backed up on and whether it
-// carries a restore marker. A copy from before migration 025, without the marker's table,
-// carries none.
-func restoreState(path string) (stream string, marked bool) {
-	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the driver only records the name; a failed read leaves the zero value
-	defer func() { _ = db.Close() }()
-	_ = db.QueryRow("SELECT stream_id FROM Meta WHERE id=1").Scan(&stream)
-	var n int
-	_ = db.QueryRow("SELECT COUNT(*) FROM RestoreMarker").Scan(&n)
-	return stream, n > 0
 }
 
 // scalar reads one number from the copy, on a connection of its own.

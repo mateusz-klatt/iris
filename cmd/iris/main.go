@@ -133,8 +133,11 @@ func run(args []string) error {
 	connectorMarkRead := flags.Bool("connector-mark-read", false, "let connectors mark messages read for a person who allows it (needs --connectors; ADR 053)")
 	connectorOperate := flags.Bool("connector-operate", false, "let an operator's connector inspect doctor reports, release claims and set agent labels (needs --connectors; ADR 053)")
 	connectorAccess := flags.Bool("connector-access", false, "let an operator's connector inspect console accounts and change other accounts' access (needs --connectors; ADR 053)")
+	connectorHandoffs := flags.Bool("connector-handoffs", false, "let connectors read project handoffs with consent (needs --connectors and --notes; ADR 057)")
+	connectorHandoffUpdates := flags.Bool("connector-handoff-updates", false, "let connectors record project handoffs with consent (needs --connector-handoffs; ADR 057)")
 	connectorSelfRegister := flags.Bool("connector-self-register", false, "let a signed-in person register their own assistant in the console (needs --connectors; ADR 050)")
 	hostSelfRegister := flags.Bool("host-self-register", false, "let a signed-in person add their own computer in the console (ADR 051)")
+	notes := newNoteFlags(flags)
 	limits := hub.RateLimitFlags(flags)
 	var hosts string
 	flags.StringVar(&hosts, "allowed-hosts", "", "additional allowed Host authorities, including ports")
@@ -142,6 +145,9 @@ func run(args []string) error {
 		return err
 	}
 	if err = limits.Validate(); err != nil {
+		return err
+	}
+	if err = notes.validate(); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
@@ -182,6 +188,15 @@ func run(args []string) error {
 	if *connectorAccess && !*connectors {
 		return errors.New("--connector-access needs --connectors")
 	}
+	if *connectorHandoffs && !*connectors {
+		return errors.New("--connector-handoffs needs --connectors")
+	}
+	if *connectorHandoffs && !notes.on {
+		return errors.New("--connector-handoffs needs --notes")
+	}
+	if *connectorHandoffUpdates && !*connectorHandoffs {
+		return errors.New("--connector-handoff-updates needs --connector-handoffs")
+	}
 	if *connectorSelfRegister && !*connectors {
 		return errors.New("--connector-self-register needs --connectors")
 	}
@@ -216,6 +231,9 @@ func run(args []string) error {
 	if s.Restored() {
 		fmt.Fprintln(os.Stderr, "Iris: this database is a restored backup, so the hub runs on a new stream (ADR 006)")
 	}
+	if err = notes.enable(context.Background(), s, os.Stderr); err != nil {
+		return err
+	}
 	listener, err := serveListen("tcp", cfg.Listen)
 	if err != nil {
 		return err
@@ -249,6 +267,9 @@ func run(args []string) error {
 	}
 	if *connectorAccess {
 		handler.EnableConnectorAccess()
+	}
+	if *connectorHandoffs {
+		handler.EnableConnectorHandoffs(*connectorHandoffUpdates)
 	}
 	if *connectorSelfRegister {
 		handler.EnableConnectorSelfRegister()

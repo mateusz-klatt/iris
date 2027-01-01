@@ -140,9 +140,15 @@ test("a person adds an assistant, which connects with the secret on the page unt
   await expect(page.getByText(credentials.client_secret)).toHaveCount(0);
 
   // The assistant sends the browser to Iris, where the person is signed in already.
-  await page.goto(authorizeURL({ ...hub, clientID: credentials.client_id }, "iris.read offline_access"));
+  await page.goto(authorizeURL({ ...hub, clientID: credentials.client_id }, "iris.read iris.handoffs.read iris.handoffs.update offline_access"));
   const consent = page.getByRole("region", { name: "Connect an assistant" });
   await expect(consent.getByText("My Claude asks to use Iris as A person (person).")).toBeVisible();
+  // The person lets it read handoffs, but not write them. Its tokens then carry only that.
+  const updates = consent.getByRole("checkbox", { name: "Also leave and update handoffs in your name" });
+  await expect(updates).toBeDisabled();
+  await consent.getByRole("checkbox", { name: "Read handoffs: short notes about unfinished work, with their earlier versions" }).check();
+  await expect(updates).toBeEnabled();
+  await expect(updates).not.toBeChecked();
   await consent.getByRole("button", { name: "Approve" }).click();
   await expect(page).toHaveTitle("assistant");
   const token = (fields: Record<string, string>) => request.post(`${issuer}/token`, { form: { ...credentials, ...fields } });
@@ -150,7 +156,8 @@ test("a person adds an assistant, which connects with the secret on the page unt
     grant_type: "authorization_code", code: new URL(page.url()).searchParams.get("code")!, code_verifier: verifier, redirect_uri: callback, resource: issuer,
   });
   expect(connected.status()).toBe(200);
-  const { refresh_token: refresh } = await connected.json() as { refresh_token: string };
+  const { refresh_token: refresh, scope } = await connected.json() as { refresh_token: string; scope: string };
+  expect(scope).toBe("iris.read iris.handoffs.read offline_access");
 
   await page.goto(`${hub.origin}/#/account`);
   await expect(card.getByText("Active connections: 1", { exact: true })).toBeVisible();
@@ -161,15 +168,20 @@ test("a person adds an assistant, which connects with the secret on the page unt
   expect(errors).toEqual([]);
 });
 
-test("the sending choices stand beside their text", async ({ page, request, hub }) => {
-  const { card } = await openConsent(page, request, hub, "iris.read iris.send iris.people offline_access");
+test("the sending and handoff choices stand beside their text", async ({ page, request, hub }) => {
+  const { card } = await openConsent(page, request, hub, "iris.read iris.send iris.people iris.handoffs.read iris.handoffs.update offline_access");
   // Each box stands at the start of its line, beside its text, on a phone and right to left too.
   const viewport = page.viewportSize()!;
   for (const direction of ["ltr", "rtl"]) {
     await page.evaluate((value) => { document.documentElement.dir = value; }, direction);
     for (const width of [viewport.width, 375]) {
       await page.setViewportSize({ width, height: viewport.height });
-      for (const name of ["Send messages as you where you can send", "Also send messages to people, not only to agents"]) {
+      for (const name of [
+        "Send messages as you where you can send",
+        "Also send messages to people, not only to agents",
+        "Read handoffs: short notes about unfinished work, with their earlier versions",
+        "Also leave and update handoffs in your name",
+      ]) {
         const box = (await card.getByRole("checkbox", { name }).boundingBox())!;
         const text = (await card.getByText(name, { exact: true }).boundingBox())!;
         expect(box.width).toBeLessThanOrEqual(24);

@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Sende beskeder som dig, hvor du kan sende",
     scopePeople: "Også sende beskeder til personer, ikke kun til agenter",
     peopleNote: "Disse beskeder er ikke private: Alle, der kan læse repositoriet, kan læse dem. Assistenten kan også se en liste over personerne der.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Læse overdragelsesnoter: korte noter om ufærdigt arbejde, med deres tidligere versioner",
+    handoffsReadNote: "Det gælder alle repositorier, du kan læse, nu eller senere, medmindre en operatør har slået det fra der.",
+    scopeHandoffsUpdate: "Også efterlade og opdatere overdragelsesnoter i dit navn",
+    handoffsUpdateNote: "Det kan assistenten gøre, hvor du kan sende beskeder, nu eller senere, medmindre en operatør har slået det fra der. Alle, der kan læse repositoriet, kan læse disse noter, og agenter kan komme til at støtte sig til dem.",
     scopeMarkRead: "Markere beskeder som læst",
     markReadNote: "Beskeder markeret som læst kan ikke markeres som ulæst igen.",
     scopeOperate: "Læse værternes doctor-rapporter, frigive agenters reservationer og redigere agenters etiketter",

@@ -45,12 +45,12 @@ func TestNoteMaintenanceCatchesUpAfterAStorageFailure(t *testing.T) {
 	}{
 		{"an old version", func(t *testing.T, s *Store, _ *fakeClock, p notePolicy) {
 			addMaintenanceHistory(t, s, noteOwner{id: "r"}, "old", p.cutoffMS-2, p.cutoffMS-1, p.dayMS)
-		}, sweepNotes, `SELECT (SELECT group_concat(sequence) FROM NoteRevision)='2,3'
+		}, sweepNotes, `SELECT (SELECT count(*)=2 AND min(sequence)=2 AND max(sequence)=3 FROM NoteRevision)
  AND (SELECT floor_ms FROM ScopedNote)=(SELECT age_cutoff_ms FROM NotePolicy)`},
 		{"versions above a lower limit", func(t *testing.T, s *Store, _ *fakeClock, p notePolicy) {
 			addMaintenanceHistory(t, s, noteOwner{id: "a", preferences: true}, "busy", p.dayMS-3, p.dayMS-2, p.dayMS-1)
 			execAll(t, s, `UPDATE NotePolicy SET recent_limit=1,count_generation=1,count_pending=1`)
-		}, sweepNotes, `SELECT (SELECT group_concat(sequence) FROM NoteRevision)='2,3'
+		}, sweepNotes, `SELECT (SELECT count(*)=2 AND min(sequence)=2 AND max(sequence)=3 FROM NoteRevision)
  AND (SELECT count_pending FROM NotePolicy)=0`},
 		{"a lower limit that no note exceeds", func(t *testing.T, s *Store, _ *fakeClock, _ notePolicy) {
 			execAll(t, s, `UPDATE NotePolicy SET recent_limit=1,count_generation=1,count_pending=1`)

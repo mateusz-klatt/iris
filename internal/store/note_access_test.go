@@ -194,10 +194,11 @@ func TestNoteAccessSharingAndClosure(t *testing.T) {
 	denyNoteAccess(t, s, browser, "handoffs/read", project, "not_found", "")
 }
 
-// The existing consent flow cannot issue handoff scopes. Seed effective
-// scopes directly to exercise resolution of a future grant.
+// Seed scope combinations directly to exercise the store's current-grant checks,
+// including combinations the normal consent flow rejects.
 func setNoteAccessScopes(t *testing.T, f *connectorFixture, p Principal, scopes string) {
 	t.Helper()
+	f.s.EnableConnectorHandoffs(true)
 	if _, err := f.s.db.Exec("UPDATE ConnectorGrant SET access_scopes=? WHERE access_digest=?", scopes, p.CredentialDigest); err != nil {
 		t.Fatal(err)
 	}

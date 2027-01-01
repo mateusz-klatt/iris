@@ -71,6 +71,9 @@ type Hub struct {
 	// connectorAccess lets an operator's connector inspect console accounts and change other
 	// accounts' access (iris serve --connector-access, ADR 053).
 	connectorAccess bool
+	// Handoff reads and updates are separate deployment opt-ins.
+	connectorHandoffs       bool
+	connectorHandoffUpdates bool
 	// connectorSelfRegister lets a signed-in person register a client of their own in the console
 	// (iris serve --connector-self-register).
 	connectorSelfRegister bool
@@ -155,6 +158,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 	h.tokenRoutes()
 	h.connectorRoutes()
 	h.ownerAccountsRoutes()
+	h.noteAdminRoutes()
 	h.mux.HandleFunc("GET /v1/watch", h.watch)
 	h.mux.HandleFunc("POST /v1/wake-tickets", h.wakeTicket)
 	return h
@@ -269,6 +273,17 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		socketScheme, socketHost = "wss", h.publicURL.Host
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+socketScheme+"://"+socketHost+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	// The note admin routes are owner-only. Refuse before reading a
+	// confirmation, including a malformed or oversized body.
+	if noteAdminStatusRequest(r) || noteAdminConfirmDayRequest(r) {
+		if !h.authorized(r) {
+			h.refuseUnauthenticated(w, r)
+			return
+		}
+		if !h.ownerOnly(w, r) {
+			return
+		}
+	}
 	if connector && r.ProtoMajor == 1 {
 		// Reading the body makes net/http write the interim reply to Expect: 100-continue, and a
 		// client that does not read can hold that up too. When it cannot be written, net/http cancels
@@ -310,9 +325,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != "/v1/status" && r.URL.Path != "/v1/watch" && !h.authorized(r) {
-		logged, answered := h.refusal(r)
-		h.logger().Printf("authentication failed: peer=%q reason=%q", r.RemoteAddr, logged)
-		writeError(w, &store.Error{Code: "unauthorized", Message: answered})
+		h.refuseUnauthenticated(w, r)
 		return
 	}
 	h.mux.ServeHTTP(w, r)
@@ -322,6 +335,9 @@ func (h *Hub) readRequestBody(w http.ResponseWriter, r *http.Request, refuse fun
 	limit := h.MaxRequestBytes
 	if limit <= 0 {
 		limit = 64 << 10
+	}
+	if noteAdminConfirmDayRequest(r) {
+		limit = min(limit, noteAdminConfirmDayBodyLimit)
 	}
 	if r.ContentLength > limit {
 		refuse(w, requestBodyTooLarge("request body exceeds limit"))
@@ -345,12 +361,18 @@ func (h *Hub) readRequestBody(w http.ResponseWriter, r *http.Request, refuse fun
 	return body, true
 }
 
+func (h *Hub) refuseUnauthenticated(w http.ResponseWriter, r *http.Request) {
+	logged, answered := h.refusal(r)
+	h.logger().Printf("authentication failed: peer=%q reason=%q", r.RemoteAddr, logged)
+	writeError(w, &store.Error{Code: "unauthorized", Message: answered})
+}
+
 // refusal says why a request has no principal: once for the log and once for the caller. A
 // revoked or unknown token is told apart from a missing one, so the log shows a host still
 // sending a token it should not. Only the log names a revoked token: its label is often the
 // host's name, and the holder of a revoked credential must not learn it (ADR 040).
 func (h *Hub) refusal(r *http.Request) (logged, answered string) {
-	if tokenScopeRequest(r) {
+	if tokenLookupOnly(r) {
 		return "invalid or revoked bearer token", "invalid or revoked bearer token"
 	}
 	header := r.Header.Get("Authorization")
@@ -559,6 +581,9 @@ func writeError(w http.ResponseWriter, err error) {
 		boundConflictList(details)
 		domain.Message = boundConflictMessage(domain.Message)
 	}
+	if seconds := retryAfter(domain); seconds > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(errorStatus(domain.Code))
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": domain})
@@ -576,23 +601,39 @@ func writeOAuthRefusal(w http.ResponseWriter, domain *store.Error) {
 	oauthError(w, errorStatus(domain.Code), code, domain.Message)
 }
 
+// retryAfter is the number of seconds after which a refused caller may try again, or 0 if the refusal
+// doesn't say. temporarily_unavailable is the answer until the hub has recorded a new day (ADR 057).
+func retryAfter(domain *store.Error) int {
+	switch domain.Code {
+	case "temporarily_unavailable":
+		return 60
+	case "rate_limited":
+		details, _ := domain.Details.(map[string]any)
+		seconds, _ := details["retry_after_s"].(int)
+		return seconds
+	}
+	return 0
+}
+
 // errorStatus is the HTTP status of a domain error code.
 func errorStatus(code string) int {
 	status := http.StatusBadRequest
 	switch code {
 	case "unauthorized":
 		status = http.StatusUnauthorized
-	case "forbidden":
+	case "forbidden", "notes_off":
 		status = http.StatusForbidden
 	case "not_found", "unknown_resource":
 		status = http.StatusNotFound
-	case "conflict", "key_reused", "lost", "ambiguous", "unbound":
+	case "conflict", "key_reused", "lost", "ambiguous", "unbound", "scope_closed", "stale_generation", "stale_stream":
 		status = http.StatusConflict
+	case "history_expired":
+		status = http.StatusGone
 	case "rate_limited":
 		status = http.StatusTooManyRequests
 	case "too_large":
 		status = http.StatusRequestEntityTooLarge
-	case "unavailable":
+	case "unavailable", "temporarily_unavailable":
 		status = http.StatusServiceUnavailable
 	}
 	return status

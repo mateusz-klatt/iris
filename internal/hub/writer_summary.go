@@ -2,6 +2,8 @@ package hub
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -12,6 +14,7 @@ import (
 // worker even if serving failed before the parent context ended.
 func (h *Hub) StartWriterSummaries(ctx context.Context) func() {
 	h.store.DrainWriterSummaries()
+	h.store.DrainShellReads()
 	start := time.Now()
 	ctx, cancel := context.WithCancel(ctx)
 	timer := time.NewTimer(time.Minute)
@@ -28,6 +31,9 @@ func (h *Hub) StartWriterSummaries(ctx context.Context) func() {
 				for _, summary := range h.store.DrainWriterSummaries() {
 					h.logWriterSummary(summary, now.Sub(start))
 				}
+				if reads := h.store.DrainShellReads(); len(reads) > 0 {
+					h.logShellReads(reads, now.Sub(start))
+				}
 				start = now
 				// A slow log sink extends the next interval. Never catch up
 				// with a burst of reports.
@@ -39,6 +45,14 @@ func (h *Hub) StartWriterSummaries(ctx context.Context) func() {
 		cancel()
 		<-done
 	}
+}
+
+func (h *Hub) logShellReads(reads []store.ShellReadCount, interval time.Duration) {
+	var counts strings.Builder
+	for _, read := range reads {
+		fmt.Fprintf(&counts, " %s=%d", read.Outcome, read.Count)
+	}
+	h.logger().Printf("shell read summary: interval_ms=%d%s", interval.Milliseconds(), counts.String())
 }
 
 func (h *Hub) logWriterSummary(s store.WriterSummary, interval time.Duration) {

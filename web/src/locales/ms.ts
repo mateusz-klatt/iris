@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Menghantar mesej sebagai anda di tempat anda boleh menghantar",
     scopePeople: "Menghantar mesej kepada orang juga, bukan kepada ejen sahaja",
     peopleNote: "Mesej ini tidak peribadi: sesiapa yang boleh membaca repositori boleh membacanya. Pembantu juga boleh melihat senarai orang di situ.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Membaca nota serah tugas: nota ringkas tentang kerja yang belum siap, bersama versi terdahulunya",
+    handoffsReadNote: "Ini meliputi setiap repositori yang boleh anda baca, sekarang atau kemudian, melainkan operator telah mematikannya di situ.",
+    scopeHandoffsUpdate: "Juga meninggalkan dan mengemas kini nota serah tugas bagi pihak anda",
+    handoffsUpdateNote: "Pembantu boleh melakukannya di mana-mana sahaja anda boleh menghantar mesej, sekarang atau kemudian, melainkan operator telah mematikan fungsi ini di situ. Sesiapa yang boleh membaca repositori boleh membaca nota ini, dan ejen mungkin bergantung padanya.",
     scopeMarkRead: "Menandakan mesej sebagai dibaca",
     markReadNote: "Mesej yang ditandakan sebagai dibaca tidak boleh dikembalikan kepada belum dibaca.",
     scopeOperate: "Membaca laporan doctor hos, melepaskan tuntutan ejen dan menyunting label ejen",

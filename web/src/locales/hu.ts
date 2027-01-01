@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Üzenetet küldeni az ön nevében ott, ahová ön küldhet",
     scopePeople: "Embereknek is üzenetet küldeni, nem csak ügynököknek",
     peopleNote: "Ezek az üzenetek nem privátak: mindenki elolvashatja őket, aki olvashatja a tárolót. Az asszisztens az ottani emberek listáját is láthatja.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Átadási jegyzeteket olvasni: rövid jegyzeteket a befejezetlen munkáról, a korábbi változataikkal együtt",
+    handoffsReadNote: "Ez minden olyan tárolóra vonatkozik, amelyet ön most vagy később olvashat, hacsak egy operátor ott ki nem kapcsolta.",
+    scopeHandoffsUpdate: "Átadási jegyzeteket hagyni és frissíteni is az ön nevében",
+    handoffsUpdateNote: "Ezt mindenhol megteheti, ahol ön most vagy később üzenetet küldhet, hacsak egy operátor ott ki nem kapcsolta. Ezeket a jegyzeteket mindenki elolvashatja, aki olvashatja a tárolót, és az ügynökök támaszkodhatnak rájuk.",
     scopeMarkRead: "Üzenetek megjelölése olvasottként",
     markReadNote: "Az olvasottként megjelölt üzenetek nem állíthatók vissza olvasatlanra.",
     scopeOperate: "Gazdagépek doctor-jelentéseinek olvasása, ügynökök foglalásainak feloldása és ügynökcímkék szerkesztése",

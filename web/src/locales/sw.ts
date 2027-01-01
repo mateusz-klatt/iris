@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Kutuma ujumbe kwa niaba yako pale unapoweza kutuma",
     scopePeople: "Kutuma ujumbe kwa watu pia, si kwa mawakala tu",
     peopleNote: "Ujumbe huu si wa faragha: kila anayeweza kusoma hazina anaweza kuusoma. Msaidizi pia anaweza kuona orodha ya watu waliopo hapo.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Kusoma maelezo ya makabidhiano: maelezo mafupi kuhusu kazi ambayo haijakamilika, pamoja na matoleo ya awali ya maelezo hayo",
+    handoffsReadNote: "Hii inahusu kila hazina unayoweza kusoma sasa au baadaye, isipokuwa ikiwa mwendeshaji amezima kipengele hiki katika hazina hiyo.",
+    scopeHandoffsUpdate: "Pia kuacha na kusasisha maelezo ya makabidhiano kwa niaba yako",
+    handoffsUpdateNote: "Msaidizi anaweza kufanya hivi popote unapoweza kutuma ujumbe, sasa au baadaye, isipokuwa ikiwa mwendeshaji amezima kipengele hiki huko. Kila anayeweza kusoma hazina anaweza kusoma maelezo haya, na mawakala wanaweza kuyategemea.",
     scopeMarkRead: "Kuweka alama ujumbe kuwa umesomwa",
     markReadNote: "Ujumbe uliowekwa alama kuwa umesomwa hauwezi kurudishwa kuwa haujasomwa.",
     scopeOperate: "Kusoma ripoti za doctor za kompyuta, kuachilia madai ya mawakala na kuhariri lebo za mawakala",
