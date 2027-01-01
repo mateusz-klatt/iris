@@ -12,7 +12,8 @@ import (
 )
 
 func TestConnectorHandoffMCPRealStore(t *testing.T) {
-	h, file := connectorSetupClock(t, newLockedClock(time.Now()), func(h *Hub) { h.EnableConnectorHandoffs(true) })
+	clock := newLockedClock(time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour))
+	h, file := connectorSetupClock(t, clock, func(h *Hub) { h.EnableConnectorHandoffs(true) })
 	if _, err := h.store.EnableNotes(t.Context(), store.NoteLimits{}); err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +77,11 @@ func TestConnectorHandoffMCPRealStore(t *testing.T) {
 		!reflect.DeepEqual(item["untrusted_data"], wantData) || item["task"] != nil || item["text"] != nil {
 		t.Fatalf("listed handoff = %v", item)
 	}
+	continued := call(reader, "list_handoffs", map[string]any{"repository_id": repo, "before": noteID})
+	continuedItems, _ := continued["handoffs"].([]any)
+	if continuedItems == nil || len(continuedItems) != 0 {
+		t.Fatalf("list after the only handoff = %v", continued)
+	}
 
 	_, text, refusal := mcpTool(t, h, reader, "record_handoff", map[string]any{
 		"repository_id": repo, "note_id": noteID, "expected_head": 1,
@@ -99,5 +105,48 @@ func TestConnectorHandoffMCPRealStore(t *testing.T) {
 		read["valid_at"] != recorded || read["recorded_at"] != recorded || !reflect.DeepEqual(version["author"], wantAuthor) ||
 		!reflect.DeepEqual(read["untrusted_data"], wantData) || read["text"] != nil || read["source_commit"] != nil {
 		t.Fatalf("read handoff = %v", read)
+	}
+
+	const replacement = "Release reviewed."
+	clock.Advance(time.Minute)
+	updatedAt := clock.Now().Format("2006-01-02T15:04:05.000Z")
+	update := map[string]any{
+		"repository_id": repo, "note_id": noteID, "expected_head": read["head_sequence"],
+		"stream": stream, "text": replacement,
+	}
+	updated := call(writer, "record_handoff", update)
+	if updated["note_id"] != noteID || updated["stream"] != stream || updated["head_sequence"] != float64(2) ||
+		updated["recorded_at"] != updatedAt || updated["creation_generation"] != nil {
+		t.Fatalf("updated handoff = %v", updated)
+	}
+	_, text, refusal = mcpTool(t, h, writer, "record_handoff", update)
+	var conflict struct {
+		Error struct {
+			Code    string
+			Details map[string]any
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(text), &conflict); err != nil || refusal["isError"] != true || conflict.Error.Code != "conflict" ||
+		conflict.Error.Details["note_id"] != noteID || conflict.Error.Details["head_sequence"] != float64(2) {
+		t.Fatalf("stale update = %s (%v)", text, err)
+	}
+
+	for _, query := range []struct {
+		validAt, recordedAt, body string
+		sequence                  float64
+	}{
+		{updatedAt, updatedAt, replacement, 2},
+		{recorded, updatedAt, body, 1},
+		{updatedAt, recorded, body, 1},
+	} {
+		asOf := call(reader, "read_handoff", map[string]any{
+			"repository_id": repo, "note_id": noteID, "valid_at": query.validAt, "recorded_at": query.recordedAt,
+		})
+		version, _ := asOf["version"].(map[string]any)
+		data, _ := asOf["untrusted_data"].(map[string]any)
+		if asOf["valid_at"] != query.validAt || asOf["recorded_at"] != query.recordedAt ||
+			asOf["head_sequence"] != float64(2) || version["sequence"] != query.sequence || data["text"] != query.body {
+			t.Fatalf("handoff at valid=%s recorded=%s = %v", query.validAt, query.recordedAt, asOf)
+		}
 	}
 }

@@ -31,13 +31,14 @@ func TestConnectorHandoffCatalogue(t *testing.T) {
 			readScopes := []any{"iris.read", "iris.handoffs.read", "offline_access"}
 			updateScopes := []any{"iris.read", "iris.handoffs.read", "iris.handoffs.update", "offline_access"}
 			for _, tool := range []struct {
-				name   string
-				want   bool
-				scopes []any
+				name     string
+				want     bool
+				readOnly bool
+				scopes   []any
 			}{
-				{"list_handoffs", tc.read, readScopes},
-				{"read_handoff", tc.read, readScopes},
-				{"record_handoff", tc.update, updateScopes},
+				{"list_handoffs", tc.read, true, readScopes},
+				{"read_handoff", tc.read, true, readScopes},
+				{"record_handoff", tc.update, false, updateScopes},
 			} {
 				got, exists := tools[tool.name]
 				if exists != tool.want {
@@ -45,6 +46,11 @@ func TestConnectorHandoffCatalogue(t *testing.T) {
 				}
 				if !exists {
 					continue
+				}
+				annotations, _ := got["annotations"].(map[string]any)
+				readOnly, _ := annotations["readOnlyHint"].(bool)
+				if readOnly != tool.readOnly {
+					t.Fatalf("%s readOnlyHint = %v, want %t", tool.name, annotations["readOnlyHint"], tool.readOnly)
 				}
 				security := got["securitySchemes"].([]any)[0].(map[string]any)
 				if !reflect.DeepEqual(security["scopes"], tool.scopes) {
@@ -115,12 +121,16 @@ func TestConnectorHandoffResultNoticeAndRefusals(t *testing.T) {
 		}
 	}
 
-	conflict := h.connectorToolError(handoffRecordOperation, &store.Error{
+	conflict := &store.Error{
 		Code: "conflict", Message: "the head has moved",
 		Details: map[string]any{"note_id": "nt_test", "head_sequence": 7},
-	})
-	payload := conflict.Content[0].(*mcp.TextContent).Text
+	}
+	payload := h.connectorToolError(handoffRecordOperation, conflict).Content[0].(*mcp.TextContent).Text
 	if !strings.Contains(payload, `"details":{"head_sequence":7,"note_id":"nt_test"}`) {
 		t.Fatalf("missing conflict fields: %s", payload)
+	}
+	ordinary := h.connectorToolError("ui_access", conflict).Content[0].(*mcp.TextContent).Text
+	if !strings.Contains(ordinary, `"code":"conflict"`) || strings.Contains(ordinary, `"details"`) {
+		t.Fatalf("unexpected details in an ordinary conflict: %s", ordinary)
 	}
 }
