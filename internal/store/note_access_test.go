@@ -191,7 +191,7 @@ func TestNoteAccessSharingAndClosure(t *testing.T) {
 	execAll(t, s, "UPDATE RepositoryNoteScope SET pending='purge'")
 	denyNoteAccess(t, s, h.home, "handoffs/record", r, "scope_closed", "purge")
 	execAll(t, s, "UPDATE RepositoryNoteScope SET pending='retire'")
-	denyNoteAccess(t, s, browser, "handoffs/read", project, "scope_closed", "retirement")
+	denyNoteAccess(t, s, browser, "handoffs/read", project, "not_found", "")
 }
 
 // The existing consent flow cannot issue handoff scopes. Seed effective

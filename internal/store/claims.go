@@ -227,7 +227,7 @@ func (t *transaction) descends(a, b string) (bool, error) {
 	return count > 0, err
 }
 func (t *transaction) policy(repo string) (casePolicy, action string, err error) {
-	err = t.row("SELECT case_policy,conflict_action FROM Repository WHERE id=? AND "+notResources("id"), repo).Scan(&casePolicy, &action)
+	err = t.row("SELECT case_policy,conflict_action FROM Repository WHERE id=? AND "+isProject("id"), repo).Scan(&casePolicy, &action)
 	return
 }
 
@@ -260,7 +260,7 @@ func (t *transaction) autoClaimScope(r Request) (map[string]any, error) {
 		return nil, fail("bad_request", "claim auto scope must be repository or worktree")
 	}
 	var repo string
-	if err := t.row("SELECT id FROM Repository WHERE id=? AND "+notResources("id"), r.RepositoryID).Scan(&repo); err != nil {
+	if err := t.row("SELECT id FROM Repository WHERE id=? AND "+isProject("id"), r.RepositoryID).Scan(&repo); err != nil {
 		return nil, missing(err, "unknown repository")
 	}
 	if _, err := t.exec("UPDATE Repository SET auto_claim_scope=? WHERE id=?", r.ClaimAutoScope, repo); err != nil {
