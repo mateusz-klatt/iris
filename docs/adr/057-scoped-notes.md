@@ -304,7 +304,11 @@ eligibility check in the transaction setting retirement pending. Registration, u
 or setup committed before that check keeps the repository and its notes. Once pending,
 finish retirement across restarts. A conflicting operation can retry after retirement
 completes, when a registration can recreate the repository with a new ID. Defer new
-automatic retirement of an isolated scope until recovery reconciles it. Resume any
+automatic retirement of an isolated scope that holds a note until recovery reconciles
+it. An empty isolated scope does not hold back retirement. Check eligibility and
+emptiness together in the transaction that sets retirement pending. Otherwise a restore
+would stop [ADR 006](006-retention-and-restore.md) retention on every hub, including
+one that never enabled notes. Nothing reopens and no ID is reused. Resume any
 pending retirement or purge recorded in the restored copy.
 
 Avoid a cascade across every retiring repository in one sweep. Include these operations
@@ -391,6 +395,14 @@ On mismatch or a missing binding apply the same isolation and generation rotatio
 including when notes are disabled. Record the new binding atomically with that
 protection. A matching stream alone cannot establish backup provenance.
 
+A start after an older binary ran on the same stream is not a restore. Recognize it
+only with no restore marker, a matching binding and a recorded notes epoch that is
+present and strictly older than the hub's. Rotate all creation generations and block
+MCP sharing pending review, as a merge does. Add no isolation. Nothing was restored,
+so no evidence could ever end that isolation, and every note would have to be purged.
+Keep existing isolation, pending work and recovery state. Missing or inconsistent
+metadata, a changed stream or a marked restore isolate as above.
+
 Isolation survives restarts and feature toggles. It blocks ordinary reads, edits and
 discovery in the console and both MCP endpoints. Suspend advancement of the note day
 and age cutoff until the verified live policy, clock and durable cutoff are installed.
@@ -423,6 +435,49 @@ target **after its last marker is consumed**, while public access is closed. In 
 transaction recheck the operator, current rights, scope, target stream and completed
 reconciliation against the reviewed evidence. A second restore invalidates clearance.
 Check MCP sharing separately. Report that later edits and withdrawals are lost.
+
+### Recovery in the first implementation
+
+Version 2.1 accepts one form of evidence. It is narrower than the rules above allow.
+An independently preserved deletion record is left for a later version.
+
+- **Three files.** B is the untouched backup of the old line. F is the final snapshot:
+  `iris admin backup` of the replaced database, made after its hub stopped. T is the
+  restored target after a hub has started on it once. The operator records the SHA-256
+  and the stream of B and F outside the database when the files are made, and keeps
+  that record through both restores of the console procedure. If the old hub never ran
+  after B, B is also F. Equal snapshots do not prove custody.
+- **Commands.** `iris admin notes status` and `confirm-day` use the owner-only API.
+  `reconcile` and `reopen` work on the stopped target under the exclusive lock of
+  `mark-restored`. They refuse an outstanding marker and open B and F read-only. No
+  route accepts a file path. Authority comes from control of the target file. A
+  preview changes nothing and prints one digest of the state it reviewed: the target
+  stream, the scopes with their generations, flags and notes, the planned changes and,
+  for an opening, the access rows of the scope. A change names that digest. The write
+  transaction computes it again and refuses another state.
+- **Proof for a scope.** The target's notes are the backup's: the same owner, kind and
+  name, identical versions and no lower counter. The final snapshot accounts for each
+  note. Either its deletion records name the note, or it holds the note with no lower
+  counter, with identical common versions, and with every version it lacks recorded at
+  or before its floor. A kept note needs a scope that is neither isolated nor pending
+  in F. Absence alone proves nothing. B and F share a stream, and F is not behind B.
+  Match IDs only. Compare versions inside SQLite so that no text leaves it.
+- **Effects.** Remove the notes that F records as deleted and copy those records.
+  Raise each kept floor to the floor that a read on F would have used. Take F's head
+  and last recorded time. Install F's limits and the later day and cutoff, then end
+  the global pause. Copy nothing else: no note, version, text, name or sharing
+  setting. Count what was written after B and is lost.
+- **Opening.** `reopen` repeats the comparison. It requires an empty scope, or a
+  proven one with nothing left to remove or raise. The database keeps no receipt. A
+  flag acknowledges the access review and cannot prove it. Sharing stays off.
+- **Without F,** install explicitly reviewed limits. New and empty scopes work again.
+  A populated scope stays isolated until it is purged. An empty scope cannot end the
+  global pause by itself.
+- **What it cannot do.** A plain copy that ran on separately has the stream of the
+  real line. Only the operator's record tells them apart. An older snapshot of the
+  same line is refused only if the hub did something in between. A deletion whose
+  record has expired cannot be proved. The lock cannot see a hub that opened the
+  target through a hard link or another mount.
 
 ## Migration and rollback
 
