@@ -38,6 +38,12 @@ func TestNoteScopeOwnsItsKeysAndRevisions(t *testing.T) {
  VALUES('task',1,10,10,'project','person','a'),('pref',1,10,10,'private','person','a')`)
 	rejectNoteSQL(t, s, "FOREIGN KEY constraint", `DELETE FROM Repository WHERE id='r'`)
 	rejectNoteSQL(t, s, "FOREIGN KEY constraint", `DELETE FROM AccountNoteScope WHERE account_id='a'`)
+	const preference = `INSERT INTO NoteRevision(note_id,sequence,recorded_ms,valid_from_ms,body,author_kind,author_id,agent_id,execution_id,client)
+ VALUES('pref',2,11,11,?,'person','a',NULL,NULL,NULL)`
+	rejectNoteSQL(t, s, "invalid preference revision", preference, strings.Repeat("é", 513))
+	rejectNoteSQL(t, s, "invalid preference revision",
+		strings.Replace(preference, "'person','a',NULL,NULL,NULL", "'agent','ref','ag_1','ex_1','codex'", 1), "machine")
+	rejectNoteSQL(t, s, "CHECK constraint", strings.Replace(preference, "'person','a',NULL", "'person','a','ag_1'", 1), "mixed")
 	execAll(t, s, `DELETE FROM ScopedNote WHERE id='task'`)
 	if count(t, s, `SELECT count(*) FROM NoteRevision WHERE note_id='task'`) != 0 ||
 		count(t, s, `SELECT count(*) FROM RepositoryNoteScope WHERE repository_id='r'`) != 1 ||
@@ -62,7 +68,10 @@ func TestNoteRevisionConstraints(t *testing.T) {
 	full := strings.Repeat("é", 2048)
 	shortID := strings.Repeat("af", 20)
 	retentionWrite(t, s, revision, 1, 10, nil, full, shortID)
-	rejectNoteSQL(t, s, "UNIQUE constraint", revision, 1, 10, nil, "duplicate", nil)
+	rejectNoteSQL(t, s, "revision is immutable", revision, 1, 10, nil, "duplicate", nil)
+	rejectNoteSQL(t, s, "revision is immutable", strings.Replace(revision, "INSERT", "INSERT OR REPLACE", 1), 1, 10, nil, "replacement", nil)
+	rejectNoteSQL(t, s, "history cannot move backwards", `UPDATE ScopedNote SET floor_ms=-1`)
+	rejectNoteSQL(t, s, "history cannot move backwards", `UPDATE ScopedNote SET last_recorded_ms=9`)
 	rejectNoteSQL(t, s, "revision is immutable", `UPDATE NoteRevision SET body='replacement'`)
 	rejectNoteSQL(t, s, "CHECK constraint", revision, 2, 10, nil, full+"x", nil)
 	rejectNoteSQL(t, s, "CHECK constraint", revision, 2, 10, nil, "", nil)
