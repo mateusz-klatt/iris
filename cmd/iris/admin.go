@@ -18,7 +18,9 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-const adminUsage = "usage: iris admin [--owner-token-file PATH] forget (--repository <id> | --agent <name>) [--dry-run]\n       iris admin [--owner-token-file PATH] merge [--outside] --from <id> --into <id> [--dry-run]\n       iris admin [--owner-token-file PATH] unalias --repository <id> [--dry-run] (<alias>... | - < alias-file)\n       iris admin [--owner-token-file PATH] contact --repository <id> (<agent> | --clear)\n       iris admin [--owner-token-file PATH] policy --repository <id> --claim-auto-scope repository|worktree\n       iris admin backup <hub database> <new backup file>\n       iris admin restore-check [--require-host-tokens] [--host-token-marker path] <backup file> <empty scratch directory>\n       iris admin mark-restored [--require-host-tokens] <restored hub database>\n       iris admin [--owner-token-file PATH] console (create | reset | activate) <username> < password-file"
+const adminUsage = "usage: iris admin [--owner-token-file PATH] forget (--repository <id> | --agent <name>) [--dry-run]\n       iris admin [--owner-token-file PATH] merge [--outside] --from <id> --into <id> [--dry-run]\n       iris admin [--owner-token-file PATH] unalias --repository <id> [--dry-run] (<alias>... | - < alias-file)\n       iris admin [--owner-token-file PATH] contact --repository <id> (<agent> | --clear)\n       iris admin [--owner-token-file PATH] policy --repository <id> --claim-auto-scope repository|worktree\n       iris admin backup <hub database> <new backup file>\n       iris admin restore-check [--require-host-tokens] [--host-token-marker path] <backup file> <empty scratch directory>\n       iris admin mark-restored [--require-host-tokens] <restored hub database>\n       iris admin [--owner-token-file PATH] console (create | reset | activate) <username> < password-file\n" +
+	"       iris admin [--owner-token-file PATH] notes status\n" +
+	"       iris admin [--owner-token-file PATH] notes confirm-day --stream S --previous-day YYYY-MM-DD --day YYYY-MM-DD"
 
 // adminStdin is what "iris admin unalias --repository <id> -" reads its aliases from.
 var adminStdin io.Reader = os.Stdin
@@ -29,8 +31,8 @@ func runAdmin(args []string) error {
 	return adminCommand(ctx, &hubclient.Client{Config: hubclient.NewConfig()}, args, os.Stdout)
 }
 
-// adminCommand runs operator commands, which need the hub's own token, and prints
-// the hub's answer as JSON. forget prints what it removed, or with --dry-run what it
+// adminCommand runs operator commands, which need the hub's own token. Most
+// commands print the hub's answer as JSON. forget prints what it removed, or with --dry-run what it
 // would remove. contact sets or clears who a repository's repo: mail reaches (ADR 004).
 // --owner-token-file, before the subcommand, names that token where the client's own is
 // bound to its host. The client's configuration still names the hub (ADR 040).
@@ -53,6 +55,8 @@ func adminCommand(ctx context.Context, client *hubclient.Client, args []string, 
 	switch args[0] {
 	case "console":
 		return adminConsoleCommand(ctx, client, args[1:], os.Stdin, stdout)
+	case "notes":
+		return adminNotesCommand(ctx, client, args[1:], stdout)
 	case "merge":
 		fs := flag.NewFlagSet("admin merge", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
