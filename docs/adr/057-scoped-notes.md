@@ -124,6 +124,18 @@ lookup on a revoked credential. Refuse an unavailable binding. In the note read 
 check the host, positive matching generation, active state, current boot epoch, recovery
 status and unexpired lease. Keep registration, renewal and session recovery separate.
 
+A cold local read also honours the local evidence that vetoes an ordinary call, for a
+kept binding and for one that it looks up: the end marker of the named session and, for
+a native session, the live generation floor. Use the retained binding of a process only
+for the session that the read names. Only read that evidence. Record no damage on this
+path and refuse the read instead. The next ordinary call reports it.
+
+Nothing that a note read writes may depend on what the read found, on the hub or on
+the agent's computer. A fixed local observation made from the session ID of the call
+before any lookup meets this rule, such as the note of
+[ADR 017](017-wake-codex-by-queue.md) that one process served two sessions. It holds no
+ID, name, argument or result, and it decides nothing about the binding.
+
 ### Explicit reads and writes
 
 - Both MCP endpoints offer `list_handoffs`, `read_handoff` and `record_handoff`. The hub
@@ -305,8 +317,9 @@ policy and access checks succeed, with a separate review before MCP sharing resu
 
 Retirement removes the parent last. For a repository with notes, make the final
 eligibility check in the transaction setting retirement pending. Registration, use
-or setup committed before that check keeps the repository and its notes. Once pending,
-finish retirement across restarts.
+or setup committed before that check keeps the repository and its notes. A limit on
+sharing that an operator chose is setup. One that the hub set pending review is not.
+Once pending, finish retirement across restarts.
 
 The commit that sets retirement pending ends the repository for everybody. It writes
 the audit entries of the notes, removes the aliases and console grants, revokes the
@@ -458,37 +471,193 @@ Check MCP sharing separately. Report that later edits and withdrawals are lost.
 
 ### Recovery in the first implementation
 
-Version 2.1 is narrower than the rules above allow.
+Version 2.1 is narrower than the rules above allow. One rule is behind it: the replaced
+database can only take away. It can remove a note, raise a head, a time or a floor, and
+keep a note closed. It never adds a note, a version or a word.
 
-- **Commands.** `iris admin notes status` and `confirm-day` use the owner-only API.
-  `reconcile` and `reopen` work on the stopped target under the exclusive lock of
-  `mark-restored`. They refuse an outstanding marker. No route accepts a file path.
-  Authority comes from control of the target file. A preview changes nothing and
-  prints one digest of what it reviewed: the command and its arguments, the evidence,
-  the target stream and policy, the scopes with their generations, flags and notes,
-  the planned changes and, for an opening, the access rows of the scope. A change
-  names that digest. Its write transaction on the target computes the digest again
-  under the lock and refuses another value.
-- **Evidence.** A populated scope opens only on the final state of the replaced
-  database, bound to the restored copy by the step that replaces the stopped
-  database. A file that a person selects afterwards proves nothing. Neither does a
-  matching stream: an earlier snapshot of the same line has it too. The surviving
-  history must be proved as well. A version that the replaced line had expired,
-  replaced or withdrawn must not answer as current. Raising a floor does not
-  achieve that, because a read returns the newest version at or below its time.
-  Absence alone proves nothing. Notes in a pending purge or retirement count as
-  deleted. Until all of this holds, the scope stays isolated with its rows.
-- **Without evidence,** install explicitly reviewed limits. This ends a pending
-  recovery once, including a count sweep that the copy brought along. A later review
-  cannot replace the live policy. New and empty scopes work again. A populated scope
-  stays isolated. Emptying it is an explicit choice of the operator for one named
-  scope, never a default and never for all scopes at once. An empty scope cannot end
-  the global pause by itself.
-- **Opening.** `reopen` requires an empty scope, or a proven one with nothing left to
-  remove or raise. A flag acknowledges the access review and cannot prove it. Sharing
-  stays off.
-- **What it cannot do.** A deletion whose record has expired cannot be proved. The
-  lock cannot see a hub that opened the target through a hard link or another mount.
+**Commands.** `iris admin notes status` and `confirm-day` use the owner-only API.
+`iris admin restore`, `reconcile` and `reopen` work on stopped databases under the hub's
+exclusive lock, as `mark-restored` does. No route accepts a file path. Authority comes
+from control of the files. `reconcile` and `reopen` refuse an outstanding marker. A
+preview changes nothing and prints one digest of what it reviewed: the command and its
+arguments, the transition, the target stream and limits, the scope with its generation
+and notes, the access rows of the scope and the planned changes. A change names that
+digest. Its write transaction computes the digest again under the lock and refuses
+another value. An interrupted command may have finished some scopes. A new preview shows
+what is left.
+
+**The step that replaces the database judges the notes.** `iris admin restore --from
+PREPARED DATABASE` takes the place of the manual copy for the final installation. A
+candidate for review runs on another path. A file that a person selects afterwards
+proves nothing. Neither does a matching stream: an earlier snapshot of the same line
+has it too. Under the lock on both paths the command does this, in order:
+
+1. It has SQLite write a working copy of the prepared database into the directory of
+   `DATABASE`, so that the copy holds what was only in a WAL. It gives the copy the
+   owner and mode of `DATABASE`, migrates it, removes any plan from it, brings it into
+   one synced file and requires the restore marker in that file.
+2. It brings the old database into one file under a lock that shuts out every other
+   connection. If it cannot, it refuses.
+3. It judges every note of the copy against the old database by ID. SQLite compares
+   the texts. The command never selects one.
+4. It writes and syncs the transition record beside the database.
+5. It gives the old file a second name, by a hard link or by a full synced copy. One
+   rename puts the working copy at the path, and the directory is synced. The path is
+   never empty.
+6. It opens the database at the path, verifies that it is the working copy and writes
+   the plan in one transaction.
+7. It prints a receipt without text or names: the transition ID, the time, the stream
+   and schema of the old database, the name and SHA-256 of the kept file, the date by
+   which that file has to be gone, and the counts.
+
+The old database cannot be evidence if it has an outstanding restore marker, a pending
+recovery, a note stream other than its own stream, or another schema than the binary.
+It is then itself a restore that nobody resolved. The operator can install without
+judging by an explicit flag. The record then says that there is no plan, and populated
+scopes stay closed. That flag never overrides the refusal of step 2. A copy that
+somebody puts in place by hand has no plan either.
+
+An interruption before the rename leaves the complete old database at the path. What is
+left of the attempt opens nothing, and the next run removes it. After the rename the
+path holds the marked new database. Without a committed plan its notes stay closed.
+With one they stay closed until the first start binds it.
+
+**The record, the plan and the kept file.**
+
+- The transition record is outside the database, so that a copy of the database does
+  not carry it. It holds the transition ID, the time, the stream of the old database,
+  the SHA-256 of the kept file, the marker of the installed file and its state:
+  installed, then bound with the new stream. It is used once.
+- The plan is inside the new database. It has one row for the transition: the same ID,
+  the stream and boot epoch of the installed file, the old limits with day and cutoff,
+  and later the stream that the first start gives. For each note of the target it has
+  one verdict: delete, with the actor, time and action of the old record; keep, with
+  the head, the last recorded time and the floor to raise to; or unproven, with a
+  reason. With the verdict it keeps the IDs of the note and its scope, what the
+  target's note looked like when it was judged (head, last recorded time, floor, count
+  generation and one digest over the numbers and times of its rows), and whether the
+  verdict was applied. For each scope it has the number of notes that the old database
+  had and the target lacks, which the restore loses, and what is wider in the target:
+  a grant or its mode, a role, an enabled account, a password or sign-in version, an
+  alias, a host token.
+- The plan never holds a text, a name, a version, a digest of a text, or anything about
+  a note that the target lacks. A digest of a text would outlive the deletion of that
+  text. Rows cannot change, so their numbers and times show that a note is still the
+  one that was judged.
+- The kept file is the operator's backup of the newest writes. It holds texts, so it
+  gets the owner and mode of the database and falls under the 30-day limit above. Iris
+  never reads it again and does not remove it.
+
+**Judging.** For a note of the target, in its scope, the first rule that fits decides:
+
+1. The old database has a deletion record for the note: delete. This comes first,
+   because an ended repository has records and no scope.
+2. The scope has a pending purge or retirement there: delete, also without a record.
+3. The scope is missing there, or belongs to another kind of owner: unproven.
+4. The scope is isolated there: unproven.
+5. The note is missing there and no record names it: unproven. The record may have
+   expired, and absence alone proves nothing.
+6. The note exists there: keep, with the old head, the old last recorded time and the
+   common floor, if all of the following holds. Otherwise unproven. The owner, kind and
+   name are the same. The old head and last recorded time are not below the target's.
+   On both sides the rows are in order, and the count generation of the note is not
+   above that of its policy. Each side gets a floor from its own rows, limits, deferred
+   count limits and generations, and the higher one is the common floor. The versions
+   that each side retains at the common floor, with the one that wins at the boundary,
+   are the same complete rows.
+
+One floor is enough. An interval ends at or before the time at which it was recorded. A
+version recorded at or before the floor therefore covers the floor only if it has no
+end, and then it covers every later time too. Equal retained rows at the floor give
+equal answers at and after it, and earlier times are refused once the floor is stored.
+So a version that the replaced line had expired, replaced or withdrawn cannot answer as
+current. A random check of about a million histories against the functions that
+compute the floor, the selection and the retention found no counterexample. Keep that
+check as a test.
+
+In effect a handoff that nobody changed after the backup comes back. One that was
+changed, corrected or withdrawn after it does not, unless that change has expired. The
+operator removes those, and the scope opens with the rest.
+
+**Binding the plan.** Two rules live in the schema, so that older binaries obey them:
+setting the restore marker deletes every plan, and consuming it deletes a plan that is
+not bound. So `backup` and `mark-restored` of any version clear the plan in their copy.
+The first start of the installed file binds the plan in the transaction that consumes
+the marker, and only if the stream and boot epoch are still those that the plan
+recorded and the record beside the database names the same transition and marker in
+the state installed. Before the hub serves, it sets the record to bound. A later start
+that finds a bound plan and a record still installed for the same transition completes
+the record. If a condition fails, the plan goes with the marker and the notes stay
+closed. Every start that completes without binding ends the record, so it is usable
+only until the first start at that path. Afterwards a plan is valid only while its
+stream is the stream of the database. A scratch start for `restore-check` runs on
+another path, finds no record there, binds nothing and uses up nothing.
+
+The plan, the two rules and the mark for a deletion that a recovery made come in a
+migration of their own after the note schema. The compatibility and restore checks
+change with it.
+
+**Applying the plan.** `reconcile` shows per scope what the plan would delete and raise,
+which notes stay unproven and why, and the limits. To apply, it checks the whole digest
+before its first write. Then each scope is one transaction, which compares every note
+with what the plan recorded about it. A note that is gone counts as deleted. If a note
+differs, its whole scope stays as it is. A deletion removes the note and writes its
+deletion record: the old one, or one that names the recovery for a pending purge or
+retirement. A kept note gets the head, the last recorded time and the floor of its
+verdict. No count generation and no limit row changes with it. An applied verdict is
+never applied again, and an open scope is never touched.
+
+**Limits.** The last transaction of `reconcile` installs the limits once and ends the
+pending recovery, also when a scope stayed as it was: the live days and versions of the
+old database, the later day and cutoff, and a count generation above both sides. It
+copies no deferred limit of the old database, because each kept note has its part in
+its floor. The target's own deferred limits stay. Without a plan, `reconcile` installs
+explicitly reviewed limits, once per pending recovery, including a count sweep that the
+copy brought along. A later review cannot replace the live policy. New and empty scopes
+work again, and a populated scope stays isolated. An empty scope cannot end the global
+pause by itself.
+
+**Opening.** `reopen` opens one named scope that is empty or whose notes all have an
+applied verdict to keep. It reads who can reach the scope from the database, at the
+preview and again in its transaction: every enabled operator, the grants with their
+modes, the aliases and the active host tokens. It names an alias by a stable reference
+with whose it is, never by a raw path. The plan only adds marks for what was narrower
+before. A flag acknowledges the access review and cannot prove it. In the transaction
+that clears the isolation it first records on each note the floor of the age cutoff
+and of the lowest count limit set since the note last recorded one, and the count
+generation up to which that is done. A limit that was applied once then cannot apply
+again to later versions. Sharing stays off and has its own review.
+
+**Emptying.** Removing notes to open a scope is an explicit choice of the operator for
+one named scope after a preview, never a default and never for all scopes at once.
+With a plan, `reopen` can first remove the notes that the plan left unproven. The
+preview shows their number, IDs and reasons, and each removal gets a deletion record
+that names the recovery. Every remaining note must then have an applied verdict to
+keep, or nothing changes. Without a plan it can remove every note of the scope.
+
+**What it cannot do.**
+
+- Know what the hub last used. It trusts that the file at the hub's path is that
+  database. This also holds for a copy of the target that somebody puts back by hand
+  after its plan was bound.
+- End the record for an older binary, which does not know it. If an older binary
+  starts the installed file and somebody then puts back a raw copy of that file from
+  before its first start, the plan of that copy binds. Restoring a prepared copy is
+  safe there, because marking the copy deletes its plan.
+- Stop whoever can write the files from changing the database, the record or the plan.
+- Use a damaged old database. The command refuses what it cannot bring into one file.
+- Judge after the wrong backup. A second run replaces a restore that nobody resolved,
+  so the notes of the right backup stay closed.
+- Judge across a change of version. The old database must have the schema of the
+  binary.
+- Judge on a computer without the old database. To move a hub, move its stopped
+  database file.
+- Prove a deletion that is older than its record. After 30 days the record is gone. A
+  backup from before the deletion then holds a note that stays unproven.
+- See a hub that opened the target through a hard link or another mount. The hub's lock
+  goes by path. On Windows the old file has to be closed before the rename, so only
+  that lock holds there.
+- Open notes after an interruption between the replacement and the plan.
 
 ## Migration and rollback
 
@@ -592,6 +761,31 @@ Start an older binary on a marked note copy and verify it consumes the marker. T
 start the note-aware binary and check isolation. Rehearse a reviewed candidate
 followed by another backup and a second marker on the target. Reject clearance for
 the previous stream.
+
+Rehearse the step that replaces the database with an error and a stop after the
+second name, after the rename, after the directory sync and before the plan commits.
+Each time the path holds the complete old database or the marked new one, with its
+notes closed. Use committed data that is only in a WAL, for the prepared copy and for
+the old database. Block the old database with a reader and expect a refusal, also
+without judging. Replay a candidate on another path, a replacement, a second
+replacement, the same backup twice and a second run before the first start. Put back a
+raw copy of the installed file from before its first start and verify that nothing
+binds. Run `backup` and `mark-restored` of a release from before the plan on a file
+that has one, and let such a binary consume the marker. The plan is gone each time.
+After a start of that binary, restore a prepared copy of a file from before that start
+and verify that no plan binds.
+
+Apply a count limit before later versions are written and verify that it is not
+applied again. Open a note that missed a limit and verify that it gets its floor first.
+Tighten the limit between `reconcile` and `reopen`. Apply, reopen and edit, then
+preview and apply again, and verify that the open scope is unchanged. Change one note
+and verify that only its scope fails. Run a drain after the first start. Stop between
+two scopes of an apply, before the limits are installed. The new preview shows what is
+done and what is left, and nothing is applied twice. Remove the unproven notes of one
+scope and verify that every remaining note has an applied verdict to keep. Verify that
+a stale digest or changed access changes nothing. Change a grant, a mode, an alias, a
+host token and a password after the comparison and after the preview.
+
 Run the normal compatibility and coverage checks on every implementing change.
 
 ## Owner decisions and proposed details
