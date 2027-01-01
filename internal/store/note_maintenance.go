@@ -145,15 +145,17 @@ func (t *transaction) noteDayTarget(p notePolicy, confirmation *noteDayConfirmat
 		}
 		return 0, false, nil
 	}
-	var now int64
+	var now, wall int64
 	if confirmation == nil {
 		now = t.s.noteNow(p.dayMS)
 	} else {
-		_, now = t.s.inspectNoteClock(p.dayMS)
+		wall, now = t.s.inspectNoteClock(p.dayMS)
 	}
 	day := time.UnixMilli(now).UTC().Truncate(24 * time.Hour).UnixMilli()
 	guarded := day-p.dayMS > int64(p.Days)*noteDayMS
-	if confirmation != nil && (confirmation.previousDayMS != p.dayMS || confirmation.observedDayMS != day || !guarded) {
+	// An observed jump survives a wall-clock correction in this process.
+	// An owner may confirm it only while the actual clock is on that day.
+	if confirmation != nil && (confirmation.previousDayMS != p.dayMS || confirmation.observedDayMS != day || wall < day || !guarded) {
 		return 0, false, &Error{"conflict", "note day changed", map[string]any{"reason": "day_changed"}}
 	}
 	if day <= p.dayMS {

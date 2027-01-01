@@ -83,9 +83,19 @@ func TestNoteAdminConfirmationUsesTheReviewedStreamAndClock(t *testing.T) {
 			t.Fatalf("refusal changed note state: %+v", result)
 		}
 	}
+	if err := s.advanceNotesAutomatically(t.Context()); err == nil {
+		t.Fatal("maintenance did not notice the guarded clock jump")
+	}
 	clock.wall = time.UnixMilli(start.dayMS)
+	status, err = s.NoteAdminStatus(owner)
+	if err != nil || status.ClockDay != input.PreviousDay || status.ObservedDay != input.Day {
+		t.Fatalf("corrected wall clock and retained observation = %+v, %v", status, err)
+	}
 	_, err = s.ConfirmNoteDay(owner, input)
 	maintenanceDayError(t, err, "conflict", "day_changed")
+	if got := maintenancePolicy(t, s); got != start {
+		t.Fatalf("confirmation committed a corrected clock jump: %+v", got)
+	}
 	clock.wall = time.UnixMilli(target)
 	execAll(t, s, `UPDATE NotePolicy SET recovery_pending=1`)
 	_, err = s.ConfirmNoteDay(owner, input)
