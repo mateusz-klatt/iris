@@ -646,7 +646,8 @@ describe("console timestamp locale", () => {
     await user.click(screen.getByRole("button", { name: /^Flota/ }));
     const agentsTable = screen.getByRole("table", { name: "Agenci" });
     expect(within(agentsTable).getByTitle(`Widziano ${expectedPl}`).textContent).toBe(`Widziano ${formatWhenShort(createdAt, "pl")}`);
-    expect(within(agentsTable).getByText(new RegExp(expectedPl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeVisible();
+    // The short date of the session is the whole one when the year isn't this one, so name the cell.
+    expect(within(agentsTable).getByText(`Sprawdzono ${expectedPl}`)).toBeVisible();
 
     // Diagnostics host report timestamp is in Polish.
     await user.click(screen.getByRole("button", { name: "Diagnostyka" }));

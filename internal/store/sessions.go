@@ -537,16 +537,10 @@ func (t *transaction) learnFromCheckout(r Request, e execution) error {
 	return t.rememberRepository(r, e.Repo)
 }
 
-// rememberRepository publishes newly learned identity for both a new session and
-// a repeated registration of an existing Execution. It never changes a known root.
-// An isolated repository takes no alias that another repository holds (ADR 032). A known
-// root ends its isolation, and it then publishes its aliases as any repository does.
-//
-// A member's token teaches the hub only where its own host keeps the repository. The remote and the
-// root place other hosts' checkouts too, so a member could name them for a repository that nobody
-// has opened yet, and its first session would then join the member's (ADR 051).
-func (t *transaction) rememberRepository(r Request, repo string) error {
-	if t.scope != nil {
+func learnedRepositoryAliases(r Request, member bool) (Request, []string) {
+	// A member's token teaches the hub only where its own host keeps the repository.
+	// Global aliases also place checkouts belonging to other hosts (ADR 051).
+	if member {
 		r.RemoteURL, r.RootCommit = "", ""
 	}
 	aliases := localRepositoryAliases(r)
@@ -555,6 +549,17 @@ func (t *transaction) rememberRepository(r Request, repo string) error {
 	}
 	if r.RootCommit != "" {
 		aliases = append(aliases, "root:"+r.RootCommit)
+	}
+	return r, aliases
+}
+
+// rememberRepository publishes newly learned identity for both a new session and
+// a repeated registration of an existing Execution. It never changes a known root.
+// An isolated repository takes no alias that another repository holds (ADR 032). A known
+// root ends its isolation, and it then publishes its aliases as any repository does.
+func (t *transaction) rememberRepository(r Request, repo string) error {
+	r, aliases := learnedRepositoryAliases(r, t.scope != nil)
+	if r.RootCommit != "" {
 		if _, err := t.exec("UPDATE Repository SET root_commit=? WHERE id=? AND root_commit=''", r.RootCommit, repo); err != nil {
 			return err
 		}

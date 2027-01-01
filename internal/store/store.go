@@ -1132,9 +1132,10 @@ func (t *transaction) stallCreditArgs(prev, tick int64) []any {
 	return []any{t.s.epoch, prev, tick, stallCapMS, tick}
 }
 
-const expireExecutionsSQL = `UPDATE Execution SET state='lost' WHERE state='active' AND
+const expiredExecutionsWhere = `WHERE state='active' AND
  ((recovery_deadline IS NOT NULL AND recovery_deadline<=?) OR
- (recovery_deadline IS NULL AND (boot_epoch<>? OR deadline_tick_ms<=?))) RETURNING id`
+ (recovery_deadline IS NULL AND (boot_epoch<>? OR deadline_tick_ms<=?)))`
+const expireExecutionsSQL = `UPDATE Execution SET state='lost' ` + expiredExecutionsWhere + ` RETURNING id`
 
 const observeExpirySQL = expireExecutionsSQL + `,heartbeat_mode,lease_renewed_tick_ms,deadline_tick_ms,boot_epoch,recovery_deadline IS NULL`
 
