@@ -19,7 +19,7 @@ const unavailable = "Iris can't show handoffs at the moment. Try again in a minu
 /** The refusals that can mean that the person may no longer read, and the text of each on a handoff's page. */
 const losses = [
   ["not_found", 404, {}, "Iris doesn't know this handoff, or you may not read its repository."],
-  ["scope_closed", 409, { reason: "isolated" }, "The handoffs of this repository are closed until an operator has checked them."],
+  ["scope_closed", 409, { reason: "isolated" }, "The hub was restored from a backup, so the handoffs of this repository are closed. This version of Iris can't open them again. An operator can delete them all, and then new ones can be written."],
 ] as const;
 const head = { repository_id: "rp_iris", stream: "st_1", note_id: "nt_42", expected_head: 7 };
 const zone = process.env.TZ;

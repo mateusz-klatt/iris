@@ -263,7 +263,7 @@ describe("a refusal", () => {
   it.each([
     ["notes_off", 403, {}, "Handoffs are turned off on this hub."],
     ["not_found", 404, {}, "Iris doesn't know this repository, or you may not read it."],
-    ["scope_closed", 409, { reason: "isolated" }, "The handoffs of this repository are closed until an operator has checked them."],
+    ["scope_closed", 409, { reason: "isolated" }, "The hub was restored from a backup, so the handoffs of this repository are closed. This version of Iris can't open them again. An operator can delete them all, and then new ones can be written."],
     ["scope_closed", 409, { reason: "purge" }, "Iris is deleting these handoffs. Try again in a minute."],
     // The hub doesn't know a repository that is being retired, so that reason has no text of its own.
     ["scope_closed", 409, { reason: "retirement" }, "Iris could not load this. Try again."],

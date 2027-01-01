@@ -393,7 +393,7 @@ describe("the deletion of all one's own notes", () => {
 
 describe("a hub that doesn't show the notes", () => {
   it.each([
-    [409, "scope_closed", { reason: "isolated" }, "Your notes are closed until an operator has checked the hub. Tell an operator.", true],
+    [409, "scope_closed", { reason: "isolated" }, "The hub was restored from a backup, so your notes are closed. This version of Iris can't open them again. You can delete them all and write new ones.", true],
     [409, "scope_closed", { reason: "recovery_pending" }, "The hub was restored, and an operator has to finish the recovery. Until then, your notes are closed. Tell an operator.", true],
     [503, "temporarily_unavailable", {}, unavailable, true],
     [409, "scope_closed", { reason: "purge" }, "Iris is deleting your notes. Try again in a minute.", false],
