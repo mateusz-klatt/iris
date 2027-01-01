@@ -39,6 +39,10 @@ const unusedRepository = `r.id IN (SELECT id FROM RetentionEmptyRepository)
 // So a repository with handoffs keeps its row and these for now, and isProject hides them. The note
 // maintenance deletes one handoff per transaction and then calls finishNoteRetirement.
 func (t *transaction) removeRepositories(repositories set, actor string) (int64, error) {
+	nowMS, err := t.noteDeletionTime()
+	if err != nil {
+		return 0, err
+	}
 	if err := t.revokeRepositoryConsoleAccess(repositories); err != nil {
 		return 0, err
 	}
@@ -52,7 +56,7 @@ func (t *transaction) removeRepositories(repositories set, actor string) (int64,
 		// Written now, so a restart before the last deletion changes neither the time nor the actor.
 		// Handoffs of a purge that hasn't finished have their entry already.
 		{`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) SELECT id,?,?,'retire' FROM ScopedNote
- WHERE repository_id IN (%s) ON CONFLICT(note_id) DO NOTHING`, []any{actor, t.s.clock.Now().UnixMilli()}, false},
+ WHERE repository_id IN (%s) ON CONFLICT(note_id) DO NOTHING`, []any{actor, nowMS}, false},
 		// Nobody can use the repository from now on, so its settings mean nothing. With the defaults in their
 		// place, finishNoteRetirement sees whether somebody has changed one since.
 		{"UPDATE Repository SET case_policy='folded',conflict_action='deny',auto_claim_scope='repository' WHERE id IN (%s)", nil, false},
