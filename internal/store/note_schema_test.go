@@ -93,7 +93,7 @@ func noteScopeState(t *testing.T, db *sql.DB) noteState {
 }
 
 func TestNoteIsolationPreservesContentAndPendingWork(t *testing.T) {
-	for _, reason := range []string{"marked", "missing", "stale", "intervening boot"} {
+	for _, reason := range []string{"marked", "missing", "stale", "missing epoch", "future epoch", "invalid epoch", "intervening boot", "older hub restored"} {
 		t.Run(reason, func(t *testing.T) {
 			s, c, file := testStore(t)
 			execAll(t, s, `INSERT INTO Repository(id,root_commit) VALUES('r','root')`,
@@ -116,16 +116,25 @@ func TestNoteIsolationPreservesContentAndPendingWork(t *testing.T) {
 				execAll(t, s, `DELETE FROM NoteStream`)
 			case "stale":
 				execAll(t, s, `UPDATE NoteStream SET stream_id='previous'`)
+			case "missing epoch":
+				execAll(t, s, `DELETE FROM FeatureEpoch WHERE feature='notes'`)
+			case "future epoch":
+				execAll(t, s, `UPDATE FeatureEpoch SET boot_epoch=boot_epoch+1 WHERE feature='notes'`)
+			case "invalid epoch":
+				execAll(t, s, `UPDATE FeatureEpoch SET boot_epoch=-1 WHERE feature='notes'`)
 			case "intervening boot":
 				execAll(t, s, `UPDATE Meta SET boot_epoch=boot_epoch+1`)
+			case "older hub restored":
+				execAll(t, s, `UPDATE Meta SET boot_epoch=boot_epoch+1`, `UPDATE NoteStream SET stream_id='previous'`)
 			}
 			c.advance(48 * time.Hour)
 			s = restart(t, s, file, c)
 			after := noteScopeState(t, s.db)
+			isolate := reason != "intervening boot"
 			if s.Restored() != (reason == "marked") || (after.stream != before.stream) != s.Restored() ||
-				!after.paused || !after.isolated || !after.private || after.read || after.update || !after.review ||
+				after.paused != isolate || after.isolated != isolate || after.private != isolate || after.read || after.update || !after.review ||
 				after.repoGen == before.repoGen || after.accountGen == before.accountGen || after.day != before.day || after.cutoff != before.cutoff {
-				t.Fatalf("recovery changed the clock or did not isolate scopes: %+v -> %+v", before, after)
+				t.Fatalf("wrong clock, sharing or recovery state: %+v -> %+v", before, after)
 			}
 			if count(t, s, `SELECT COUNT(*) FROM NoteRevision WHERE (note_id='task' AND (body='project' OR (sequence=2 AND body IS NULL))) OR (note_id='pref' AND body='personal')`) != 3 ||
 				count(t, s, `SELECT COUNT(*) FROM ScopedNote WHERE floor_ms=7`) != 2 ||
@@ -138,6 +147,21 @@ func TestNoteIsolationPreservesContentAndPendingWork(t *testing.T) {
 				t.Fatalf("restart changed isolated state: %+v -> %+v", after, again)
 			}
 		})
+	}
+}
+
+func TestNoteInterveningBootPreservesIsolation(t *testing.T) {
+	s, c, file := testStore(t)
+	execAll(t, s, `INSERT INTO Repository(id,root_commit) VALUES('r','root')`,
+		`INSERT INTO ConsoleAccount(id,username,login_key,password_hash,created_ms) VALUES('a','ann','ann','unused',1)`,
+		`INSERT INTO RestoreMarker VALUES(1,100)`)
+	s = restart(t, s, file, c)
+	before := noteScopeState(t, s.db)
+	execAll(t, s, `UPDATE Meta SET boot_epoch=boot_epoch+1`)
+	after := noteScopeState(t, restart(t, s, file, c).db)
+	if !after.paused || !after.isolated || !after.private || after.read || after.update || !after.review ||
+		after.stream != before.stream || after.repoGen == before.repoGen || after.accountGen == before.accountGen {
+		t.Fatalf("older hub changed the recovery requirements: %+v -> %+v", before, after)
 	}
 }
 
