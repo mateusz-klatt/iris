@@ -2686,15 +2686,16 @@ notice a smaller error, which can expire history early.
 **Two writers.** A change needs the current stream, and either the creation generation for a new name or the head
 of an existing note. Of two changes at the same head one succeeds and one gets `conflict`. There is no retry key
 (D9) and no stored copy of a text for a repeat. After a lost answer the caller has to read before it writes again.
-Each local session and each assistant's grant can make six changes a minute. The count is in memory, so a restart
-resets it.
+Each local session and each assistant's grant can record six times in any minute, and people in the console have
+no such limit. The count is in memory, so a restart resets it.
 
 **Restore, merge and removal:**
 
 - **A restore isolates every scope.** That happens at the first start on a marked backup, and at any start on a
-  database whose notes belong to another stream, for example because an older hub has used it meanwhile. Nobody can
-  then read or change the notes, sharing is off, and every creation generation changes. It happens with notes off
-  too, and lasts over restarts until an operator [opens the scope again](deploy.md#restoring-a-backup-with-notes).
+  database that an older hub has opened since, or whose notes belong to another stream. Nobody can then read or
+  change the notes, sharing is off, and every creation generation changes. It happens with notes off too, and
+  lasts over restarts until an operator [opens the scope again](deploy.md#restoring-a-backup-with-notes) or
+  purges it.
 - **A merge** is refused while the source owns notes. The notes of the destination stay, and its sharing goes off
   until an operator turns it on again.
 - **A purge, `iris admin forget` of a repository and the end of a silent repository** close the scope first. Then
@@ -2884,9 +2885,10 @@ On `modernc.org/sqlite`, with real concurrency:
   - Versions never change, and no sequence is used twice. The floor never moves back. A time before it is refused
     and never answered from what is left. What applies now survives both limits.
   - Only maintenance records a UTC day. A gap longer than the age limit waits for an operator, also at startup.
-  - A start on a marked backup, or on a database whose notes belong to another stream, isolates every scope, turns
-    sharing off and changes all creation generations in one transaction, also with notes off. If it fails, the
-    stream, the marker and the notes stay as they were. Restarts and the switch don't end isolation.
+  - A start on a marked backup, on a database that an older hub has opened since, or on one whose notes belong to
+    another stream isolates every scope, turns sharing off and changes all creation generations in one transaction,
+    also with notes off. If it fails, the stream, the marker and the notes stay as they were. Restarts and the
+    switch don't end isolation.
   - Once a purge or a removal has begun, its notes count as deleted, also while rows remain and after a restart.
 - In member thread searches, ordering, snippets and cursors are based on visible messages in
   chronological order. Changes in unreadable mail cannot affect a returned cursor through

@@ -228,7 +228,7 @@ To deploy release `<tag>`, in one shell on the hub's machine:
 
    If the release brings a migration and the hub enforces host-bound tokens, first stop the hub and take
    a [plain copy](#going-back-with-a-plain-copy) of its database. Only that way back keeps the tokens
-   of the computers.
+   of the computers. A database that holds notes [doesn't have it](#backups-with-notes).
 
    ```sh
    docker compose -f <host-compose> up -d --no-build --pull never iris
@@ -553,7 +553,8 @@ person's mailbox, and that nobody has set it up: no console account has been giv
 contact, case policy and claim settings are the defaults. It makes no difference whether its last session
 ended or was lost. While something still names a part of it, it waits for a later sweep. A session that
 comes back later makes the repository again, with a new id, and a merge by `iris admin merge` has to be
-repeated then.
+repeated then. [Handoffs](#notes) are no sign of life and go with the repository. While they are isolated after a
+restore, the repository waits.
 
 Other repositories qualify for removal after 30 continuous days with no client or human mailbox and no
 retained mail, including cross-repository mail. A tombstone alone does not restart the clock. Any
@@ -637,6 +638,9 @@ a loopback port with a token of its own. It then checks:
 - that a monitor whose cursor is ahead of the restored history gets a reset;
 - for a backup with a restore marker, that the restored hub runs on a new stream. A backup without
   one gets a warning instead of this check, which names `iris admin mark-restored` (below);
+- for a backup that can hold [notes](#notes), from schema 55 on, that all notes are still there and that
+  nobody can read or change them. The command refuses such a backup without a restore marker before it
+  creates anything in the scratch directory, also if it holds no note and notes are off;
 - that the same backup is still readable, matches the bytes copied, and passes the sidecar check again.
 
 Before that rehearsal, it reports whether the destination would start this copy under its host-token
@@ -741,7 +745,8 @@ reset and catches up. The counts and the inbox show the mail in every case.
 On a hub that enforces host-bound tokens, a restored `iris admin backup` ends all of them, so every
 computer needs a new one, and the assistants have to be connected again. Right after an upgrade with a
 migration there is a way back on the same hub that avoids this: a plain copy of the database, taken
-while the hub is stopped for the upgrade.
+while the hub is stopped for the upgrade. Don't use it for a database that
+[holds notes](#backups-with-notes).
 
 Before the upgrade:
 
@@ -859,6 +864,13 @@ history and must never be used as a substitute.
    Choose it deliberately; a common root alone also describes forks. The merge
    accepts explicitly selected differing roots, because that decision belongs to
    the operator. Merge one source at a time.
+
+   A source that owns [handoffs](#notes) can't be merged, and the plan says how many
+   it has. Read them in the console, record at the destination what is still
+   needed, and delete them in the source. The merge is also refused while notes of
+   either repository are still being deleted. It turns off what agents and
+   assistants may do with the handoffs of the destination, also if the source had
+   none. An operator turns it on again in the console.
 
 2. Take a new database backup using `iris admin backup` as above, and separately
    secure the owner token. Run `iris admin restore-check` on the backup with a new
@@ -1116,6 +1128,8 @@ and `--connector-access` (`iris.access`, operator only). Removing any of those s
 scope from existing grants immediately without revoking `iris.read`. Because migration `049` adds
 `ConsoleAction.actor_connector`, rolling back across this upgrade requires restoring the
 pre-upgrade database backup.
+`--connector-handoffs` and `--connector-handoff-updates` let an assistant read and record handoffs. They need
+`--connectors`, and handoffs themselves need `--notes` ([Notes](#notes)).
 `--connector-self-register`, which needs `--connectors`, lets every person who can sign in add up to
 ten assistants of their own on the console's Account page, with any HTTPS callback
 ([connectors.md](connectors.md#in-the-console), [ADR 050](adr/050-self-service-connector-clients.md)).
@@ -1153,6 +1167,102 @@ The existing proxy rules already pass `/mcp` and `/.well-known/` to the hub. Che
 the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webroot) answers
 `/.well-known/oauth-*` first. Setting up a client in each assistant is in
 [connectors.md](connectors.md).
+
+## Notes
+
+Handoffs and preferences ([ADR 057](adr/057-scoped-notes.md), [api.md](api.md#notes)) are off by default. Add
+`--notes` to the `serve` command to turn them on, but only if you can keep [the rule for
+backups](#backups-with-notes).
+
+| Switch | Default | Does |
+|---|---|---|
+| `--notes` | off | Turns notes on |
+| `--notes-days` | 30 | How many whole UTC days of history a read can go back, 1 to 30 |
+| `--notes-versions` | 100 | How many recent versions of each note count, 1 to 100 |
+| `--connector-handoffs` | off | Lets an assistant list and read handoffs for a person who agrees |
+| `--connector-handoff-updates` | off | Lets it record handoffs too. Needs `--connector-handoffs` |
+
+- **`--notes` opens the handoffs of every repository at once.** All its agents, and all people with access to it,
+  can read them. Agents, operators and members with `rw` can also record them. In the console an operator can
+  limit agents and assistants to reading, or shut them out, for each repository.
+- **Turning `--notes` off deletes nothing.** Nobody can read or record a note then, and the limits on history go on
+  applying. An operator can still delete and purge handoffs, and each person their own preferences.
+- **A stricter limit applies at once, and a looser one brings nothing back.** After you lower
+  `--notes-versions`, every note has to follow the new limit before it can change again. If you change it
+  earlier, the hub starts all the same, keeps the limit that it has stored and writes that to its log.
+- **The two connector switches change no existing connection.** Each person has to connect the assistant again and
+  tick the new box. Taking a switch away takes the right from every connection at once. Without
+  `--connector-handoffs` there is no recording either.
+
+### Backups with notes
+
+**Turn notes on only if every backup is removed after 30 days, and write that rule down for your hub.** Deleting a
+note removes it from the database. It can't remove it from a copy. The rule covers:
+
+- what `iris admin backup` makes, also the copy that you keep off the hub's volume;
+- [plain copies](#going-back-with-a-plain-copy), and a database with its `-wal` file that you keep before a rollback;
+- snapshots of the volume or of the whole computer.
+
+Iris deletes no backup and can't find one. A copy that nobody looks after can keep a deleted note for good. In
+the database itself deleted text can stay on free pages and in `iris.db-wal` until SQLite uses them again.
+
+**A plain copy is no way back for a database that holds notes.** It has no restore marker, so the hub takes it for
+its own database after an ordinary restart. Deleted notes would be there again, and nothing would close them. Use a
+backup by `iris admin backup` instead. On a hub that enforces host-bound tokens, going back to one ends all of
+them. A plain copy from before the upgrade that brings notes holds none and isn't affected.
+
+### When the clock has jumped
+
+History expires by whole UTC days, and only the hub's maintenance records a new day: at startup, at midnight UTC,
+and at least once a minute if it has missed one. Until the day is recorded, listing, reading and recording notes
+answer `temporarily_unavailable`. Mail and claims go on.
+
+**The clock is right, and the answer stays.** Then the hub can't write: the writer is busy, or the storage fails.
+The hub tries again at most once a minute. Look for the cause as for any other failed write.
+
+**The clock is ahead by more days than `--notes-days`.** Then the hub stops recording days by itself, because a
+wrong clock would expire history for good. It checks this at every start as well, so a hub that was off for that
+long stops too. `iris admin notes status` shows the last day that the hub recorded, the day that its clock shows,
+and the stream. Check the clock of the computer first:
+
+1. **The clock is wrong:** correct it, then restart the hub. The restart drops the wrong day, and nothing has
+   expired.
+2. **The clock is right, and the hub was off for that long:** confirm exactly the day that `status` shows. The hub
+   then records it, and history beyond the limit expires:
+
+   ```sh
+   iris admin notes confirm-day --day 2027-03-02 --previous-day 2027-01-12 --stream 7d2e...
+   ```
+
+   The hub compares all three values with its clock and its database at that moment, and changes nothing if one of
+   them doesn't match.
+
+Don't confirm a day only to end the pause. Nothing brings expired history back.
+
+**A smaller jump stays unnoticed.** If the clock was ahead by fewer days than the limit, the hub has recorded a day
+that is still to come, and history has expired too early. Correcting the clock doesn't bring it back. Until the
+real time reaches that day, new versions carry a time from that day. What applies now isn't affected.
+
+### Restoring a backup with notes
+
+A backup holds what was true when it was made. Since then notes may have been deleted, rights taken away and
+limits lowered, and a restore undoes all of that. So after a restore every scope is closed: nobody can list,
+read or change a note, agents and assistants are shut out of the handoffs, and mail and claims go on. Restarts
+and `--notes` change nothing about that.
+
+`iris admin notes status` shows how many scopes are closed, and no name and no text.
+
+**Each scope opens in one of two ways:**
+
+- **Purge it,** if its notes aren't needed any more. An operator does it for the handoffs of a repository, and
+  each person for their own preferences, in the console. The scope is empty then and can be used again.
+- **Reconcile it,** if you still have the database from right before the restore. That is the copy that
+  [step 1 of the restore](#retention-and-restore-adr-006) told you to keep. It shows which notes were deleted
+  after the backup, and how far back history was still kept. Without it nobody can prove what was deleted,
+  and the scope has to stay closed or be purged.
+
+What was recorded after the backup is lost, as with mail. Sharing with agents and assistants stays off after
+both ways, until an operator turns it on again in the console for each repository.
 
 ## Computers that people add
 
@@ -1259,7 +1369,8 @@ uses the original bearer until the socket reconnects.
 - `iris watch` printed one line, "Iris: the hub rejected this host's token, so notifications have
   stopped.", and printed nothing more while it retried.
 - The hub logged `reason="revoked token \"<host>\""`. An unknown token logs `unknown bearer token`,
-  and a missing one `bearer token required`.
+  and a missing one `bearer token required`. For a request that lists or reads handoffs the reason is always
+  `invalid or revoked bearer token`, without a name.
 
 Edits still go through unclaimed until the host has a working token. So revoke a host's token only
 after its sessions have ended, or after its file holds a replacement.

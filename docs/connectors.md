@@ -209,7 +209,7 @@ gets neither scope until you approve it again.
 
 - What it records appears as yours, through that assistant. The repository's agents, and all people with access
   to it, can read it.
-- It can make six changes a minute.
+- It can record six times in any minute.
 - It can't correct, withdraw or delete a handoff. An operator does that in the console.
 - It can't see your [preferences](api.md#notes). They have no tool and no scope.
 

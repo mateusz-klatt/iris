@@ -45,7 +45,7 @@ Codes: `unauthorized`, `bad_request`, `not_found`, `conflict`, `key_reused`, `un
 For `too_large`, `error.details.limit` is optional and additive: `"request_body_limit"` when the
 HTTP request exceeds the hub's request body limit, or `"claim_limit"` when granting claims would
 exceed 500 live claims per Execution. Older hubs and message size limits omit `details.limit`.
-The note routes send `"note_text"` or `"note_count"`, and the limit itself in `details.max`.
+The note routes send `"note_text_limit"` or `"note_count_limit"`, and the limit itself in `details.max`.
 
 ## Sessions
 
@@ -358,7 +358,9 @@ lookups above.
 `POST /v1/bind/existing` takes the selectors of `POST /v1/bind` and returns
 `{"execution_id":"...","generation":1,"repository_id":"rp_..."}`. It only looks. It registers, renews and
 recovers no session and writes nothing. `iris mcp` calls it to read a
-[handoff](#handoffs-for-local-agents) when it has no binding, and doesn't keep the answer as its binding.
+[handoff](#handoffs-for-local-agents) when it has no binding, and doesn't keep the answer as its binding. It
+refuses what `/v1/bind` refuses. `succession_proof` and `wake_successor` are unknown fields here, so they are
+`bad_request`.
 
 `POST /v1/executions/{id}/heartbeat` takes `{"generation":1,"source":"shim"}`, where `source` is
 `shim`, `watch` or `hook`. Without `"succession_proof":true`, it returns the byte-compatible legacy
@@ -1035,8 +1037,9 @@ changes it. Besides:
   `creation_generation`, for an existing one `note_id` and `expected_head`.
 
 **Who may.** The caller needs a host-bound token and a live session on that host. The owner's token and
-tokens without a host are refused, in compatibility mode too. A computer that belongs to a member needs `rw`
-in the repository even to read. A session outside Git gets `outside_git`.
+tokens without a host get `401 unauthorized` with `reason: host_binding_required`, in compatibility mode too.
+A computer that belongs to a member needs `rw` in the repository even to read. A session outside Git gets
+`outside_git`.
 
 | Field | Meaning |
 |---|---|
@@ -1046,13 +1049,14 @@ in the repository even to read. A session outside Git gets `outside_git`.
 | `note_id` | Opaque. A task that is created again after a deletion gets a new one |
 | `head_sequence` | The number of the newest version ever written, also if Iris no longer keeps that version. An update sends it as `expected_head` |
 | `state` | `fact`, `withdrawn` or `no_fact`, for the two times that were asked for |
-| `earliest` | The earliest time that a read can ask about |
-| `bytes` | The length of the text |
+| `version` | The version that answers: `sequence`, `valid_from`, `recorded_at`, `author`, and `valid_until` if it ends. It can be older than the newest one, for example after a correction of the past |
+| `earliest`, `latest` | The earliest and the latest time that a read can ask about |
+| `bytes` | The length of the text. It is left out when there is none |
 | `author` | Who recorded the version, in one of the three forms below |
-| `untrusted_data` | What a session or a person wrote: `task`, `text`, `source_commit`, `author_name` and, for an assistant, its name as `connector` |
+| `untrusted_data` | What a session or a person wrote: `task`, `text`, `source_commit` and `author_name`. For an agent also its `client`, and for an assistant its name as `connector` |
 
 ```json
-{"kind":"agent","agent_id":"ag_...","execution_id":"ex_...","client":"codex"}
+{"kind":"agent","agent_id":"ag_..."}
 {"kind":"person","account_id":"ca_..."}
 {"kind":"assistant","account_id":"ca_..."}
 ```
@@ -1066,8 +1070,8 @@ session for them. `iris mcp` uses the binding that it has, or asks [`POST /v1/bi
 `lost` or `unbound` both tools say: call `whoami`, then try again. `record_handoff` finds its session as
 every other writing tool does.
 
-The three tools are always listed, also when the hub has notes off. A hub from before notes answers
-`not_found`, "unknown API route", and the tools then say `unsupported`.
+The three tools are always listed, also when the hub has notes off. A hub from before notes doesn't know the
+routes, and the tools then say the same as for `notes_off`.
 
 ### A whole exchange
 
@@ -1103,9 +1107,11 @@ An empty list means that nobody left a handoff. It doesn't mean that nobody has 
 
 ```json
 {"stream":"7d2e...","can_record":true,"creation_generation":"c2...","handoffs":[
- {"note_id":"nt_5...","head_sequence":1,"state":"fact","recorded_at":"2027-01-12T16:20:05.318Z",
-  "bytes":207,"author":{"kind":"agent","agent_id":"ag_a...","execution_id":"ex_a...","client":"codex"},
-  "untrusted_data":{"task":"issue-42","author_name":"codex-home-shop","source_commit":"9f312ba4..."}}]}
+ {"note_id":"nt_5...","head_sequence":1,"state":"fact","bytes":207,
+  "version":{"sequence":1,"valid_from":"2027-01-12T16:20:05.318Z","recorded_at":"2027-01-12T16:20:05.318Z",
+   "author":{"kind":"agent","agent_id":"ag_a..."}},
+  "untrusted_data":{"task":"issue-42","author_name":"codex-home-shop","client":"codex",
+   "source_commit":"9f312ba4..."}}]}
 ```
 
 So B reads it. `POST /v1/handoffs/read`:
@@ -1116,11 +1122,12 @@ So B reads it. `POST /v1/handoffs/read`:
 
 ```json
 {"stream":"7d2e...","can_record":true,"note_id":"nt_5...","head_sequence":1,
- "earliest":"2026-12-13T00:00:00.000Z","valid_at":"2027-01-12T16:45:11.540Z",
- "recorded_at":"2027-01-12T16:45:11.540Z","state":"fact",
+ "earliest":"2026-12-13T00:00:00.000Z","latest":"2027-01-12T16:45:11.540Z",
+ "valid_at":"2027-01-12T16:45:11.540Z","recorded_at":"2027-01-12T16:45:11.540Z","state":"fact",
  "version":{"sequence":1,"valid_from":"2027-01-12T16:20:05.318Z","recorded_at":"2027-01-12T16:20:05.318Z",
-  "author":{"kind":"agent","agent_id":"ag_a...","execution_id":"ex_a...","client":"codex"}},
- "untrusted_data":{"task":"issue-42","author_name":"codex-home-shop","source_commit":"9f312ba4...",
+  "author":{"kind":"agent","agent_id":"ag_a..."}},
+ "untrusted_data":{"task":"issue-42","author_name":"codex-home-shop","client":"codex",
+  "source_commit":"9f312ba4...",
   "text":"The import parser is done and pushed at this commit. Its unit tests passed on Linux. The integration run stopped before it reported a result, so its outcome is unknown. Last confirmed step: the parser tests."}}
 ```
 
@@ -1161,8 +1168,9 @@ Iris keeps the versions of a note, so a read can ask about the past:
 - **`valid_at`** asks what applied at that time.
 - **`recorded_at`** asks what Iris had been told by that time.
 
-Without them a read gives what applies now. Each one that is left out means the hub's present time, and a later
-time is `bad_request`. Times are RFC 3339 in UTC. A request may have up to three fractional digits, and an
+Without them a read gives what applies now. Each one that is left out means `latest`, and a later time is
+`bad_request`. `latest` is the hub's present time, or the time of the note's newest version if the clock has
+gone back since. Times are RFC 3339 in UTC. A request may have up to three fractional digits, and an
 answer always has three.
 
 | `state` | Meaning |
@@ -1186,33 +1194,43 @@ applies now can still be read, however old it is. `earliest` never moves back, a
 
 ### The order of the checks
 
-Every note route checks in this order, for agents, people and assistants, in one transaction. The first refusal
-wins:
+Every note route checks in this order, for agents, people and assistants. The first refusal wins:
 
-1. **The form of the request:** `bad_request`. It says nothing about stored data.
-2. **The credential, the account and an assistant's OAuth scopes:** `unauthorized`, `forbidden` or
+1. **The credential, the account and an assistant's OAuth scopes:** `unauthorized`, `forbidden` or
    `insufficient_scope`.
-3. **The session,** for local agents only: its host, its generation, the hub's boot epoch, no recovery and a
-   live lease. Otherwise `lost`.
-4. **The repository:** `not_found` if it doesn't exist, if the caller can't see it, or if it is the record for a
-   host's sessions outside Git or for shared resources. A local session outside Git gets `outside_git`.
-5. **The right to this operation** in the repository, `sharing` included: `forbidden`.
+2. **The form of the request:** `bad_request`. It says nothing about stored data.
+3. **The switch:** `notes_off`.
+4. **The session,** for local agents only. One that the hub doesn't know, or one of another host, is
+   `401 unauthorized` with `reason: execution_unavailable`. One of this host that is no longer live is `lost`.
+5. **The repository, and what the caller may do there.** An agent gets `outside_git` for a session outside Git,
+   and `forbidden` if its computer lacks `rw`. People and assistants get `not_found` for a repository that they
+   can't see, for the record of a host's sessions outside Git and for the record of shared resources, and
+   `forbidden` if their rights there aren't enough.
 6. **A closed scope:** `scope_closed`.
-7. **A new UTC day** that the hub hasn't recorded: `temporarily_unavailable`.
-8. **The stream,** for a change only: `stale_stream`.
-9. **The note:** `not_found`.
-10. **The times,** for a read only: `bad_request` in the future, `history_expired` before `earliest`.
-11. **The change itself:** `conflict` if the name exists or the head has moved, then `stale_generation`, then
-    `too_large`, then `bad_request` or `history_expired` for its interval.
+7. **What the repository shares,** for agents and assistants only: `forbidden`.
+8. **A new UTC day** that the hub hasn't recorded: `temporarily_unavailable`.
+9. **The stream,** for a change only: `stale_stream`.
+10. **The note:** `not_found`.
+11. **The times,** for a read only: `bad_request` after `latest`, `history_expired` before `earliest`.
+12. **The change itself:** `conflict` if the name exists or the head has moved, then `stale_generation`, then
+    `too_large`, for the text before the number of notes, then `bad_request` or `history_expired` for its
+    interval.
 
 So a caller without access learns nothing about a note, not even that it exists.
 
-A change first passes steps 2 to 7 in a read-only view of the database. Then it counts against the limit of
-six changes a minute. Only then does it wait for its turn to write, and there everything is checked again. So
-an attempt that fails in steps 8 to 11 counts too.
+A change first passes steps 1 to 8 in a read-only view of the database. Then one by an agent or an assistant
+counts against its limit of six in any minute. Only then does it wait for its turn to write, and there
+everything is checked again. So an attempt that fails in steps 9 to 12 counts too.
 
-Deleting a note, the preview of a purge and the purge don't stop at `notes_off`, at an isolated scope or at
-step 7.
+Three of these steps don't stop everything:
+
+| | Notes off | Isolated after a restore | Being purged or removed | New day not recorded |
+|---|---|---|---|---|
+| List, read, history, record, correct, withdraw | `notes_off` | `scope_closed` | `scope_closed` | `temporarily_unavailable` |
+| Share more | `notes_off` | `scope_closed` | `scope_closed` | `temporarily_unavailable` |
+| Share less | `notes_off` | `scope_closed` | `scope_closed` | works |
+| Delete one note, and its preview | works | `scope_closed` | `scope_closed` | works |
+| Purge, and its preview | works | works | `scope_closed` | works |
 
 ### Refusals of the note routes
 
@@ -1224,9 +1242,9 @@ step 7.
 | `conflict` | 409 | `note_id`, `head_sequence` | Read again, then decide |
 | `stale_generation` | 409 | | List again, look for the task, then decide |
 | `stale_stream` | 409 | | List again. The hub was restored from a backup |
-| `history_expired` | 410 | `earliest` | Ask for a later time |
-| `too_large` | 413 | `limit` (`note_text` or `note_count`) and `max` | Shorten the text, or ask an operator to delete a handoff |
-| `rate_limited` | 429, `Retry-After` | `retry_after_s` | Wait that many seconds. Each session and each assistant's grant can make six changes a minute |
+| `history_expired` | 410 | `earliest` | Use a later time. For a correction, `earliest` already counts the new version |
+| `too_large` | 413 | `limit` (`note_text_limit` or `note_count_limit`) and `max` | Shorten the text, or ask an operator to delete a handoff |
+| `rate_limited` | 429, `Retry-After` | `retry_after_s` | Wait that many seconds. Each session and each assistant's grant can record six times in any minute. The console has no such limit |
 
 The `reason` of `scope_closed` is one of these:
 
@@ -1581,7 +1599,7 @@ key and do not change the process's startup gate.
   `connector_self_register` (whether the person can register
   [an assistant of their own](#a-persons-own-clients)) and `host_self_register` (whether they can add
   [a computer of their own](#a-persons-own-computers)), never a password record or session secret.
-  With `--notes` it also has `"notes": true`.
+  `notes` says whether the hub runs with `--notes`. A hub from before notes leaves it out.
   With `--connectors` it also has `connector_mcp_url`, the server URL to enter in an assistant. With
   `--public-url` it has `hub_url`, the address that computers use. Without it, that is the address of
   the console itself.
@@ -2223,16 +2241,18 @@ The paths start with `/v1/ui/`. Every request about handoffs has a `repository_i
 | `handoffs/record` | an operator, or a member with `rw` | what [the local route](#handoffs-for-local-agents) takes, without the session |
 | `handoffs/correct` | an operator | `stream`, `note_id`, `expected_head`, `valid_from`, `text`, optional `valid_until` and `source_commit` |
 | `handoffs/withdraw` | an operator | `stream`, `note_id`, `expected_head`, optional `valid_from` and `valid_until` |
+| `handoffs/delete/preview` | an operator | `note_id` |
 | `handoffs/delete` | an operator | `stream`, `note_id`, `expected_head` |
-| `handoffs/sharing` | an operator | `stream`, `creation_generation`, `sharing` |
+| `handoffs/sharing` | an operator | `stream`, `sharing` |
 | `handoffs/purge/preview` | an operator | nothing more |
 | `handoffs/purge` | an operator | `stream`, `creation_generation` |
 
 `list`, `read` and `record` answer as the local routes do. `list` adds `can_manage`, `sharing` and
-`sharing_review`. `correct` and `withdraw` answer like `record`. `delete`, `sharing` and `purge` answer with
-`stream` and the next `creation_generation`.
+`sharing_review`. `correct` and `withdraw` answer like `record`. `delete` and `sharing` answer with `stream`
+and the next `creation_generation`, and `purge` with `stream` alone.
 
-- **`history`** returns the kept versions with their texts, newest first, 20 on a page. Each has the fields of
+- **`history`** answers with `stream`, `note_id`, `head_sequence`, `earliest`, `latest` and the kept `versions`
+  with their texts, newest first, 20 on a page, and `next` if there are more. Each version has the fields of
   `version`, and a `state` and `untrusted_data` of its own.
 - **`correct`** says what applied from `valid_from` on, or only until `valid_until`. Neither can be in the
   future. A start before `earliest` is `history_expired`, also if the correction itself would move
@@ -2240,19 +2260,22 @@ The paths start with `/v1/ui/`. Every request about handoffs has a `repository_i
   returns them.
 - **`withdraw`** records a version without a text, from now on or for the given interval. The history stays.
 - **`delete`** removes the handoff with its name and all versions. For 30 days Iris keeps who deleted which
-  `note_id` and when, and nothing of its content.
+  `note_id` and when, and nothing of its content. `expected_head` keeps it from removing a version that the
+  operator hasn't seen. `delete/preview` returns that head and the `stream`, without a name or a text.
 - **`sharing`** says what agents and assistants may do with the handoffs: `update` (the default), `read` or
   `off`. It changes nothing for people in the console. A merge and a restore turn sharing off by themselves.
-  `sharing_review: true` then tells this from an `off` that an operator chose.
+  `sharing_review: true` then tells this from an `off` that an operator chose, until the next `sharing`. It
+  needs no `creation_generation`: every new handoff changes that, and busy agents could hold off the switch.
 - **`purge`** deletes all handoffs of the repository and keeps the repository. `purge/preview` returns the
-  `count`, and the `stream` and `creation_generation` that the purge needs. Until all notes are gone, the
-  scope answers `scope_closed` with `reason: purge`. Then the `creation_generation` changes once more, so
-  list again before you create a handoff. The same purge sent again deletes no newer notes, because its
-  `creation_generation` no longer matches.
+  `count` of handoffs, and the `stream` and `creation_generation` that the purge needs. Until all of them are
+  gone, every call for the scope gets `scope_closed` with `reason: purge`, also the same purge sent again.
+  After that the same purge gets `stale_generation`, so it never deletes newer handoffs. List again before
+  you create one.
 
-**Deleting, the preview and the purge also work** while notes are off, while the scope is isolated after a
-restore and while the hub hasn't recorded a new day. They answer with counts and generations, never with a
-name or a text. No route shows a `note_id` then, so deleting a single note needs its ID from before.
+**While notes are off, and while a scope is isolated, nothing lists a `note_id`.** Deleting a single note with
+notes off needs its ID from before. In an isolated scope only the
+[operator's commands](deploy.md#restoring-a-backup-with-notes) delete single notes. A purge works in both
+cases, reads no name and no text, and makes an isolated scope usable again, because it is empty then.
 
 **Preferences** have the same routes below `preferences/`, except `sharing`. They take no `repository_id`, and
 `name` in place of `task`. They always mean the signed-in account, and its person may use all of them. Nobody
@@ -2729,8 +2752,8 @@ a signed-in session, the session CSRF token and the exact console `Origin`. Each
 - `POST /v1/ui/connector/approve` creates the grant and returns
   `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`. It also takes `"allow_send":true`,
   `"allow_people":true` (only beside `allow_send`), `"allow_mark_read":true`,
-  `"allow_operate":true`, `"allow_access":true`, `"allow_handoffs":true` and
-  `"allow_handoff_updates":true` (only beside `allow_handoffs`). Without the matching boolean, a grant for a
+  `"allow_operate":true`, `"allow_access":true`, `"allow_handoffs_read":true` and
+  `"allow_handoffs_update":true` (only beside `allow_handoffs_read`). Without the matching boolean, a grant for a
   request that asks for an optional scope leaves it out, and `iris.operate` and `iris.access` are
   additionally stripped whenever the approving account's current role is not `operator`.
 - `POST /v1/ui/connector/deny` returns

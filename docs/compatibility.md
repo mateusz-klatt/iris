@@ -95,9 +95,11 @@ versions before and after the upgrade, and which procedure to use.
 - **Immediate rollback on the same hub.** If the operator prepared a
   [plain copy while the hub was stopped](deploy.md#going-back-with-a-plain-copy), follow that
   procedure. Keep the copy unmarked and review intervening access changes before reopening.
-  This also loses writes committed after the copy.
+  This also loses writes committed after the copy. Don't do this with a copy that
+  [holds notes](deploy.md#backups-with-notes): without a marker, deleted notes would come back.
 
-For schema 54 going back to v1.10.1 (schema 53), restore a compatible pre-upgrade copy.
+For schema 55 going back to v2.0.1 (schema 54), restore a compatible pre-upgrade copy, with notes on or off.
+For schema 54 going back to v1.10.1 (schema 53), do the same.
 Stop affected Antigravity sessions and their Iris helpers before switching versions. After
 the previous hub and clients are back, start fresh Antigravity processes and conversations.
 
