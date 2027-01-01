@@ -730,8 +730,16 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 		}
 		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
 	}
+	return withReadOnlySQLiteSnapshot(abs, driverName, wal != nil, newVFS, func(db *sql.DB) error {
+		return checkStartupSchema(ctx, db)
+	})
+}
+
+// withReadOnlySQLiteSnapshot includes committed WAL records without changing
+// the database or its sidecars. The caller must rule out a rollback journal.
+func withReadOnlySQLiteSnapshot(abs, driverName string, hasWAL bool, newVFS func(fs.FS) (string, io.Closer, error), inspect func(*sql.DB) error) error {
 	dsn := sqlitefile.URI(abs) + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
-	if wal != nil {
+	if hasWAL {
 		id, fsCloser, err := newVFS(probeFS{dir: os.DirFS(filepath.Dir(abs)), base: filepath.Base(abs)})
 		if err != nil {
 			return err
@@ -743,9 +751,8 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	if err != nil {
 		return err
 	}
-	err = checkStartupSchema(ctx, db)
-	_ = db.Close()
-	return err
+	defer func() { _ = db.Close() }()
+	return inspect(db)
 }
 
 // firstWriteBrokeOff reports that the rollback journal belongs to the first write of a new database,
