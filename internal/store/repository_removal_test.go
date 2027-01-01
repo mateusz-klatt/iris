@@ -67,6 +67,9 @@ func TestAProjectWithHandoffsEndsForEverybodyAtOnce(t *testing.T) {
 		t.Fatal("a session could still find the project")
 	}
 
+	// Each of these has to hold even if a hub older than the handoffs has given the row an alias again.
+	const alias = "remote:example.invalid/gone"
+	retentionWrite(t, s, "INSERT INTO RepositoryAlias VALUES(?,?)", alias, gone)
 	sender, _ := session(t, s, 1)
 	manager := newSessionAccount(t, s, "manager", "operator")
 	operator := issueTestSession(t, s, manager, 2)
@@ -82,7 +85,7 @@ func TestAProjectWithHandoffsEndsForEverybodyAtOnce(t *testing.T) {
 			return nil, s.SetRepositoryPolicy(t.Context(), repo, "sensitive", "warn")
 		},
 		"its aliases": func(repo string) (map[string]any, error) {
-			return s.Call(t.Context(), "unalias", Request{RepositoryID: repo, Aliases: []string{"remote:example.invalid/gone"}})
+			return s.Call(t.Context(), "unalias", Request{RepositoryID: repo, Aliases: []string{alias}})
 		},
 		"a merge from it": func(repo string) (map[string]any, error) {
 			return s.Call(t.Context(), "merge", mergeRequest(repo, f.repo, true))
@@ -134,6 +137,9 @@ func TestAProjectWithHandoffsEndsForEverybodyAtOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if strings.Contains(fmt.Sprint(out["repositories"]), alias) {
+			t.Error("another project is listed with an alias of the one that has ended", out["repositories"])
+		}
 		var ids []string
 		for _, row := range out["repositories"].([]map[string]any) {
 			ids = append(ids, row["id"].(string))
@@ -160,6 +166,7 @@ func TestAProjectWithHandoffsEndsForEverybodyAtOnce(t *testing.T) {
 	if rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE repository_id=? AND client='human'", fresh) != 1 {
 		t.Fatal("mail to the project's name did not reach the new one")
 	}
+	retentionWrite(t, s, "DELETE FROM RepositoryAlias WHERE repository_id=?", gone)
 	deleteHandoff(t, s, gone)
 	if rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=?", gone) != 1 {
 		t.Fatal("the row went before the last handoff")
@@ -206,15 +213,106 @@ func TestASilentProjectWaitsForItsHandoffs(t *testing.T) {
 	}
 }
 
-// The end of a project must not touch any other one, whatever the maintenance passes to it.
+// A project that has been empty for long goes even if somebody has set it up (ADR 006). With handoffs it
+// stays as long as the setup does, because that came before the last check (ADR 057).
+func TestSettingUpAProjectKeepsItsHandoffs(t *testing.T) {
+	for name, tc := range map[string]struct{ keep, undo string }{
+		"an account with access": {"INSERT INTO ConsoleRepositoryAccess SELECT a.id,r.id,'ro' FROM ConsoleAccount a,Repository r", "DELETE FROM ConsoleRepositoryAccess"},
+		"a conflict action":      {"UPDATE Repository SET conflict_action='warn'", "UPDATE Repository SET conflict_action='deny'"},
+		"a case policy":          {"UPDATE Repository SET case_policy='sensitive'", "UPDATE Repository SET case_policy='folded'"},
+		"an auto claim scope":    {"UPDATE Repository SET auto_claim_scope='worktree'", "UPDATE Repository SET auto_claim_scope='repository'"},
+		"handoffs not shared":    {"UPDATE RepositoryNoteScope SET mcp_read=0,mcp_update=0", "UPDATE RepositoryNoteScope SET mcp_read=1,mcp_update=1"},
+		"handoffs only to read":  {"UPDATE RepositoryNoteScope SET mcp_update=0", "UPDATE RepositoryNoteScope SET mcp_update=1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, clock, _ := testStore(t)
+			createTestConsoleAccount(t, s, "Reader", "member")
+			noted, _ := lostProject(t, s, clock, "noted")
+			recordHandoffs(t, s, noted, 1)
+			plain, _ := lostProject(t, s, clock, "plain")
+			for _, query := range []string{"DELETE FROM Execution", "DELETE FROM Agent", "UPDATE Repository SET empty_since_ms=0", tc.keep} {
+				retentionWrite(t, s, query)
+			}
+			clock.advance(finishedHorizon)
+			if got := sweep(t, s); got["repositories"] != 1 || rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id=?", plain) != 0 {
+				t.Fatal("want only the project without handoffs gone", got)
+			}
+			if rowCount(t, s, "SELECT COUNT(*) FROM RepositoryNoteScope WHERE repository_id=? AND pending=''", noted) != 1 {
+				t.Fatal("the handoffs are being deleted")
+			}
+			retentionWrite(t, s, tc.undo)
+			if got := sweep(t, s); got["repositories"] != 1 {
+				t.Fatal("the project stayed when nobody had set it up any more", got)
+			}
+		})
+	}
+}
+
+// A hub older than the handoffs doesn't know that a project has ended. It can have given the row its
+// aliases again. A session from there still starts a new project, and the next one finds that.
+func TestAnEndedProjectTakesNoNewSession(t *testing.T) {
+	checkout := Request{Client: "codex", Host: "read-host", Cwd: "/read/gone", Worktree: "/read/gone", CommonDir: "/read/gone/.git",
+		RemoteURL: "https://example.invalid/gone.git", RootCommit: "gone", Source: "hook"}
+	elsewhere, unknown, clone := checkout, checkout, checkout
+	elsewhere.Worktree, elsewhere.CommonDir = "/read/elsewhere", "/read/elsewhere/.git"
+	unknown.RemoteURL, unknown.RootCommit = "", ""
+	clone.Worktree, clone.CommonDir, clone.RemoteURL, clone.OriginFolder = "/read/clone", "/read/clone/.git", "/read/gone", "/read/gone"
+	for name, r := range map[string]Request{
+		"its checkout":                       checkout,
+		"another checkout of its remote":     elsewhere,
+		"its checkout without a history yet": unknown,
+		"a clone of its folder":              clone,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, clock, _ := testStore(t)
+			register := func(r Request, session string) string {
+				r.SessionID = session
+				return call(t, s, "sessions", r)["repository_id"].(string)
+			}
+			gone := register(checkout, "first")
+			if joined := register(r, "second"); joined != gone {
+				t.Fatal("the session didn't find the project while it lived")
+			}
+			recordHandoffs(t, s, gone, 1)
+			clock.advance(time.Hour)
+			call(t, s, "expire", Request{})
+			retentionWrite(t, s, "CREATE TABLE OlderHub AS SELECT * FROM RepositoryAlias")
+			clock.advance(finishedHorizon)
+			if got := sweep(t, s); got["repositories"] != 1 {
+				t.Fatal("want the project ended", got)
+			}
+			retentionWrite(t, s, "INSERT INTO RepositoryAlias SELECT * FROM OlderHub")
+
+			fresh := register(r, "third")
+			if fresh == gone || register(r, "fourth") != fresh {
+				t.Fatal("the sessions are not together in a new project", gone, fresh)
+			}
+			if rowCount(t, s, `SELECT COUNT(*) FROM RepositoryNoteScope n WHERE repository_id=? AND pending='' AND mcp_update=1
+ AND NOT EXISTS (SELECT 1 FROM ScopedNote WHERE repository_id=n.repository_id)`, fresh) != 1 {
+				t.Fatal("the new project took over something of the old one")
+			}
+			if rowCount(t, s, `SELECT COUNT(*) FROM RepositoryNoteScope n WHERE repository_id=? AND pending='retire'
+ AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=n.repository_id)`, gone) != 1 {
+				t.Fatal("the old project is in use again")
+			}
+		})
+	}
+}
+
+// The end of a project must not touch any other one, whatever the maintenance passes to it. What an older
+// hub has added to an ended one stays too, and an account with access to it isn't signed out again.
 func TestOnlyAnEndedProjectWithoutHandoffsLosesItsRow(t *testing.T) {
+	const retire = "UPDATE RepositoryNoteScope SET pending='retire' WHERE repository_id='r'; "
 	for name, setup := range map[string]string{
-		"it hasn't ended":      "",
-		"its purge has ended":  "UPDATE RepositoryNoteScope SET pending='purge' WHERE repository_id='r'",
-		"an older hub used it": "UPDATE RepositoryNoteScope SET pending='retire' WHERE repository_id='r'; INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES('p','p','r','operator','human','',1)",
+		"it hasn't ended":                "",
+		"its purge has ended":            "UPDATE RepositoryNoteScope SET pending='purge' WHERE repository_id='r'",
+		"an older hub used it":           retire + "INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES('p','p','r','operator','human','',1)",
+		"an older hub gave it an alias":  retire + "INSERT INTO RepositoryAlias VALUES('remote:example.invalid/r','r')",
+		"an older hub gave access to it": retire + "INSERT INTO ConsoleRepositoryAccess SELECT id,'r','ro' FROM ConsoleAccount",
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := mutationFixture(t)
+			issueTestSession(t, s, newSessionAccount(t, s, "person", "member"), 1)
 			retentionWrite(t, s, setup)
 			before := databaseState(t, s)
 			for _, repo := range []string{"r", "rp_unknown"} {

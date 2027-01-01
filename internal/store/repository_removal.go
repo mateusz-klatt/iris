@@ -73,11 +73,15 @@ func (t *transaction) removeRepositories(repositories set, actor string) (int64,
 // note maintenance calls it in the transaction that deletes that handoff. Any other repository stays.
 //
 // A hub older than the handoffs doesn't know that the repository has ended. If one has run since then and
-// somebody used the repository there, for example to send mail, the empty row stays. Nobody can use it,
-// and forget removes it. A failure here would keep the last handoff and hold up every later cleanup.
+// somebody used the repository there, for example for mail, or gave it an alias or an account, its row
+// stays. Nobody can use it, and forget removes it. A failure here would keep the last handoff and hold up
+// every later cleanup.
 func (t *transaction) finishNoteRetirement(repositoryID string) error {
-	_, err := t.removeRepositories(set{`SELECT r.id FROM Repository r JOIN RepositoryNoteScope s ON s.repository_id=r.id
- WHERE r.id=? AND s.pending='retire' AND NOT EXISTS (SELECT 1 FROM ScopedNote WHERE repository_id=r.id)
- AND ` + unusedRepository, []any{repositoryID}}, noteActorSystem)
+	_, err := t.exec(`DELETE FROM Repository AS r WHERE r.id=?
+ AND EXISTS (SELECT 1 FROM RepositoryNoteScope WHERE repository_id=r.id AND pending='retire')
+ AND NOT EXISTS (SELECT 1 FROM ScopedNote WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM RepositoryAlias WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM ConsoleRepositoryAccess WHERE repository_id=r.id)
+ AND `+unusedRepository, repositoryID)
 	return err
 }

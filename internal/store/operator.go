@@ -377,7 +377,7 @@ func (t *transaction) overviewRepositories(compact bool) ([]map[string]any, erro
 	remotePlace := make([]string, len(repos))
 	localPlace := make([]string, len(repos))
 	aliasScope, aliasArgs := t.repositoryVisibleSQL("repository_id")
-	rows, err = t.rows("SELECT repository_id,alias FROM RepositoryAlias WHERE "+aliasScope+" AND "+notResources("repository_id")+" ORDER BY repository_id,alias", aliasArgs...)
+	rows, err = t.rows("SELECT repository_id,alias FROM RepositoryAlias WHERE "+aliasScope+" AND "+isProject("repository_id")+" ORDER BY repository_id,alias", aliasArgs...)
 	if err != nil {
 		return nil, err
 	}
