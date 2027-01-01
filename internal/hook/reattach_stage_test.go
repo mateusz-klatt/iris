@@ -294,6 +294,36 @@ func TestPeekingAtAnExactRecordTakesNoLock(t *testing.T) {
 	}
 }
 
+// A file that can't be opened counts as damaged. But if the deadline passes meanwhile, nobody knows whether the
+// file or the delay was to blame, so the look at the files can only be repeated. After the deadline there is no
+// look at all.
+func TestPeekingAtAnExactRecordForTooLongIsNoDamage(t *testing.T) {
+	stat := exactRecordStat
+	t.Cleanup(func() { exactRecordStat = stat })
+	deadline := time.Now()
+	for name, c := range map[string]struct {
+		left time.Duration // until the deadline, and the look at the record takes a second
+		want sessionproof.FileState
+		err  error
+	}{
+		"in time":             {2 * time.Second, sessionproof.FileDamaged, nil},
+		"too late":            {time.Second, sessionproof.FileDamaged, os.ErrDeadlineExceeded},
+		"late from the start": {0, "", os.ErrDeadlineExceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := deadline.Add(-c.left)
+			exactRecordStat = func(string) (os.FileInfo, exactRecordID, error) {
+				now = now.Add(time.Second)
+				return nil, exactRecordID{}, os.ErrPermission
+			}
+			s := NewTestSessions(filepath.Join(t.TempDir(), "hub.token"), func() time.Time { return now }, never)
+			if snap, err := s.PeekExact("claude", "s", deadline); snap.RecordState != c.want || !errors.Is(err, c.err) {
+				t.Errorf("%+v, %v, want %q, %v", snap, err, c.want, c.err)
+			}
+		})
+	}
+}
+
 // filesBelow has every file below dir with its content.
 func filesBelow(t *testing.T, dir string) map[string]string {
 	t.Helper()

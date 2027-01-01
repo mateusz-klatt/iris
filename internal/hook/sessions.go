@@ -182,6 +182,10 @@ func (s *Sessions) PeekBindingGeneration(client, session string) (generation, en
 // moment can look damaged to it. Its only error is that the deadline has passed.
 func (s *Sessions) PeekExact(client, session string, deadline time.Time) (sessionproof.Snapshot, error) {
 	snap, _, err := s.memory.readShimSnapshot(s.memory.name(client, session), deadline)
+	if deadlineExpired(s.memory.monoClock(), deadline) {
+		// A slow look at the last file can end in another error, and the parser takes that for damage.
+		err = os.ErrDeadlineExceeded
+	}
 	return snap, err
 }
 

@@ -181,12 +181,16 @@ func TestAReadIsRefusedByTheFilesThatRefuseACall(t *testing.T) {
 type exactFiles struct {
 	sessionproof.Snapshot
 	late             bool      // they can't be read in time
+	meanwhile        func()    // happens while they are read
 	deadline         time.Time // that the last read gave
 	locked, recorded int
 }
 
 func (f *exactFiles) peek(_, _ string, deadline time.Time) (sessionproof.Snapshot, error) {
 	f.deadline = deadline
+	if f.meanwhile != nil {
+		f.meanwhile()
+	}
 	if f.late {
 		return sessionproof.Snapshot{}, os.ErrDeadlineExceeded
 	}
@@ -264,6 +268,11 @@ func TestAReadWithAChildThatNoHookKnowsNeedsWhatACallNeeds(t *testing.T) {
 				r.mu.Unlock()
 			}},
 			{name: "the client has exited", refused: true, change: func(r *Resolver, _ *exactFiles) { r.ParentAlive = func() bool { return false } }},
+			{name: "the client exits while the files are read", refused: true, change: func(r *Resolver, f *exactFiles) {
+				alive := true
+				r.ParentAlive = func() bool { return alive }
+				f.meanwhile = func() { alive = false }
+			}},
 			{name: "nothing says whether the client lives", refused: true, change: func(r *Resolver, _ *exactFiles) { r.ParentAlive = nil }},
 			{name: "no record", refused: true, change: func(_ *Resolver, f *exactFiles) {
 				f.Record, f.RecordState = sessionproof.Record{}, sessionproof.FileAbsent

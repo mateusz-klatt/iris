@@ -112,7 +112,7 @@ func (r *Resolver) refusedByFiles(ctx context.Context, b Bound, own, shims bool)
 // session without a handle, while the client lives, and with that record. The same goes for a read, apart
 // from the setting for succession, which a read doesn't look up.
 func (r *Resolver) successorFiles(ctx context.Context, b Bound, shims bool) (live, ended int, err error) {
-	if !shims || r.ParentAlive == nil || !r.ParentAlive() {
+	if !shims {
 		return 0, 0, errGenerationFloor
 	}
 	deadline, _ := ctx.Deadline()
@@ -122,6 +122,8 @@ func (r *Resolver) successorFiles(ctx context.Context, b Bound, shims bool) (liv
 		return 0, 0, errEvidenceTimeout
 	case snap.AnyDamaged():
 		return 0, 0, errMalformedGeneration
+	case r.ParentAlive == nil || !r.ParentAlive(): // after the files, because it can exit while they are read
+		return 0, 0, errGenerationFloor
 	case !provesSuccessor(snap, b):
 		return 0, 0, errGenerationFloor
 	}
