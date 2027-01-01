@@ -204,7 +204,7 @@ func TestScratchCopyHasAProtectedOwnerOnlyDACL(t *testing.T) {
 	if err := config.OwnerOnly(scratch); err != nil {
 		t.Fatal(err)
 	}
-	copied, err := prepare(src, scratch)
+	copied, err := prepare(t.Context(), src, scratch)
 	if err != nil {
 		t.Fatal(err)
 	}

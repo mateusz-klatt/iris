@@ -98,7 +98,7 @@ func (t *transaction) authorizeConsoleAccount(a ConsoleAccount, operation string
 func (t *transaction) consoleReadRepository(repo string) error {
 	var known int
 	err := t.row(`SELECT COUNT(*) FROM Repository r WHERE r.id=? AND (?='operator' OR EXISTS
- (SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=? AND g.repository_id=r.id AND g.mode IN ('ro','rw'))) AND `+notResources("r.id"), repo, t.console.Role, t.console.ID).Scan(&known)
+ (SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=? AND g.repository_id=r.id AND g.mode IN ('ro','rw'))) AND `+isProject("r.id"), repo, t.console.Role, t.console.ID).Scan(&known)
 	if err != nil {
 		return err
 	}

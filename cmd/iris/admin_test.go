@@ -348,6 +348,10 @@ func TestAdminRestoreCheckRunsOnACopy(t *testing.T) {
 	}
 	_ = s.Close()
 	var out bytes.Buffer
+	if err := adminCommand(t.Context(), nil, []string{"mark-restored", src}, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
 	if err := adminCommand(context.Background(), nil, []string{"restore-check", src, filepath.Join(t.TempDir(), "scratch")}, &out); err != nil || !strings.Contains(out.String(), "ok  ") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
@@ -363,6 +367,10 @@ func TestAdminRestoreCheckTakesTheDestinationPolicy(t *testing.T) {
 	}
 	_ = s.Close()
 	var out bytes.Buffer
+	if err := adminCommand(t.Context(), nil, []string{"mark-restored", src}, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
 	if err := adminCommand(context.Background(), nil, []string{"restore-check", "--require-host-tokens", src, filepath.Join(t.TempDir(), "scratch")}, &out); err != nil || !strings.Contains(out.String(), "ok   an enforced destination (--require-host-tokens) can start this copy") || !strings.Contains(out.String(), "host_binding_required") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}

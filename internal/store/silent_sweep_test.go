@@ -87,6 +87,7 @@ func TestWhatKeepsASilentRepository(t *testing.T) {
 		"a case policy":        {"UPDATE Repository SET case_policy='sensitive' WHERE id=$repo", "UPDATE Repository SET case_policy='folded'"},
 		"an auto claim scope":  {"UPDATE Repository SET auto_claim_scope='worktree' WHERE id=$repo", "UPDATE Repository SET auto_claim_scope='repository'"},
 		"a member with access": {"INSERT INTO ConsoleRepositoryAccess SELECT id,$repo,'ro' FROM ConsoleAccount", "DELETE FROM ConsoleRepositoryAccess"},
+		"handoffs not shared":  {"UPDATE RepositoryNoteScope SET mcp_read=0,mcp_update=0 WHERE repository_id=$repo", "UPDATE RepositoryNoteScope SET mcp_read=1,mcp_update=1"},
 		"a person's mailbox":   {"INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES('p','p',$repo,'operator','human','',1)", "DELETE FROM Agent WHERE id='p'"},
 
 		"mail in it":                               {message + "$live,$repo,'','',0)", "DELETE FROM Message"},

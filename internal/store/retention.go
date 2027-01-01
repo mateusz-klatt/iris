@@ -67,8 +67,7 @@ const usedSince = `(x.state='active' OR x.last_seen_ms>?1 OR EXISTS (SELECT 1 FR
 // The conditions about mail are those of the view RetentionEmptyRepository. With fewer, mailboxes would
 // retire in a repository that then stays.
 const silentRepositories = `SELECT r.id FROM Repository r
- WHERE r.case_policy='folded' AND r.conflict_action='deny' AND r.auto_claim_scope='repository' AND r.contact_agent_id IS NULL
- AND NOT EXISTS (SELECT 1 FROM ConsoleRepositoryAccess WHERE repository_id=r.id)
+ WHERE ` + notSetUp + ` AND ` + settledNotes + `
  AND EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id AND (client='human' OR latest_terminal_ms>?1))
  AND NOT EXISTS (SELECT 1 FROM Claim WHERE repository_id=r.id AND (revoked_ms IS NULL OR revoked_ms>?1))
@@ -99,14 +98,20 @@ const purgeRetiredAgents = `DELETE FROM Agent WHERE retired_ms IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM ConsoleOperation o, json_each(o.recipient_ids_json) j
   WHERE o.tombstone=0 AND o.message_id IS NOT NULL AND o.result_json IS NOT NULL AND j.value=Agent.id)`
 
+// notSetUp says that nobody has set up the repository r: it has the default policies and no contact, no
+// account was given access, and no operator has limited the sharing of its handoffs. A limit that waits
+// for a review was set by the hub.
+const notSetUp = `r.case_policy='folded' AND r.conflict_action='deny' AND r.auto_claim_scope='repository' AND r.contact_agent_id IS NULL
+ AND NOT EXISTS (SELECT 1 FROM ConsoleRepositoryAccess WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM RepositoryNoteScope WHERE repository_id=r.id AND mcp_update=0 AND sharing_review=0)`
+
 // removableRepositories lists the empty repositories that nothing names any more, if they have been empty
-// since the cutoff or are among the silent ones.
+// since the cutoff or are among the silent ones. One that has been empty for so long goes even if somebody
+// has set it up, unless it has handoffs (ADR 057).
 const removableRepositories = `SELECT r.id FROM Repository r
- WHERE (r.empty_since_ms<=?1 OR r.id IN (SELECT value FROM json_each(?2))) AND r.id IN (SELECT id FROM RetentionEmptyRepository)
- AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id)
- AND NOT EXISTS (SELECT 1 FROM Execution WHERE repository_id=r.id)
- AND NOT EXISTS (SELECT 1 FROM Claim WHERE repository_id=r.id)
- AND NOT EXISTS (SELECT 1 FROM Waiter WHERE repository_id=r.id)
+ WHERE (r.empty_since_ms<=?1 OR r.id IN (SELECT value FROM json_each(?2))) AND ` + unusedRepository + `
+ AND ` + settledNotes + `
+ AND (NOT EXISTS (SELECT 1 FROM ScopedNote WHERE repository_id=r.id) OR ` + notSetUp + `)
  AND NOT EXISTS (SELECT 1 FROM ConsoleOperation WHERE origin_repository_id=r.id)
  AND r.id NOT IN (SELECT j.value
   FROM (SELECT result_json FROM Operation UNION ALL SELECT result_json FROM ConsoleOperation) o,
@@ -308,19 +313,12 @@ func (s *Store) sweepRepositories(ctx context.Context, removed map[string]int64)
 		if err := t.row("SELECT json_group_array(id) FROM ("+removableRepositories+")", cutoff, silent).Scan(&empty); err != nil {
 			return err
 		}
-		repos := set{"SELECT value FROM json_each(?)", []any{empty}}
-		if err := t.revokeRepositoryConsoleAccess(repos); err != nil {
-			return err
-		}
-		if _, err := t.exec("DELETE FROM RepositoryAlias WHERE repository_id IN ("+repos.q+")", repos.args...); err != nil {
-			return err
-		}
-		res, err := t.exec("DELETE FROM Repository WHERE id IN ("+repos.q+")", repos.args...)
+		n, err := t.removeRepositories(set{"SELECT value FROM json_each(?)", []any{empty}}, noteActorSystem)
 		if err != nil {
 			return err
 		}
-		removed["repositories"], _ = res.RowsAffected()
-		return t.announceCleanup(removed["repositories"])
+		removed["repositories"] = n
+		return t.announceCleanup(n)
 	})
 }
 

@@ -224,6 +224,8 @@ func absent(err error, code, message string) error {
 }
 
 type Store struct {
+	notes                    noteRuntime
+	noteWrites               noteWriteLimits
 	mu                       writerMutex
 	db                       *sql.DB
 	readDB                   *sql.DB
@@ -560,9 +562,6 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		if err := t.fillMissingKeys(); err != nil {
 			return err
 		}
-		if _, err := t.exec("INSERT OR IGNORE INTO Meta VALUES(1,?,0)", newStreamID()); err != nil {
-			return err
-		}
 		// A copy made by `iris admin backup` carries a restore marker (ADR 006). Its first start
 		// runs on a new stream: a client that remembers a cursor of the copied stream would
 		// otherwise take attention committed after the restore, at or below that cursor, for
@@ -580,6 +579,9 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 			if _, err := t.exec("DELETE FROM RestoreMarker"); err != nil {
 				return err
 			}
+		}
+		if err := t.reconcileNoteStream(s.restored); err != nil {
+			return err
 		}
 		// After a restore forgot it, or in a new database, the connector's request signing key
 		// is made here, so the authorization endpoint never writes (ADR 045).

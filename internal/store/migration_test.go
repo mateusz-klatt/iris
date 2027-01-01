@@ -101,17 +101,28 @@ func schemaThrough32(t *testing.T, db *sql.DB) {
 	}
 }
 
+func schemaThrough54(t *testing.T, db *sql.DB) {
+	t.Helper()
+	schemaThrough32(t, db)
+	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + connectorOwnerSchema + hostTokenOwnerSchema + duplicateCopySchema + voteSchema + connectorActionSchema + deliveryAckedSchema + eventNumbersSchema + messageScopeSchema + repositorySearchSchema + eventExecutionIndexSchema + "COMMIT;"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(firstRetryClockSQL, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "latest.db")
 	db, err := sql.Open("sqlite", file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemaThrough32(t, db)
-	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + connectorOwnerSchema + hostTokenOwnerSchema + duplicateCopySchema + voteSchema + connectorActionSchema + deliveryAckedSchema + eventNumbersSchema + messageScopeSchema + repositorySearchSchema + eventExecutionIndexSchema + "COMMIT;"); err != nil {
+	schemaThrough54(t, db)
+	if _, err := db.Exec(noteSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(firstRetryClockSQL, 0); err != nil {
+	if _, err := db.Exec(firstNotePolicySQL, 0, -30*86400000); err != nil {
 		t.Fatal(err)
 	}
 	var version int
@@ -169,8 +180,8 @@ func TestEventExecutionIndexUpgradeAndSweep(t *testing.T) {
 	}
 	before, survivors := fixtureEvents(s, true), fixtureEvents(s, false)
 	s = restart(t, s, file, clock)
-	if version := count(t, s, "PRAGMA user_version"); version != eventExecutionIndexVersion {
-		t.Fatalf("upgraded to schema %d, want %d", version, eventExecutionIndexVersion)
+	if version := count(t, s, "PRAGMA user_version"); version != latestVersion {
+		t.Fatalf("upgraded to schema %d, want %d", version, latestVersion)
 	}
 	if partial := count(t, s, `SELECT partial FROM pragma_index_list('Event') WHERE name='event_execution'`); partial != 1 {
 		t.Fatal("event_execution must exclude global events")

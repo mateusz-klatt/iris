@@ -309,5 +309,13 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	// Startup and host-enforced offline restore preparation both migrate.
+	// Seed Meta before binding any notes, in the same transaction.
+	if _, err := t.execQuiet("INSERT OR IGNORE INTO Meta VALUES(1,?,0)", newStreamID()); err != nil {
+		return err
+	}
+	if version < noteSchemaVersion {
+		return t.createNoteSchema(now())
+	}
 	return nil
 }

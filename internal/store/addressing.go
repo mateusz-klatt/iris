@@ -58,14 +58,14 @@ func (t *transaction) repoAddress(name string) (string, error) {
 	writable, args := t.scope.sql("id", true)
 	args = append([]any{name}, args...)
 	var repo string
-	err := t.row("SELECT id FROM Repository WHERE id=? AND "+notResources("id")+" AND "+writable, args...).Scan(&repo)
+	err := t.row("SELECT id FROM Repository WHERE id=? AND "+isProject("id")+" AND "+writable, args...).Scan(&repo)
 	if err == nil {
 		return repo, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	rows, err := t.rows("SELECT id FROM Repository WHERE name=? AND name<>'' AND "+writable+" LIMIT 2", args...)
+	rows, err := t.rows("SELECT id FROM Repository WHERE name=? AND name<>'' AND "+isProject("id")+" AND "+writable+" LIMIT 2", args...)
 	if err != nil {
 		return "", err
 	}
@@ -102,7 +102,7 @@ func (t *transaction) reachable(agent string) (bool, error) {
 // must be a non-human agent of that repository. A change applies to later sends.
 func (t *transaction) contact(r Request) (map[string]any, error) {
 	var repo string
-	if err := t.row("SELECT id FROM Repository WHERE id=? AND "+notResources("id"), r.RepositoryID).Scan(&repo); err != nil {
+	if err := t.row("SELECT id FROM Repository WHERE id=? AND "+isProject("id"), r.RepositoryID).Scan(&repo); err != nil {
 		return nil, missing(err, "unknown repository")
 	}
 	var agent any

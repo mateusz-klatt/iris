@@ -1,6 +1,9 @@
 package store
 
-import "database/sql"
+import (
+	"database/sql"
+	"fmt"
+)
 
 type mergeRepository struct {
 	name, root, policy, action, scope string
@@ -9,7 +12,7 @@ type mergeRepository struct {
 
 func (t *transaction) mergeRepository(repo string) (mergeRepository, error) {
 	var r mergeRepository
-	err := t.row("SELECT name,root_commit,case_policy,conflict_action,auto_claim_scope,contact_agent_id FROM Repository WHERE id=? AND "+notResources("id"), repo).Scan(&r.name, &r.root, &r.policy, &r.action, &r.scope, &r.contact)
+	err := t.row("SELECT name,root_commit,case_policy,conflict_action,auto_claim_scope,contact_agent_id FROM Repository WHERE id=? AND "+isProject("id"), repo).Scan(&r.name, &r.root, &r.policy, &r.action, &r.scope, &r.contact)
 	return r, missing(err, "repository is unknown")
 }
 
@@ -63,6 +66,10 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 	}
 	if source.contact.Valid && destination.contact.Valid && source.contact.String != destination.contact.String {
 		return nil, fail("conflict", "repository contacts differ; clear or choose a contact before merging")
+	}
+	shared, err := t.mergeNoteCheck(from, into)
+	if err != nil {
+		return nil, err
 	}
 	if err = t.mergeClaimCheck(from, into, destination.policy); err != nil {
 		return nil, err
@@ -121,7 +128,7 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 	}
 	out := map[string]any{"from_repository_id": from, "into_repository_id": into, "dry_run": r.DryRun,
 		"counts": counts, "aliases": aliases, "coalesced_aliases": coalesced, "slot_changes": changes,
-		"contact_agent_id": contactID, "removed_repositories": 1, "created_events": 1,
+		"contact_agent_id": contactID, "removed_repositories": 1, "created_events": 1, "handoff_sharing_stops": shared,
 		"from_repository": map[string]any{"id": from, "name": source.name, "root_commit": source.root, "case_policy": source.policy, "conflict_action": source.action, "auto_claim_scope": source.scope},
 		"into_repository": map[string]any{"id": into, "name": destination.name, "root_commit": destination.root, "case_policy": destination.policy, "conflict_action": destination.action, "auto_claim_scope": destination.scope}}
 	if outside {
@@ -176,10 +183,34 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 	if _, err = t.exec("UPDATE Repository SET contact_agent_id=? WHERE id=?", contact, into); err != nil {
 		return nil, err
 	}
+	// The sessions that move in must not read the destination's handoffs before an operator has shared them
+	// again, and an assistant's knowledge of the two scopes is out of date (ADR 057).
+	if _, err = t.exec("UPDATE RepositoryNoteScope SET mcp_read=0,mcp_update=0,sharing_review=1,generation=? WHERE repository_id=?", id(""), into); err != nil {
+		return nil, err
+	}
 	if _, err = t.exec("DELETE FROM Repository WHERE id=?", from); err != nil {
 		return nil, err
 	}
 	return out, t.event("", "", "changed", "")
+}
+
+// mergeNoteCheck refuses a pair whose handoffs somebody has to deal with first. A merge never moves a
+// handoff: an operator deletes those of the source, and a purge on either side has to end. It also says
+// whether agents and assistants use the handoffs of the destination now, because the merge stops that.
+func (t *transaction) mergeNoteCheck(from, into string) (shared bool, err error) {
+	var handoffs, pending int
+	if err = t.row(`SELECT (SELECT COUNT(*) FROM ScopedNote WHERE repository_id=?1),
+ (SELECT COUNT(*) FROM RepositoryNoteScope WHERE repository_id IN (?1,?2) AND pending<>''),
+ mcp_read FROM RepositoryNoteScope WHERE repository_id=?2`, from, into).Scan(&handoffs, &pending, &shared); err != nil {
+		return false, err
+	}
+	if pending > 0 {
+		return false, fail("conflict", "handoffs of these repositories are being deleted; try again in a moment")
+	}
+	if handoffs > 0 {
+		return false, &Error{"conflict", fmt.Sprintf("the source repository still has handoffs (%d); delete them in the console before merging", handoffs), map[string]any{"handoffs": handoffs}}
+	}
+	return shared, nil
 }
 
 // Liveness matches expire (including pending stall-credit eligibility) without changing the
