@@ -8,6 +8,7 @@ import { HandoffList } from "./HandoffList";
 import { Status } from "./HandoffParts";
 import { DeleteAll } from "./HandoffScope";
 import { HandoffView } from "./HandoffView";
+import type { HandoffHeadVersion } from "./notesApi";
 import { recordChoice } from "./recordName";
 import "./handoffs.css";
 
@@ -40,7 +41,7 @@ export function HandoffsPanel({ repositories, served, isOperator, target, onNavi
   const panel = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shownNote = useRef(noteId);
-  const [saved, setSaved] = useState<{ noteId: string; sequence: number } | null>(null);
+  const [saved, setSaved] = useState<{ noteId: string; version: HandoffHeadVersion | undefined } | null>(null);
   useEffect(() => {
     // The button that led here is gone with its page.
     if (shownNote.current !== noteId && focusLost(panel.current!)) {
@@ -61,8 +62,9 @@ export function HandoffsPanel({ repositories, served, isOperator, target, onNavi
         <select id="iris-handoffs-repository" name="handoffs_repository" value={repositoryId ?? ""} onChange={(event) => onNavigate(event.target.value === "" ? {} : { repositoryId: event.target.value })}>
           <option value="">{t("handoffs.choose")}</option>
           {/* An address can name a repository that this account can't see. The hub then says so. */}
-          {repositoryId !== undefined && chosen === undefined ? <option value={repositoryId}>{repositoryId}</option> : null}
-          {choices.map(({ id, name: choice }) => <option key={id} value={id}>{choice}</option>)}
+          {repositoryId !== undefined && chosen === undefined ? <option value={repositoryId} dir="auto">{repositoryId}</option> : null}
+          {/* An option can't hold a <bdi>. */}
+          {choices.map(({ id, name: choice }) => <option key={id} value={id} dir="auto">{choice}</option>)}
         </select>
       </label>
       {repositoryId === undefined ? (served ? <p className="state-panel">{t("handoffs.chooseHint")}</p> : null)
@@ -70,16 +72,16 @@ export function HandoffsPanel({ repositories, served, isOperator, target, onNavi
         : noteId === undefined ? (
           <HandoffList
             key={repositoryId} repositoryId={repositoryId} repository={name} isOperator={isOperator} heading={heading}
-            onOpen={(id, savedAs) => {
-              setSaved(savedAs === undefined ? null : { noteId: id, sequence: savedAs });
+            onOpen={(id, version) => {
+              setSaved({ noteId: id, version });
               onNavigate({ repositoryId, noteId: id });
             }}
           />
         ) : (
           <HandoffView
             key={`${repositoryId} ${noteId}`} repositoryId={repositoryId} repository={name} noteId={noteId} isOperator={isOperator} heading={heading}
-            savedAs={saved?.noteId === noteId ? saved.sequence : undefined}
-            onSaved={(sequence) => setSaved({ noteId, sequence })} onBack={() => onNavigate({ repositoryId })}
+            saved={saved?.noteId === noteId ? saved.version : undefined}
+            onSaved={(version) => setSaved({ noteId, version })} onBack={() => onNavigate({ repositoryId })}
           />
         )}
     </div>

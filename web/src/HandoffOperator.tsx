@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CheckedContent, ContentFields, EditForm, type HandoffEditing } from "./HandoffChange";
@@ -6,7 +6,7 @@ import { checkInterval, sentContent, validContent, type CheckedInterval, type In
 import { Notice, Unsaved } from "./HandoffParts";
 import { refusalText, type Subject } from "./handoffRefusals";
 import { formatWhen } from "./i18n";
-import { correctHandoff, deleteHandoff, previewHandoffDeletion, withdrawHandoff, type Handoff, type HandoffInterval } from "./notesApi";
+import { correctHandoff, deleteHandoff, previewHandoffDeletion, sameHead, withdrawHandoff, type Handoff, type HandoffInterval } from "./notesApi";
 import { useNoteChange } from "./useNoteChange";
 
 const noInterval: IntervalDraft = { from: "", until: "" };
@@ -42,7 +42,7 @@ export function CorrectHandoff(editing: HandoffEditing) {
     <EditForm
       {...editing} title={t("handoffs.correct")} newerText={t("handoffs.newerDraft")}
       intro={<><p>{t("handoffs.correctHint")}</p><p>{t("handoffs.warning")}</p></>}
-      draft={[draft, interval]} ready={sent !== undefined && validContent(draft)}
+      ready={sent !== undefined && validContent(draft)}
       checked={<><CheckedTimes sent={sent} /><CheckedContent {...draft} /></>}
       send={(head) => correctHandoff({ ...head, ...sent!, ...sentContent(draft) })}
     >
@@ -61,7 +61,7 @@ export function WithdrawHandoff(editing: HandoffEditing) {
   return (
     <EditForm
       {...editing} title={t("handoffs.withdraw")} intro={<p>{t("handoffs.withdrawHint")}</p>} newerText={t("handoffs.newer")}
-      draft={[past, interval]} ready={!past || sent !== undefined} checked={<CheckedTimes sent={sent} />}
+      ready={!past || sent !== undefined} checked={<CheckedTimes sent={sent} />}
       send={(head) => withdrawHandoff({ ...head, ...sent })}
     >
       <fieldset className="handoff-choices">
@@ -82,18 +82,33 @@ interface DeletionProps<Preview> {
   question: (preview: Preview) => string;
   /** What is deleted, as rows of a description list. */
   facts: ReactNode;
-  movedText: string;
+  /** Said when the deletion stopped because of a change. Null for as long as the page doesn't show that change. */
+  movedText: string | null;
   /** Answers null when the hub has something else than the person has seen. */
   preview: () => Promise<Preview | null>;
   remove: (preview: Preview) => Promise<unknown>;
   onRemoved: () => void;
-  onMoved: () => void;
+  onMoved?: () => void;
+  /** Called after a refusal that can mean that the person may no longer read what the page shows. */
+  onLost?: () => void;
+  /** Says whether a request runs. Its answer has no place to go if the page removes this meanwhile. Needs a stable identity. */
+  onBusy?: (busy: boolean) => void;
 }
 
-/** Deletes after a preview and a question. Nothing is deleted that changed after the preview. */
-export function Deletion<Preview>({ subject, label, finalLabel, question, facts, movedText, preview, remove, onRemoved, onMoved }: DeletionProps<Preview>) {
+/**
+ * Deletes after a preview and a question. The deletion of one handoff stops when somebody saved a
+ * version after the preview. The deletion of all stops only when a handoff was created or deleted
+ * after it. It also deletes texts that were updated in between, because an update doesn't change
+ * the hub's generation.
+ */
+export function Deletion<Preview>({ subject, label, finalLabel, question, facts, movedText, preview, remove, onRemoved, onMoved, onLost, onBusy }: DeletionProps<Preview>) {
   const { t } = useTranslation();
-  const change = useNoteChange();
+  const change = useNoteChange(onLost);
+  const { busy } = change;
+  useEffect(() => {
+    onBusy?.(busy);
+    return () => onBusy?.(false);
+  }, [busy, onBusy]);
   const [asked, setAsked] = useState<{ preview: Preview } | null>(null);
   const [moved, setMoved] = useState(false);
   // The button comes back after a question, and then takes the focus that the question had.
@@ -101,7 +116,7 @@ export function Deletion<Preview>({ subject, label, finalLabel, question, facts,
   const startOver = () => {
     setAsked(null);
     setMoved(true);
-    onMoved();
+    onMoved?.();
   };
   const ask = () => {
     setMoved(false);
@@ -118,7 +133,7 @@ export function Deletion<Preview>({ subject, label, finalLabel, question, facts,
     <div className="handoff-deletion">
       {asked === null ? <>
         <button key="ask" type="button" className="secondary-button" autoFocus={returning} disabled={change.busy} onClick={ask}>{label}</button>
-        {moved ? <Notice>{movedText}</Notice> : null}
+        {moved && movedText !== null ? <Notice>{movedText}</Notice> : null}
         {change.failure === null ? null : <Notice>{refusalText(change.failure.error, subject, t)}</Notice>}
       </> : (
         <div role="group" aria-label={label} className="draft-review">
@@ -126,7 +141,7 @@ export function Deletion<Preview>({ subject, label, finalLabel, question, facts,
           <dl>{facts}</dl>
           {change.failure === null ? null : <Unsaved error={change.failure.error} subject={subject} />}
           <div className="draft-review-actions">
-            <button type="button" className="primary-button" disabled={change.busy} onClick={() => void change.run(() => remove(asked.preview), onRemoved, startOver)}>{finalLabel}</button>
+            <button type="button" className="primary-button" disabled={change.busy} onClick={() => void change.run(() => remove(asked.preview), onRemoved, { onMoved: startOver, onRestored: () => setAsked(null) })}>{finalLabel}</button>
             {/* The safe choice has the focus. */}
             <button type="button" className="secondary-button" autoFocus disabled={change.busy} onClick={() => { change.clear(); setAsked(null); }}>{t("handoffs.cancel")}</button>
           </div>
@@ -136,23 +151,38 @@ export function Deletion<Preview>({ subject, label, finalLabel, question, facts,
   );
 }
 
-export function DeleteHandoff({ handoff, repositoryId, repository, onDeleted, onMoved }: { handoff: Handoff; repositoryId: string; repository: string; onDeleted: () => void; onMoved: () => void }) {
+interface DeleteHandoffProps {
+  handoff: Handoff;
+  repositoryId: string;
+  repository: string;
+  onDeleted: () => void;
+  /** Reads the handoff again. */
+  onReread: () => void;
+  onLost: () => void;
+  onBusy: (busy: boolean) => void;
+}
+
+export function DeleteHandoff({ handoff, repositoryId, repository, onDeleted, onReread, onLost, onBusy }: DeleteHandoffProps) {
   const { t } = useTranslation();
   const { note_id } = handoff;
+  // What the page showed when the person began to delete.
+  const [seen, setSeen] = useState(handoff);
   return (
     <Deletion
-      subject="handoff" label={t("handoffs.delete")} finalLabel={t("handoffs.deleteFinal")} movedText={t("handoffs.newer")}
+      subject="handoff" label={t("handoffs.delete")} finalLabel={t("handoffs.deleteFinal")}
+      movedText={sameHead(handoff, seen) ? null : t("handoffs.newer")}
       question={() => t("handoffs.deleteQuestion")}
       facts={<>
         <dt>{t("operator.repository")}</dt><dd><bdi>{repository}</bdi></dd>
         <dt>{t("handoffs.checkedTask")}</dt><dd><bdi>{handoff.untrusted_data.task}</bdi></dd>
       </>}
       preview={async () => {
+        setSeen(handoff);
         const answer = await previewHandoffDeletion({ repository_id: repositoryId, note_id });
-        return answer.stream === handoff.stream && answer.head_sequence === handoff.head_sequence ? answer : null;
+        return sameHead(answer, handoff) ? answer : null;
       }}
       remove={({ stream, head_sequence }) => deleteHandoff({ repository_id: repositoryId, stream, note_id, expected_head: head_sequence })}
-      onRemoved={onDeleted} onMoved={onMoved}
+      onRemoved={onDeleted} onMoved={onReread} onLost={onLost} onBusy={onBusy}
     />
   );
 }

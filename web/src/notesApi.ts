@@ -91,6 +91,11 @@ export interface Handoff {
   untrusted_data: NoteUntrusted & { task: string };
 }
 
+/** The newest version of a handoff. Its number grows within a stream; a restored hub has another stream. */
+export type HandoffHeadVersion = Pick<Handoff, "stream" | "head_sequence">;
+
+export const sameHead = (one: HandoffHeadVersion, other: HandoffHeadVersion) => one.stream === other.stream && one.head_sequence === other.head_sequence;
+
 export interface HandoffHistoryVersion extends NoteVersion {
   state: "fact" | "withdrawn";
   untrusted_data: NoteUntrusted;

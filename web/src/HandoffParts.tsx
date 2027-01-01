@@ -18,12 +18,12 @@ const authorKeys = {
   assistant: "handoffs.assistant",
 } as const;
 
-export function Refused({ error, subject, onRetry }: { error: unknown; subject: Subject; onRetry: () => void }) {
+export function Refused({ error, subject, disabled, onRetry }: { error: unknown; subject: Subject; disabled?: boolean; onRetry: () => void }) {
   const { t } = useTranslation();
   return (
     <div className="state-panel state-error" role="alert">
       <p>{refusalText(error, subject, t)}</p>
-      <button type="button" data-retry className="primary-button" onClick={onRetry}>{t("operator.retry")}</button>
+      <button type="button" data-retry className="primary-button" disabled={disabled} onClick={onRetry}>{t("operator.retry")}</button>
     </div>
   );
 }

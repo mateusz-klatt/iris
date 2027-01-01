@@ -13,9 +13,19 @@ const choices = [
 ] as const;
 
 /** What agents and assistants may do with a repository's handoffs. */
-export function Sharing({ repositoryId, page, current, onSaved }: { repositoryId: string; page: HandoffsPage; current: boolean; onSaved: () => void }) {
+interface SharingProps {
+  repositoryId: string;
+  page: HandoffsPage;
+  current: boolean;
+  /** Reads the list again. */
+  onSaved: () => void;
+  /** Called after a refusal that can mean that the person may no longer read the list. */
+  onLost: () => void;
+}
+
+export function Sharing({ repositoryId, page, current, onSaved, onLost }: SharingProps) {
   const { t } = useTranslation();
-  const change = useNoteChange();
+  const change = useNoteChange(onLost);
   // A choice holds until the list is read again, and then the hub's value is shown.
   const [chosen, setChosen] = useState<{ page: HandoffsPage; sharing: HandoffSharing } | null>(null);
   const [saved, setSaved] = useState(false);
@@ -45,8 +55,17 @@ export function Sharing({ repositoryId, page, current, onSaved }: { repositoryId
   );
 }
 
+interface DeleteAllProps {
+  repositoryId: string;
+  repository: string;
+  onDeleted: () => void;
+  /** Called after a refusal that can mean that the person may no longer read the list. Absent where there is none. */
+  onLost?: () => void;
+  onBusy?: (busy: boolean) => void;
+}
+
 /** Deletes every handoff of a repository, also where handoffs are turned off. */
-export function DeleteAll({ repositoryId, repository, onDeleted }: { repositoryId: string; repository: string; onDeleted: () => void }) {
+export function DeleteAll({ repositoryId, repository, onDeleted, onLost, onBusy }: DeleteAllProps) {
   const { t } = useTranslation();
   return (
     <Deletion
@@ -55,7 +74,7 @@ export function DeleteAll({ repositoryId, repository, onDeleted }: { repositoryI
       facts={<><dt>{t("operator.repository")}</dt><dd><bdi>{repository}</bdi></dd></>}
       preview={() => previewHandoffsPurge({ repository_id: repositoryId })}
       remove={({ stream, creation_generation }) => purgeHandoffs({ repository_id: repositoryId, stream, creation_generation })}
-      onRemoved={onDeleted} onMoved={() => {}}
+      onRemoved={onDeleted} onLost={onLost} onBusy={onBusy}
     />
   );
 }

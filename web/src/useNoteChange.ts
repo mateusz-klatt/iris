@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 
-import { refusalOf } from "./handoffRefusals";
+import { mayHaveLostAccess, refusalOf } from "./handoffRefusals";
+
+interface RefusalHandlers {
+  /** Takes a refusal that says that the data has changed since the person read it. */
+  onMoved?: () => void;
+  /** Called when the hub was restored, so that what the person checked can't be sent any more. */
+  onRestored?: () => void;
+}
 
 /**
  * Runs one request at a time. An answer that arrives after the component has gone is dropped, so it
  * can't take the reader to another page. Nothing is sent again by itself.
+ *
+ * onLost is called after a refusal that can mean that the person may no longer read what the page
+ * shows. The page then reads it again, and the answer decides what stays.
  */
-export function useNoteChange() {
+export function useNoteChange(onLost?: () => void) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ error: unknown } | null>(null);
   const mounted = useRef(true);
@@ -15,15 +25,21 @@ export function useNoteChange() {
     return () => { mounted.current = false; };
   }, []);
 
-  /** onMoved takes a refusal that says that the data has changed since the person read it. */
-  const run = async <T>(request: () => Promise<T>, onDone: (answer: T) => void, onMoved?: () => void): Promise<void> => {
+  const run = async <T>(request: () => Promise<T>, onDone: (answer: T) => void, { onMoved, onRestored }: RefusalHandlers = {}): Promise<void> => {
     setBusy(true);
     setFailure(null);
     const finish = await request().then((answer) => () => onDone(answer), (error: unknown) => () => {
-      if (onMoved !== undefined && ["conflict", "stale_generation"].includes(String(refusalOf(error).code))) {
+      const code = String(refusalOf(error).code);
+      if (onMoved !== undefined && ["conflict", "stale_generation"].includes(code)) {
         onMoved();
-      } else {
-        setFailure({ error });
+        return;
+      }
+      setFailure({ error });
+      if (code === "stale_stream") {
+        onRestored?.();
+      }
+      if (mayHaveLostAccess(error)) {
+        onLost?.();
       }
     });
     if (mounted.current) {

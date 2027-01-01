@@ -4,24 +4,43 @@ import { useTranslation } from "react-i18next";
 import { ChangeForm, CheckedContent, ContentFields, EditForm, type HandoffEditing } from "./HandoffChange";
 import { sentContent, validContent, validTask } from "./handoffDraft";
 import { Notice } from "./HandoffParts";
-import { refusalOf } from "./handoffRefusals";
-import { listHandoffs, readHandoff, recordHandoff, type HandoffsPage, type NewHandoff } from "./notesApi";
+import { mayHaveLostAccess, refusalOf } from "./handoffRefusals";
+import { listHandoffs, readHandoff, recordHandoff, type HandoffHeadVersion, type HandoffsPage, type NewHandoff, type RecordedHandoff } from "./notesApi";
 import { useNoteChange } from "./useNoteChange";
 
 type Created =
-  | { kind: "saved"; noteId: string; sequence: number }
+  | { kind: "saved"; answer: RecordedHandoff }
   | { kind: "exists"; noteId: string }
-  | { kind: "free"; page: HandoffsPage };
+  | { kind: "free"; page: HandoffsPage }
+  | { kind: "unread" };
+
+/** Reads the list again after the hub refused to create because it had changed, and looks for the task. */
+async function lookUp(repository_id: string, task: string): Promise<Created> {
+  try {
+    const page = await listHandoffs({ repository_id });
+    try {
+      return { kind: "exists", noteId: (await readHandoff({ repository_id, task })).note_id };
+    } catch (error) {
+      if (refusalOf(error).code !== "not_found") {
+        throw error;
+      }
+      return { kind: "free", page };
+    }
+  } catch (error) {
+    if (mayHaveLostAccess(error)) {
+      throw error;
+    }
+    return { kind: "unread" };
+  }
+}
 
 /**
- * Creates a handoff. When the list has changed since it was read, this reads it again and looks for
- * the task. It never creates a second time by itself: the person decides.
+ * Creates a handoff. When the list has changed since it was read, this looks for the task. It never
+ * creates a second time by itself: the person decides.
  */
 async function create(draft: NewHandoff): Promise<Created> {
-  const { repository_id, task } = draft;
   try {
-    const { note_id, head_sequence } = await recordHandoff(draft);
-    return { kind: "saved", noteId: note_id, sequence: head_sequence };
+    return { kind: "saved", answer: await recordHandoff(draft) };
   } catch (error) {
     const { code, details } = refusalOf(error);
     if (code === "conflict" && details?.note_id !== undefined) {
@@ -31,15 +50,7 @@ async function create(draft: NewHandoff): Promise<Created> {
       throw error;
     }
   }
-  const page = await listHandoffs({ repository_id });
-  try {
-    return { kind: "exists", noteId: (await readHandoff({ repository_id, task })).note_id };
-  } catch (error) {
-    if (refusalOf(error).code !== "not_found") {
-      throw error;
-    }
-    return { kind: "free", page };
-  }
+  return lookUp(draft.repository_id, draft.task);
 }
 
 interface CreateProps {
@@ -49,13 +60,15 @@ interface CreateProps {
   page: HandoffsPage;
   /** Whether the list shows that page, and no request runs. */
   current: boolean;
-  onOpen: (noteId: string, savedAs?: number) => void;
+  onOpen: (noteId: string, saved?: HandoffHeadVersion) => void;
+  /** Called after a refusal that can mean that the person may no longer read the list. */
+  onLost: () => void;
   onCancel: () => void;
 }
 
-export function CreateHandoff({ repositoryId, repository, page, current, onOpen, onCancel }: CreateProps) {
+export function CreateHandoff({ repositoryId, repository, page, current, onOpen, onLost, onCancel }: CreateProps) {
   const { t } = useTranslation();
-  const change = useNoteChange();
+  const change = useNoteChange(onLost);
   const [draft, setDraft] = useState({ task: "", text: "", commit: "" });
   // What the last attempt found out, for the task that it was about.
   const [found, setFound] = useState<{ task: string; result: Created } | null>(null);
@@ -70,14 +83,14 @@ export function CreateHandoff({ repositoryId, repository, page, current, onOpen,
     setFound(null);
     void change.run(
       () => create({ repository_id: repositoryId, stream, task, creation_generation, ...sentContent(draft) }),
-      (answer) => {
-        if (answer.kind === "saved") {
-          onOpen(answer.noteId, answer.sequence);
+      (created) => {
+        if (created.kind === "saved") {
+          onOpen(created.answer.note_id, created.answer);
           return;
         }
-        setFound({ task, result: answer });
-        if (answer.kind === "free") {
-          setFresh({ instead: page, page: answer.page });
+        setFound({ task, result: created });
+        if (created.kind === "free") {
+          setFresh({ instead: page, page: created.page });
         }
       },
     );
@@ -85,7 +98,8 @@ export function CreateHandoff({ repositoryId, repository, page, current, onOpen,
   return (
     <ChangeForm
       title={t("handoffs.create")} subject="repository" intro={<p>{t("handoffs.warning")}</p>}
-      draft={[draft]} ready={current && can_record && validName && validContent(draft)}
+      // A list that has changed doesn't change what will be sent, so the check stays open.
+      basis="" ready={current && can_record && validName && validContent(draft)}
       change={change} repository={repository} task={task} checked={<CheckedContent {...draft} />}
       onSave={save} onCancel={onCancel}
       notice={!can_record ? <Notice>{t("handoffs.unsaved.forbidden")}</Notice>
@@ -93,7 +107,8 @@ export function CreateHandoff({ repositoryId, repository, page, current, onOpen,
           <p>{t("handoffs.exists")}</p>
           <button type="button" className="secondary-button" onClick={() => onOpen(result.noteId)}>{t("handoffs.openExisting")}</button>
         </Notice>
-        : result?.kind === "free" ? <Notice key="free">{t("handoffs.stillFree")}</Notice> : null}
+        : result?.kind === "free" ? <Notice key="free">{t("handoffs.stillFree")}</Notice>
+        : result?.kind === "unread" ? <Notice key="unread">{t("handoffs.unsaved.listChanged")}</Notice> : null}
     >
       <label htmlFor="iris-handoff-task">{t("handoffs.task")}</label>
       <input id="iris-handoff-task" name="task" autoComplete="off" autoCapitalize="none" spellCheck={false} value={task} aria-invalid={task !== "" && !validName} aria-describedby="iris-handoff-task-note" onChange={(event) => setDraft({ ...draft, task: event.target.value })} />
@@ -109,7 +124,7 @@ export function UpdateHandoff(editing: HandoffEditing) {
   return (
     <EditForm
       {...editing} title={t("handoffs.update")} intro={<p>{t("handoffs.warning")}</p>} newerText={t("handoffs.newerDraft")}
-      draft={[draft]} ready={validContent(draft)} checked={<CheckedContent {...draft} />}
+      ready={validContent(draft)} checked={<CheckedContent {...draft} />}
       send={(head) => recordHandoff({ ...head, ...sentContent(draft) })}
     >
       <ContentFields value={draft} onChange={setDraft} />

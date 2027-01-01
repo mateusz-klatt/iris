@@ -6,7 +6,7 @@ import { Author, Refused, State, Status } from "./HandoffParts";
 import { refusalOf } from "./handoffRefusals";
 import { DeleteAll, Sharing } from "./HandoffScope";
 import { formatWhen, formatWhenShort } from "./i18n";
-import { listHandoffs, type HandoffsPage } from "./notesApi";
+import { listHandoffs, type HandoffHeadVersion, type HandoffsPage } from "./notesApi";
 import { useNotePages } from "./useNotePages";
 
 /** Whether the hub still deletes all handoffs of a repository that it doesn't list for this reason. */
@@ -20,7 +20,7 @@ interface ListProps {
   repository: string;
   isOperator: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
-  onOpen: (noteId: string, savedAs?: number) => void;
+  onOpen: (noteId: string, saved?: HandoffHeadVersion) => void;
 }
 
 export function HandoffList({ repositoryId, repository, isOperator, heading, onOpen }: ListProps) {
@@ -30,9 +30,11 @@ export function HandoffList({ repositoryId, repository, isOperator, heading, onO
     (before: string | undefined, signal: AbortSignal) => listHandoffs({ repository_id: repositoryId, before }, signal),
     [repositoryId],
   ));
-  const { last, pages, failure, busy } = list;
-  // The page that the form was opened for. The form keeps its draft whatever the hub answers.
+  const { last, pages, failure, lastFailure, busy } = list;
+  // The page that the form was opened for. The form holds only what the person typed, so it keeps
+  // its draft whatever the hub answers.
   const [creating, setCreating] = useState<HandoffsPage | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const current = last !== undefined && failure === null && !busy;
   const handoffs = pages.flatMap((page) => page.handoffs);
   const focusHeading = () => heading.current!.focus();
@@ -42,7 +44,7 @@ export function HandoffList({ repositoryId, repository, isOperator, heading, onO
         <h2 ref={heading} tabIndex={-1}><bdi>{repository}</bdi></h2>
         <div className="handoff-buttons">
           {last?.can_record && creating === null ? <button type="button" className="secondary-button" onClick={() => setCreating(last)}>{t("handoffs.create")}</button> : null}
-          <button type="button" className="secondary-button" onClick={list.refresh}>{t("handoffs.refresh")}</button>
+          <button type="button" className="secondary-button" disabled={deleting} onClick={list.refresh}>{t("handoffs.refresh")}</button>
         </div>
       </div>
       <Status>{busy ? t("handoffs.loading") : failure !== null ? "" : t(pages.length > 1 ? "handoffs.grown" : "handoffs.loaded")}</Status>
@@ -50,7 +52,7 @@ export function HandoffList({ repositoryId, repository, isOperator, heading, onO
       {creating === null ? null : (
         <CreateHandoff
           repositoryId={repositoryId} repository={repository} page={last ?? creating} current={current}
-          onOpen={onOpen} onCancel={() => { setCreating(null); focusHeading(); }}
+          onOpen={onOpen} onLost={list.recheck} onCancel={() => { setCreating(null); focusHeading(); }}
         />
       )}
       {last !== undefined && handoffs.length === 0 ? <p className="state-panel">{t("handoffs.empty")}</p> : null}
@@ -79,11 +81,15 @@ export function HandoffList({ repositoryId, repository, isOperator, heading, onO
           })}
         </ul>
       )}
-      {failure !== null ? <Refused error={failure.error} subject="repository" onRetry={list.retry} />
+      {failure !== null ? <Refused error={failure.error} subject="repository" disabled={deleting} onRetry={list.retry} />
         : last?.next ? <button type="button" className="back-link" disabled={busy} onClick={() => list.more(last.next!)}>{t("handoffs.more")}</button> : null}
-      {last?.can_manage ? <Sharing repositoryId={repositoryId} page={last} current={current} onSaved={list.refresh} /> : null}
-      {last?.can_manage || (last === undefined && isOperator && failure !== null && canStillPurge(failure.error)) ? (
-        <DeleteAll repositoryId={repositoryId} repository={repository} onDeleted={() => { focusHeading(); list.refresh(); }} />
+      {last?.can_manage ? <Sharing repositoryId={repositoryId} page={last} current={current} onSaved={list.refresh} onLost={list.recheck} /> : null}
+      {/* The last answer decides, so that a question stays open while the list is read again. */}
+      {last?.can_manage || (last === undefined && isOperator && lastFailure !== null && canStillPurge(lastFailure.error)) ? (
+        <DeleteAll
+          repositoryId={repositoryId} repository={repository}
+          onDeleted={() => { focusHeading(); list.refresh(); }} onLost={list.recheck} onBusy={setDeleting}
+        />
       ) : null}
     </section>
   );

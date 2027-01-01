@@ -15,6 +15,7 @@ const text = () => screen.getByRole("textbox", { name: "Text" });
 const source = () => screen.getByRole("textbox", { name: "Source commit (optional)" });
 const check = () => within(screen.getByRole("region", { name: "Check before you save" }));
 const unsure = "Iris did not confirm this change. It may have been made. Check before you try again.";
+const newerDraft = "There is a newer version of this handoff. Read it before you save. Your text is still in the form.";
 
 beforeEach(installHub);
 
@@ -82,6 +83,18 @@ describe("the form", () => {
     expect(button("Review")).toBeDisabled();
   });
 
+  it("opens the check with the focus on its heading, so that holding Enter saves nothing", async () => {
+    const { user } = await startCreate();
+    await user.click(text());
+    await user.paste("My draft.");
+    await user.type(task(), "issue-7{Enter}");
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("heading", { name: "Check before you save" })).toHaveFocus();
+    await act(() => drainRequests());
+    expect(asked.record).toEqual([]);
+    expect(button("Save")).toBeEnabled();
+  });
+
   it.each(["Issue-7", "issue 7", "zażółć", "a".repeat(65)])("does not take the task name %s", async (name) => {
     const { user } = await startCreate();
     expect(task()).toHaveAttribute("aria-invalid", "false");
@@ -107,6 +120,7 @@ describe("a new handoff", () => {
   it("is checked as it will be sent, saved once, and then shown", async () => {
     const answer = held();
     hub.record = async () => { await answer.waiting; return { stream: "st_1", note_id: "nt_7", head_sequence: 1, recorded_at: "2027-01-01T10:01:00.000Z", creation_generation: "gen_2" }; };
+    hub.read = ({ note_id }) => note_id === "nt_7" ? { ...handoffDetail, note_id, head_sequence: 1 } : handoffDetail;
     const { container, onNavigate, user } = await startCreate();
     await user.type(source(), commit);
     await reviewCreate(user, "issue-7", hostile);
@@ -117,7 +131,6 @@ describe("a new handoff", () => {
     expect(fact(check(), "Source commit")!.innerHTML).toBe(`<bdi>${commit}</bdi>`);
     expect(container.querySelector("img, a")).toBeNull();
     expect(screen.getByText(/Don't write passwords, keys, tokens/)).toBeVisible();
-    expect(button("Save")).toHaveFocus();
     expect(asked.record).toEqual([]);
 
     await user.click(button("Save"));
@@ -126,7 +139,8 @@ describe("a new handoff", () => {
     await user.click(button("Save"));
     answer.release();
     await waitFor(() => expect(onNavigate).toHaveBeenLastCalledWith({ repositoryId: "rp_iris", noteId: "nt_7" }));
-    expect(await screen.findByText("Saved as version 1.")).toBe(said(one()));
+    await screen.findByText("The parser tests passed.", { selector: ".handoff-body > .handoff-text > bdi" });
+    expect(said(one())).toHaveTextContent("Saved as version 1.");
     expect(asked.record).toEqual([{ repository_id: "rp_iris", stream: "st_1", task: "issue-7", creation_generation: "gen_1", text: hostile, source_commit: commit }]);
 
     // The line is about the save, so a later visit doesn't repeat it.
@@ -155,7 +169,7 @@ describe("a new handoff", () => {
     const { onNavigate, user } = await startCreate();
     await reviewCreate(user);
     await user.click(button("Save"));
-    expect(await screen.findByText("A handoff with this task name exists already. Open it and update it there.")).toBeVisible();
+    expect(await screen.findByText("A handoff with this task name exists already. Copy your text first, then open it and update it there.")).toBeVisible();
     expect(asked.record).toHaveLength(1);
     await user.click(button("Back"));
     expect(text()).toHaveValue("My draft.");
@@ -198,15 +212,97 @@ describe("a new handoff", () => {
     expect(asked.record).toHaveLength(1);
   });
 
-  it("keeps the draft when the task can't be looked up", async () => {
+  it.each([
+    ["the list", "list", () => HttpResponse.error()],
+    ["the list", "list", () => refusal(503, "temporarily_unavailable")],
+    ["the task", "read", () => HttpResponse.text("bad gateway", { status: 502 })],
+  ] as const)("says that nothing was saved when the list has changed and %s can't be read (%s)", async (_name, route, failure) => {
     hub.record = () => refusal(409, "stale_generation");
+    const { user } = await startCreate();
+    await reviewCreate(user);
+    hub[route] = failure;
+    await user.click(button("Save"));
+    expect(await screen.findByText("The list of handoffs changed while you wrote, and Iris could not read it again. Nothing was saved. Try again.")).toBeVisible();
+    expect(screen.queryByText(unsure)).toBeNull();
+    expect(asked.record).toHaveLength(1);
+    await user.click(button("Back"));
+    expect(text()).toHaveValue("My draft.");
+  });
+
+  it("uses a page of the list that is newer than the one it read itself", async () => {
+    hub.record = ({ creation_generation }) => creation_generation === "gen_1" ? refusal(409, "stale_generation") : refusal(403, "forbidden");
+    hub.read = () => refusal(404, "not_found");
+    const { user } = await startCreate();
+    await reviewCreate(user);
+    hub.list = () => ({ ...handoffsPage, creation_generation: "gen_2" });
+    await user.click(button("Save"));
+    await screen.findByText(/Nobody has created this task/);
+    hub.list = () => ({ ...handoffsPage, creation_generation: "gen_3" });
+    await user.click(button("Refresh"));
+    await waitFor(() => expect(asked.list).toHaveLength(3));
+    await waitFor(() => expect(button("Save")).toBeEnabled());
+    await user.click(button("Save"));
+    await waitFor(() => expect(asked.record.map(({ creation_generation }) => creation_generation)).toEqual(["gen_1", "gen_3"]));
+  });
+
+  // The form holds only what the person typed, so it stays. The list is the hub's text.
+  it.each([
+    ["not_found", 404, {}, () => refusal(404, "not_found"), "Iris doesn't know this repository, or you may not read it.", 2],
+    ["scope_closed", 409, { reason: "isolated" }, () => refusal(503, "temporarily_unavailable"), "Iris can't show handoffs at the moment. Try again in a minute.", 1],
+  ] as const)("keeps its draft when the hub answers %s, and the list goes unless the hub answers the new read", async (code, status, details, listAnswer, listText, times) => {
+    hub.record = () => refusal(status, code, details);
+    const { user } = await startCreate();
+    await reviewCreate(user);
+    hub.list = listAnswer;
+    await user.click(button("Save"));
+    // Also a failure that will pass keeps nothing of the list.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull());
+    await waitFor(() => expect(screen.getAllByText(listText)).toHaveLength(times));
+    expect(check().getByText("My draft.")).toBeVisible();
+    expect(button("Save")).toBeDisabled();
+    expect(asked.record).toHaveLength(1);
+  });
+
+  it("keeps its draft when access is lost while it looks for the task, and the list goes", async () => {
+    hub.record = () => refusal(409, "stale_generation");
+    const { user } = await startCreate();
+    await reviewCreate(user);
+    hub.list = () => refusal(404, "not_found");
+    await user.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull());
+    await waitFor(() => expect(screen.getAllByText("Iris doesn't know this repository, or you may not read it.")).toHaveLength(2));
+    expect(check().getByText("My draft.")).toBeVisible();
+    expect(button("Save")).toBeDisabled();
+  });
+
+  it("says that it is saved also when the new handoff can't be read", async () => {
     hub.read = () => refusal(503, "temporarily_unavailable");
     const { user } = await startCreate();
     await reviewCreate(user);
     await user.click(button("Save"));
-    expect(await screen.findByText("Iris can't show handoffs at the moment. Try again in a minute.")).toBeVisible();
-    await user.click(button("Back"));
-    expect(text()).toHaveValue("My draft.");
+    expect(await one().findByRole("alert")).toHaveTextContent("Iris can't show handoffs at the moment.");
+    expect(said(one())).toHaveTextContent("Saved as version 8.");
+  });
+
+  it("takes an old refusal away while it saves again, and can't be saved beside a list that failed", async () => {
+    hub.record = () => refusal(403, "forbidden");
+    const { user } = await startCreate();
+    await reviewCreate(user);
+    await user.click(button("Save"));
+    await screen.findByText("You may read these handoffs but not change them.");
+    const answer = held();
+    hub.record = async () => { await answer.waiting; return refusal(403, "forbidden"); };
+    await user.click(button("Save"));
+    await waitFor(() => expect(asked.record).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+    answer.release();
+    await screen.findByText("You may read these handoffs but not change them.");
+
+    hub.list = () => refusal(503, "temporarily_unavailable");
+    await user.click(button("Refresh"));
+    await screen.findByRole("button", { name: "Try again" });
+    expect(button("issue-42")).toBeVisible();
+    expect(button("Save")).toBeDisabled();
   });
 
   it.each([
@@ -216,8 +312,8 @@ describe("a new handoff", () => {
     [404, "not_found", {}, "Iris doesn't know this repository, or you may not read it."],
     [403, "notes_off", {}, "Handoffs are turned off on this hub."],
     [409, "scope_closed", { reason: "recovery_pending" }, "The hub was restored, and an operator has to finish the recovery. Until then, its handoffs are closed."],
-    [409, "stale_stream", {}, "The hub was restored from a backup. Load the page again before you save."],
-    [503, "temporarily_unavailable", {}, "Iris can't show handoffs at the moment. Try again in a minute."],
+    [409, "stale_stream", {}, "The hub was restored from a backup, so nothing was changed. Press Refresh above and check again before you go on."],
+    [503, "temporarily_unavailable", {}, "Iris can't make changes at the moment. Nothing was changed. Try again in a minute."],
     [409, "conflict", {}, "Iris did not accept this change. Check what you entered."],
     [400, "bad_request", {}, "Iris did not accept this change. Check what you entered."],
     [500, "internal", {}, unsure],
@@ -227,7 +323,7 @@ describe("a new handoff", () => {
     await reviewCreate(user);
     await user.click(button("Save"));
     expect(await screen.findByText(message)).toBeVisible();
-    expect(button("Save")).toBeEnabled();
+    await waitFor(() => expect(button("Save")).toBeEnabled());
     await user.click(button("Back"));
     expect(task()).toHaveValue("issue-7");
     expect(text()).toHaveValue("My draft.");
@@ -297,8 +393,8 @@ describe("an update", () => {
     expect(fact(check(), "Task")).toHaveTextContent("issue-42");
     hub.read = () => ({ ...handoffDetail, head_sequence: 8, untrusted_data: { ...handoffDetail.untrusted_data, text: "The new text." } });
     await user.click(button("Save"));
-    expect(await screen.findByText("Saved as version 8.")).toBe(said(one()));
-    expect(one().getByText("The new text.")).toBeVisible();
+    expect(await one().findByText("The new text.")).toBeVisible();
+    expect(said(one())).toHaveTextContent("Saved as version 8.");
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.getByRole("heading", { name: "issue-42" })).toHaveFocus();
     await waitFor(() => expect(asked.history).toHaveLength(2));
@@ -318,7 +414,7 @@ describe("an update", () => {
     await reviewUpdate(user);
     hub.read = () => ({ ...handoffDetail, head_sequence: 8, untrusted_data: { ...handoffDetail.untrusted_data, text: "Somebody else's text." } });
     await user.click(button("Save"));
-    expect(await screen.findByText("Somebody saved a newer version while you wrote. It is shown above. Your text is still in the form.")).toBeVisible();
+    expect(await screen.findByText(newerDraft)).toBeVisible();
     expect(one().getByText("Somebody else's text.")).toBeVisible();
     expect(text()).toHaveValue("My draft.");
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
@@ -330,35 +426,126 @@ describe("an update", () => {
     expect(asked.record.map(({ expected_head }) => expected_head)).toEqual([7, 8]);
   });
 
-  it("keeps its draft when the newest version can't be read after a conflict", async () => {
+  it("keeps its draft when the newest version can't be read for a while after a conflict", async () => {
+    hub.record = () => refusal(409, "conflict", { note_id: "nt_42", head_sequence: 8 });
+    const { user } = await startUpdate();
+    await reviewUpdate(user);
+    hub.read = () => refusal(503, "temporarily_unavailable");
+    await user.click(button("Save"));
+    expect(await one().findByText("Iris can't show handoffs at the moment. Try again in a minute.")).toBeVisible();
+    expect(screen.queryByText(newerDraft)).toBeNull();
+    expect(button("Save")).toBeDisabled();
+    await user.click(button("Back"));
+    expect(text()).toHaveValue("My draft.");
+    await user.click(button("Cancel"));
+    expect(screen.getByRole("heading", { name: "issue-42" })).toHaveFocus();
+  });
+
+  it("closes when the handoff turns out to be gone after a conflict, and doesn't come back", async () => {
     hub.record = () => refusal(409, "conflict", { note_id: "nt_42", head_sequence: 8 });
     const { user } = await startUpdate();
     await reviewUpdate(user);
     hub.read = () => refusal(404, "not_found");
     await user.click(button("Save"));
-    expect(await one().findByText("This handoff doesn't exist any more.")).toBeVisible();
-    expect(screen.queryByText(/Somebody saved a newer version/)).toBeNull();
-    expect(button("Save")).toBeDisabled();
-    await user.click(button("Back"));
+    expect(await one().findByText("Iris doesn't know this handoff, or you may not read its repository.")).toBeVisible();
+    expect(screen.queryByRole("form")).toBeNull();
+    await waitFor(() => expect(button("Try again")).toHaveFocus());
+    hub.read = () => handoffDetail;
+    await user.click(button("Try again"));
+    expect(await screen.findByRole("button", { name: "Update" })).toBeVisible();
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+
+  it("needs a new check when the hub was restored and its version has the same number", async () => {
+    hub.record = ({ stream }) => stream === "st_1" ? refusal(409, "stale_stream") : { stream, note_id: "nt_42", head_sequence: 8, recorded_at: "2027-01-01T10:02:00.000Z" };
+    const { user } = await startUpdate();
+    await reviewUpdate(user);
+    await user.click(button("Save"));
+    await screen.findByText("The hub was restored from a backup, so nothing was changed. Press Refresh above and check again before you go on.");
+    hub.read = () => ({ ...handoffDetail, stream: "st_2", untrusted_data: { ...handoffDetail.untrusted_data, text: "The restored text." } });
+    await user.click(button("Refresh"));
+    expect(await screen.findByText(newerDraft)).toBeVisible();
+    expect(one().getByText("The restored text.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(text()).toHaveValue("My draft.");
-    await user.click(button("Cancel"));
-    expect(screen.getByRole("heading", { name: "Handoff" })).toHaveFocus();
-    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+
+    await user.click(button("Review"));
+    await user.click(button("Save"));
+    await screen.findByText("Saved as version 8.");
+    expect(asked.record.map(({ stream }) => stream)).toEqual(["st_1", "st_2"]);
   });
 
   it.each([
     ["too_large", () => refusal(413, "too_large", { limit: "note_text_limit", max: 4096 }), "The text is too long. At most 4096 bytes fit."],
-    ["not_found", () => refusal(404, "not_found"), "This handoff doesn't exist any more."],
+    ["forbidden", () => refusal(403, "forbidden"), "You may read these handoffs but not change them."],
     ["a network failure", () => HttpResponse.error(), unsure],
-  ])("keeps its draft after %s", async (_name, answer, message) => {
+  ])("keeps its draft and the handoff after %s", async (_name, answer, message) => {
     hub.record = answer;
     const { user } = await startUpdate();
     await reviewUpdate(user);
     await user.click(button("Save"));
     expect(await screen.findByText(message)).toBeVisible();
+    expect(one().getByText("The parser tests passed.")).toBeVisible();
     await user.click(button("Back"));
     expect(text()).toHaveValue("My draft.");
     expect(asked.record).toHaveLength(1);
+    expect(asked.read).toHaveLength(1);
+  });
+
+  it.each([
+    ["not_found", 404, {}, "Iris doesn't know this handoff, or you may not read its repository."],
+    ["scope_closed", 409, { reason: "isolated" }, "The handoffs of this repository are closed until an operator has checked them."],
+  ])("goes with the handoff and its history when the hub answers %s", async (code, status, details, message) => {
+    hub.record = () => refusal(status, code, details);
+    const { container, user } = await startUpdate();
+    await user.type(text(), " All of them.");
+    await user.click(button("Review"));
+    hub.read = () => refusal(status, code, details);
+    await user.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "History" })).toBeNull());
+    expect(container).not.toHaveTextContent("The parser tests passed.");
+    expect(screen.queryByRole("heading", { name: "issue-42" })).toBeNull();
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(asked.record).toHaveLength(1);
+  });
+});
+
+describe("the line about a save", () => {
+  const save = async (user: UserEvent) => {
+    await reviewUpdate(user);
+    await user.click(button("Save"));
+  };
+
+  it.each([
+    ["a pause of the hub", () => refusal(503, "temporarily_unavailable")],
+    ["a lost connection", () => HttpResponse.error()],
+  ])("stays while the handoff is read again, and after %s", async (_name, failure) => {
+    const answer = held();
+    const { user } = await startUpdate();
+    hub.read = async () => { await answer.waiting; return failure(); };
+    await save(user);
+    await waitFor(() => expect(asked.read).toHaveLength(2));
+    expect(said(one())).toHaveTextContent("Saved as version 8.");
+    answer.release();
+    await one().findByRole("alert");
+    expect(said(one())).toHaveTextContent("Saved as version 8.");
+  });
+
+  it.each([{ head_sequence: 9 }, { stream: "st_2", head_sequence: 8 }])("goes for good when the page shows another version (%j)", async (other) => {
+    const { user } = await startUpdate();
+    hub.read = () => ({ ...handoffDetail, head_sequence: 8 });
+    await save(user);
+    await waitFor(() => expect(asked.read).toHaveLength(2));
+    await waitFor(() => expect(one().getByText("Saved as version 8.")).toBeVisible());
+    hub.read = () => ({ ...handoffDetail, ...other });
+    await user.click(button("Refresh"));
+    await waitFor(() => expect(said(one())).toHaveTextContent("The handoff is loaded."));
+
+    hub.read = () => refusal(404, "not_found");
+    await user.click(button("Refresh"));
+    await one().findByRole("alert");
+    expect(said(one())).toBeEmptyDOMElement();
   });
 });
 

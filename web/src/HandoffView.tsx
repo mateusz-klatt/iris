@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { UpdateHandoff } from "./HandoffForm";
 import { CorrectHandoff, DeleteHandoff, WithdrawHandoff } from "./HandoffOperator";
 import { Facts, PlainText, Refused, State, Status, When } from "./HandoffParts";
-import { readHandoff, readHandoffHistory, type Handoff } from "./notesApi";
+import { readHandoff, readHandoffHistory, sameHead, type Handoff, type HandoffHeadVersion } from "./notesApi";
 import { Isolated } from "./SharedAuthor";
 import { landFocus, useNotePages } from "./useNotePages";
 
@@ -65,13 +65,19 @@ interface ViewProps {
   noteId: string;
   isOperator: boolean;
   /** The version that this account has just saved. */
-  savedAs: number | undefined;
+  saved: HandoffHeadVersion | undefined;
   heading: RefObject<HTMLHeadingElement | null>;
-  onSaved: (sequence: number) => void;
+  /** Takes a version that was saved, or undefined when the page has shown another one since. */
+  onSaved: (saved: HandoffHeadVersion | undefined) => void;
   onBack: () => void;
 }
 
-export function HandoffView({ repositoryId, repository, noteId, isOperator, savedAs, heading, onSaved, onBack }: ViewProps) {
+/** Whether a page that shows this handoff has gone past the saved version. Until it is read again, it shows an older one. */
+function goesPast(handoff: HandoffHeadVersion, saved: HandoffHeadVersion): boolean {
+  return handoff.stream !== saved.stream || handoff.head_sequence > saved.head_sequence;
+}
+
+export function HandoffView({ repositoryId, repository, noteId, isOperator, saved, heading, onSaved, onBack }: ViewProps) {
   const { t } = useTranslation();
   const section = useRef<HTMLElement>(null);
   const reading = useNotePages(section, useCallback(
@@ -88,32 +94,51 @@ export function HandoffView({ repositoryId, repository, noteId, isOperator, save
     }
   }, [lost]);
   const onLost = useCallback((error: unknown) => setLost({ error }), []);
-  // The open form, and the handoff that it was opened for. It keeps its draft whatever the hub answers.
+  // The open form, and the handoff that it was opened for.
   const [editing, setEditing] = useState<{ form: keyof typeof forms; handoff: Handoff } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const failure = lost ?? reading.failure;
   const handoff = lost === null ? reading.last : undefined;
-  const current = handoff !== undefined && failure === null && !reading.busy;
-  const again = () => {
+  const current = failure === null && !reading.busy;
+  // The fields can hold the hub's text, so the form goes with the handoff. Any other failure leaves the draft.
+  if (editing !== null && handoff === undefined) {
+    setEditing(null);
+  }
+  const passed = saved !== undefined && handoff !== undefined && goesPast(handoff, saved);
+  useEffect(() => {
+    // For good: the line doesn't come back when a later read fails.
+    if (passed) {
+      onSaved(undefined);
+    }
+  }, [passed, onSaved]);
+  const savedLine = saved === undefined || passed ? undefined : t("handoffs.saved", { sequence: saved.head_sequence });
+  const read = (how: () => void) => () => {
     setLost(null);
-    reading.refresh();
+    how();
     setRound((count) => count + 1);
   };
+  const again = read(reading.refresh);
+  // After a refusal that can mean lost access, only an answer of the hub keeps the text and the history.
+  const recheck = read(reading.recheck);
   const close = () => {
     setEditing(null);
     heading.current!.focus();
   };
   const Form = editing === null ? null : forms[editing.form];
+  const action = (form: keyof typeof forms, label: string) => (
+    <button type="button" className="secondary-button" disabled={deleting} onClick={() => setEditing({ form, handoff: handoff! })}>{label}</button>
+  );
   return (
     <>
       <button type="button" className="back-link" onClick={onBack}>{t("handoffs.back")}</button>
       <section ref={section} aria-label={t("handoffs.one")} aria-busy={reading.busy}>
         <div className="panel-heading">
           <h2 ref={heading} tabIndex={-1}>{handoff === undefined ? t("handoffs.one") : <bdi>{handoff.untrusted_data.task}</bdi>}</h2>
-          <button type="button" className="secondary-button" onClick={again}>{t("handoffs.refresh")}</button>
+          <button type="button" className="secondary-button" disabled={deleting} onClick={again}>{t("handoffs.refresh")}</button>
         </div>
-        <Status>{reading.busy ? t("handoffs.opening") : failure !== null ? "" : savedAs === undefined ? t("handoffs.opened") : t("handoffs.saved", { sequence: savedAs })}</Status>
-        {failure === null ? null : <Refused error={failure.error} subject="handoff" onRetry={again} />}
+        <Status>{savedLine ?? (reading.busy ? t("handoffs.opening") : failure !== null ? "" : t("handoffs.opened"))}</Status>
+        {failure === null ? null : <Refused error={failure.error} subject="handoff" disabled={deleting} onRetry={again} />}
         {handoff === undefined ? null : (
           <div className="handoff-body">
             {handoff.untrusted_data.text === undefined ? <p>{t("handoffs.noText")}</p> : <>
@@ -126,21 +151,20 @@ export function HandoffView({ repositoryId, repository, noteId, isOperator, save
             <p><Isolated values={{ earliest: <When at={handoff.earliest} />, latest: <When at={handoff.latest} /> }} text={(slots) => t("handoffs.bounds", slots)} /></p>
           </div>
         )}
-        {Form === null ? null : (
+        {handoff === undefined ? null : Form !== null ? (
           <Form
-            handoff={handoff ?? editing!.handoff} repositoryId={repositoryId} repository={repository} current={current}
-            newer={current && handoff.head_sequence !== editing!.handoff.head_sequence}
-            onSaved={(answer) => { onSaved(answer.head_sequence); close(); again(); }}
-            onMoved={again} onCancel={close}
+            handoff={handoff} repositoryId={repositoryId} repository={repository} current={current}
+            newer={!sameHead(handoff, editing!.handoff)}
+            onSaved={(answer) => { onSaved(answer); close(); again(); }}
+            onReread={again} onLost={recheck} onCancel={close}
           />
-        )}
-        {Form !== null || handoff === undefined ? null : (
+        ) : (
           <div className="handoff-actions">
-            {handoff.can_record ? <button type="button" className="secondary-button" onClick={() => setEditing({ form: "update", handoff })}>{t("handoffs.update")}</button> : null}
+            {handoff.can_record ? action("update", t("handoffs.update")) : null}
             {isOperator ? <>
-              <button type="button" className="secondary-button" onClick={() => setEditing({ form: "correct", handoff })}>{t("handoffs.correct")}</button>
-              <button type="button" className="secondary-button" onClick={() => setEditing({ form: "withdraw", handoff })}>{t("handoffs.withdraw")}</button>
-              <DeleteHandoff handoff={handoff} repositoryId={repositoryId} repository={repository} onDeleted={onBack} onMoved={again} />
+              {action("correct", t("handoffs.correct"))}
+              {action("withdraw", t("handoffs.withdraw"))}
+              <DeleteHandoff handoff={handoff} repositoryId={repositoryId} repository={repository} onDeleted={onBack} onReread={again} onLost={recheck} onBusy={setDeleting} />
             </> : null}
           </div>
         )}

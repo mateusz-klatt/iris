@@ -12,14 +12,16 @@ const sharedKeys = new Map([
   ["not_found handoff", "handoffs.refused.noHandoff"],
   ["scope_closed isolated", "handoffs.refused.isolated"],
   ["scope_closed purge", "handoffs.refused.purge"],
-  ["scope_closed retirement", "handoffs.refused.retirement"],
   ["scope_closed recovery_pending", "handoffs.refused.recovery"],
   ["temporarily_unavailable", "handoffs.refused.unavailable"],
+  ["stale_stream", "handoffs.unsaved.staleStream"],
 ] as const);
 
+// These come before the shared ones.
 const changeKeys = new Map([
   ["forbidden", "handoffs.unsaved.forbidden"],
-  ["stale_stream", "handoffs.unsaved.staleStream"],
+  // The hub refuses a change for this reason before it writes anything.
+  ["temporarily_unavailable", "handoffs.unsaved.unavailable"],
   ["too_large note_text_limit", "handoffs.unsaved.textLimit"],
   ["too_large note_count_limit", "handoffs.unsaved.countLimit"],
 ] as const);
@@ -27,6 +29,11 @@ const changeKeys = new Map([
 /** What the hub said about its refusal. Empty when the failure is not the hub's. */
 export function refusalOf(error: unknown): Refusal {
   return (error instanceof ApiError ? error.refusal : undefined) ?? {};
+}
+
+/** Whether the refusal of a change can mean that the person may no longer read what the page shows. */
+export function mayHaveLostAccess(error: unknown): boolean {
+  return ["not_found", "scope_closed"].includes(String(refusalOf(error).code));
 }
 
 /** The code, with the detail that makes the difference for a reader. */

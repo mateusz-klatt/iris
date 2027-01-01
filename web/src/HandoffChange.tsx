@@ -13,8 +13,8 @@ interface ChangeFormProps {
   subject: Subject;
   /** What is always shown above the fields and above the check. */
   intro: ReactNode;
-  /** Everything that the person checks. A change of it closes the check, so that it is checked again. */
-  draft: unknown[];
+  /** What the change is based on. Another one closes the check, so that the person checks again. */
+  basis: string;
   /** Whether the draft can be sent as it is. */
   ready: boolean;
   change: NoteChange;
@@ -31,13 +31,14 @@ interface ChangeFormProps {
 }
 
 /** A form in two steps: the fields, and then a check of exactly what will be sent. */
-export function ChangeForm({ title, subject, intro, draft, ready, change, notice, repository, task, checked, onSave, onCancel, children }: ChangeFormProps) {
+export function ChangeForm({ title, subject, intro, basis, ready, change, notice, repository, task, checked, onSave, onCancel, children }: ChangeFormProps) {
   const { t } = useTranslation();
-  const review = useReview(JSON.stringify(draft));
+  const review = useReview(basis);
   const form = useRef<HTMLFormElement>(null);
   const heading = useId();
   useEffect(() => {
-    form.current!.querySelector<HTMLElement>(review.open ? ".primary-button" : "input, textarea")!.focus();
+    // Not a button: an Enter key that is still held down would press it before anybody has read.
+    form.current!.querySelector<HTMLElement>(review.open ? "h4" : "input, textarea")!.focus();
   }, [review.open]);
   return (
     <form ref={form} className="settings-form handoff-form" aria-label={title} noValidate onSubmit={(event) => { event.preventDefault(); review.start(); }}>
@@ -45,7 +46,7 @@ export function ChangeForm({ title, subject, intro, draft, ready, change, notice
       {intro}
       {review.open ? (
         <section key="check" className="draft-review" aria-labelledby={heading}>
-          <h4 id={heading}>{t("handoffs.check")}</h4>
+          <h4 id={heading} tabIndex={-1}>{t("handoffs.check")}</h4>
           <dl>
             <dt>{t("operator.repository")}</dt><dd><bdi>{repository}</bdi></dd>
             <dt>{t("handoffs.checkedTask")}</dt><dd><bdi>{task}</bdi></dd>
@@ -95,17 +96,19 @@ export function CheckedContent({ text, commit }: ContentDraft) {
 
 /** What every change of an open handoff needs from its page. */
 export interface HandoffEditing {
-  /** The handoff that is shown, or the last one that was. */
+  /** The handoff that is shown. */
   handoff: Handoff;
   repositoryId: string;
   repository: string;
   /** Whether the page shows the newest version that it knows of, and no request runs. */
   current: boolean;
-  /** Whether the newest version is another one than when the form was opened. */
+  /** Whether the page shows another version than when the form was opened. */
   newer: boolean;
   onSaved: (answer: RecordedHandoff) => void;
   /** Reads the handoff again. */
-  onMoved: () => void;
+  onReread: () => void;
+  /** Called after a refusal that can mean that the person may no longer read the handoff. */
+  onLost: () => void;
   onCancel: () => void;
 }
 
@@ -113,7 +116,6 @@ interface EditFormProps extends HandoffEditing {
   title: string;
   intro: ReactNode;
   newerText: string;
-  draft: unknown[];
   ready: boolean;
   checked: ReactNode;
   send: (head: HandoffHead) => Promise<RecordedHandoff>;
@@ -121,15 +123,15 @@ interface EditFormProps extends HandoffEditing {
 }
 
 /** A change of the newest version that the person has seen. After a conflict they check it again. */
-export function EditForm({ handoff, repositoryId, repository, current, newer, onSaved, onMoved, onCancel, newerText, draft, ready, send, ...form }: EditFormProps) {
-  const change = useNoteChange();
+export function EditForm({ handoff, repositoryId, repository, current, newer, onSaved, onReread, onLost, onCancel, newerText, ready, send, ...form }: EditFormProps) {
+  const change = useNoteChange(onLost);
   const { stream, note_id, head_sequence } = handoff;
   return (
     <ChangeForm
       {...form} subject="handoff" change={change} repository={repository} task={handoff.untrusted_data.task}
-      draft={[stream, head_sequence, ...draft]} ready={ready && current}
+      basis={`${stream} ${head_sequence}`} ready={ready && current}
       notice={newer ? <Notice>{newerText}</Notice> : null}
-      onSave={() => void change.run(() => send({ repository_id: repositoryId, stream, note_id, expected_head: head_sequence }), onSaved, onMoved)}
+      onSave={() => void change.run(() => send({ repository_id: repositoryId, stream, note_id, expected_head: head_sequence }), onSaved, { onMoved: onReread })}
       onCancel={onCancel}
     />
   );

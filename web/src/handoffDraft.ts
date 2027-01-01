@@ -41,7 +41,10 @@ function instant(local: string): number {
   return Number.isNaN(at) ? Infinity : at;
 }
 
-/** Checks an interval in the past against the times that the hub answers for. */
+/**
+ * Checks an interval in the past against the times that the hub answers for. `latest` is when the
+ * handoff was read, so the browser's clock counts too if it is later. The hub decides.
+ */
 export function checkInterval({ from, until }: IntervalDraft, { earliest, latest }: { earliest: string; latest: string }): CheckedInterval {
   if (from === "") {
     return {};
@@ -51,7 +54,7 @@ export function checkInterval({ from, until }: IntervalDraft, { earliest, latest
   if (start < Date.parse(earliest)) {
     return { problem: "handoffs.startEarly" };
   }
-  if (Math.max(start, ...ends) > Date.parse(latest)) {
+  if (Math.max(start, ...ends) > Math.max(Date.parse(latest), Date.now())) {
     return { problem: "handoffs.future" };
   }
   if (ends.some((end) => end <= start)) {
