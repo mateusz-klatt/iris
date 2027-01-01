@@ -409,6 +409,63 @@ describe("the history of a handoff", () => {
     expect(asked.history).toEqual([{ repository_id: "rp_iris", note_id: "nt_42" }, { repository_id: "rp_iris", note_id: "nt_42", before: "cur_6" }]);
   });
 
+  // The hub drops old versions when the time that it answers for moves on. An older page then says a later start.
+  const later = "2026-12-03T00:00:00.000Z";
+
+  it("starts over at once, and reads the handoff again, when an older page shows that versions have gone", async () => {
+    const restart = held();
+    hub.history = async ({ before }) => {
+      if (before !== undefined) {
+        // The older page can be empty and still say the later start.
+        return { ...handoffHistory, earliest: later, versions: [] };
+      }
+      if (asked.history.length === 1) {
+        return { ...handoffHistory, versions: [entry(7), entry(6), entry(5)], next: "cur_5" };
+      }
+      await restart.waiting;
+      // Version 6 was recorded before the new start, and it is kept because it applies at that time.
+      return { ...handoffHistory, earliest: later, versions: [entry(7), entry(6, { recorded_at: "2026-12-01T09:00:00.000Z" })] };
+    };
+    hub.read = () => asked.read.length === 1 ? handoffDetail : { ...handoffDetail, earliest: later };
+    const { user } = openOne();
+    await user.click(await screen.findByRole("button", { name: "Show older" }));
+
+    // The versions from before go when the older page has come, not when the new first page has.
+    await waitFor(() => expect(asked.history).toHaveLength(3));
+    expect(screen.queryByText("Text 7")).toBeNull();
+    expect(screen.queryByText("Text 5")).toBeNull();
+    expect(said(history())).toHaveTextContent("Loading the history…");
+    expect(history().getByRole("heading", { name: "History" })).toHaveFocus();
+    restart.release();
+
+    expect(await screen.findByText("Text 6")).toBeVisible();
+    expect(history().getAllByRole("listitem").map((row) => row.firstElementChild!.textContent)).toEqual(["Version 7 · Entry", "Version 6 · Entry"]);
+    expect(said(history())).toHaveTextContent("The history is loaded.");
+    expect(history().getByRole("heading", { name: "History" })).toHaveFocus();
+    expect(asked.history.map(({ before }) => before)).toEqual([undefined, "cur_5", undefined]);
+    // The handoff above still said the old start, so it is read again. Its text stays meanwhile.
+    const handoff = screen.getByRole("region", { name: "Handoff" });
+    await waitFor(() => expect(handoff.querySelector(`time[datetime="${later}"]`)).not.toBeNull());
+    expect(asked.read).toHaveLength(2);
+    expect(one().getByText("The parser tests passed.")).toBeVisible();
+  });
+
+  it("shows nothing from before when that new reading fails for a while", async () => {
+    hub.history = ({ before }) => before !== undefined ? { ...handoffHistory, earliest: later, versions: [] }
+      : asked.history.length === 1 ? { ...handoffHistory, versions: [entry(7), entry(6)], next: "cur_6" }
+      : asked.history.length === 3 ? refusal(503, "temporarily_unavailable")
+      : { ...handoffHistory, earliest: later, versions: [entry(7)] };
+    const { user } = openOne();
+    await user.click(await screen.findByRole("button", { name: "Show older" }));
+    expect(await history().findByRole("alert")).toHaveTextContent("Iris can't show handoffs at the moment. Try again in a minute.");
+    expect(screen.queryByText("Text 7")).toBeNull();
+    expect(screen.queryByText("Text 6")).toBeNull();
+    await user.click(history().getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Text 7")).toBeVisible();
+    expect(screen.queryByText("Text 6")).toBeNull();
+    expect(asked.history.map(({ before }) => before)).toEqual([undefined, "cur_6", undefined, undefined]);
+  });
+
   it("can fail alone for a while, and be asked for again", async () => {
     hub.history = () => refusal(503, "temporarily_unavailable");
     const { user } = openOne();
@@ -454,6 +511,35 @@ describe("the history of a handoff", () => {
     expect(await screen.findByRole("button", { name: "Show older" })).toBeVisible();
     expect(one().getByText("The parser tests passed.")).toBeVisible();
     expect(asked.history.map(({ before }) => before)).toEqual([undefined, "cur_6", undefined]);
+  });
+
+  it("keeps the text away when the answer to a refresh comes after the history was refused", async () => {
+    const { user } = openOne();
+    await within(await screen.findByRole("region", { name: "History" })).findByText("The parser tests passed.");
+    const late = held();
+    hub.read = async () => { await late.waiting; return handoffDetail; };
+    hub.history = () => refusal(404, "not_found");
+    await user.click(one().getByRole("button", { name: "Refresh" }));
+    expect(await one().findByRole("alert")).toHaveTextContent("Iris doesn't know this handoff, or you may not read its repository.");
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+
+    // The read was on its way when the history was refused. Its answer shows nothing, and asks for no history.
+    late.release();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Handoff" })).toHaveAttribute("aria-busy", "false"));
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+    expect(one().getAllByRole("alert")).toHaveLength(1);
+    expect(asked.history).toHaveLength(2);
+
+    // The next attempt doesn't show that answer either while it waits for its own.
+    const next = held();
+    hub.read = async () => { await next.waiting; return handoffDetail; };
+    hub.history = () => handoffHistory;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(asked.read).toHaveLength(3));
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+    next.release();
+    expect(await one().findByText("The parser tests passed.")).toBeVisible();
+    expect(await screen.findByRole("region", { name: "History" })).toBeVisible();
   });
 
   it("leaves the handoff alone after a bad request, and starts over when it is asked again", async () => {
