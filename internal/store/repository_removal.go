@@ -51,7 +51,7 @@ func (t *transaction) removeRepositories(repositories set, actor string) (int64,
 		{"DELETE FROM RepositoryAlias WHERE repository_id IN (%s)", nil, false},
 		// Written now, so a restart before the last deletion changes neither the time nor the actor.
 		// Handoffs of a purge that hasn't finished have their entry already.
-		{`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) SELECT id,?,?,'retire' FROM ScopedNote
+		{`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) SELECT id,?,` + noteDeletionTimeSQL + `,'retire' FROM ScopedNote
  WHERE repository_id IN (%s) ON CONFLICT(note_id) DO NOTHING`, []any{actor, t.s.clock.Now().UnixMilli()}, false},
 		// Nobody can use the repository from now on, so its settings mean nothing. With the defaults in their
 		// place, finishNoteRetirement sees whether somebody has changed one since.

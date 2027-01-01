@@ -190,6 +190,12 @@ func (t *transaction) previewNoteDeletion(a noteAccess, noteID string) (map[stri
 		"note_id": head.id, "head_sequence": head.sequence}, nil
 }
 
+// Expiry never uses a time before the committed day. Give new deletion
+// records the same lower bound, or a clock rollback can make them expire
+// on their first sweep. The writer supplies wall time. This also works on
+// a stopped hub and never observes or commits a new policy day.
+const noteDeletionTimeSQL = `max(?, (SELECT committed_day_ms FROM NotePolicy WHERE id=1))`
+
 // Delete directly by stable ID after an authorized confirmation. The audit
 // entry carries no key, content, source or author display string.
 func (t *transaction) deleteNote(o noteOwner, m noteMutation, actor string, nowMS int64) (string, error) {
@@ -206,7 +212,8 @@ func (t *transaction) deleteNote(o noteOwner, m noteMutation, actor string, nowM
 	if h.sequence != m.expectedHead {
 		return "", h.conflict()
 	}
-	if _, err := t.execQuiet("INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) VALUES(?,?,?,'delete')", h.id, actor, nowMS); err != nil {
+	if _, err := t.execQuiet(`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action)
+ VALUES(?,?,`+noteDeletionTimeSQL+`,'delete')`, h.id, actor, nowMS); err != nil {
 		return "", err
 	}
 	if _, err := t.execQuiet("DELETE FROM ScopedNote WHERE id=?", h.id); err != nil {

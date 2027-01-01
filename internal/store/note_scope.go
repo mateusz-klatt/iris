@@ -122,7 +122,7 @@ func (o noteOwner) scopeSQL() (table, column string) {
 func (t *transaction) beginNotePurge(o noteOwner, actor string) error {
 	table, column := o.scopeSQL()
 	if _, err := t.execQuiet(`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action)
- SELECT id,?,?,'purge' FROM ScopedNote WHERE `+column+`=?`, actor, t.s.clock.Now().UnixMilli(), o.id); err != nil {
+ SELECT id,?,`+noteDeletionTimeSQL+`,'purge' FROM ScopedNote WHERE `+column+`=?`, actor, t.s.clock.Now().UnixMilli(), o.id); err != nil {
 		return err
 	}
 	_, err := t.execQuiet("UPDATE "+table+" SET pending='purge',isolated=0,generation=? WHERE "+column+"=?", id(""), o.id)

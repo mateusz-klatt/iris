@@ -293,7 +293,7 @@ func (t *transaction) applyStoppedNoteReopen(opening []stoppedNoteScopeRow, disc
 	for _, row := range opening {
 		table, owner := row.columns()
 		if discard {
-			if _, err := t.execQuiet(`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) SELECT id,?,?,'purge'
+			if _, err := t.execQuiet(`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) SELECT id,?,`+noteDeletionTimeSQL+`,'purge'
  FROM ScopedNote WHERE `+owner+`=?`, noteActorOwner, time.Now().UnixMilli(), row.ID); err != nil {
 				return err
 			}

@@ -44,7 +44,7 @@ func fixtureDeletion(t *testing.T, s *Store, o noteOwner, m noteMutation) (strin
 	var gen string
 	err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		var err error
-		gen, err = tx.deleteNote(o, m, "a", 20)
+		gen, err = tx.deleteNote(o, m, "a", s.clock.Now().UnixMilli())
 		return err
 	})
 	return gen, err
@@ -84,7 +84,7 @@ func TestNoteMutationGenerationAndDeletion(t *testing.T) {
 			t.Fatalf("generation not rotated on delete: %v", err)
 		}
 		if count(t, s, "SELECT count(*) FROM NoteRevision WHERE note_id=?", saved.head.id) != 0 ||
-			count(t, s, "SELECT count(*) FROM NoteDeletion WHERE note_id=? AND actor_id='a' AND deleted_ms=20 AND action='delete'", saved.head.id) != 1 {
+			count(t, s, "SELECT count(*) FROM NoteDeletion WHERE note_id=? AND actor_id='a' AND deleted_ms=? AND action='delete'", saved.head.id, s.clock.Now().UnixMilli()) != 1 {
 			t.Fatal("delete left a revision or lost the audit entry")
 		}
 		_, err = fixtureSave(t, s, o, create, new("delayed"))
