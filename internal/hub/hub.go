@@ -71,6 +71,9 @@ type Hub struct {
 	// connectorAccess lets an operator's connector inspect console accounts and change other
 	// accounts' access (iris serve --connector-access, ADR 053).
 	connectorAccess bool
+	// Handoff reads and updates are separate deployment opt-ins.
+	connectorHandoffs       bool
+	connectorHandoffUpdates bool
 	// connectorSelfRegister lets a signed-in person register a client of their own in the console
 	// (iris serve --connector-self-register).
 	connectorSelfRegister bool
