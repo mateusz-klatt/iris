@@ -132,11 +132,12 @@ func (t *transaction) noteAccess(c noteCaller, operation string, r NoteRequest) 
 	// Look up just this grant. Excluding every outside alias also excludes
 	// the shared resources record (ADR 056) and the host's own outside context,
 	// where ordinary machine operations would otherwise allow a member to write.
+	// A repository that has ended is unknown here too, as everywhere else.
 	var mode string
 	var read, update bool
 	err = t.row(`SELECT COALESCE(g.mode,''),n.mcp_read,n.mcp_update,n.sharing_review
  FROM RepositoryNoteScope n LEFT JOIN ConsoleRepositoryAccess g ON g.repository_id=n.repository_id AND g.account_id=?
- WHERE n.repository_id=?
+ WHERE n.repository_id=? AND n.pending<>'retire'
  AND NOT EXISTS(SELECT 1 FROM RepositoryAlias o WHERE o.repository_id=n.repository_id AND o.alias GLOB 'outside:*')`,
 		accountID, a.owner.id).Scan(&mode, &read, &update, &a.sharingReview)
 	if err != nil {
