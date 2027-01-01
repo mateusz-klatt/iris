@@ -41,6 +41,7 @@ func TestServeConnectorPlaywright(t *testing.T) {
 	}
 	h.EnableConnectorSend()
 	h.EnableConnectorPeople()
+	h.EnableConnectorHandoffs(true)
 	h.EnableConnectorSelfRegister()
 	if err := h.EnableConnectors(); err != nil {
 		t.Fatal(err)

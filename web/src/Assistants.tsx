@@ -12,6 +12,8 @@ const scopeKeys: Record<string, string> = {
   "iris.mark_read": "connect.scopeMarkRead",
   "iris.operate": "connect.scopeOperate",
   "iris.access": "connect.scopeAccess",
+  "iris.handoffs.read": "connect.scopeHandoffsRead",
+  "iris.handoffs.update": "connect.scopeHandoffsUpdate",
   offline_access: "connect.scopeOffline",
 };
 

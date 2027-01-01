@@ -92,6 +92,46 @@ func (w *writerSummaries) acquired(ctx context.Context, timing SlowWrite, finish
 	}
 }
 
+// ShellReadCount is how many reconciles the read path ended with one outcome:
+// "hit", or the reason that sent the call to the writer. The names are fixed.
+type ShellReadCount struct {
+	Outcome string
+	Count   int64
+}
+
+// The lock protects only counters, as in writerSummaries.
+type shellReadCounts struct {
+	mu     sync.Mutex
+	counts [len(shellReadNames)]int64
+}
+
+func (c *shellReadCounts) add(outcome shellReadOutcome) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.counts[outcome]++
+}
+
+// DrainShellReads starts a new interval and returns every outcome of the
+// previous one in a fixed order, or nothing if the read path was not asked.
+func (s *Store) DrainShellReads() []ShellReadCount {
+	c := &s.shellReads
+	c.mu.Lock()
+	counts := c.counts
+	c.counts = [len(shellReadNames)]int64{}
+	c.mu.Unlock()
+
+	var total int64
+	result := make([]ShellReadCount, len(counts))
+	for i, count := range counts {
+		total += count
+		result[i] = ShellReadCount{Outcome: shellReadNames[i], Count: count}
+	}
+	if total == 0 {
+		return nil
+	}
+	return result
+}
+
 // DrainWriterSummaries starts a new interval and returns only the previous
 // interval's nonempty groups. A write in progress belongs to a later interval.
 func (s *Store) DrainWriterSummaries() []WriterSummary {

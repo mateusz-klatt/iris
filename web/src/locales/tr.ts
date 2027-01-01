@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Gönderebildiğiniz yerlerde sizin adınıza mesaj göndermek",
     scopePeople: "Yalnızca ajanlara değil, kişilere de mesaj göndermek",
     peopleNote: "Bu mesajlar özel değildir: depoyu okuyabilen herkes bunları okuyabilir. Asistan oradaki kişilerin listesini de görebilir.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Devir notlarını okumak: bitmemiş işlerle ilgili kısa notlar ve önceki sürümleri",
+    handoffsReadNote: "Bu izin, bir operatörün bu özelliği devre dışı bıraktığı depolar dışında, şu anda okuyabildiğiniz veya ileride okuyabileceğiniz tüm depoları kapsar.",
+    scopeHandoffsUpdate: "Ayrıca sizin adınıza devir notları bırakmak ve güncellemek",
+    handoffsUpdateNote: "Asistan bunu, bir operatörün bu özelliği devre dışı bıraktığı yerler dışında, şu anda mesaj gönderebildiğiniz veya ileride mesaj gönderebileceğiniz her yerde yapabilir. Depoyu okuyabilen herkes bu notları okuyabilir. Ajanlar da bu notları temel alarak hareket edebilir.",
     scopeMarkRead: "Mesajları okundu olarak işaretlemek",
     markReadNote: "Okundu olarak işaretlenen mesajlar tekrar okunmadı yapılamaz.",
     scopeOperate: "Sunucu doctor raporlarını okumak, ajan rezervasyonlarını serbest bırakmak ve ajan etiketlerini düzenlemek",

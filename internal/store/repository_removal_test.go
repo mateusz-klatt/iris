@@ -304,8 +304,11 @@ func TestAnEndedProjectTakesNoNewSession(t *testing.T) {
 // The end of a project must not touch any other one, whatever the maintenance passes to it. What an older
 // hub has added to an ended one stays too, and an account with access to it isn't signed out again.
 func TestOnlyAnEndedProjectWithoutHandoffsLosesItsRow(t *testing.T) {
-	const retire = "UPDATE RepositoryNoteScope SET pending='retire' WHERE repository_id='r'; "
+	// What the end of a project with handoffs leaves of it.
+	const retire = "UPDATE RepositoryNoteScope SET pending='retire',mcp_read=0,mcp_update=0,sharing_review=1 WHERE repository_id='r'; "
+	const unchanged = "it has ended"
 	for name, setup := range map[string]string{
+		unchanged:                        retire,
 		"it hasn't ended":                "",
 		"its purge has ended":            "UPDATE RepositoryNoteScope SET pending='purge' WHERE repository_id='r'",
 		"an older hub used it":           retire + "INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES('p','p','r','operator','human','',1)",
@@ -318,10 +321,17 @@ func TestOnlyAnEndedProjectWithoutHandoffsLosesItsRow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, _ := mutationFixture(t)
 			issueTestSession(t, s, newSessionAccount(t, s, "person", "member"), 1)
-			retentionWrite(t, s, setup)
+			// A registration writes this policy. The column's default is another one, which would keep every row.
+			retentionWrite(t, s, "UPDATE Repository SET case_policy='folded'; "+setup)
 			before := databaseState(t, s)
 			for _, repo := range []string{"r", "rp_unknown"} {
 				deleteHandoff(t, s, repo)
+			}
+			if name == unchanged {
+				if rowCount(t, s, "SELECT COUNT(*) FROM Repository WHERE id='r'") != 0 {
+					t.Fatal("the row of an ended project is left")
+				}
+				return
 			}
 			if databaseState(t, s) != before {
 				t.Fatal("the project changed")

@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "내가 보낼 수 있는 곳에 나로서 메시지 보내기",
     scopePeople: "에이전트뿐 아니라 사람에게도 메시지 보내기",
     peopleNote: "이 메시지는 비공개가 아닙니다. 저장소를 읽을 수 있는 사람은 누구나 읽을 수 있습니다. 어시스턴트는 그곳의 사람 목록도 볼 수 있습니다.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "인수인계 메모 읽기: 끝나지 않은 작업에 대한 짧은 메모와 그 이전 버전",
+    handoffsReadNote: "운영자가 해당 저장소에서 끄지 않은 한, 내가 지금 또는 나중에 읽을 수 있는 모든 저장소에 적용됩니다.",
+    scopeHandoffsUpdate: "내 이름으로 인수인계 메모도 남기고 업데이트하기",
+    handoffsUpdateNote: "운영자가 이 기능을 꺼 둔 저장소를 제외하고는 내가 지금 또는 나중에 메시지를 보낼 수 있는 곳이면 어디서나 할 수 있습니다. 저장소를 읽을 수 있는 사람은 누구나 이 메모를 읽을 수 있으며, 에이전트가 이 메모에 의존할 수도 있습니다.",
     scopeMarkRead: "메시지를 읽음으로 표시",
     markReadNote: "읽음으로 표시한 메시지는 다시 읽지 않음으로 되돌릴 수 없습니다.",
     scopeOperate: "호스트 doctor 보고서 읽기, 에이전트 점유 해제 및 에이전트 레이블 편집",

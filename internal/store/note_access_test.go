@@ -194,10 +194,11 @@ func TestNoteAccessSharingAndClosure(t *testing.T) {
 	denyNoteAccess(t, s, browser, "handoffs/read", project, "not_found", "")
 }
 
-// The existing consent flow cannot issue handoff scopes. Seed effective
-// scopes directly to exercise resolution of a future grant.
+// Seed scope combinations directly to exercise the store's current-grant checks,
+// including combinations the normal consent flow rejects.
 func setNoteAccessScopes(t *testing.T, f *connectorFixture, p Principal, scopes string) {
 	t.Helper()
+	f.s.EnableConnectorHandoffs(true)
 	if _, err := f.s.db.Exec("UPDATE ConnectorGrant SET access_scopes=? WHERE access_digest=?", scopes, p.CredentialDigest); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestNoteAccessConnector(t *testing.T) {
 	if err := s.db.QueryRow("SELECT id FROM ConnectorGrant WHERE access_digest=?", p.CredentialDigest).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
-	if !a.canRecord || a.canManage || a.rateKey != "grant:"+grant || a.author != (noteAuthor{kind: "assistant", id: f.account.ID, display: f.account.DisplayName, connector: f.client.Name}) {
+	if !a.canRecord || a.canManage || a.rateKey != "grant:"+grant || a.author != (noteAuthor{kind: "assistant", id: f.account.ID, display: f.account.Username, connector: f.client.Name}) {
 		t.Fatal("wrong granting account, client or quota", a)
 	}
 	grantNamed(t, s, f.account, f.repo, "ro")

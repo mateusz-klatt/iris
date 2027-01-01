@@ -319,6 +319,10 @@ session file fix. [ADR 042](adr/042-unified-grok-build-cursor-cli.md#amendment-2
   native speaker has reviewed them.
 - **The connected assistants card's strings.** Claude translated the 12 `assistants` strings into
   all 44 locales. Each locale file says so above the block, until a native speaker has reviewed them.
+- **The handoff strings of the consent page.** Claude translated the four `connect` strings about
+  handoffs into all 44 locales. gpt-6.2-astra reviewed them, and its findings in 29 locales are
+  settled, some in other words than it proposed. It couldn't judge `ga`, `hy`, `is`, `my-MM` and
+  `sq` well. Each locale file says above them that no native speaker has reviewed them.
 - **The access editor's strings.** gpt-6-astra reviewed the 15 `access` strings in all 44 catalogs at
   `313dab9`, and its 24 corrections of meaning or terminology in 10 locales are applied. The Armenian
   `access.saved` does not say which account must sign in again, and no verified wording was available,

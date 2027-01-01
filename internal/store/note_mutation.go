@@ -44,6 +44,19 @@ func noteTooLarge(limit string, n int) error {
 // Recheck the scope before any object lookup. These gates also apply to
 // deletion even when ordinary edits are turned off or the day is stalled.
 func (t *transaction) noteMutationScope(o noteOwner, stream string) (string, error) {
+	generation, err := t.noteScopeGeneration(o, false)
+	if err != nil {
+		return "", err
+	}
+	if stream != t.s.stream {
+		return "", fail("stale_stream", "hub stream changed")
+	}
+	return generation, nil
+}
+
+// Only an authorized whole-scope purge can pass isolation. A pending
+// drain excludes even a repeat confirmation, including after a restore.
+func (t *transaction) noteScopeGeneration(o noteOwner, purge bool) (string, error) {
 	q := "SELECT generation,isolated,pending FROM RepositoryNoteScope WHERE repository_id=?"
 	if o.preferences {
 		q = "SELECT generation,isolated,pending FROM AccountNoteScope WHERE account_id=?"
@@ -53,7 +66,7 @@ func (t *transaction) noteMutationScope(o noteOwner, stream string) (string, err
 	if err := t.row(q, o.id).Scan(&generation, &isolated, &pending); err != nil {
 		return "", missing(err, "note scope not found")
 	}
-	if isolated || pending != "" {
+	if pending != "" || isolated && !purge {
 		reason := pending
 		switch pending {
 		case "retire":
@@ -62,9 +75,6 @@ func (t *transaction) noteMutationScope(o noteOwner, stream string) (string, err
 			reason = "isolated"
 		}
 		return "", &Error{"scope_closed", "note scope is closed", map[string]any{"reason": reason}}
-	}
-	if stream != t.s.stream {
-		return "", fail("stale_stream", "hub stream changed")
 	}
 	return generation, nil
 }
@@ -167,6 +177,17 @@ func (t *transaction) saveNote(o noteOwner, m noteMutation, w noteWindow, edit n
 		return noteResult{}, err
 	}
 	return result, nil
+}
+
+// previewNoteDeletion returns what a deletion has to name. It works also while
+// notes are turned off, so it shows neither the note's name nor its text.
+func (t *transaction) previewNoteDeletion(a noteAccess, noteID string) (map[string]any, error) {
+	head, err := t.scopedNoteHead(a.owner, noteID, "")
+	if err != nil {
+		return nil, missing(err, "note not found")
+	}
+	return map[string]any{"stream": t.s.stream, "creation_generation": a.generation,
+		"note_id": head.id, "head_sequence": head.sequence}, nil
 }
 
 // Delete directly by stable ID after an authorized confirmation. The audit
