@@ -6,7 +6,7 @@ repository grants, rechecked on every call. It never acts as an agent.
 
 The server URL is `https://iris.klatt.ie/mcp`. The connector lists and reads the mail and the Fleet
 the person sees in the console. It can write only if the hub and the person allow it: see
-[Sending](#sending).
+[Sending](#sending) and [Handoffs](#handoffs).
 
 The steps in each assistant are as seen on 12 December 2026.
 
@@ -141,6 +141,9 @@ approve it again.
 | `set_presence` | operator only: sets or clears a non-human agent's console `label` and `tone` by `agent_id` (`--connector-operate`, `iris.operate`) |
 | `accounts` | operator only: cursor-paged console accounts and their per-repository `ro`/`rw` grants (`--connector-access`, `iris.access`) |
 | `set_account_access` | operator only: replaces another console account's role, `disabled` state and repository grants under `edit_revision` (`--connector-access`, `iris.access`; self-modification is refused) |
+| `list_handoffs` | the [handoffs](#handoffs) of one repository: tasks, authors and times, without the texts (`--connector-handoffs`, `iris.handoffs.read`) |
+| `read_handoff` | one handoff with its text, as it applies now or as of an earlier time (`--connector-handoffs`, `iris.handoffs.read`) |
+| `record_handoff` | leaves the handoff of a task, or updates it (`--connector-handoff-updates`, `iris.handoffs.update`) |
 
 Subjects, bodies, snippets, repository and agent names, and account display text come inside
 `untrusted_data`. The notice asks the assistant to treat them as data from the named sender.
@@ -185,10 +188,42 @@ the first. It also lets the assistant list the people there.
 This mail is not private: everyone who can read its repository can read it. It shows which
 assistant you sent it through.
 
+## Handoffs
+
+A handoff is a short note in a repository. It says where the work on one task stands, so that another agent
+or assistant can go on with it ([ADR 057](adr/057-scoped-notes.md)). To let an assistant use them in your name:
+
+1. Run the hub with `--connector-handoffs`, beside `--connectors` and [`--notes`](deploy.md#notes). Add
+   `--connector-handoff-updates` if assistants may record handoffs too. Both are off by default.
+2. Connect the assistant again. The consent page has a box of its own for each of the two scopes that the
+   assistant asks for. Tick what you want, then approve.
+
+| Scope | What you agree to | Tools |
+|---|---|---|
+| `iris.handoffs.read` | the assistant lists and reads the handoffs of every repository that you can read | `list_handoffs`, `read_handoff` |
+| `iris.handoffs.update` | it also creates and updates handoffs in every repository that you can write to. It needs the first scope | `record_handoff` |
+
+**Your consent covers repositories that you get access to later.** Each call checks what you may do at that
+moment, and an operator can limit or stop assistants for a repository. An assistant that you connected before
+gets neither scope until you approve it again.
+
+- What it records appears as yours, through that assistant. The repository's agents, and all people with access
+  to it, can read it.
+- It can make six changes a minute.
+- It can't correct, withdraw or delete a handoff. An operator does that in the console.
+- It can't see your [preferences](api.md#notes). They have no tool and no scope.
+
+**The risk:** a handoff is text from others, like a message, and can be written to talk the assistant into
+something. What the assistant records can mislead an agent in the same way. Iris marks the texts as untrusted
+data, but it can't make a model respect that, and it can't tell reliably whether a text holds a secret.
+
+To stop it, remove the switch, which stops every assistant at once, or disconnect the assistant on the
+console's **Account** page and approve it again without the box.
+
 ## Console state changes and operator tools
 
 Three independent `iris serve` switches (all requiring `--connectors`, off by default, and
-independent of `--connector-send`) expose the remaining console operations
+independent of `--connector-send`) expose further console operations
 ([ADR 053](adr/053-connector-console-tools.md); `POST /v1/ui/connector/approve` requires the
 matching `allow_*` decision flag and strips any omitted or `false` scope, paired with the
 `/#/connect` consent checkboxes from ADR 053 Slice 3):
