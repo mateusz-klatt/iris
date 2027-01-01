@@ -549,23 +549,77 @@ it("omits ADR 053 allow flags when an operator leaves those boxes unticked", asy
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false }]);
 });
 
-it("sends only the request token when denying even after ticking ADR 046 and ADR 053 scopes", async () => {
+it("sends only the request token when denying, even after every box was ticked", async () => {
   const user = userEvent.setup();
   const decisions: { action: unknown; body: unknown }[] = [];
   consentHandlers(decisions);
   server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({
     ...consent,
-    scopes: ["iris.read", "iris.send", "iris.people", "iris.mark_read", "iris.operate", "iris.access", "offline_access"],
+    scopes: ["iris.read", "iris.send", "iris.people", "iris.mark_read", "iris.operate", "iris.access", "iris.handoffs.read", "iris.handoffs.update", "offline_access"],
   })));
   render(<App connect={() => () => {}} />);
   await user.click(await screen.findByRole("checkbox", { name: "Send messages as you where you can send" }));
-  await user.click(screen.getByRole("checkbox", { name: "Also send messages to people, not only to agents" }));
-  await user.click(screen.getByRole("checkbox", { name: "Mark messages as read" }));
-  await user.click(screen.getByRole("checkbox", { name: "Read host doctor reports, release agent claims and edit agent labels" }));
-  await user.click(screen.getByRole("checkbox", { name: "View console accounts and change other accounts’ roles and repository access" }));
+  // A box that needs another one stands below it, so this order can tick them all.
+  for (const box of screen.getAllByRole("checkbox").slice(1)) await user.click(box);
+  for (const box of screen.getAllByRole("checkbox")) expect(box).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Deny" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(deniedCallback));
   expect(decisions).toEqual([{ action: "deny", body: { request }, csrf: operatorSession.csrf }]);
+});
+
+it("lets a member give handoffs, and updates only beside reading", async () => {
+  const user = userEvent.setup();
+  const decisions: { body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(
+    http.get("*/v1/ui/session", () => HttpResponse.json({ ...operatorSession, account: { ...operatorSession.account, role: "member" } })),
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.handoffs.read", "iris.handoffs.update", "offline_access"] })),
+  );
+  render(<App connect={() => () => {}} />);
+  const read = await screen.findByRole("checkbox", { name: "Read handoffs: short notes about unfinished work, with their earlier versions" });
+  const update = screen.getByRole("checkbox", { name: "Also leave and update handoffs in your name" });
+  const notice = screen.getByRole("status");
+  expect(read).not.toBeChecked();
+  expect(update).not.toBeChecked();
+  expect(update).toBeDisabled();
+  // The grant goes on after this page, so each box says that it covers repositories of the future.
+  expect(read).toHaveAccessibleDescription("This covers every repository you can read, now or later, unless an operator has turned it off there.");
+  expect(update).toHaveAccessibleDescription("It can do this wherever you can send messages, now or later. Everyone who can read the repository can read these notes, and agents may rely on them.");
+  // The boxes say what the scopes mean, so the bare names stay off the page.
+  expect(screen.queryByText(/iris\.handoffs/)).toBeNull();
+  expect(notice).toHaveTextContent(unticked);
+  await user.click(read);
+  expect(update).toBeEnabled();
+  expect(update).not.toBeChecked();
+  expect(notice).toHaveTextContent(unticked);
+  await user.click(update);
+  expect(notice).toBeEmptyDOMElement();
+  // Without reading there is no update either, whatever its box said before.
+  await user.click(read);
+  expect(update).not.toBeChecked();
+  expect(update).toBeDisabled();
+  expect(notice).toHaveTextContent(unticked);
+  await user.click(read);
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false, allow_handoffs_read: true, allow_handoffs_update: true }]);
+});
+
+it.each([
+  ["reading alone", 1, { allow_handoffs_read: true }],
+  // A hub from before handoffs refuses a field that it does not know.
+  ["neither", 0, {}],
+])("sends the person's own choice about handoffs when they approve: %s", async (_, ticks, flags) => {
+  const user = userEvent.setup();
+  const decisions: { body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.handoffs.read", "iris.handoffs.update"] })));
+  render(<App connect={() => () => {}} />);
+  const boxes = await screen.findAllByRole("checkbox");
+  for (const box of boxes.slice(0, ticks)) await user.click(box);
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false, ...flags }]);
 });
 
 it("hides operator-only ADR 053 scopes from a member while keeping iris.mark_read selectable", async () => {

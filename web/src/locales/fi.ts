@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Lähettää viestejä puolestasi, missä sinä voit lähettää",
     scopePeople: "Lähettää viestejä myös ihmisille, ei vain agenteille",
     peopleNote: "Nämä viestit eivät ole yksityisiä: kaikki, jotka voivat lukea tietovarastoa, voivat lukea ne. Avustaja voi myös nähdä luettelon sen ihmisistä.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Lukea luovutusmuistiinpanoja: lyhyitä muistiinpanoja keskeneräisestä työstä, myös niiden aiempia versioita",
+    handoffsReadNote: "Tämä koskee kaikkia tietovarastoja, joita voit lukea nyt tai myöhemmin, ellei operaattori ole poistanut sitä käytöstä siellä.",
+    scopeHandoffsUpdate: "Myös jättää ja päivittää luovutusmuistiinpanoja puolestasi",
+    handoffsUpdateNote: "Se voi tehdä näin kaikkialla, missä voit lähettää viestejä nyt tai myöhemmin. Kaikki, jotka voivat lukea tietovarastoa, voivat lukea nämä muistiinpanot, ja agentit saattavat luottaa niihin.",
     scopeMarkRead: "Merkitä viestejä luetuiksi",
     markReadNote: "Luetuiksi merkittyjä viestejä ei voi merkitä takaisin lukemattomiksi.",
     scopeOperate: "Lukea koneiden doctor-raportteja, vapauttaa agenttien varauksia ja muokata agenttien tunnisteita",

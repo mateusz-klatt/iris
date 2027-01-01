@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "あなたが送信できる場所で、あなたとしてメッセージを送る",
     scopePeople: "エージェントだけでなく、人にもメッセージを送る",
     peopleNote: "これらのメッセージは非公開ではありません。リポジトリを読める人は誰でも読めます。アシスタントはそこにいる人の一覧も見られます。",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "引き継ぎメモを読む：未完了の作業についての短いメモと、その以前の版",
+    handoffsReadNote: "オペレーターがそのリポジトリで無効にしていないかぎり、あなたが今または今後読めるすべてのリポジトリが対象です。",
+    scopeHandoffsUpdate: "あなたの名前で引き継ぎメモを残したり、更新したりもする",
+    handoffsUpdateNote: "あなたが今または今後メッセージを送れる場所なら、どこでも行えます。リポジトリを読める人は誰でもこれらのメモを読めます。エージェントがその内容を当てにすることもあります。",
     scopeMarkRead: "メッセージを既読にする",
     markReadNote: "既読にしたメッセージを未読に戻すことはできません。",
     scopeOperate: "ホストの doctor レポートを閲覧し、エージェントの占有を解除してラベルを編集する",

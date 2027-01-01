@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Siųsti žinutes jūsų vardu ten, kur galite siųsti",
     scopePeople: "Siųsti žinutes ir žmonėms, ne tik agentams",
     peopleNote: "Šios žinutės nėra privačios: jas gali skaityti visi, kas gali skaityti saugyklą. Asistentas taip pat gali matyti ten esančių žmonių sąrašą.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Skaityti darbo perdavimo pastabas: trumpas pastabas apie nebaigtą darbą su ankstesnėmis jų versijomis",
+    handoffsReadNote: "Tai galioja visoms saugykloms, kurias galite skaityti dabar ar vėliau, nebent operatorius ten tai išjungė.",
+    scopeHandoffsUpdate: "Taip pat jūsų vardu palikti ir atnaujinti darbo perdavimo pastabas",
+    handoffsUpdateNote: "Asistentas tai gali daryti visur, kur galite siųsti žinutes dabar ar vėliau. Šias pastabas gali skaityti visi, kas gali skaityti saugyklą, o agentai gali jomis remtis.",
     scopeMarkRead: "Žymėti žinutes kaip perskaitytas",
     markReadNote: "Perskaitytomis pažymėtų žinučių negalima vėl pažymėti kaip neperskaitytų.",
     scopeOperate: "Skaityti kompiuterių doctor ataskaitas, atlaisvinti agentų rezervacijas ir redaguoti agentų etiketes",

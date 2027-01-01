@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Wysyłać wiadomości w Twoim imieniu tam, gdzie możesz wysyłać",
     scopePeople: "Wysyłać wiadomości także do ludzi, nie tylko do agentów",
     peopleNote: "Te wiadomości nie są prywatne: może je przeczytać każdy, kto może czytać repozytorium. Asystent może też zobaczyć listę osób, które mają do niego dostęp.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Czytać notatki przekazania pracy: krótkie informacje o niedokończonych zadaniach, razem z ich wcześniejszymi wersjami",
+    handoffsReadNote: "Dotyczy to każdego repozytorium, które możesz czytać teraz lub później, chyba że operator to w nim wyłączył.",
+    scopeHandoffsUpdate: "Także zostawiać i aktualizować notatki przekazania pracy w Twoim imieniu",
+    handoffsUpdateNote: "Może to robić wszędzie tam, gdzie już teraz możesz wysyłać wiadomości lub będziesz mieć taką możliwość w przyszłości. Te notatki może przeczytać każdy, kto może czytać repozytorium. Możliwe, że agenci będą się opierać na ich treści.",
     scopeMarkRead: "Oznaczać wiadomości jako przeczytane",
     markReadNote: "Wiadomości oznaczonych jako przeczytane nie można oznaczyć z powrotem jako nieprzeczytanych.",
     scopeOperate: "Czytać raporty doctor hostów, zwalniać rezerwacje agentów i edytować etykiety agentów",

@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Slati poruke u vaše ime gdje vi možete slati",
     scopePeople: "Slati poruke i ljudima, ne samo agentima",
     peopleNote: "Ove poruke nisu privatne: može ih čitati svako ko može čitati repozitorij. Asistent može vidjeti i popis ljudi u njemu.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Čitati bilješke za primopredaju posla: kratke bilješke o nedovršenom poslu, s ranijim verzijama",
+    handoffsReadNote: "To važi za svaki repozitorij koji možete čitati, sada ili kasnije, osim ako je operator to tamo isključio.",
+    scopeHandoffsUpdate: "Također ostavljati i ažurirati bilješke za primopredaju posla u vaše ime",
+    handoffsUpdateNote: "To može svugdje gdje vi možete slati poruke, sada ili kasnije. Ove bilješke može čitati svako ko može čitati repozitorij, a moguće je da će se agenti na njih oslanjati.",
     scopeMarkRead: "Označavati poruke kao pročitane",
     markReadNote: "Poruke označene kao pročitane ne mogu se vratiti na nepročitane.",
     scopeOperate: "Čitati izvještaje dijagnostike računara, oslobađati rezervacije agenata i uređivati oznake agenata",

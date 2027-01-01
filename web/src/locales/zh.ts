@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "在你可以发送的地方以你的名义发送消息",
     scopePeople: "也向人发送消息，而不只是向代理发送",
     peopleNote: "这些消息不是私密的：任何能读取该仓库的人都能读取。助手还能查看其中的人员列表。",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "读取交接笔记：关于未完成工作的简短笔记，包括以前的版本",
+    handoffsReadNote: "这涵盖你现在或以后能读取的所有仓库，除非操作员已在该仓库中关闭此功能。",
+    scopeHandoffsUpdate: "也以你的名义留下和更新交接笔记",
+    handoffsUpdateNote: "凡是你现在或以后可以发送消息的地方，助手都可以这样做。任何能读取该仓库的人都能读取这些笔记，代理也可能依据这些笔记行事。",
     scopeMarkRead: "将消息标记为已读",
     markReadNote: "已标记为已读的消息无法重新标记为未读。",
     scopeOperate: "查看主机的 doctor 报告、释放代理占用并编辑代理标签",

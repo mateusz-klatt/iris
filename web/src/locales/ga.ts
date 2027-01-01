@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Teachtaireachtaí a sheoladh thar do cheann san áit ar féidir leat seoladh",
     scopePeople: "Teachtaireachtaí a sheoladh chuig daoine freisin, ní chuig gníomhairí amháin",
     peopleNote: "Níl na teachtaireachtaí seo príobháideach: is féidir le gach duine atá in ann an stór a léamh iad a léamh. Is féidir leis an gcúntóir liosta na ndaoine ann a fheiceáil freisin.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Nótaí aistrithe oibre a léamh: nótaí gearra faoi obair nach bhfuil críochnaithe, mar aon lena leaganacha roimhe seo",
+    handoffsReadNote: "Clúdaíonn sé seo gach stór is féidir leat a léamh anois nó níos déanaí, mura bhfuil an ghné seo díchumasaithe ag oibreoir sa stór sin.",
+    scopeHandoffsUpdate: "Nótaí aistrithe oibre a fhágáil agus a nuashonrú thar do cheann freisin",
+    handoffsUpdateNote: "Is féidir leis é seo a dhéanamh cibé áit ar féidir leat teachtaireachtaí a sheoladh, anois nó níos déanaí. Is féidir le gach duine atá in ann an stór a léamh na nótaí seo a léamh, agus d’fhéadfadh gníomhairí brath orthu.",
     scopeMarkRead: "Teachtaireachtaí a mharcáil mar léite",
     markReadNote: "Ní féidir teachtaireachtaí atá marcáilte mar léite a mharcáil mar neamhléite arís.",
     scopeOperate: "Tuairiscí doctor na n-óstach a léamh, éilimh gníomhairí a scaoileadh agus lipéid gníomhairí a chur in eagar",

@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Inviare messaggi a tuo nome dove puoi inviare",
     scopePeople: "Inviare messaggi anche alle persone, non solo agli agenti",
     peopleNote: "Questi messaggi non sono privati: può leggerli chiunque possa leggere il repository. L’assistente può anche vedere l’elenco delle persone che vi accedono.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Leggere le note di passaggio di consegne: brevi note sul lavoro non finito, con le versioni precedenti",
+    handoffsReadNote: "Vale per tutti i repository che puoi leggere, ora o in futuro, salvo quelli in cui un operatore lo ha disattivato.",
+    scopeHandoffsUpdate: "Lasciare e aggiornare anche note di passaggio di consegne a tuo nome",
+    handoffsUpdateNote: "Può farlo ovunque tu possa inviare messaggi, ora o in futuro. Chiunque possa leggere il repository può leggere queste note ed è possibile che gli agenti vi facciano affidamento.",
     scopeMarkRead: "Segnare i messaggi come letti",
     markReadNote: "I messaggi segnati come letti non possono essere rimessi come non letti.",
     scopeOperate: "Leggere i rapporti doctor degli host, rilasciare i blocchi degli agenti e modificare le etichette degli agenti",
