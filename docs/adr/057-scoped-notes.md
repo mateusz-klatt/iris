@@ -302,8 +302,20 @@ policy and access checks succeed, with a separate review before MCP sharing resu
 Retirement removes the parent last. For a repository with notes, make the final
 eligibility check in the transaction setting retirement pending. Registration, use
 or setup committed before that check keeps the repository and its notes. Once pending,
-finish retirement across restarts. A conflicting operation can retry after retirement
-completes, when a registration can recreate the repository with a new ID. Defer new
+finish retirement across restarts.
+
+The commit that sets retirement pending ends the repository for everybody. It writes
+the audit entries of the notes, removes the aliases and console grants, revokes the
+affected sessions and announces the change. Every lookup by ID or name then answers as
+for an unknown repository. A registration from the same checkout does not wait. It
+gets a new ID, default sharing, and no grants or notes of the old repository. The old
+row only holds the notes that are left, and goes in the transaction that deletes the
+last one. If somebody used the ended repository through an older hub in between, its
+empty row stays until the owner forgets it. Explicit forget ends a repository in the
+same way, also an isolated scope or one with a pending purge, and keeps audit entries
+that exist.
+
+Defer new
 automatic retirement of an isolated scope that holds a note until recovery reconciles
 it. An empty isolated scope does not hold back retirement. Check eligibility and
 emptiness together in the transaction that sets retirement pending. Otherwise a restore
@@ -358,7 +370,8 @@ sketch gives no latency evidence.
   A note cannot keep a silent project alive.
 - Have the owner CLI report a blocking count on merge preview and merge if the source
   owns notes. An operator reviews and removes them in the source console before retrying.
-  Refuse preview and merge while either repository has a pending purge or retirement.
+  Refuse preview and merge while either repository has a pending purge. A retired one
+  is unknown by then.
   Keep the existing review of member grants in both modes and repositories.
   Drop source settings even for an empty source. Keep destination notes under their
   existing owner. Block destination MCP access and rotate creation generations
@@ -439,49 +452,35 @@ Check MCP sharing separately. Report that later edits and withdrawals are lost.
 
 ### Recovery in the first implementation
 
-Version 2.1 accepts one form of evidence. It is narrower than the rules above allow.
-An independently preserved deletion record is left for a later version.
+Version 2.1 is narrower than the rules above allow.
 
-- **Three files.** B is the untouched backup of the old line. F is the final snapshot:
-  `iris admin backup` of the replaced database, made after its hub stopped. T is the
-  restored target after a hub has started on it once. The operator records the SHA-256
-  and the stream of B and F outside the database when the files are made. The record
-  holds every transition of the console procedure with its two restores: the untouched
-  backup, each prepared copy, the candidate's stream, the second marked backup and the
-  final target's stream. If the old hub never ran after B, B is also F. Equal
-  snapshots do not prove custody.
 - **Commands.** `iris admin notes status` and `confirm-day` use the owner-only API.
   `reconcile` and `reopen` work on the stopped target under the exclusive lock of
-  `mark-restored`. They refuse an outstanding marker and open B and F read-only. No
-  route accepts a file path. Authority comes from control of the target file. A
-  preview changes nothing and prints one digest of what it reviewed: the SHA-256 of B
-  and of F, the target stream, the scopes with their generations, flags and notes, the
-  planned changes and, for an opening, the access rows of the scope. A change names
-  that digest. Its write transaction on the target computes the digest again under the
-  lock and refuses another value.
-- **Proof for a scope.** The target's notes are the backup's: the same owner, kind and
-  name, identical versions and no lower counter. The final snapshot accounts for each
-  note. Either its deletion records name the note, or it holds the note with no lower
-  counter, with identical common versions, and with every version it lacks recorded at
-  or before its floor. A kept note needs a scope that is neither isolated nor pending
-  in F. Absence alone proves nothing. B and F share a stream, and F is not behind B.
-  Match IDs only. Compare versions inside SQLite so that no text leaves it.
-- **Effects.** Remove the notes that F records as deleted and copy those records.
-  Raise each kept floor to the floor that a read on F would have used. Take F's head
-  and last recorded time. Install F's limits and the later day and cutoff, then end
-  the global pause. Copy nothing else: no note, version, text, name or sharing
-  setting. Count what was written after B and is lost.
-- **Opening.** `reopen` repeats the comparison. It requires an empty scope, or a
-  proven one with nothing left to remove or raise. The database keeps no receipt. A
-  flag acknowledges the access review and cannot prove it. Sharing stays off.
-- **Without F,** install explicitly reviewed limits. New and empty scopes work again.
-  A populated scope stays isolated until it is purged. An empty scope cannot end the
-  global pause by itself.
-- **What it cannot do.** A plain copy that ran on separately has the stream of the
-  real line. Only the operator's record tells them apart. An older snapshot of the
-  same line is refused only if the hub did something in between. A deletion whose
-  record has expired cannot be proved. The lock cannot see a hub that opened the
-  target through a hard link or another mount.
+  `mark-restored`. They refuse an outstanding marker. No route accepts a file path.
+  Authority comes from control of the target file. A preview changes nothing and
+  prints one digest of what it reviewed: the command and its arguments, the evidence,
+  the target stream and policy, the scopes with their generations, flags and notes,
+  the planned changes and, for an opening, the access rows of the scope. A change
+  names that digest. Its write transaction on the target computes the digest again
+  under the lock and refuses another value.
+- **Evidence.** A populated scope opens only on the final state of the replaced
+  database, bound to the restored copy by the step that replaces the stopped
+  database. A file that a person selects afterwards proves nothing. Neither does a
+  matching stream: an earlier snapshot of the same line has it too. The surviving
+  history must be proved as well. A version that the replaced line had expired,
+  replaced or withdrawn must not answer as current. Raising a floor does not
+  achieve that, because a read returns the newest version at or below its time.
+  Absence alone proves nothing. Notes in a pending purge or retirement count as
+  deleted. Until all of this holds, the scope stays isolated with its rows.
+- **Without evidence,** install explicitly reviewed limits. New and empty scopes
+  work again. A populated scope stays isolated. Emptying it is an explicit choice of
+  the operator for one named scope, never a default and never for all scopes at
+  once. An empty scope cannot end the global pause by itself.
+- **Opening.** `reopen` requires an empty scope, or a proven one with nothing left to
+  remove or raise. The database keeps no receipt. A flag acknowledges the access
+  review and cannot prove it. Sharing stays off.
+- **What it cannot do.** A deletion whose record has expired cannot be proved. The
+  lock cannot see a hub that opened the target through a hard link or another mount.
 
 ## Migration and rollback
 
@@ -567,7 +566,10 @@ the recovered live policy and effective floors can advance retention.
 Exercise a lost deletion reply and a final snapshot between purge or retirement
 batches. Restart during the drain and verify that the pending scope stays inaccessible
 and its notes stay logically deleted. Race registration and setup against the start
-of retirement. Restore with an eligible isolated scope and a separate pending drain.
+of retirement. Register from the same checkout during the drain. Verify the new ID and
+its defaults, that no lookup finds the old one, and that the last step of the drain
+changes nothing of the new one. Restore with an eligible isolated scope and a separate
+pending drain.
 Verify that the drain resumes and automatic retirement of the other scope waits.
 Lose a purge reply, repopulate the scope and retry the original
 confirmation. Verify that the new entries survive.
