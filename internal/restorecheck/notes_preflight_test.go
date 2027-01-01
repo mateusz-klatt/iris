@@ -106,6 +106,26 @@ func TestRestoreCheckStopsBeforeScratchWhenSQLiteCannotReadTheBackup(t *testing.
 	}
 }
 
+// The source can become shorter or longer right after it was read. The preflight judges the bytes that go
+// into the copy.
+func TestThePreflightReadsTheBytesWhateverTheSourceIsNow(t *testing.T) {
+	raw, err := os.ReadFile(populatedNoteBackup(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptied := filepath.Join(t.TempDir(), "backup.db")
+	if err := os.WriteFile(emptied, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(emptied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := inspectRestoreBackup(t.Context(), raw, info); err != nil || state.notes != 3 || !state.marked {
+		t.Fatalf("the preflight read %+v, %v", state, err)
+	}
+}
+
 // Something in the copy can undo what the hub's startup does. Then the notes would be open after a real
 // restore, and the check says so.
 func TestRestoreCheckFailsWhenStartupLeavesNotesOpen(t *testing.T) {
