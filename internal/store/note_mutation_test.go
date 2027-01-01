@@ -44,7 +44,7 @@ func fixtureDeletion(t *testing.T, s *Store, o noteOwner, m noteMutation) (strin
 	var gen string
 	err := s.transact(t.Context(), "test_write", func(tx *transaction) error {
 		var err error
-		gen, err = tx.deleteNote(o, m, "a", s.clock.Now().UnixMilli())
+		gen, err = tx.deleteNote(o, m, "a")
 		return err
 	})
 	return gen, err

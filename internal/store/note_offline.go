@@ -138,7 +138,7 @@ func (t *transaction) reviewStoppedNotes(target stoppedNoteTarget, command strin
 		err = t.applyStoppedNoteLimits(policy, limits)
 		report.RecoveryPending = false
 	} else {
-		err = t.applyStoppedNoteReopen(opening, scope.Discard)
+		err = t.applyStoppedNoteReopen(opening, scope.Discard, policy.dayMS)
 	}
 	if err != nil {
 		return StoppedNoteReview{}, err
@@ -286,15 +286,15 @@ func (row stoppedNoteScopeRow) columns() (scope, owner string) {
 	return "AccountNoteScope", "account_id"
 }
 
-func (t *transaction) applyStoppedNoteReopen(opening []stoppedNoteScopeRow, discard bool) error {
+func (t *transaction) applyStoppedNoteReopen(opening []stoppedNoteScopeRow, discard bool, dayMS int64) error {
 	if len(opening) == 0 {
 		return fail("conflict", "no isolated notes scope is eligible to reopen")
 	}
 	for _, row := range opening {
 		table, owner := row.columns()
 		if discard {
-			if _, err := t.execQuiet(`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) SELECT id,?,`+noteDeletionTimeSQL+`,'purge'
- FROM ScopedNote WHERE `+owner+`=?`, noteActorOwner, time.Now().UnixMilli(), row.ID); err != nil {
+			if _, err := t.execQuiet(`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) SELECT id,?,?,'purge'
+ FROM ScopedNote WHERE `+owner+`=?`, noteActorOwner, max(time.Now().UnixMilli(), dayMS), row.ID); err != nil {
 				return err
 			}
 			if _, err := t.execQuiet(`DELETE FROM ScopedNote WHERE `+owner+`=?`, row.ID); err != nil {

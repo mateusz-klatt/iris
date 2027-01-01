@@ -556,7 +556,7 @@ func (m *noteModel) remove(n *modelNote) {
 	var generation string
 	err := m.write(func(tx *transaction) (err error) {
 		mutation := noteMutation{stream: m.s.stream, noteID: n.id, expectedHead: n.head().sequence}
-		generation, err = tx.deleteNote(n.owner, mutation, "a", m.w.observedMS)
+		generation, err = tx.deleteNote(n.owner, mutation, "a")
 		return err
 	})
 	if m.closed[n.owner] {
@@ -810,7 +810,7 @@ func TestNoteRefusalOrder(t *testing.T) {
 		return err
 	}
 	remove := func(tx *transaction) error {
-		_, err := tx.deleteNote(o, m, "a", 20)
+		_, err := tx.deleteNote(o, m, "a")
 		return err
 	}
 	refuse := func(f func(*transaction) error, code string) map[string]any {

@@ -190,15 +190,24 @@ func (t *transaction) previewNoteDeletion(a noteAccess, noteID string) (map[stri
 		"note_id": head.id, "head_sequence": head.sequence}, nil
 }
 
-// Expiry never uses a time before the committed day. Give new deletion
-// records the same lower bound, or a clock rollback can make them expire
-// on their first sweep. The writer supplies wall time. This also works on
-// a stopped hub and never observes or commits a new policy day.
-const noteDeletionTimeSQL = `max(?, (SELECT committed_day_ms FROM NotePolicy WHERE id=1))`
+// Use the same clock as audit expiry, without advancing it or blocking
+// deletion during recovery. If a later day awaits confirmation, a corrected
+// wall clock must not inherit that jump.
+func (t *transaction) noteDeletionTime() (int64, error) {
+	p, err := t.notePolicy()
+	if err != nil {
+		return 0, err
+	}
+	wall, observed := t.s.inspectNoteClock(p.dayMS)
+	if observed >= p.dayMS+noteDayMS {
+		return max(wall, p.dayMS), nil
+	}
+	return observed, nil
+}
 
 // Delete directly by stable ID after an authorized confirmation. The audit
 // entry carries no key, content, source or author display string.
-func (t *transaction) deleteNote(o noteOwner, m noteMutation, actor string, nowMS int64) (string, error) {
+func (t *transaction) deleteNote(o noteOwner, m noteMutation, actor string) (string, error) {
 	if m.noteID == "" || m.expectedHead <= 0 || m.name != "" || m.generation != "" {
 		return "", fail("bad_request", "invalid deletion confirmation")
 	}
@@ -212,8 +221,11 @@ func (t *transaction) deleteNote(o noteOwner, m noteMutation, actor string, nowM
 	if h.sequence != m.expectedHead {
 		return "", h.conflict()
 	}
-	if _, err := t.execQuiet(`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action)
- VALUES(?,?,`+noteDeletionTimeSQL+`,'delete')`, h.id, actor, nowMS); err != nil {
+	nowMS, err := t.noteDeletionTime()
+	if err != nil {
+		return "", err
+	}
+	if _, err := t.execQuiet("INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) VALUES(?,?,?,'delete')", h.id, actor, nowMS); err != nil {
 		return "", err
 	}
 	if _, err := t.execQuiet("DELETE FROM ScopedNote WHERE id=?", h.id); err != nil {
