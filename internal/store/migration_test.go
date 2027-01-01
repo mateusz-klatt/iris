@@ -101,20 +101,28 @@ func schemaThrough32(t *testing.T, db *sql.DB) {
 	}
 }
 
+func schemaThrough54(t *testing.T, db *sql.DB) {
+	t.Helper()
+	schemaThrough32(t, db)
+	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + connectorOwnerSchema + hostTokenOwnerSchema + duplicateCopySchema + voteSchema + connectorActionSchema + deliveryAckedSchema + eventNumbersSchema + messageScopeSchema + repositorySearchSchema + eventExecutionIndexSchema + "COMMIT;"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(firstRetryClockSQL, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "latest.db")
 	db, err := sql.Open("sqlite", file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemaThrough32(t, db)
-	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + connectorOwnerSchema + hostTokenOwnerSchema + duplicateCopySchema + voteSchema + connectorActionSchema + deliveryAckedSchema + eventNumbersSchema + messageScopeSchema + repositorySearchSchema + eventExecutionIndexSchema + noteSchema + "COMMIT;"); err != nil {
+	schemaThrough54(t, db)
+	if _, err := db.Exec(noteSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(firstNotePolicySQL, 0, -30*86400000); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(firstRetryClockSQL, 0); err != nil {
 		t.Fatal(err)
 	}
 	var version int

@@ -26,8 +26,10 @@ CREATE TABLE IF NOT EXISTS RepositoryNoteScope (
  pending TEXT NOT NULL DEFAULT '' CHECK(pending IN ('','purge','retire')),
  mcp_read INTEGER NOT NULL DEFAULT 1 CHECK(mcp_read IN (0,1)),
  mcp_update INTEGER NOT NULL DEFAULT 1 CHECK(mcp_update IN (0,1)),
+ sharing_review INTEGER NOT NULL DEFAULT 0 CHECK(sharing_review IN (0,1)),
  CHECK(mcp_update<=mcp_read),
- CHECK(isolated=0 OR mcp_read=0)
+ CHECK(sharing_review=0 OR mcp_read=0),
+ CHECK(isolated=0 OR sharing_review=1)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS AccountNoteScope (
  account_id TEXT PRIMARY KEY REFERENCES ConsoleAccount(id) ON DELETE CASCADE,
@@ -35,6 +37,8 @@ CREATE TABLE IF NOT EXISTS AccountNoteScope (
  isolated INTEGER NOT NULL DEFAULT 0 CHECK(isolated IN (0,1)),
  pending TEXT NOT NULL DEFAULT '' CHECK(pending IN ('','purge','retire'))
 ) STRICT;
+CREATE INDEX IF NOT EXISTS note_repository_pending ON RepositoryNoteScope(repository_id) WHERE pending<>'';
+CREATE INDEX IF NOT EXISTS note_account_pending ON AccountNoteScope(account_id) WHERE pending<>'';
 INSERT OR IGNORE INTO RepositoryNoteScope(repository_id) SELECT id FROM Repository;
 INSERT OR IGNORE INTO AccountNoteScope(account_id) SELECT id FROM ConsoleAccount;
 CREATE TRIGGER IF NOT EXISTS note_repository_insert AFTER INSERT ON Repository BEGIN
@@ -74,27 +78,32 @@ END;
 
 -- NULL text denotes a withdrawal. The author and source are snapshots, so
 -- pruning sessions or revoking a grant cannot rewrite the attribution.
+-- Use a rowid table so ordinary 1 KiB bodies fit on a 4 KiB leaf page
+-- without spilling to one overflow page per revision.
 CREATE TABLE IF NOT EXISTS NoteRevision (
  note_id TEXT NOT NULL REFERENCES ScopedNote(id) ON DELETE CASCADE,
  sequence INTEGER NOT NULL CHECK(sequence>0),
  recorded_ms INTEGER NOT NULL,
  valid_from_ms INTEGER NOT NULL CHECK(valid_from_ms<=recorded_ms),
  valid_until_ms INTEGER CHECK(valid_from_ms<valid_until_ms AND valid_until_ms<=recorded_ms),
- body TEXT CHECK(length(CAST(body AS BLOB))<=4096),
- author_kind TEXT NOT NULL CHECK(author_kind IN ('account','execution','connector')),
+ body TEXT CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 4096),
+ author_kind TEXT NOT NULL CHECK(author_kind IN ('person','agent','assistant')),
  author_id TEXT NOT NULL,
  author_display TEXT NOT NULL DEFAULT '',
+ agent_id TEXT,
  execution_id TEXT,
  client TEXT,
  connector_name TEXT,
  source_commit TEXT CHECK(length(source_commit) IN (40,64) AND instr(source_commit,char(0))=0
                           AND source_commit NOT GLOB '*[^0-9a-f]*'),
  PRIMARY KEY(note_id,sequence)
-) STRICT, WITHOUT ROWID;
+) STRICT;
 CREATE TRIGGER IF NOT EXISTS note_revision_immutable BEFORE UPDATE ON NoteRevision BEGIN
  SELECT RAISE(ABORT,'note revision is immutable');
 END;
 
+-- Whole-scope removal records all IDs when it becomes pending. A restart
+-- during the physical drain cannot change the deletion time or actor.
 CREATE TABLE IF NOT EXISTS NoteDeletion (
  note_id TEXT PRIMARY KEY,
  actor_id TEXT NOT NULL,

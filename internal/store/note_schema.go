@@ -41,7 +41,7 @@ func (t *transaction) reconcileNoteStream(restored bool) error {
 	}
 	for _, q := range []string{
 		`UPDATE NotePolicy SET recovery_pending=1 WHERE id=1`,
-		`UPDATE RepositoryNoteScope SET isolated=1,mcp_read=0,mcp_update=0,generation=lower(hex(randomblob(16)))`,
+		`UPDATE RepositoryNoteScope SET isolated=1,mcp_read=0,mcp_update=0,sharing_review=1,generation=lower(hex(randomblob(16)))`,
 		`UPDATE AccountNoteScope SET isolated=1,generation=lower(hex(randomblob(16)))`,
 		`INSERT OR REPLACE INTO NoteStream SELECT id,stream_id FROM Meta WHERE id=1`,
 	} {
