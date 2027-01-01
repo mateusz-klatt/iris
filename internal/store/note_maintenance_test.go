@@ -465,12 +465,38 @@ func TestNoteAuditExpiresInBoundedBatchesOnTheCommittedDay(t *testing.T) {
 	}
 }
 
+func TestNoteDayDiagnosticReportsNewDaysAndLimitsRepeatedWarnings(t *testing.T) {
+	var diagnostic noteDayDiagnostic
+	now := time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+	jump := &noteDayJump{0, 31 * noteDayMS}
+	if got := jump.Error(); got != "note day 1970-02-01 follows committed day 1970-01-01 by more than the retention limit; confirmation required" {
+		t.Fatalf("clock warning = %q", got)
+	}
+	if !diagnostic.shouldLog(now, jump) || diagnostic.shouldLog(now.Add(time.Minute), jump) ||
+		!diagnostic.shouldLog(now.Add(time.Hour), jump) {
+		t.Fatal("an unchanged jump must be logged at most once an hour")
+	}
+	if !diagnostic.shouldLog(now.Add(time.Hour+time.Minute), &noteDayJump{0, 32 * noteDayMS}) ||
+		!diagnostic.shouldLog(now.Add(time.Hour+time.Minute), errors.New("test storage failure")) {
+		t.Fatal("a new jump or a storage fault was suppressed")
+	}
+}
+
 func TestNoteMaintenanceRunsWhileNotesAreOff(t *testing.T) {
 	s, clock, _ := testStore(t)
 	prior := maintenancePolicy(t, s)
 	clock.wall = time.UnixMilli(prior.dayMS + noteDayMS)
-	execAll(t, s, `INSERT INTO Repository(id,root_commit) VALUES('purging','root')`,
-		`UPDATE RepositoryNoteScope SET pending='purge',generation='accepted' WHERE repository_id='purging'`)
+	execAll(t, s, `INSERT INTO Repository(id,root_commit) VALUES('purging','root')`)
+	err := s.transact(t.Context(), "test_pending_drain", func(tx *transaction) error {
+		_, err := tx.execQuiet(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<=?)
+ INSERT INTO ScopedNote(id,repository_id,kind,name,head_sequence,last_recorded_ms,floor_ms)
+ SELECT printf('note-%d',i),'purging','handoff',printf('note-%d',i),1,0,0 FROM n`, noteMaintenanceBatch)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execAll(t, s, `UPDATE RepositoryNoteScope SET pending='purge',generation='accepted' WHERE repository_id='purging'`)
 	if s.NotesEnabled() {
 		t.Fatal("expected notes disabled")
 	}
@@ -485,7 +511,8 @@ func TestNoteMaintenanceRunsWhileNotesAreOff(t *testing.T) {
 		defer close(done)
 		s.RunNoteMaintenance(ctx, time.Hour, &log)
 	}()
-	timeout := time.NewTimer(3 * time.Second)
+	// An hour-long regular interval ensures the second burst uses the drain retry.
+	timeout := time.NewTimer(30 * time.Second)
 	defer timeout.Stop()
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()

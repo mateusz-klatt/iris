@@ -127,6 +127,13 @@ type noteDayConfirmation struct {
 	previousDayMS, observedDayMS int64
 }
 
+type noteDayJump struct{ previousDayMS, observedDayMS int64 }
+
+func (e *noteDayJump) Error() string {
+	return fmt.Sprintf("note day %s follows committed day %s by more than the retention limit; confirmation required",
+		time.UnixMilli(e.observedDayMS).UTC().Format(time.DateOnly), time.UnixMilli(e.previousDayMS).UTC().Format(time.DateOnly))
+}
+
 // A read can detect a proposed day without queuing a writer. The writer
 // observes again and checks the same three values for an operator request.
 func (t *transaction) noteDayTarget(p notePolicy, confirmation *noteDayConfirmation) (int64, bool, error) {
@@ -148,8 +155,7 @@ func (t *transaction) noteDayTarget(p notePolicy, confirmation *noteDayConfirmat
 		return 0, false, nil
 	}
 	if guarded && confirmation == nil {
-		return 0, false, fmt.Errorf("note day %s follows committed day %s by more than the retention limit; confirmation required",
-			time.UnixMilli(day).UTC().Format(time.DateOnly), time.UnixMilli(p.dayMS).UTC().Format(time.DateOnly))
+		return 0, false, &noteDayJump{p.dayMS, day}
 	}
 	return day, true, nil
 }
@@ -215,11 +221,11 @@ func (s *Store) noteMaintenancePending(ctx context.Context) (bool, error) {
 // leave a backlog for the next tick rather than monopolizing the writer.
 const noteMaintenanceBatch = 16
 
-func (s *Store) sweepNotes(ctx context.Context) error {
+func (s *Store) sweepNotes(ctx context.Context) (draining bool, err error) {
 	for i := 0; i < noteMaintenanceBatch; i++ {
 		pending, err := s.noteMaintenancePending(ctx)
 		if err != nil || !pending {
-			return err
+			return false, err
 		}
 		var changed bool
 		err = s.transact(ctx, "notes_maintenance", func(t *transaction) error {
@@ -236,10 +242,15 @@ func (s *Store) sweepNotes(ctx context.Context) error {
 			return err
 		})
 		if err != nil || !changed {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	err = s.readTransact(ctx, func(t *transaction) error {
+		drain, err := t.nextNoteDrain()
+		draining = drain.owner.id != ""
+		return err
+	})
+	return draining, err
 }
 
 const noteAuditBatch = 64
@@ -279,27 +290,55 @@ func (s *Store) expireNoteAudit(ctx context.Context) error {
 	})
 }
 
+type noteDayDiagnostic struct {
+	jump noteDayJump
+	at   time.Time
+}
+
+func (d *noteDayDiagnostic) shouldLog(now time.Time, err error) bool {
+	jump, ok := err.(*noteDayJump)
+	if !ok {
+		return true
+	}
+	if d.jump == *jump && now.Sub(d.at) < time.Hour {
+		return false
+	}
+	d.jump, d.at = *jump, now
+	return true
+}
+
 // RunNoteMaintenance checks at startup and on UTC minute boundaries,
 // including midnight. A failed operation is retried no sooner than a minute
-// later. Turning off note reads and edits does not stop retention or a drain.
+// later. A pending drain resumes after a shorter pause between bursts.
+// Turning off note reads and edits does not stop retention or a drain.
 func (s *Store) RunNoteMaintenance(ctx context.Context, interval time.Duration, log io.Writer) {
 	nextDay := time.Now()
 	nextCleanup := nextDay
+	var diagnostic noteDayDiagnostic
 	for ctx.Err() == nil {
 		now := time.Now()
 		if !now.Before(nextDay) {
 			nextDay = now.Truncate(interval).Add(interval)
 			if err := s.advanceNotesAutomatically(ctx); err != nil && ctx.Err() == nil {
-				_, _ = fmt.Fprintf(log, "iris: note day maintenance: %v\n", err)
-				nextDay = time.Now().Add(interval)
+				now = time.Now()
+				if diagnostic.shouldLog(now, err) {
+					_, _ = fmt.Fprintf(log, "iris: note day maintenance: %v\n", err)
+				}
+				nextDay = now.Add(interval)
 			}
 		}
 		// A sweep carried across midnight must leave an overdue day check
 		// runnable immediately, regardless of the cleanup retry time.
 		now = time.Now()
 		if !now.Before(nextCleanup) && now.Before(nextDay) && ctx.Err() == nil {
-			err := errors.Join(s.sweepNotes(ctx), s.expireNoteAudit(ctx))
-			nextCleanup = time.Now().Add(interval)
+			draining, err := s.sweepNotes(ctx)
+			delay := interval
+			if draining && err == nil {
+				delay = time.Second
+			} else {
+				err = errors.Join(err, s.expireNoteAudit(ctx))
+			}
+			nextCleanup = time.Now().Add(delay)
 			if err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintf(log, "iris: note cleanup failed: %v\n", err)
 			}
