@@ -3,7 +3,9 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -138,6 +140,86 @@ func TestMergeRefusesLiveClaimCollisions(t *testing.T) {
 	}
 	call(t, s, "release", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, All: true})
 	call(t, s, "merge", mergeRequest(br["repository_id"].(string), ar["repository_id"].(string), false))
+}
+
+// A merge never moves handoffs. Those of the source have to be deleted first, and a purge on either side
+// has to end.
+func TestMergeWaitsForHandoffs(t *testing.T) {
+	s, _, _ := testStore(t)
+	_, ar, _, br := mergeSplit(t, s)
+	from, into := br["repository_id"].(string), ar["repository_id"].(string)
+	recordHandoffs(t, s, from, 2)
+	recordHandoffs(t, s, into, 1)
+	refused := func(why string, handoffs any) {
+		t.Helper()
+		before := databaseState(t, s)
+		for _, dry := range []bool{true, false} {
+			_, err := s.Call(t.Context(), "merge", mergeRequest(from, into, dry))
+			var e *Error
+			if !errors.As(err, &e) || e.Code != "conflict" || !strings.Contains(e.Message, why) || e.Details.(map[string]any)["handoffs"] != handoffs {
+				t.Fatal("want the merge refused because of handoffs", err)
+			}
+		}
+		if databaseState(t, s) != before {
+			t.Fatal("a refused merge changed something")
+		}
+	}
+	refused("the source repository still has handoffs (2)", 2)
+	for _, repo := range []string{from, into} {
+		retentionWrite(t, s, "UPDATE RepositoryNoteScope SET pending='purge' WHERE repository_id=?", repo)
+		refused("are being deleted", nil)
+		retentionWrite(t, s, "UPDATE RepositoryNoteScope SET pending=''")
+	}
+	retentionWrite(t, s, "DELETE FROM ScopedNote WHERE repository_id=?", from)
+	call(t, s, "merge", mergeRequest(from, into, false))
+	if count(t, s, "SELECT COUNT(*) FROM ScopedNote WHERE repository_id=?", into) != 1 {
+		t.Fatal("the destination lost its handoff")
+	}
+}
+
+// The sessions that move in must not read what the destination's sessions wrote until an operator has
+// reviewed that, also if the source never had a handoff.
+func TestMergeStopsTheSharingOfHandoffs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		scope  string
+		shared bool
+	}{
+		"shared":              {"mcp_read=1", true},
+		"read only":           {"mcp_update=0", true},
+		"off":                 {"mcp_read=0,mcp_update=0", false},
+		"closed by a restore": {"isolated=1,mcp_read=0,mcp_update=0,sharing_review=1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, _ := testStore(t)
+			a, ar, b, br := mergeSplit(t, s)
+			from, into := br["repository_id"].(string), ar["repository_id"].(string)
+			recordHandoffs(t, s, into, 1)
+			retentionWrite(t, s, "UPDATE RepositoryNoteScope SET "+tc.scope+" WHERE repository_id=?", into)
+			scope := func() (generation string, isolated, read, update, review bool) {
+				if err := s.db.QueryRow("SELECT generation,isolated,mcp_read,mcp_update,sharing_review FROM RepositoryNoteScope WHERE repository_id=?", into).Scan(&generation, &isolated, &read, &update, &review); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			before, isolated, _, _, _ := scope()
+			plan := call(t, s, "merge", mergeRequest(from, into, true))
+			if after, _, _, _, _ := scope(); plan["handoff_sharing_stops"] != tc.shared || after != before {
+				t.Fatal("the dry run must say whether sharing stops, and change nothing", plan)
+			}
+			call(t, s, "merge", mergeRequest(from, into, false))
+			after, closed, read, update, review := scope()
+			if after == before || closed != isolated || read || update || !review {
+				t.Fatal("want sharing off and under review, and nothing opened", after == before, closed, read, update, review)
+			}
+			host := machineTestPrincipal(t, s, "laptop", "laptop")
+			if isolated {
+				denyNoteAccess(t, s, host, "handoffs/read", noteActor(b), "scope_closed", "isolated")
+				return
+			}
+			denyNoteAccess(t, s, host, "handoffs/read", noteActor(b), "forbidden", "")
+			denyNoteAccess(t, s, machineTestPrincipal(t, s, "host", "host"), "handoffs/read", noteActor(a), "forbidden", "")
+		})
+	}
 }
 
 func TestMergeNeedsKnownDistinctRepositories(t *testing.T) {

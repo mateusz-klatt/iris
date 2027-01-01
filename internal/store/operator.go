@@ -57,7 +57,7 @@ func (t *transaction) operatorRepository(r Request) (string, error) {
 func (t *transaction) operatorSender(repo string) (execution, error) {
 	// The operator may write from any repository on the hub, but only from one that exists.
 	var known int
-	if err := t.row("SELECT COUNT(*) FROM Repository WHERE id=? AND "+notResources("id"), repo).Scan(&known); err != nil {
+	if err := t.row("SELECT COUNT(*) FROM Repository WHERE id=? AND "+isProject("id"), repo).Scan(&known); err != nil {
 		return execution{}, err
 	}
 	if known == 0 {
@@ -343,7 +343,7 @@ func (t *transaction) overviewRepositories(compact bool) ([]map[string]any, erro
 	}
 	repositoryScope, repositoryArgs := t.repositoryVisibleSQL("r.id")
 	args := slices.Concat([]any{accountID}, repositoryArgs)
-	rows, err := t.rows("SELECT r.id,r.name,r.auto_claim_scope,COALESCE((SELECT mode FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=r.id),'') FROM Repository r WHERE "+repositoryScope+" AND "+notResources("r.id")+" ORDER BY r.id", args...)
+	rows, err := t.rows("SELECT r.id,r.name,r.auto_claim_scope,COALESCE((SELECT mode FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=r.id),'') FROM Repository r WHERE "+repositoryScope+" AND "+isProject("r.id")+" ORDER BY r.id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +377,7 @@ func (t *transaction) overviewRepositories(compact bool) ([]map[string]any, erro
 	remotePlace := make([]string, len(repos))
 	localPlace := make([]string, len(repos))
 	aliasScope, aliasArgs := t.repositoryVisibleSQL("repository_id")
-	rows, err = t.rows("SELECT repository_id,alias FROM RepositoryAlias WHERE "+aliasScope+" AND "+notResources("repository_id")+" ORDER BY repository_id,alias", aliasArgs...)
+	rows, err = t.rows("SELECT repository_id,alias FROM RepositoryAlias WHERE "+aliasScope+" AND "+isProject("RepositoryAlias.repository_id")+" ORDER BY repository_id,alias", aliasArgs...)
 	if err != nil {
 		return nil, err
 	}

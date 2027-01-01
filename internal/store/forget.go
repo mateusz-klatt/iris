@@ -1,6 +1,9 @@
 package store
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // forget removes one repository, or one agent whose sessions have all ended, with
 // every record that refers to it. It exists for records nobody should keep, such as
@@ -13,6 +16,9 @@ import "fmt"
 // Mail goes with its sender or recipient, whoever the other party is. For any other
 // agent, an event about a delivery that is gone now reads as settled, so a connected
 // watcher is not woken for it. A changed event tells the web console to refresh.
+//
+// The handoffs of a repository go with it, also those that an operator has closed or that wait for the
+// recovery after a restore. Forgetting an agent keeps the handoffs that it recorded (ADR 057).
 func (t *transaction) forget(r Request) (map[string]any, error) {
 	if (r.RepositoryID == "") == (r.Agent == "") {
 		return nil, fail("bad_request", "name exactly one of repository_id or agent")
@@ -53,11 +59,12 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 		return nil, &Error{Code: "conflict", Message: "still in use: end its sessions and revoke its claims first",
 			Details: map[string]any{"active_executions": active, "live_claims": claims}}
 	}
-	// In foreign-key order: each table goes before anything it refers to.
-	targets := []struct {
+	type target struct {
 		table string
 		where set
-	}{
+	}
+	// In foreign-key order: each table goes before anything it refers to.
+	targets := []target{
 		{"Ack", join2(deliveries.wrap("delivery_id IN (%s)"), executions.wrap("execution_id IN (%s)"))},
 		{"Delivery", deliveries.wrap("id IN (%s)")},
 		{"PersonDelivery", messages.wrap("message_id IN (%s)")},
@@ -73,11 +80,14 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 		{"Event", join2(agents.wrap("agent_id IN (%s)"), executions.wrap("execution_id IN (%s)"))},
 		{"Execution", executions.wrap("id IN (%s)")},
 		{"Agent", agents.wrap("id IN (%s)")},
-		{"RepositoryAlias", set{"?<>'' AND repository_id=?", []any{repo, repo}}},
-		{"Repository", set{"?<>'' AND id=?", []any{repo, repo}}},
 	}
 	counts := map[string]int{}
-	for _, x := range targets {
+	// removeRepositories takes the last four away.
+	for _, x := range append(slices.Clone(targets),
+		target{"RepositoryAlias", set{"repository_id=?", []any{repo}}},
+		target{"NoteRevision", set{"note_id IN (SELECT id FROM ScopedNote WHERE repository_id=?)", []any{repo}}},
+		target{"ScopedNote", set{"repository_id=?", []any{repo}}},
+		target{"Repository", set{"id=?", []any{repo}}}) {
 		var n int
 		if err := t.row("SELECT COUNT(*) FROM "+x.table+" WHERE "+x.where.q, x.where.args...).Scan(&n); err != nil {
 			return nil, err
@@ -93,9 +103,6 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 	out := map[string]any{"scope": scopeOf(r), "dry_run": r.DryRun, "counts": counts, "detached_children": detached}
 	if r.DryRun {
 		return out, nil
-	}
-	if err := t.revokeRepositoryConsoleAccess(set{"SELECT id FROM Repository WHERE id=?", []any{repo}}); err != nil {
-		return nil, err
 	}
 	// The search index holds its own copy of each message, which only an explicit
 	// delete command removes.
@@ -116,6 +123,9 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 		if _, err := t.exec("DELETE FROM "+x.table+" WHERE "+x.where.q, x.where.args...); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := t.removeRepositories(set{"SELECT id FROM Repository WHERE id=?", []any{repo}}, noteActorOwner); err != nil {
+		return nil, err
 	}
 	if err := t.recordEmptyRepositories(t.s.clock.Now().UnixMilli()); err != nil {
 		return nil, err
