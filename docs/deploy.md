@@ -1262,88 +1262,67 @@ real time reaches that day, new versions carry a time from that day. What applie
 
 ### Restoring a backup with notes
 
-A backup holds what was true when it was made. Since then notes may have been deleted, rights taken away and
-limits lowered, and a restore undoes all of that. So after a restore every scope is closed, an empty one too:
-nobody can list, read or change a note there, and agents and assistants are shut out of the handoffs. Mail and
-claims go on. A restart or `--notes` opens nothing. Until the recovery is done, no history expires, and new
+A backup holds what was true when it was made. Since then notes may have been deleted or corrected, rights taken
+away and limits lowered, and a restore undoes all of that. So after a restore every scope is closed, an empty one
+too: nobody can list, read or change a note there, and agents and assistants are shut out of the handoffs. Mail and
+claims go on. A restart or `--notes` opens nothing. Until you have set the limits again, no history expires, and new
 repositories and accounts can't use notes either.
 
 `iris admin notes status` shows how many scopes are closed and how many of them hold notes, without names or
 text.
 
-To open a scope that holds notes you need three files:
+**A scope without notes can open again. One that holds notes stays closed.** Nothing in a restored database shows
+which of its notes were deleted, corrected or withdrawn after the backup. This version can't prove it either, so it
+opens none of them. The notes stay in the database, and nobody can read them.
 
-| | File | What it shows |
-|---|---|---|
-| **B** | The backup that you restore, untouched, as it came from the archive | What the restore brought back |
-| **F** | The last state of the database that you replace, from [step 1 of the restore](#retention-and-restore-adr-006) | Which notes were deleted after B, and how far back history was still kept |
-| **T** | The restored database, after a hub has started on it once | What is there now |
-
-**Keep a record outside the hub, and write it while you work:** the SHA-256 and the stream of B and F, and the
-stream after every first start on restored data. `iris admin restore-check` prints the values of a file, and
-`iris admin notes status` shows the stream of the running hub. Two copies of a database look alike afterwards.
-Only this record tells the one that was in use from a copy that lived on somewhere else.
-
-1. **Stop the hub and make F.** Check B and F with `iris admin restore-check`, and write down their values.
-2. **Restore B.** On a hub with the named console that takes
-   [two restores](console-activation.md#restore-a-database-with-browser-access-isolated), the private candidate
-   and then the target. B and F stay the same for both, and all notes stay closed. Review the accounts, roles and
-   grants on the candidate: whoever can read a repository will be able to read its handoffs.
-3. **Stop the target after its first start,** before you open the public address. See what has to change:
+1. **Restore the backup** as described [above](#retention-and-restore-adr-006). On a hub with the named console that
+   takes [two restores](console-activation.md#restore-a-database-with-browser-access-isolated), the private candidate
+   and then the target. Review the accounts, roles and grants on the candidate: whoever can read a repository will be
+   able to read its new handoffs.
+2. **Stop the target after its first start,** before you open the public address, and set the limits. Take those of
+   the hub that you replace, or stricter ones. `--no-final` says that you have no proof about the old notes:
 
    ```sh
-   iris admin notes reconcile iris.db --backup B.db --final F.db
+   iris admin notes reconcile iris.db --no-final --days 30 --versions 100
    ```
 
-   The command changes nothing. It shows how many scopes are empty, proven or not proven, how many notes go again
-   because they were deleted after B, how many lose older history, and what was recorded after B and is lost. Its
-   last line is a value that stands for the state that it looked at. Run it again with that value to make the changes:
+   This changes nothing. It shows what it would do, and its last line is a value that stands for the state that it
+   looked at. Run it again with that value to make the change:
 
    ```sh
-   iris admin notes reconcile iris.db --backup B.db --final F.db --apply --reviewed 5c1f...
+   iris admin notes reconcile iris.db --no-final --days 30 --versions 100 --apply --reviewed 5c1f...
    ```
 
-   The scopes stay closed.
-4. **Open them,** in the same two steps. The first command shows which scopes would open, and the value:
+   It works once after each restore, and the scopes stay closed.
+3. **Open the scopes without notes,** in the same two steps. The first command shows which ones would open, and the
+   value:
 
    ```sh
-   iris admin notes reopen iris.db --all --backup B.db --final F.db
-   iris admin notes reopen iris.db --all --backup B.db --final F.db --access-reviewed --reviewed 90ab...
+   iris admin notes reopen iris.db --all
+   iris admin notes reopen iris.db --all --access-reviewed --reviewed 90ab...
    ```
 
-   `--all` opens every scope that is empty or proven, and names the others with the reason. Take one scope with
-   `--repository` or `--account` and its ID. With `--access-reviewed` you say that you have done the review of
-   step 2. Iris can't check that.
-
-   If anything has changed since the preview, a role or a grant too, the value doesn't fit any more. The command then
-   changes nothing. Look at a new preview.
-5. **Start the hub and open the public address.** Then turn sharing on again in the console, for each repository
+   With `--access-reviewed` you say that you have done the review of step 1. Iris can't check that. If anything has
+   changed since the preview, a role or a grant too, the value doesn't fit any more, and the command changes nothing.
+   Look at a new preview.
+4. **Start the hub and open the public address.** Then turn sharing on again in the console, for each repository
    whose handoffs agents and assistants may use.
 
-In a container, run both commands with the image and the volume of the stopped hub, and mount the folder with B
-and F read-only.
+In a container, run these commands with the image and the volume of the stopped hub.
 
-**If there is no F,** for example because the database was damaged, nobody can prove what was deleted. Then set the
-limits yourself and open the empty scopes, so that new repositories can use notes:
+**To use a scope again that holds notes, give up its notes.** That works for one named scope at a time, again in
+two steps, and it can't be undone:
 
 ```sh
-iris admin notes reconcile iris.db --no-final --days 30 --versions 100
-iris admin notes reopen iris.db --all
+iris admin notes reopen iris.db --repository rp_... --discard
+iris admin notes reopen iris.db --repository rp_... --discard --access-reviewed --reviewed 41d8...
 ```
 
-Here too the first run of each shows what it would do. Repeat it with `--apply` or `--access-reviewed` and the value.
+It deletes the notes of the repository and opens the scope empty. `--account` does the same for the preferences of
+one person. In the console an operator can purge the handoffs of a repository, and each person their own
+preferences. A scope that was purged there is still closed until `reopen`.
 
-Scopes that hold notes stay closed. To use one again, give up its notes:
-`iris admin notes reopen iris.db --repository rp_... --discard` deletes them and opens the scope empty, again in two
-steps. In the console an operator can purge the handoffs of a repository, and each person their own preferences. A
-scope that was purged there is still closed until `reopen`.
-
-**What this can't do:**
-
-- It doesn't bring back what was recorded after B, as with mail.
-- It keeps the record of a deletion for 30 days. With an older B some scopes can't be proven.
-- It can't see that F is a copy of the same database that ran on separately. Your record has to show that.
-- It doesn't last. Another restore closes everything again.
+A restore doesn't bring back what was recorded after the backup, as with mail.
 
 ## Computers that people add
 

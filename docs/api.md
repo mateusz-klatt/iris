@@ -2282,10 +2282,9 @@ and the next `creation_generation`, and `purge` with `stream` alone.
   you create one.
 
 **While notes are off, and while a scope is isolated, nothing lists a `note_id`.** Deleting a single note with
-notes off needs its ID from before. In an isolated scope only the
-[operator's commands](deploy.md#restoring-a-backup-with-notes) delete single notes. A purge works in both
+notes off needs its ID from before. In an isolated scope nothing deletes a single note. A purge works in both
 cases and reads no name and no text. An isolated scope is empty after it, but stays closed until an operator
-opens it.
+[opens it](deploy.md#restoring-a-backup-with-notes).
 
 **Preferences** have the same routes below `preferences/`, except `sharing`. They take no `repository_id`, and
 `name` in place of `task`. They always mean the signed-in account, and its person may use all of them. Nobody
