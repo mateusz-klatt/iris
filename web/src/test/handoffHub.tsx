@@ -7,7 +7,8 @@ import { vi } from "vitest";
 import type { Repository } from "../api";
 import type { HandoffTarget } from "../consoleRoute";
 import { HandoffsPanel } from "../HandoffsPanel";
-import { handoffDetail, handoffHistory, handoffsPage, server } from "./server";
+import type { NoteKind } from "../notesApi";
+import { handoffDetail, handoffHistory, handoffsPage, preferenceDetail, preferenceHistory, preferencesPage, server } from "./server";
 
 export const repositories: Repository[] = [
   { id: "rp_iris", name: "iris" },
@@ -15,41 +16,56 @@ export const repositories: Repository[] = [
   { id: "rp_outside", name: "", kind: "outside", host: "laptop" },
 ];
 
-export type Body = { repository_id: string; note_id?: string; task?: string; before?: string; [field: string]: unknown };
+export type Body = { repository_id?: string; note_id?: string; task?: string; name?: string; before?: string; [field: string]: unknown };
 type Answer = (body: Body) => unknown;
 
 const recorded = { stream: "st_1", note_id: "nt_42", head_sequence: 8, recorded_at: "2027-01-01T10:01:00.000Z" };
 
-const answers = {
-  list: () => handoffsPage,
-  read: () => handoffDetail,
-  history: () => handoffHistory,
+const changes = {
   record: () => recorded,
   correct: () => recorded,
   withdraw: () => recorded,
   "delete/preview": () => ({ stream: "st_1", creation_generation: "gen_1", note_id: "nt_42", head_sequence: 7 }),
   delete: () => ({ stream: "st_1", creation_generation: "gen_2" }),
-  sharing: () => ({ stream: "st_1", creation_generation: "gen_2" }),
   "purge/preview": () => ({ stream: "st_1", creation_generation: "gen_1", count: 3 }),
   purge: () => ({ stream: "st_1" }),
-} satisfies Record<string, Answer>;
-type Route = keyof typeof answers;
-const routes = Object.keys(answers) as Route[];
+};
+const answers = {
+  handoffs: {
+    list: () => handoffsPage, read: () => handoffDetail, history: () => handoffHistory,
+    sharing: () => ({ stream: "st_1", creation_generation: "gen_2" }), ...changes,
+  },
+  preferences: { list: () => preferencesPage, read: () => preferenceDetail, history: () => preferenceHistory, ...changes },
+} satisfies Record<NoteKind, Record<string, Answer>>;
+type Route = keyof (typeof answers)["handoffs"];
 
-/** What the hub answers, and every request that it got. Both start anew with installHub. */
+const regions = {
+  handoffs: { list: "List of handoffs", one: "Handoff" },
+  preferences: { list: "List of your notes", one: "Note" },
+};
+
+/** What the hub answers, and every request that it got. Both start anew with every installation. */
 export let hub: Record<Route, Answer>;
 export let asked: Record<Route, Body[]>;
+let named: (typeof regions)[NoteKind];
 
-export function installHub() {
-  hub = { ...answers };
+/** Serves the routes of one kind of notes. A request for any other fails, such as one to share a person's own notes. */
+function install(kind: NoteKind) {
+  const routes = Object.keys(answers[kind]) as Route[];
+  hub = { ...answers.handoffs, ...answers[kind] };
   asked = Object.fromEntries(routes.map((route) => [route, []])) as unknown as typeof asked;
-  server.use(...routes.map((route) => http.post(`*/v1/ui/handoffs/${route}`, async ({ request }) => {
+  named = regions[kind];
+  server.use(...routes.map((route) => http.post(`*/v1/ui/${kind}/${route}`, async ({ request }) => {
     const body = await request.json() as Body;
     asked[route].push(body);
     const answer = await hub[route](body);
     return answer instanceof Response ? answer : HttpResponse.json(answer as object);
   })));
 }
+
+export const installHub = () => install("handoffs");
+/** The same for the notes of the signed-in person. */
+export const installOwnHub = () => install("preferences");
 
 export function refusal(status: number, code: string, details: unknown = {}) {
   return HttpResponse.json({ error: { code, message: "refused", details } }, { status });
@@ -78,8 +94,8 @@ export function open(first: HandoffTarget = { repositoryId: "rp_iris" }, { serve
 }
 
 export const openOne = (options?: Options) => open({ repositoryId: "rp_iris", noteId: "nt_42" }, options);
-export const list = () => within(screen.getByRole("region", { name: "List of handoffs" }));
-export const one = () => within(screen.getByRole("region", { name: "Handoff" }));
+export const list = () => within(screen.getByRole("region", { name: named.list }));
+export const one = () => within(screen.getByRole("region", { name: named.one }));
 export const history = () => within(screen.getByRole("region", { name: "History" }));
 export const fact = (scope: ReturnType<typeof within>, name: string) => scope.getByText(name, { selector: "dt" }).nextElementSibling;
 /** The permanent line of a section that says what has happened. */

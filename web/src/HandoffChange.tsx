@@ -2,14 +2,16 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { maxTextBytes, textBytes, validCommit, type ContentDraft } from "./handoffDraft";
-import { Notice, PlainText, Unsaved } from "./HandoffParts";
+import { Notice, PlainText, RepositoryRow, Unsaved } from "./HandoffParts";
 import type { Subject } from "./handoffRefusals";
-import type { Handoff, HandoffHead, RecordedHandoff } from "./notesApi";
+import type { Handoff, HandoffHead, NoteKind, NoteScope, RecordedHandoff } from "./notesApi";
+import { noteWords } from "./noteWords";
 import { useReview } from "./review";
 import { useNoteChange, type NoteChange } from "./useNoteChange";
 
 interface ChangeFormProps {
   title: string;
+  kind: NoteKind;
   subject: Subject;
   /** What is always shown above the fields and above the check. */
   intro: ReactNode;
@@ -20,9 +22,10 @@ interface ChangeFormProps {
   change: NoteChange;
   /** What else stands in the way. */
   notice: ReactNode;
-  repository: string;
+  /** The name of the repository. Absent for a person's own note. */
+  repository?: string;
   task: string;
-  /** What the check shows after the repository and the task. */
+  /** What the check shows after the repository and the name of the note. */
   checked: ReactNode;
   onSave: () => void;
   onCancel: () => void;
@@ -31,7 +34,7 @@ interface ChangeFormProps {
 }
 
 /** A form in two steps: the fields, and then a check of exactly what will be sent. */
-export function ChangeForm({ title, subject, intro, basis, ready, change, notice, repository, task, checked, onSave, onCancel, children }: ChangeFormProps) {
+export function ChangeForm({ title, kind, subject, intro, basis, ready, change, notice, repository, task, checked, onSave, onCancel, children }: ChangeFormProps) {
   const { t } = useTranslation();
   const review = useReview(basis);
   const form = useRef<HTMLFormElement>(null);
@@ -48,14 +51,14 @@ export function ChangeForm({ title, subject, intro, basis, ready, change, notice
         <section key="check" className="draft-review" aria-labelledby={heading}>
           <h4 id={heading} tabIndex={-1}>{t("handoffs.check")}</h4>
           <dl>
-            <dt>{t("operator.repository")}</dt><dd><bdi>{repository}</bdi></dd>
-            <dt>{t("handoffs.checkedTask")}</dt><dd><bdi>{task}</bdi></dd>
+            <RepositoryRow name={repository} />
+            <dt>{t(noteWords[kind].checkedName)}</dt><dd><bdi>{task}</bdi></dd>
             {checked}
           </dl>
         </section>
       ) : children}
       {notice}
-      {change.failure === null ? null : <Unsaved error={change.failure.error} subject={subject} />}
+      {change.failure === null ? null : <Unsaved error={change.failure.error} kind={kind} subject={subject} />}
       {review.open ? (
         <div key="save" className="draft-review-actions">
           <button type="button" className="primary-button" disabled={change.busy || !ready} onClick={onSave}>{t("handoffs.save")}</button>
@@ -71,18 +74,21 @@ export function ChangeForm({ title, subject, intro, basis, ready, change, notice
   );
 }
 
-/** The fields for the text and the commit. */
-export function ContentFields({ value, onChange }: { value: ContentDraft; onChange: (value: ContentDraft) => void }) {
+/** The fields for the text and, in a handoff, for the commit. A person's own note is about no commit. */
+export function ContentFields({ kind, value, onChange }: { kind: NoteKind; value: ContentDraft; onChange: (value: ContentDraft) => void }) {
   const { t } = useTranslation();
   const used = textBytes(value.text);
+  const max = maxTextBytes[kind];
   const wrongCommit = !validCommit(value.commit);
   return <>
     <label htmlFor="iris-handoff-text">{t("handoffs.text")}</label>
-    <textarea id="iris-handoff-text" name="text" value={value.text} aria-invalid={used > maxTextBytes} aria-describedby="iris-handoff-text-note" onChange={(event) => onChange({ ...value, text: event.target.value })} />
-    <small id="iris-handoff-text-note" data-state={used > maxTextBytes ? "error" : undefined}>{t("handoffs.used", { used, max: maxTextBytes })}</small>
-    <label htmlFor="iris-handoff-commit">{t("handoffs.commitOptional")}</label>
-    <input id="iris-handoff-commit" name="source_commit" autoComplete="off" spellCheck={false} value={value.commit} aria-invalid={wrongCommit} aria-describedby="iris-handoff-commit-note" onChange={(event) => onChange({ ...value, commit: event.target.value })} />
-    <small id="iris-handoff-commit-note" data-state={wrongCommit ? "error" : undefined}>{t("handoffs.commitHint")}</small>
+    <textarea id="iris-handoff-text" name="text" value={value.text} aria-invalid={used > max} aria-describedby="iris-handoff-text-note" onChange={(event) => onChange({ ...value, text: event.target.value })} />
+    <small id="iris-handoff-text-note" data-state={used > max ? "error" : undefined}>{t("handoffs.used", { used, max })}</small>
+    {kind === "preferences" ? null : <>
+      <label htmlFor="iris-handoff-commit">{t("handoffs.commitOptional")}</label>
+      <input id="iris-handoff-commit" name="source_commit" autoComplete="off" spellCheck={false} value={value.commit} aria-invalid={wrongCommit} aria-describedby="iris-handoff-commit-note" onChange={(event) => onChange({ ...value, commit: event.target.value })} />
+      <small id="iris-handoff-commit-note" data-state={wrongCommit ? "error" : undefined}>{t("handoffs.commitHint")}</small>
+    </>}
   </>;
 }
 
@@ -94,20 +100,21 @@ export function CheckedContent({ text, commit }: ContentDraft) {
   </>;
 }
 
-/** What every change of an open handoff needs from its page. */
+/** What every change of an open note needs from its page. */
 export interface HandoffEditing {
-  /** The handoff that is shown. */
+  /** The note that is shown. */
   handoff: Handoff;
-  repositoryId: string;
-  repository: string;
+  scope: NoteScope;
+  /** The name of the repository. Absent for a person's own note. */
+  repository?: string;
   /** Whether the page shows the newest version that it knows of, and no request runs. */
   current: boolean;
   /** Whether the page shows another version than when the form was opened. */
   newer: boolean;
   onSaved: (answer: RecordedHandoff) => void;
-  /** Reads the handoff again. */
+  /** Reads the note again. */
   onReread: () => void;
-  /** Called after a refusal that can mean that the person may no longer read the handoff. */
+  /** Called after a refusal that can mean that the person may no longer read the note. */
   onLost: () => void;
   onCancel: () => void;
 }
@@ -123,15 +130,15 @@ interface EditFormProps extends HandoffEditing {
 }
 
 /** A change of the newest version that the person has seen. After a conflict they check it again. */
-export function EditForm({ handoff, repositoryId, repository, current, newer, onSaved, onReread, onLost, onCancel, newerText, ready, send, ...form }: EditFormProps) {
+export function EditForm({ handoff, scope, repository, current, newer, onSaved, onReread, onLost, onCancel, newerText, ready, send, ...form }: EditFormProps) {
   const change = useNoteChange(onLost);
   const { stream, note_id, head_sequence } = handoff;
   return (
     <ChangeForm
-      {...form} subject="handoff" change={change} repository={repository} task={handoff.untrusted_data.task}
+      {...form} kind={scope.kind} subject="note" change={change} repository={repository} task={handoff.untrusted_data.task}
       basis={`${stream} ${head_sequence}`} ready={ready && current}
       notice={newer ? <Notice>{newerText}</Notice> : null}
-      onSave={() => void change.run(() => send({ repository_id: repositoryId, stream, note_id, expected_head: head_sequence }), onSaved, { onMoved: onReread })}
+      onSave={() => void change.run(() => send({ stream, note_id, expected_head: head_sequence }), onSaved, { onMoved: onReread })}
       onCancel={onCancel}
     />
   );

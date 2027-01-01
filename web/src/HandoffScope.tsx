@@ -2,8 +2,9 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Deletion } from "./HandoffOperator";
-import { Status, Unsaved } from "./HandoffParts";
-import { previewHandoffsPurge, purgeHandoffs, shareHandoffs, type HandoffsPage, type HandoffSharing } from "./notesApi";
+import { RepositoryRow, Status, Unsaved } from "./HandoffParts";
+import { previewHandoffsPurge, purgeHandoffs, shareHandoffs, type HandoffsPage, type HandoffSharing, type NoteScope, type RepositoryScope } from "./notesApi";
+import { noteWords } from "./noteWords";
 import { useNoteChange } from "./useNoteChange";
 
 const choices = [
@@ -14,7 +15,7 @@ const choices = [
 
 /** What agents and assistants may do with a repository's handoffs. */
 interface SharingProps {
-  repositoryId: string;
+  scope: RepositoryScope;
   page: HandoffsPage;
   current: boolean;
   /** Reads the list again. */
@@ -23,7 +24,7 @@ interface SharingProps {
   onLost: () => void;
 }
 
-export function Sharing({ repositoryId, page, current, onSaved, onLost }: SharingProps) {
+export function Sharing({ scope, page, current, onSaved, onLost }: SharingProps) {
   const { t } = useTranslation();
   const change = useNoteChange(onLost);
   // A choice holds until the list is read again, and then the hub's value is shown.
@@ -33,7 +34,7 @@ export function Sharing({ repositoryId, page, current, onSaved, onLost }: Sharin
   const sharing = chosen?.page === page ? chosen.sharing : page.sharing;
   const save = () => {
     setSaved(false);
-    void change.run(() => shareHandoffs({ repository_id: repositoryId, stream: page.stream, sharing }), () => {
+    void change.run(() => shareHandoffs(scope, { stream: page.stream, sharing }), () => {
       setSaved(true);
       onSaved();
     });
@@ -47,7 +48,7 @@ export function Sharing({ repositoryId, page, current, onSaved, onLost }: Sharin
           <label key={value}><input id={`iris-handoffs-sharing-${value}`} type="radio" name="sharing" value={value} checked={sharing === value} onChange={() => { setChosen({ page, sharing: value }); setSaved(false); }} /> {t(label)}</label>
         ))}
       </fieldset>
-      {change.failure === null ? null : <Unsaved error={change.failure.error} subject="repository" />}
+      {change.failure === null ? null : <Unsaved error={change.failure.error} kind={scope.kind} subject="scope" />}
       {/* While a review is open, the operator can also confirm that nothing is shared. */}
       <button type="submit" className="primary-button" disabled={change.busy || !current || (sharing === page.sharing && !page.sharing_review)}>{t("handoffs.sharingSave")}</button>
       <Status>{saved ? t("handoffs.sharingSaved") : ""}</Status>
@@ -59,7 +60,7 @@ export function Sharing({ repositoryId, page, current, onSaved, onLost }: Sharin
  * Ends the sharing of a repository whose list the hub doesn't show now. The hub refuses everything
  * there except a deletion and less sharing, so nobody has to wait to take access away.
  */
-export function StopSharing({ repositoryId, onLost }: { repositoryId: string; onLost: () => void }) {
+export function StopSharing({ scope, onLost }: { scope: RepositoryScope; onLost: () => void }) {
   const { t } = useTranslation();
   const change = useNoteChange(onLost);
   const [stopped, setStopped] = useState(false);
@@ -67,39 +68,41 @@ export function StopSharing({ repositoryId, onLost }: { repositoryId: string; on
     setStopped(false);
     void change.run(async () => {
       // The list would have named the stream. The preview of a deletion is the other answer that does.
-      const { stream } = await previewHandoffsPurge({ repository_id: repositoryId });
-      return shareHandoffs({ repository_id: repositoryId, stream, sharing: "off" });
+      const { stream } = await previewHandoffsPurge(scope);
+      return shareHandoffs(scope, { stream, sharing: "off" });
     }, () => setStopped(true));
   };
   return (
     <div className="handoff-deletion">
       <p>{t("handoffs.sharingStopHint")}</p>
       <button type="button" className="secondary-button" disabled={change.busy} onClick={stop}>{t("handoffs.sharingStop")}</button>
-      {change.failure === null ? null : <Unsaved error={change.failure.error} subject="repository" />}
+      {change.failure === null ? null : <Unsaved error={change.failure.error} kind={scope.kind} subject="scope" />}
       <Status>{stopped ? t("handoffs.sharingStopped") : ""}</Status>
     </div>
   );
 }
 
 interface DeleteAllProps {
-  repositoryId: string;
-  repository: string;
+  scope: NoteScope;
+  /** The name of the repository. Absent for a person's own notes. */
+  repository?: string;
   onDeleted: () => void;
   /** Called after a refusal that can mean that the person may no longer read the list. Absent where there is none. */
   onLost?: () => void;
   onBusy?: (busy: boolean) => void;
 }
 
-/** Deletes every handoff of a repository, also where handoffs are turned off. */
-export function DeleteAll({ repositoryId, repository, onDeleted, onLost, onBusy }: DeleteAllProps) {
+/** Deletes every handoff of a repository, or all of a person's own notes, also where notes are turned off. */
+export function DeleteAll({ scope, repository, onDeleted, onLost, onBusy }: DeleteAllProps) {
   const { t } = useTranslation();
+  const words = noteWords[scope.kind];
   return (
     <Deletion
-      subject="repository" label={t("handoffs.purge")} finalLabel={t("handoffs.purgeFinal")} movedText={t("handoffs.purgeChanged")}
-      question={({ count }) => t("handoffs.purgeQuestion", { number: count })}
-      facts={<><dt>{t("operator.repository")}</dt><dd><bdi>{repository}</bdi></dd></>}
-      preview={() => previewHandoffsPurge({ repository_id: repositoryId })}
-      remove={({ stream, creation_generation }) => purgeHandoffs({ repository_id: repositoryId, stream, creation_generation })}
+      kind={scope.kind} subject="scope" label={t("handoffs.purge")} finalLabel={t("handoffs.purgeFinal")} movedText={t(words.purgeChanged)}
+      question={({ count }) => t(words.purgeQuestion, { number: count })}
+      facts={repository === undefined ? undefined : <RepositoryRow name={repository} />}
+      preview={() => previewHandoffsPurge(scope)}
+      remove={({ stream, creation_generation }) => purgeHandoffs(scope, { stream, creation_generation })}
       onRemoved={onDeleted} onLost={onLost} onBusy={onBusy}
     />
   );

@@ -150,6 +150,28 @@ export const handoffHistory: HandoffHistoryPage = {
   versions: [{ ...handoffVersion, state: "fact", untrusted_data: { text: "The parser tests passed.", author_name: "claude-host", client: "claude" } }],
 };
 
+const preferenceVersion: NoteVersion = { ...handoffVersion, author: { kind: "person", account_id: "ca_operator" } };
+
+// A person's own notes as the hub answers them, before the console gives them the shape of handoffs.
+export const preferencesPage = {
+  stream: "st_1", can_record: true, creation_generation: "gen_1",
+  preferences: [{
+    note_id: "nt_42", head_sequence: 7, state: "fact", version: preferenceVersion, bytes: 22,
+    untrusted_data: { name: "review-style", author_name: "Anna" },
+  }],
+};
+
+export const preferenceDetail = {
+  stream: "st_1", can_record: true, note_id: "nt_42", head_sequence: 7, state: "fact", version: preferenceVersion,
+  earliest: "2026-12-02T00:00:00.000Z", latest: "2027-01-01T10:00:00.000Z",
+  valid_at: "2027-01-01T10:00:00.000Z", recorded_at: "2027-01-01T10:00:00.000Z",
+  untrusted_data: { name: "review-style", text: "Short answers, please.", author_name: "Anna" },
+};
+
+export const preferenceHistory: HandoffHistoryPage = {
+  ...handoffHistory, versions: [{ ...preferenceVersion, state: "fact", untrusted_data: { text: "Short answers, please.", author_name: "Anna" } }],
+};
+
 let claims: Claim[] = sessionOverview.claims.map((claim) => ({ ...claim }));
 let humanUnread = sessionOverview.human_unread;
 let profile = { ...operatorSession.account };

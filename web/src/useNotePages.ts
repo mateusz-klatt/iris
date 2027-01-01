@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { ApiError } from "./api";
 import { focusLost } from "./focusLost";
@@ -79,6 +79,7 @@ export function useNotePages<Page extends { stream: string }>(
   const last = held.pages.at(-1);
   const busy = held.asked !== asked;
   const refresh = () => setAsked({});
+  const forget = useCallback(() => setHeld((current) => ({ ...current, pages: [] })), []);
   return {
     pages: held.pages,
     last,
@@ -98,11 +99,16 @@ export function useNotePages<Page extends { stream: string }>(
      * the hub keeps what is shown: it goes also after a failure that will pass.
      */
     recheck: () => setAsked({ doubted: true }),
+    /**
+     * Takes away what is shown, for a page that has learnt in another way that the reader may have
+     * lost access. Only a new answer of the hub shows something again. It keeps its identity.
+     */
+    forget,
     more: (before: string) => setAsked({ after: { before, stream: last!.stream } }),
     /**
      * Asks for the same page again if the failure will pass. After a refusal it starts over: no page
-     * is left to add to, and a cursor stops working when the handoff that it names is deleted. Only
-     * for a page that shows a failure.
+     * is left to add to, and a cursor stops working when the note that it names is deleted. Only for
+     * a page that shows a failure.
      */
     retry: () => passes(held.failure!.error) ? setAsked({ ...asked }) : refresh(),
   };

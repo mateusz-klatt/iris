@@ -244,6 +244,13 @@ describe("the list of handoffs", () => {
     expect(await screen.findByRole("button", { name: "issue-42" })).toBeVisible();
   });
 
+  // The same components show a person's own notes, which nobody else can read.
+  it.each([[true, "List of handoffs"], [false, "Handoffs"]])("never calls the handoffs of a repository the reader's own (served: %s)", async (served, name) => {
+    const { container } = open(undefined, { served });
+    await within(screen.getByRole("region", { name })).findByRole("button", { name: "Delete all" });
+    expect(container).not.toHaveTextContent(/only you|your notes/i);
+  });
+
   it("says that an empty list proves little", async () => {
     hub.list = () => ({ ...handoffsPage, handoffs: [] });
     open();
@@ -431,7 +438,22 @@ describe("the history of a handoff", () => {
     expect(screen.queryByRole("region", { name: "History" })).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus());
 
+    // What the hub has just refused doesn't come back while a new read runs, nor when it fails.
+    const answer = held();
+    hub.read = async () => { await answer.waiting; return refusal(503, "temporarily_unavailable"); };
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(asked.read).toHaveLength(2));
+    expect(said(one())).toHaveTextContent("Loading the handoff…");
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "issue-42" })).toBeNull();
+    answer.release();
+    expect(await one().findByRole("alert")).toHaveTextContent("Iris can't show handoffs at the moment. Try again in a minute.");
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "History" })).toBeNull();
+
     // Everything is read again, and the history from its first page.
+    hub.read = () => handoffDetail;
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Show older" })).toBeVisible();
     expect(one().getByText("The parser tests passed.")).toBeVisible();

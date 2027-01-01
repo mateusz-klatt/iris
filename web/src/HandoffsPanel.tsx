@@ -1,43 +1,51 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Repository } from "./api";
 import type { HandoffTarget } from "./consoleRoute";
 import { focusLost } from "./focusLost";
 import { HandoffList } from "./HandoffList";
-import { Status } from "./HandoffParts";
+import { ScopeName, Status } from "./HandoffParts";
 import { DeleteAll } from "./HandoffScope";
 import { HandoffView } from "./HandoffView";
-import type { HandoffHeadVersion } from "./notesApi";
+import type { HandoffHeadVersion, NoteScope } from "./notesApi";
+import { noteWords } from "./noteWords";
 import { recordChoice } from "./recordName";
 import "./handoffs.css";
 
-interface Props {
-  repositories: Repository[];
-  /** Whether the hub serves handoffs. Without them an operator can only delete what is stored. */
-  served: boolean;
-  isOperator: boolean;
-  target: HandoffTarget;
-  onNavigate: (target: HandoffTarget) => void;
-}
-
-function StoredHandoffs({ repositoryId, repository }: { repositoryId: string; repository: string }) {
+/** What a hub that serves no notes still has stored. It can only be deleted. */
+export function StoredHandoffs({ scope, repository }: { scope: NoteScope; repository?: string }) {
   const { t } = useTranslation();
+  const words = noteWords[scope.kind];
   const heading = useRef<HTMLHeadingElement>(null);
   const [deleted, setDeleted] = useState(false);
   return (
-    <section aria-label={t("handoffs.title")}>
-      <div className="panel-heading"><h2 ref={heading} tabIndex={-1}><bdi>{repository}</bdi></h2></div>
-      <Status>{deleted ? t("handoffs.purging") : ""}</Status>
-      {deleted ? null : <DeleteAll repositoryId={repositoryId} repository={repository} onDeleted={() => { setDeleted(true); heading.current!.focus(); }} />}
+    <section aria-label={t(words.title)}>
+      <div className="panel-heading"><h2 ref={heading} tabIndex={-1}><ScopeName repository={repository} /></h2></div>
+      {/* The page of handoffs says so above the choice of a repository. */}
+      {scope.kind === "handoffs" || deleted ? null : <p className="readonly-notice handoff-review">{t("preferences.off")}</p>}
+      <Status>{deleted ? t(words.purging) : ""}</Status>
+      {deleted ? null : <DeleteAll scope={scope} repository={repository} onDeleted={() => { setDeleted(true); heading.current!.focus(); }} />}
     </section>
   );
 }
 
-/** The handoffs of one repository (ADR 057). They are read when the page opens and on request, never live. */
-export function HandoffsPanel({ repositories, served, isOperator, target, onNavigate }: Props) {
-  const { t } = useTranslation();
-  const { repositoryId, noteId } = target;
+interface NotesPanelProps {
+  /** Whose notes are shown. Absent while there is nothing to list. Needs a stable identity. */
+  scope: NoteScope | undefined;
+  /** The name of the repository. Absent for a person's own notes. */
+  repository?: string;
+  /** Whether this account may do what only an operator does in a repository. */
+  canManage: boolean;
+  noteId: string | undefined;
+  /** Takes the note to open, or nothing for the list. */
+  onShow: (noteId?: string) => void;
+  /** What stands above the notes. */
+  children?: ReactNode;
+}
+
+/** A list of notes, or the one that is open in its place. They are read when the page opens and on request, never live. */
+export function NotesPanel({ scope, repository, canManage, noteId, onShow, children }: NotesPanelProps) {
   const panel = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shownNote = useRef(noteId);
@@ -49,13 +57,49 @@ export function HandoffsPanel({ repositories, served, isOperator, target, onNavi
     }
     shownNote.current = noteId;
   }, [noteId]);
+  return (
+    <div ref={panel} className="panel handoffs-panel">
+      {children}
+      {/* The keys make another repository, or another note, start anew. */}
+      {scope === undefined ? null : noteId === undefined ? (
+        <HandoffList
+          key={JSON.stringify(scope)} scope={scope} repository={repository} canManage={canManage} heading={heading}
+          onOpen={(id, version) => {
+            setSaved({ noteId: id, version });
+            onShow(id);
+          }}
+        />
+      ) : (
+        <HandoffView
+          key={JSON.stringify([scope, noteId])} scope={scope} repository={repository} noteId={noteId} canManage={canManage} heading={heading}
+          saved={saved?.noteId === noteId ? saved.version : undefined}
+          onSaved={(version) => setSaved({ noteId, version })} onBack={() => onShow()}
+        />
+      )}
+    </div>
+  );
+}
 
+interface Props {
+  repositories: Repository[];
+  /** Whether the hub serves handoffs. Without them an operator can only delete what is stored. */
+  served: boolean;
+  isOperator: boolean;
+  target: HandoffTarget;
+  onNavigate: (target: HandoffTarget) => void;
+}
+
+/** The handoffs of one repository (ADR 057). */
+export function HandoffsPanel({ repositories, served, isOperator, target, onNavigate }: Props) {
+  const { t } = useTranslation();
+  const { repositoryId, noteId } = target;
+  const scope = useMemo((): NoteScope | undefined => repositoryId === undefined ? undefined : { kind: "handoffs", repositoryId }, [repositoryId]);
   const choices = repositories.filter((repository) => repository.kind !== "outside")
     .map((repository) => ({ id: repository.id, name: recordChoice(repository, repositories, t) }));
   const chosen = choices.find((choice) => choice.id === repositoryId);
-  const name = chosen?.name ?? repositoryId!;
+  const name = chosen?.name ?? repositoryId;
   return (
-    <div ref={panel} className="panel handoffs-panel">
+    <NotesPanel scope={served ? scope : undefined} repository={name} canManage={isOperator} noteId={noteId} onShow={(id) => onNavigate({ repositoryId, noteId: id })}>
       {served ? null : <p className="readonly-notice handoff-review">{t("handoffs.off")}</p>}
       <label className="handoff-picker">
         {t("operator.repository")}
@@ -67,23 +111,8 @@ export function HandoffsPanel({ repositories, served, isOperator, target, onNavi
           {choices.map(({ id, name: choice }) => <option key={id} value={id} dir="auto">{choice}</option>)}
         </select>
       </label>
-      {repositoryId === undefined ? (served ? <p className="state-panel">{t("handoffs.chooseHint")}</p> : null)
-        : !served ? <StoredHandoffs key={repositoryId} repositoryId={repositoryId} repository={name} />
-        : noteId === undefined ? (
-          <HandoffList
-            key={repositoryId} repositoryId={repositoryId} repository={name} isOperator={isOperator} heading={heading}
-            onOpen={(id, version) => {
-              setSaved({ noteId: id, version });
-              onNavigate({ repositoryId, noteId: id });
-            }}
-          />
-        ) : (
-          <HandoffView
-            key={`${repositoryId} ${noteId}`} repositoryId={repositoryId} repository={name} noteId={noteId} isOperator={isOperator} heading={heading}
-            saved={saved?.noteId === noteId ? saved.version : undefined}
-            onSaved={(version) => setSaved({ noteId, version })} onBack={() => onNavigate({ repositoryId })}
-          />
-        )}
-    </div>
+      {scope === undefined ? (served ? <p className="state-panel">{t("handoffs.chooseHint")}</p> : null)
+        : served ? null : <StoredHandoffs key={repositoryId} scope={scope} repository={name} />}
+    </NotesPanel>
   );
 }
