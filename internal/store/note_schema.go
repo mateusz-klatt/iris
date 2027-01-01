@@ -28,12 +28,20 @@ func (t *transaction) createNoteSchema(now time.Time) error {
 }
 
 // reconcileNoteStream runs after startup decides the stream, even with notes
-// disabled. An older hub can consume a restore marker without isolating notes.
+// disabled. An older hub can consume a restore marker or merge projects
+// without turning off sharing, even on an otherwise unchanged stream.
 // Never rebind the scopes until isolation and the clock pause have succeeded.
 func (t *transaction) reconcileNoteStream(restored bool) error {
 	var matches bool
 	if err := t.row(`SELECT EXISTS(SELECT 1 FROM NoteStream n JOIN Meta m
- ON n.id=m.id AND n.stream_id=m.stream_id WHERE n.id=1) FROM NotePolicy WHERE id=1`).Scan(&matches); err != nil {
+ ON n.id=m.id AND n.stream_id=m.stream_id JOIN FeatureEpoch f
+ ON f.feature='notes' AND f.boot_epoch=m.boot_epoch WHERE n.id=1) FROM NotePolicy WHERE id=1`).Scan(&matches); err != nil {
+		return err
+	}
+	// Startup advances Meta once later in this same transaction. An aborted
+	// start cannot leave this stamp ahead of the actual boot epoch.
+	if _, err := t.execQuiet(`INSERT OR REPLACE INTO FeatureEpoch(feature,boot_epoch)
+ SELECT 'notes',boot_epoch+1 FROM Meta WHERE id=1`); err != nil {
 		return err
 	}
 	if matches && !restored {

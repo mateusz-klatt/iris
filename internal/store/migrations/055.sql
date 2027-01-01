@@ -16,12 +16,17 @@ CREATE TABLE IF NOT EXISTS NotePolicy (
  recovery_pending INTEGER NOT NULL DEFAULT 0 CHECK(recovery_pending IN (0,1))
 ) STRICT;
 
+-- An intervening hub can merge repositories without changing the stream.
+-- Initialize once, including on an offline upgrade without a hub start.
+INSERT OR REPLACE INTO FeatureEpoch(feature,boot_epoch)
+ SELECT 'notes',boot_epoch FROM Meta WHERE id=1 AND NOT EXISTS(SELECT 1 FROM NotePolicy);
+
 -- The generation is an opaque concurrency token, never a permission.
 -- Empty scopes survive deletion of their last note. Inserting a parent,
 -- including from an older binary, creates its first generation atomically.
 CREATE TABLE IF NOT EXISTS RepositoryNoteScope (
  repository_id TEXT PRIMARY KEY REFERENCES Repository(id) ON DELETE CASCADE,
- generation TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+ generation TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))) CHECK(length(generation)>0),
  isolated INTEGER NOT NULL DEFAULT 0 CHECK(isolated IN (0,1)),
  pending TEXT NOT NULL DEFAULT '' CHECK(pending IN ('','purge','retire')),
  mcp_read INTEGER NOT NULL DEFAULT 1 CHECK(mcp_read IN (0,1)),
@@ -33,7 +38,7 @@ CREATE TABLE IF NOT EXISTS RepositoryNoteScope (
 ) STRICT;
 CREATE TABLE IF NOT EXISTS AccountNoteScope (
  account_id TEXT PRIMARY KEY REFERENCES ConsoleAccount(id) ON DELETE CASCADE,
- generation TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+ generation TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))) CHECK(length(generation)>0),
  isolated INTEGER NOT NULL DEFAULT 0 CHECK(isolated IN (0,1)),
  pending TEXT NOT NULL DEFAULT '' CHECK(pending IN ('','purge','retire'))
 ) STRICT;
@@ -48,10 +53,10 @@ CREATE TRIGGER IF NOT EXISTS note_account_insert AFTER INSERT ON ConsoleAccount 
  INSERT INTO AccountNoteScope(account_id) VALUES(NEW.id);
 END;
 
--- Parent removal must drain the scope first. Deleting one note removes only
--- its own revisions. Neither scope shares keys, quota or visibility with the other.
+-- Parent removal must drain the scope first. The writer counts names in
+-- this scope and kind before insertion. A withdrawal still occupies a key.
 CREATE TABLE IF NOT EXISTS ScopedNote (
- id TEXT PRIMARY KEY,
+ id TEXT PRIMARY KEY CHECK(length(id)>0),
  repository_id TEXT REFERENCES RepositoryNoteScope(repository_id) ON DELETE RESTRICT,
  account_id TEXT REFERENCES AccountNoteScope(account_id) ON DELETE RESTRICT,
  kind TEXT NOT NULL CHECK(kind IN ('handoff','preference')),
@@ -75,6 +80,11 @@ CREATE TRIGGER IF NOT EXISTS note_identity_immutable
  BEFORE UPDATE OF id,repository_id,account_id,kind,name ON ScopedNote BEGIN
  SELECT RAISE(ABORT,'note identity is immutable');
 END;
+CREATE TRIGGER IF NOT EXISTS note_head_monotone BEFORE UPDATE ON ScopedNote
+ WHEN NEW.head_sequence<OLD.head_sequence OR NEW.last_recorded_ms<OLD.last_recorded_ms
+ OR NEW.floor_ms<OLD.floor_ms OR NEW.count_generation<OLD.count_generation BEGIN
+ SELECT RAISE(ABORT,'note history cannot move backwards');
+END;
 
 -- NULL text denotes a withdrawal. The author and source are snapshots, so
 -- pruning sessions or revoking a grant cannot rewrite the attribution.
@@ -88,7 +98,8 @@ CREATE TABLE IF NOT EXISTS NoteRevision (
  valid_until_ms INTEGER CHECK(valid_from_ms<valid_until_ms AND valid_until_ms<=recorded_ms),
  body TEXT CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 4096),
  author_kind TEXT NOT NULL CHECK(author_kind IN ('person','agent','assistant')),
- author_id TEXT NOT NULL,
+ -- Account ID for people and assistants. Opaque credential reference for agents.
+ author_id TEXT NOT NULL CHECK(length(author_id)>0),
  author_display TEXT NOT NULL DEFAULT '',
  agent_id TEXT,
  execution_id TEXT,
@@ -96,10 +107,20 @@ CREATE TABLE IF NOT EXISTS NoteRevision (
  connector_name TEXT,
  source_commit TEXT CHECK(length(source_commit) IN (40,64) AND instr(source_commit,char(0))=0
                           AND source_commit NOT GLOB '*[^0-9a-f]*'),
- PRIMARY KEY(note_id,sequence)
+ PRIMARY KEY(note_id,sequence),
+ CHECK((author_kind='person' AND agent_id IS NULL AND execution_id IS NULL AND client IS NULL AND connector_name IS NULL)
+ OR (author_kind='agent' AND agent_id IS NOT NULL AND execution_id IS NOT NULL AND client IS NOT NULL AND connector_name IS NULL)
+ OR (author_kind='assistant' AND agent_id IS NULL AND execution_id IS NULL AND client IS NULL AND connector_name IS NOT NULL))
 ) STRICT;
 CREATE TRIGGER IF NOT EXISTS note_revision_immutable BEFORE UPDATE ON NoteRevision BEGIN
  SELECT RAISE(ABORT,'note revision is immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS note_revision_insert BEFORE INSERT ON NoteRevision BEGIN
+ SELECT RAISE(ABORT,'note revision is immutable') WHERE EXISTS(
+  SELECT 1 FROM NoteRevision WHERE note_id=NEW.note_id AND sequence=NEW.sequence);
+ SELECT RAISE(ABORT,'invalid preference revision')
+  WHERE (NEW.author_kind<>'person' OR length(CAST(NEW.body AS BLOB))>1024)
+  AND EXISTS(SELECT 1 FROM ScopedNote WHERE id=NEW.note_id AND kind='preference');
 END;
 
 -- Whole-scope removal records all IDs when it becomes pending. A restart

@@ -93,7 +93,7 @@ func noteScopeState(t *testing.T, db *sql.DB) noteState {
 }
 
 func TestNoteIsolationPreservesContentAndPendingWork(t *testing.T) {
-	for _, reason := range []string{"marked", "missing", "stale"} {
+	for _, reason := range []string{"marked", "missing", "stale", "intervening boot"} {
 		t.Run(reason, func(t *testing.T) {
 			s, c, file := testStore(t)
 			execAll(t, s, `INSERT INTO Repository(id,root_commit) VALUES('r','root')`,
@@ -116,6 +116,8 @@ func TestNoteIsolationPreservesContentAndPendingWork(t *testing.T) {
 				execAll(t, s, `DELETE FROM NoteStream`)
 			case "stale":
 				execAll(t, s, `UPDATE NoteStream SET stream_id='previous'`)
+			case "intervening boot":
+				execAll(t, s, `UPDATE Meta SET boot_epoch=boot_epoch+1`)
 			}
 			c.advance(48 * time.Hour)
 			s = restart(t, s, file, c)
@@ -143,7 +145,22 @@ func TestNoteRebindFailureIsAtomic(t *testing.T) {
 	s, c, file := testStore(t)
 	execAll(t, s, `INSERT INTO Repository(id,root_commit) VALUES('r','root')`,
 		`INSERT INTO ConsoleAccount(id,username,login_key,password_hash,created_ms) VALUES('a','ann','ann','unused',1)`,
+		`INSERT INTO ScopedNote(id,repository_id,kind,name,head_sequence,last_recorded_ms,floor_ms)
+ VALUES('nt_1','r','handoff','release',3,20,7)`,
+		`INSERT INTO NoteRevision(note_id,sequence,recorded_ms,valid_from_ms,body,author_kind,author_id)
+ VALUES('nt_1',3,20,20,'checkpoint','person','a')`,
+		`UPDATE RepositoryNoteScope SET pending='purge' WHERE repository_id='r'`,
 		`CREATE TRIGGER fail_binding BEFORE INSERT ON NoteStream BEGIN SELECT RAISE(ABORT,'binding failed'); END`)
+	checkContent := func(db *sql.DB) {
+		t.Helper()
+		var ok bool
+		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ScopedNote n JOIN NoteRevision v ON n.id=v.note_id
+ JOIN RepositoryNoteScope r USING(repository_id) WHERE n.id='nt_1' AND n.floor_ms=7 AND n.head_sequence=3
+ AND v.sequence=3 AND v.body='checkpoint' AND r.pending='purge')
+ AND EXISTS(SELECT 1 FROM FeatureEpoch f JOIN Meta m USING(boot_epoch) WHERE f.feature='notes')`).Scan(&ok); err != nil || !ok {
+			t.Fatalf("recovery lost content, pending work or boot binding: %v", err)
+		}
+	}
 	before := noteScopeState(t, s.db)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -167,13 +184,22 @@ func TestNoteRebindFailureIsAtomic(t *testing.T) {
 	if state := noteScopeState(t, db); state != before {
 		t.Fatalf("partial recovery committed: %+v -> %+v", before, state)
 	}
+	checkContent(db)
 	if _, err := db.Exec("DROP TRIGGER fail_binding"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if stream, restored, left := streamOf(t, file); stream == before.stream || !restored || left != 0 {
+	retry, err := Open(file, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = retry.Close() }()
+	checkContent(retry.db)
+	after := noteScopeState(t, retry.db)
+	if after.stream == before.stream || !retry.Restored() || !after.isolated || !after.private ||
+		after.repoGen == before.repoGen || after.accountGen == before.accountGen || count(t, retry, "SELECT count(*) FROM RestoreMarker") != 0 {
 		t.Fatal("retry failed to recover the original marker")
 	}
 }
