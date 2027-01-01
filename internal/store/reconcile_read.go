@@ -2,32 +2,112 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 )
 
 const shellReadFreshMS = 5000
 
+// shellReadOutcome is how the read path ended: a hit, or the first check that
+// sent the call to the writer. A check that passes returns shellReadHit.
+type shellReadOutcome int
+
+const (
+	shellReadHit shellReadOutcome = iota
+	// shellReadRequest is a request that the read path never answers: a first
+	// registration, retry or succession, a scope or staged proof, an Execution
+	// named by ID, a source other than a hook, or a credential in the remote URL.
+	shellReadRequest
+	// shellReadCredential is a credential without a bound host, or a refusal of
+	// the credential or of its rights to the session's repository.
+	shellReadCredential
+	// shellReadNoSession is no active session in a repository under that name.
+	shellReadNoSession
+	// shellReadIdentity is another generation, process or single-session flag.
+	shellReadIdentity
+	// shellReadLease is a session to recover, or at most half of its lease left.
+	shellReadLease
+	// shellReadStale is a hook, session or renewal stamp outside the window.
+	shellReadStale
+	// shellReadCheckout is a checkout that is not writable, not known yet, or
+	// known with another identity, root or alias.
+	shellReadCheckout
+	// shellReadOtherCheckout is a known checkout that is not the session's own.
+	shellReadOtherCheckout
+	// shellReadShared is another active session in the same checkout.
+	shellReadShared
+	// shellReadClaim is a claim whose branch or boot epoch the writer may change.
+	shellReadClaim
+	// shellReadBaseline is no stored snapshot, or one of a reduced scope.
+	shellReadBaseline
+	// shellReadStatus is a Git status that changed, which is the writer's work.
+	shellReadStatus
+	// shellReadPath is an unchanged status with a path that Iris cannot use.
+	shellReadPath
+	// shellReadExpiry is expiry work due anywhere in the hub.
+	shellReadExpiry
+	// shellReadError is a snapshot that failed or that the caller abandoned.
+	shellReadError
+)
+
+var shellReadNames = [...]string{
+	shellReadHit:           "hit",
+	shellReadRequest:       "request",
+	shellReadCredential:    "credential",
+	shellReadNoSession:     "no_session",
+	shellReadIdentity:      "identity",
+	shellReadLease:         "lease",
+	shellReadStale:         "stale",
+	shellReadCheckout:      "checkout",
+	shellReadOtherCheckout: "other_checkout",
+	shellReadShared:        "shared",
+	shellReadClaim:         "claim",
+	shellReadBaseline:      "baseline",
+	shellReadStatus:        "status",
+	shellReadPath:          "path",
+	shellReadExpiry:        "expiry",
+	shellReadError:         "read_error",
+}
+
 // readUnchangedShell coalesces only the ordinary hook, session and lease
 // timestamps of a proven no-op. Anything that cannot be proved in a single
 // read snapshot goes to the ordinary writer, including authorization failures.
+// Each call is counted once, as a hit or under the reason for the miss.
 func (s *Store) readUnchangedShell(ctx context.Context, r Request) (map[string]any, bool) {
+	out, outcome := s.probeUnchangedShell(ctx, r)
+	s.shellReads.add(outcome)
+	return out, outcome == shellReadHit
+}
+
+func (s *Store) probeUnchangedShell(ctx context.Context, r Request) (map[string]any, shellReadOutcome) {
 	principal, ok := ctx.Value(authorizationKey{}).(Principal)
-	if !ok || principal.Kind != HostPrincipal || !shellReadCandidate(r) {
-		return nil, false
+	if !ok || principal.Kind != HostPrincipal {
+		return nil, shellReadCredential
+	}
+	if !shellReadCandidate(r) {
+		return nil, shellReadRequest
 	}
 	r, stripped := r.withoutRemoteCredentials()
 	if stripped {
-		return nil, false
+		return nil, shellReadRequest
 	}
 	var out map[string]any
+	var outcome shellReadOutcome
 	// An unsuccessful probe leaves the transport's credential diagnostics to
 	// the writer. On a hit, authorization proved a bound host and no mismatch.
 	err := s.readTransact(WithMachineUse(ctx, nil), func(t *transaction) (err error) {
-		out, err = t.unchangedShell(principal, r)
+		out, outcome, err = t.unchangedShell(principal, r)
 		return err
 	})
-	return out, err == nil && out != nil
+	// A refusal keeps the reason of the check that refused. Every other error
+	// says only that the snapshot could not be read.
+	var refused *Error
+	if err != nil && (outcome == shellReadHit || !errors.As(err, &refused)) {
+		outcome = shellReadError
+	}
+	return out, outcome
 }
 
 func shellReadCandidate(r Request) bool {
@@ -38,87 +118,108 @@ func shellReadCandidate(r Request) bool {
 		r.PriorExecutionID == "" && r.PriorShimPredecessorID == ""
 }
 
-func (t *transaction) unchangedShell(p Principal, r Request) (map[string]any, error) {
+// unchangedShell answers from the snapshot only with shellReadHit and no error.
+func (t *transaction) unchangedShell(p Principal, r Request) (map[string]any, shellReadOutcome, error) {
 	if err := t.authorize(p, "reconcile", r); err != nil || t.boundHost == "" {
-		return nil, err
+		return nil, shellReadCredential, err
 	}
 	e, err := scanExecution(t.row(executionSelect+"WHERE e.host_id=? AND e.client=? AND e.session_id=? AND e.state='active'", r.Host, r.Client, r.SessionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, shellReadNoSession, nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, shellReadError, err
 	}
 	if err := t.scope.requireWrite(e.Repo); err != nil {
-		return nil, err
+		return nil, shellReadCredential, err
 	}
-	if e.Outside || e.Generation != r.Generation || e.Branch != r.Branch ||
-		e.PID != r.ClientPID || e.PIDStart != r.ClientPIDStartMS || e.Single != r.SingleSession {
-		return nil, nil
+	if e.Outside {
+		return nil, shellReadNoSession, nil
+	}
+	if e.Generation != r.Generation || e.PID != r.ClientPID || e.PIDStart != r.ClientPIDStartMS || e.Single != r.SingleSession {
+		return nil, shellReadIdentity, nil
 	}
 	now, tick := t.s.clock.Now().UnixMilli(), t.s.clock.Tick()
-	remaining, err := t.shellReadLease(e, now, tick)
-	if err != nil || remaining == 0 {
-		return nil, err
+	if outcome, err := t.shellReadLease(e, now, tick); err != nil || outcome != shellReadHit {
+		return nil, outcome, err
 	}
-	if unchanged, err := t.unchangedShellCheckout(e, r); err != nil || !unchanged {
-		return nil, err
+	if outcome, err := t.unchangedShellCheckout(e, r); err != nil || outcome != shellReadHit {
+		return nil, outcome, err
 	}
 	baseline, scope, found, err := t.shellBaseline(e.ID)
-	if err != nil || !found || scope != "" || !maps.Equal(baseline, r.Status) {
-		return nil, err
+	if err != nil {
+		return nil, shellReadError, err
+	}
+	if !found || scope != "" {
+		return nil, shellReadBaseline, nil
+	}
+	if !maps.Equal(baseline, r.Status) {
+		return nil, shellReadStatus, nil
 	}
 	// Old baselines can contain unusable paths. The writer reports them and
 	// replaces that baseline with its usable subset.
 	for path := range r.Status {
 		if _, err := cleanPath(path, false); err != nil {
-			return nil, nil
+			return nil, shellReadPath, nil
 		}
 	}
 	if due, err := t.shellExpiryDue(now, tick); err != nil || due {
-		return nil, err
+		return nil, shellReadExpiry, err
 	}
-	return t.unchangedShellReply(e, r, remaining)
+	out, err := t.unchangedShellReply(e, r, e.Deadline-tick)
+	return out, shellReadHit, err
 }
 
-func (t *transaction) shellReadLease(e execution, now, tick int64) (int64, error) {
+func (t *transaction) shellReadLease(e execution, now, tick int64) (shellReadOutcome, error) {
 	minimum := int64(450000)
 	if e.Heartbeat {
 		minimum = 30000
 	}
-	remaining := e.Deadline - tick
-	if !e.isLive(t.s.epoch, tick) || remaining <= minimum || !freshShellStamp(e.HookSeenMS, now) {
-		return 0, nil
+	if !e.isLive(t.s.epoch, tick) || e.Deadline-tick <= minimum {
+		return shellReadLease, nil
+	}
+	if !freshShellStamp(e.HookSeenMS, now) {
+		return shellReadStale, nil
 	}
 	var lastSeen, renewed int64
 	if err := t.row("SELECT last_seen_ms,lease_renewed_tick_ms FROM Execution WHERE id=?", e.ID).Scan(&lastSeen, &renewed); err != nil {
-		return 0, err
+		return shellReadError, err
 	}
 	if !freshShellStamp(lastSeen, now) || !freshShellStamp(renewed, tick) {
-		return 0, nil
+		return shellReadStale, nil
 	}
-	return remaining, nil
+	return shellReadHit, nil
 }
 
 func freshShellStamp(stamp, now int64) bool {
 	return stamp > 0 && stamp <= now && now-stamp < shellReadFreshMS
 }
 
-func (t *transaction) unchangedShellCheckout(e execution, r Request) (bool, error) {
+func (t *transaction) unchangedShellCheckout(e execution, r Request) (shellReadOutcome, error) {
 	writable, err := t.writableCheckout(r)
 	if err != nil || !writable {
-		return false, err
+		return shellReadCheckout, err
 	}
 	known, err := t.knownWorktree(&r)
-	if err != nil || !known || r.Worktree != e.Worktree {
-		return false, err
+	if err != nil || !known {
+		return shellReadCheckout, err
+	}
+	if r.Worktree != e.Worktree {
+		return shellReadOtherCheckout, nil
 	}
 	if r.WorktreeID != "" {
+		// Without a row the writer has yet to give this checkout its key.
 		var key string
 		err := t.row("SELECT worktree_key FROM WorktreeIdentity WHERE host_id=? AND worktree_id=?", e.Host, r.WorktreeID).Scan(&key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return shellReadCheckout, nil
+		}
 		if err != nil || key != e.WorktreeKey {
-			return false, err
+			return shellReadCheckout, err
 		}
 	}
 	if same, err := t.shellAliasesKnown(e, r); err != nil || !same {
-		return false, err
+		return shellReadCheckout, err
 	}
 	var shared, claimChange bool
 	// The path condition matches observeBranch's handling of a request without
@@ -131,7 +232,13 @@ func (t *transaction) unchangedShellCheckout(e execution, r Request) (bool, erro
  OR (?8='' AND c.worktree_key IS NOT NULL AND c.branch IS NOT NULL
  AND rtrim(replace(c.worktree_path,'\','/'),'/')=rtrim(replace(?3,'\','/'),'/') COLLATE NOCASE)))))`,
 		e.Repo, e.Host, e.Worktree, e.ID, t.s.epoch, e.WorktreeKey, r.Branch, r.WorktreeID).Scan(&shared, &claimChange)
-	return !shared && !claimChange, err
+	if err == nil && shared {
+		return shellReadShared, nil
+	}
+	if err == nil && claimChange {
+		return shellReadClaim, nil
+	}
+	return shellReadHit, err
 }
 
 func (t *transaction) shellAliasesKnown(e execution, r Request) (bool, error) {

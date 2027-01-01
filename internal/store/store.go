@@ -311,6 +311,7 @@ type Store struct {
 	observeLeaseExpiry func(LeaseExpiry)
 	observeSlowWrite   func(SlowWrite)
 	writerStats        writerSummaries
+	shellReads         shellReadCounts
 	// Wake reports and their cleanup tick are guarded by the writer lock.
 	wakeReports map[string]wakeReport
 	wakeSweepAt int64
