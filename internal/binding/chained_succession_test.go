@@ -186,14 +186,15 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 				}
 			case "post-publication admit timeout":
 				// Use a real lock clock so the post-publication admitHeld read times out
-				// after AdvanceShimEvidence has already installed G3 on disk.
+				// after AdvanceShimEvidence has already installed G3 on disk. Publication
+				// keeps the pinned clock: its files may take longer than 50 ms.
 				liveSessions := hook.NewSessions(token)
 				liveSessions.SetPublicationGuards(r.SuccessionEnabled, r.ParentAlive)
 				var unlock func()
-				r.Evidence = liveSessions
 				r.Publisher = &afterPublishPublisher{
-					inner: liveSessions,
+					inner: sessions,
 					after: func() {
+						r.Evidence = liveSessions
 						var lockErr error
 						unlock, lockErr = liveSessions.Lock(time.Second)
 						if lockErr != nil {
@@ -544,8 +545,10 @@ func TestCodexFirstSuccessionIdleRetry(t *testing.T) {
 				if path == "publication lock timeout" {
 					r.Publisher = liveSessions
 				} else {
-					r.Evidence = liveSessions
-					r.Publisher = &afterPublishPublisher{inner: liveSessions, after: lockSessions}
+					r.Publisher = &afterPublishPublisher{inner: sessions, after: func() {
+						r.Evidence = liveSessions
+						lockSessions()
+					}}
 				}
 				var replies []hubclient.SessionResponse
 				r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
@@ -770,10 +773,10 @@ func TestNonCodexFirstSuccessionDoesNotArmIdleRetry(t *testing.T) {
 			liveSessions := hook.NewSessions(token)
 			liveSessions.SetPublicationGuards(r.SuccessionEnabled, r.ParentAlive)
 			var unlock func()
-			r.Evidence = liveSessions
 			r.Publisher = &afterPublishPublisher{
-				inner: liveSessions,
+				inner: sessions,
 				after: func() {
+					r.Evidence = liveSessions
 					var lockErr error
 					unlock, lockErr = liveSessions.Lock(time.Second)
 					if lockErr != nil {
