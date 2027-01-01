@@ -11,9 +11,8 @@ import (
 // Every testStore used to open an empty file and replay every migration, which made this
 // package the slowest in the repository: under -race on macOS it outgrew a 30-minute limit
 // (#562). The migrations now run once per test binary into a template, and testStore starts
-// from a byte copy of it. Open still runs its full startup on the copy, where every version
-// step is already applied. The template carries no Meta row, so each copy draws its own
-// stream and starts at boot epoch 1, as a fresh database does.
+// from a byte copy of it. Open still runs its full startup on the copy. Only the idempotent
+// note migration runs again, binding a fresh stream and clock at boot epoch 1.
 //
 // The template is built in TestMain, before any test runs, so a test that changes the
 // process environment (TMPDIR, for one) cannot affect it.
@@ -44,7 +43,11 @@ func buildTemplate(file string) ([]byte, error) {
 	}
 	// Drop the stream identity and fold the WAL into the main file, so the copy is the whole
 	// database and its first Open behaves as a fresh one.
-	for _, q := range []string{"DELETE FROM Meta", "PRAGMA wal_checkpoint(TRUNCATE)"} {
+	for _, q := range []string{
+		"DELETE FROM NoteStream", "DELETE FROM NotePolicy", "DELETE FROM Meta",
+		fmt.Sprintf("PRAGMA user_version=%d", eventExecutionIndexVersion),
+		"PRAGMA wal_checkpoint(TRUNCATE)",
+	} {
 		if _, err = s.db.Exec(q); err != nil {
 			_ = s.Close()
 			return nil, err
