@@ -535,7 +535,7 @@ const translation = {
     sharingStop: "Zima kushiriki",
     sharingStopped: "Kushiriki kumezimwa.",
     purge: "Futa yote",
-    purgeQuestion: "Ufute maelezo yote ya makabidhiano ya hazina hii pamoja na historia yake? Hatua hii haiwezi kutenduliwa. Nakala rudufu za kitovu bado zinaweza kuwa na nakala yake. Idadi ya maelezo ya makabidhiano: {{number}}.",
+    purgeQuestion: "Unataka kufuta maelezo yote ya makabidhiano ya hazina hii pamoja na historia yake? Hatua hii haiwezi kutenduliwa. Nakala rudufu za kitovu bado zinaweza kuwa na nakala yake. Idadi ya maelezo ya makabidhiano: {{number}}.",
     purgeFinal: "Futa yote kabisa",
     purgeChanged: "Maelezo ya makabidhiano ya hazina hii yamebadilika. Kagua idadi tena kabla ya kuyafuta.",
     purging: "Iris inafuta maelezo haya ya makabidhiano.",
