@@ -397,6 +397,74 @@ func maintenanceDayError(t *testing.T, err error, code, reason string) {
 	}
 }
 
+func TestNoteRecoveryDoesNotObserveAnUnverifiedClock(t *testing.T) {
+	s, clock, _ := testStore(t)
+	start := maintenancePolicy(t, s)
+	execAll(t, s, `UPDATE NotePolicy SET recovery_pending=1 WHERE id=1`)
+	clock.wall = time.UnixMilli(start.dayMS + 5*noteDayMS)
+	if err := s.advanceNotesAutomatically(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	clock.wall = time.UnixMilli(start.dayMS)
+	execAll(t, s, `UPDATE NotePolicy SET recovery_pending=0 WHERE id=1`)
+	if err := s.advanceNotesAutomatically(t.Context()); err != nil || maintenancePolicy(t, s) != start {
+		t.Fatalf("unverified clock affected recovered policy: %v", err)
+	}
+}
+
+func TestNoteAuditExpiresInBoundedBatchesOnTheCommittedDay(t *testing.T) {
+	s, clock, _ := testStore(t)
+	start := maintenancePolicy(t, s)
+	execAll(t, s, `UPDATE NotePolicy SET recovery_pending=1 WHERE id=1`)
+	err := s.transact(t.Context(), "test_audit", func(tx *transaction) error {
+		_, err := tx.execQuiet(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<=?)
+ INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action)
+ SELECT printf('old-%d',i),'a',?,'purge' FROM n
+ UNION ALL SELECT 'recent','a',?,'delete'`, noteAuditBatch, start.dayMS-30*noteDayMS, start.dayMS-30*noteDayMS+1)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(wantOld int) {
+		t.Helper()
+		if old := count(t, s, `SELECT count(*) FROM NoteDeletion WHERE action='purge'`); old != wantOld {
+			t.Fatalf("expired audit rows left=%d, want %d", old, wantOld)
+		}
+		if count(t, s, `SELECT count(*) FROM NoteDeletion WHERE note_id='recent'`) != 1 {
+			t.Fatal("recent audit row was removed early")
+		}
+	}
+	expire := func() {
+		t.Helper()
+		if err := s.expireNoteAudit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock.wall = time.UnixMilli(start.dayMS + noteDayMS)
+	expire()
+	verify(noteAuditBatch + 1)
+	clock.wall = time.UnixMilli(start.dayMS)
+	execAll(t, s, `UPDATE NotePolicy SET recovery_pending=0 WHERE id=1`)
+	expire()
+	verify(1)
+	expire()
+	verify(0)
+	expire()
+	verify(0)
+
+	clock.wall = time.UnixMilli(start.dayMS + noteDayMS)
+	expire()
+	verify(0)
+	if err := s.advanceNotesAutomatically(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expire()
+	if count(t, s, `SELECT count(*) FROM NoteDeletion`) != 0 {
+		t.Fatal("committing the next day did not allow audit expiry")
+	}
+}
+
 func TestNoteMaintenanceRunsWhileNotesAreOff(t *testing.T) {
 	s, clock, _ := testStore(t)
 	prior := maintenancePolicy(t, s)

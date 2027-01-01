@@ -130,20 +130,21 @@ type noteDayConfirmation struct {
 // A read can detect a proposed day without queuing a writer. The writer
 // observes again and checks the same three values for an operator request.
 func (t *transaction) noteDayTarget(p notePolicy, confirmation *noteDayConfirmation) (int64, bool, error) {
-	day := time.UnixMilli(t.s.noteNow(p.dayMS)).UTC().Truncate(24 * time.Hour).UnixMilli()
-	guarded := day-p.dayMS > int64(p.Days)*noteDayMS
-	if confirmation != nil {
-		if confirmation.stream != t.s.stream {
-			return 0, false, fail("stale_stream", "hub stream changed")
-		}
-		if confirmation.previousDayMS != p.dayMS || confirmation.observedDayMS != day || !guarded {
-			return 0, false, &Error{"conflict", "note day changed", map[string]any{"reason": "day_changed"}}
-		}
-		if p.recoveryPending {
+	if confirmation != nil && confirmation.stream != t.s.stream {
+		return 0, false, fail("stale_stream", "hub stream changed")
+	}
+	if p.recoveryPending {
+		if confirmation != nil {
 			return 0, false, &Error{"conflict", "note policy is awaiting recovery", map[string]any{"reason": "recovery_pending"}}
 		}
+		return 0, false, nil
 	}
-	if p.recoveryPending || day <= p.dayMS {
+	day := time.UnixMilli(t.s.noteNow(p.dayMS)).UTC().Truncate(24 * time.Hour).UnixMilli()
+	guarded := day-p.dayMS > int64(p.Days)*noteDayMS
+	if confirmation != nil && (confirmation.previousDayMS != p.dayMS || confirmation.observedDayMS != day || !guarded) {
+		return 0, false, &Error{"conflict", "note day changed", map[string]any{"reason": "day_changed"}}
+	}
+	if day <= p.dayMS {
 		return 0, false, nil
 	}
 	if guarded && confirmation == nil {
@@ -241,28 +242,69 @@ func (s *Store) sweepNotes(ctx context.Context) error {
 	return nil
 }
 
+const noteAuditBatch = 64
+
+func (t *transaction) noteAuditCutoff() (int64, bool, error) {
+	policy, err := t.notePolicy()
+	if err != nil || policy.recoveryPending {
+		return 0, false, err
+	}
+	now := t.s.noteNow(policy.dayMS)
+	return now - 30*noteDayMS, now < policy.dayMS+noteDayMS, nil
+}
+
+// The content-free deletion audit has its own 30-day lifetime. Pause while
+// the clock is awaiting maintenance or verified recovery, and recheck in
+// the writer before deleting a bounded batch.
+func (s *Store) expireNoteAudit(ctx context.Context) error {
+	var due bool
+	err := s.readTransact(ctx, func(t *transaction) error {
+		cutoff, valid, err := t.noteAuditCutoff()
+		if err != nil || !valid {
+			return err
+		}
+		return t.row(`SELECT EXISTS(SELECT 1 FROM NoteDeletion WHERE deleted_ms<=?)`, cutoff).Scan(&due)
+	})
+	if err != nil || !due {
+		return err
+	}
+	return s.transact(ctx, "notes_expire_audit", func(t *transaction) error {
+		cutoff, valid, err := t.noteAuditCutoff()
+		if err != nil || !valid {
+			return err
+		}
+		_, err = t.execQuiet(`DELETE FROM NoteDeletion WHERE rowid IN (
+ SELECT rowid FROM NoteDeletion WHERE deleted_ms<=? ORDER BY deleted_ms,rowid LIMIT ?)`, cutoff, noteAuditBatch)
+		return err
+	})
+}
+
 // RunNoteMaintenance checks at startup and on UTC minute boundaries,
 // including midnight. A failed operation is retried no sooner than a minute
 // later. Turning off note reads and edits does not stop retention or a drain.
 func (s *Store) RunNoteMaintenance(ctx context.Context, interval time.Duration, log io.Writer) {
+	nextDay := time.Now()
+	nextCleanup := nextDay
 	for ctx.Err() == nil {
-		dayErr := s.advanceNotesAutomatically(ctx)
-		sweepErr := s.sweepNotes(ctx)
-		if ctx.Err() != nil {
-			return
-		}
 		now := time.Now()
-		delay := now.Truncate(interval).Add(interval).Sub(now)
-		if dayErr != nil {
-			_, _ = fmt.Fprintf(log, "iris: note day maintenance: %v\n", dayErr)
+		if !now.Before(nextDay) {
+			nextDay = now.Truncate(interval).Add(interval)
+			if err := s.advanceNotesAutomatically(ctx); err != nil && ctx.Err() == nil {
+				_, _ = fmt.Fprintf(log, "iris: note day maintenance: %v\n", err)
+				nextDay = time.Now().Add(interval)
+			}
 		}
-		if sweepErr != nil {
-			_, _ = fmt.Fprintf(log, "iris: note cleanup failed: %v\n", sweepErr)
+		// A sweep carried across midnight must leave an overdue day check
+		// runnable immediately, regardless of the cleanup retry time.
+		now = time.Now()
+		if !now.Before(nextCleanup) && now.Before(nextDay) && ctx.Err() == nil {
+			err := errors.Join(s.sweepNotes(ctx), s.expireNoteAudit(ctx))
+			nextCleanup = time.Now().Add(interval)
+			if err != nil && ctx.Err() == nil {
+				_, _ = fmt.Fprintf(log, "iris: note cleanup failed: %v\n", err)
+			}
 		}
-		if dayErr != nil || sweepErr != nil {
-			delay = interval
-		}
-		timer := time.NewTimer(delay)
+		timer := time.NewTimer(min(time.Until(nextDay), time.Until(nextCleanup)))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
