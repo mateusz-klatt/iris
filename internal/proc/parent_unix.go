@@ -26,3 +26,6 @@ func (p *ParentWatch) Alive() bool {
 	return ok && current.StartMS == p.start
 }
 func (*ParentWatch) Close() {}
+
+// replaced is false: the kernel gives an orphan a new parent at once, so the PID of a parent is never stale.
+func replaced(_, _ Snapshot) bool { return false }

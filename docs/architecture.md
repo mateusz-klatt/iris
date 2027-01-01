@@ -503,7 +503,10 @@ mode also on its heartbeat tick (see below):
    wins over any inherited one.
 3. The nearest client process. A hook records `(host, pid, start time)` of its nearest
    non-shell ancestor at `SessionStart`, and the shim looks up its own parent. The walk stops
-   at the first client process; walking further bound the wrong session in a measurement. Hook
+   at the first client process; walking further bound the wrong session in a measurement. Windows
+   keeps the PID of a parent that has exited, and gives it to a later process. So there the walk
+   also ends at a process that started after its supposed child. Start times come from the system
+   clock: if that was set back, such a process can go unnoticed, or the walk can end too early. Hook
    `single_session` classification comes solely from `proc.SingleSession` on that verified ancestor
    ([ADR 036](adr/036-single-session-clear-supersession.md)): `cursor-agent` (excluding Cursor IDE
    `cursor`), `antigravity`/`agy`, `kimi`/`kimi-code`, and Linux `codex exec` via

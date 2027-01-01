@@ -231,7 +231,8 @@ func nearest(self int, get func(int) (Snapshot, bool), getenv func(string) strin
 // NearestFrom walks parents of self using get and getenv. Shells are skipped. The first
 // recognized client process or unidentified agent boundary wins, so a parent client is never
 // chosen over the session that actually spawned the hook. When the chain has no client, the
-// nearest non-shell ancestor is returned.
+// nearest non-shell ancestor is returned. The chain ends at a parent that has exited, also if
+// another process has its PID by now.
 func NearestFrom(self int, get func(int) (Snapshot, bool), getenv func(string) string) (Snapshot, bool) {
 	cur, ok := get(self)
 	if !ok {
@@ -244,7 +245,7 @@ func NearestFrom(self int, get func(int) (Snapshot, bool), getenv func(string) s
 			break
 		}
 		p, ok := get(pid)
-		if !ok {
+		if !ok || replaced(cur, p) {
 			break
 		}
 		if !isShell(p.Name) {
@@ -264,7 +265,7 @@ func NearestFrom(self int, get func(int) (Snapshot, bool), getenv func(string) s
 		if p.PPID == pid || p.PPID <= 0 {
 			break
 		}
-		pid = p.PPID
+		cur, pid = p, p.PPID
 	}
 	if fallback != nil {
 		return *fallback, true
