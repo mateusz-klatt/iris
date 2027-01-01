@@ -53,7 +53,10 @@ func (t *transaction) removeRepositories(repositories set, actor string) (int64,
 		// Handoffs of a purge that hasn't finished have their entry already.
 		{`INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action) SELECT id,?,?,'retire' FROM ScopedNote
  WHERE repository_id IN (%s) ON CONFLICT(note_id) DO NOTHING`, []any{actor, t.s.clock.Now().UnixMilli()}, false},
-		{`UPDATE RepositoryNoteScope SET pending='retire' WHERE repository_id IN (%s) AND pending<>'retire'
+		// Nobody can use the repository from now on, so its settings mean nothing. With the defaults in their
+		// place, finishNoteRetirement sees whether somebody has changed one since.
+		{"UPDATE Repository SET case_policy='folded',conflict_action='deny',auto_claim_scope='repository' WHERE id IN (%s)", nil, false},
+		{`UPDATE RepositoryNoteScope SET pending='retire',mcp_read=0,mcp_update=0,sharing_review=1 WHERE repository_id IN (%s) AND pending<>'retire'
  AND EXISTS (SELECT 1 FROM ScopedNote WHERE repository_id=RepositoryNoteScope.repository_id)`, nil, true},
 		{`DELETE FROM Repository WHERE id IN (%s)
  AND NOT EXISTS (SELECT 1 FROM ScopedNote WHERE repository_id=Repository.id)`, nil, true},
@@ -74,15 +77,14 @@ func (t *transaction) removeRepositories(repositories set, actor string) (int64,
 // note maintenance calls it in the transaction that deletes that handoff. Any other repository stays.
 //
 // A hub older than the handoffs doesn't know that the repository has ended. If one has run since then and
-// somebody used the repository there, for example for mail, or gave it an alias or an account, its row
-// stays. Nobody can use it, and forget removes it. A failure here would keep the last handoff and hold up
+// somebody used the repository there, for example for mail, or gave it an alias, an account or a setting, its
+// row stays. Nobody can use it, and forget removes it. A failure here would keep the last handoff and hold up
 // every later cleanup.
 func (t *transaction) finishNoteRetirement(repositoryID string) error {
 	_, err := t.exec(`DELETE FROM Repository AS r WHERE r.id=?
  AND EXISTS (SELECT 1 FROM RepositoryNoteScope WHERE repository_id=r.id AND pending='retire')
  AND NOT EXISTS (SELECT 1 FROM ScopedNote WHERE repository_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM RepositoryAlias WHERE repository_id=r.id)
- AND NOT EXISTS (SELECT 1 FROM ConsoleRepositoryAccess WHERE repository_id=r.id)
- AND `+unusedRepository, repositoryID)
+ AND `+notSetUp+` AND `+unusedRepository, repositoryID)
 	return err
 }
