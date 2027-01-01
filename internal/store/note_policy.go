@@ -79,7 +79,11 @@ func (s *Store) EnableNotes(ctx context.Context, wish NoteLimits) (NoteLimits, e
 	if err != nil {
 		return NoteLimits{}, err
 	}
-	s.noteNow(p.dayMS)
+	// A clock observed before restore review could otherwise advance the
+	// cutoff after recovery, even if the operator corrected it meanwhile.
+	if !p.recoveryPending {
+		s.noteNow(p.dayMS)
+	}
 	s.notes.enabled.Store(true)
 	return p.NoteLimits, nil
 }
@@ -104,8 +108,13 @@ func (t *transaction) noteWindow() (noteWindow, error) {
 	if err != nil {
 		return noteWindow{}, err
 	}
+	// A new scope can be open before an operator has verified the restored
+	// policy. Waiting for the next maintenance pass cannot resolve that.
+	if p.recoveryPending {
+		return noteWindow{}, &Error{"scope_closed", "an operator must verify the restored note policy", map[string]any{"reason": "recovery_pending"}}
+	}
 	now := t.s.noteNow(p.dayMS)
-	if p.recoveryPending || now >= p.dayMS+noteDayMS {
+	if now >= p.dayMS+noteDayMS {
 		return noteWindow{}, fail("temporarily_unavailable", "note policy is awaiting maintenance")
 	}
 	return noteWindow{observedMS: now, cutoffMS: p.cutoffMS, countGeneration: p.countGeneration, limit: p.Versions}, nil
