@@ -165,6 +165,31 @@ func TestNoteInterveningBootPreservesIsolation(t *testing.T) {
 	}
 }
 
+func TestNoteCountTighteningSurvivesRestore(t *testing.T) {
+	s, c, file := testStore(t)
+	execAll(t, s,
+		"UPDATE NotePolicy SET recent_limit=2,count_generation=1",
+		"UPDATE NotePolicy SET recent_limit=100",
+		"UPDATE NotePolicy SET recent_limit=1,count_generation=2",
+		"UPDATE NotePolicy SET recent_limit=100",
+		"UPDATE NotePolicy SET recent_limit=2,count_generation=3,count_pending=1",
+		"INSERT INTO RestoreMarker VALUES(1,100)")
+	s = restart(t, s, file, c)
+	if !s.Restored() || count(t, s, "SELECT count(*) FROM NotePolicy WHERE recovery_pending AND count_pending AND count_generation=3") != 1 {
+		t.Fatal("restore lost the pending count change")
+	}
+	for _, update := range []string{"recent_limit=1", "count_generation=2"} {
+		if _, err := s.db.Exec("UPDATE NotePolicy SET " + update); err == nil || !strings.Contains(err.Error(), "invalid note count generation") {
+			t.Fatalf("accepted a stale generation for %s or returned the wrong error: %v", update, err)
+		}
+	}
+	if count(t, s, "SELECT count(*) FROM NoteCountLimit") != 2 ||
+		count(t, s, "SELECT count(*) FROM NoteCountLimit WHERE recent_limit=2 AND count_generation=3") != 1 ||
+		count(t, s, "SELECT count(*) FROM NoteCountLimit WHERE recent_limit=1 AND count_generation=2") != 1 {
+		t.Fatal("restore must keep the latest tightening for each distinct limit")
+	}
+}
+
 func TestNoteRebindFailureIsAtomic(t *testing.T) {
 	s, c, file := testStore(t)
 	execAll(t, s, `INSERT INTO Repository(id,root_commit) VALUES('r','root')`,
