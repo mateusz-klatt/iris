@@ -2234,6 +2234,10 @@ only reads, so each needs the session CSRF token and the exact console `Origin`.
 [the same order](#the-order-of-the-checks) and refuse with [the same codes](#refusals-of-the-note-routes) as
 the local routes.
 
+- Without the CSRF token every route answers `403`. With the token of another session a change gets `403` too, but
+  `list`, `read`, `history` and both previews get `401`, as a `GET` does.
+- No note route takes a query string. One is `bad_request`, because proxies log addresses.
+
 The paths start with `/v1/ui/`. Every request about handoffs has a `repository_id`, and besides:
 
 | Route | Who may | Takes |
