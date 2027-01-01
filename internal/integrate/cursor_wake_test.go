@@ -79,3 +79,44 @@ func TestCursorWakeReportsAnUnreadableHomeAndMarker(t *testing.T) {
 		t.Fatal("a directory was read as the marker")
 	}
 }
+
+func TestRemoveCursorWakeMarker(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		l := testLayout(t)
+		if err := InstallCursorWake(l, enabled); err != nil {
+			t.Fatal(err)
+		}
+		path, err := cursorWakePath(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := cursorClient{}
+		for range 2 {
+			if err := c.Remove(l, nil); err != nil {
+				t.Fatalf("remove with wake %v: %v", enabled, err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("wake marker after removal: %v", err)
+			}
+			m, err := loadManifest(l.StateDir)
+			if err != nil || len(m.Files) != 0 {
+				t.Fatalf("unfinished removal: %v, %v", m.Files, err)
+			}
+		}
+	}
+}
+
+func TestRemoveCursorKeepsAReplacedWakeMarker(t *testing.T) {
+	l := testLayout(t)
+	if err := InstallCursorWake(l, false); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := cursorWakePath(l)
+	seedFile(t, path, "default\n")
+	if err := (cursorClient{}).Remove(l, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustRead(t, path)); got != "default\n" {
+		t.Fatalf("changed marker: %q", got)
+	}
+}

@@ -347,6 +347,12 @@ func (l Layout) pinnedConfigDir() (string, error) {
 	return config.PinnedDir()
 }
 
+// A saved command can come from an older install or a different platform.
+func irisCommand(command, current string) bool {
+	name := strings.ToLower(path.Base(strings.ReplaceAll(command, `\`, "/")))
+	return command != "" && (command == current || name == "iris" || name == "iris.exe")
+}
+
 // Iris is the stable path from LookPath. Symlinks are not resolved, so a
 // versioned target behind a PATH entry is not what clients are told to run.
 func (l Layout) Iris() string {

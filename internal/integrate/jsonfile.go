@@ -2,10 +2,69 @@ package integrate
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 )
+
+// Check for a name collision before installing hooks or recording any files.
+// The writer checks again on the bytes it is about to edit.
+func (l Layout) readMCPFile(path, client string) (map[string]any, error) {
+	raw, _, err := readExisting(path)
+	if err != nil {
+		return nil, err
+	}
+	return readMCP(raw, client, l.Iris())
+}
+
+func readMCP(raw []byte, client, iris string) (map[string]any, error) {
+	doc, err := readObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	servers, ok := doc["mcpServers"].(map[string]any)
+	if _, present := doc["mcpServers"]; present && !ok {
+		return nil, fmt.Errorf("%w: mcpServers must be an object", ErrBroken)
+	}
+	if server, present := servers["iris"]; present && !ownsMCPServer(server, client, iris) {
+		return nil, fmt.Errorf("%w: mcpServers.iris is already in use; move or rename that entry before integrating %s", ErrBroken, client)
+	}
+	return doc, nil
+}
+
+// The name alone says nothing about who installed the server. Match the
+// invocation Iris writes for this client, including older wake choices.
+func ownsMCPServer(value any, client, iris string) bool {
+	server, _ := value.(map[string]any)
+	command, _ := server["command"].(string)
+	if !irisCommand(command, iris) {
+		return false
+	}
+	for _, field := range []string{"url", "transport", "headers", "bearerTokenEnvVar"} {
+		if _, ok := server[field]; ok {
+			return false
+		}
+	}
+	args, _ := server["args"].([]any)
+	if len(args) < 3 || args[0] != "mcp" || args[1] != "--client" || args[2] != client {
+		return false
+	}
+	if len(args) == 3 {
+		return true
+	}
+	return len(args) == 4 && (client == Antigravity && args[3] == "--mcp-wake" ||
+		client == Kimi && (args[3] == "--wake" || args[3] == "--wake=true" || args[3] == "--wake=false"))
+}
+
+func writeMCP(existing []byte, client, iris string, edit func(map[string]any)) ([]byte, error) {
+	doc, err := readMCP(existing, client, iris)
+	if err != nil {
+		return nil, err
+	}
+	edit(doc)
+	return marshalJSON(doc)
+}
 
 func writeObject(existing []byte, edit func(map[string]any) error) ([]byte, error) {
 	doc, err := readObject(existing)

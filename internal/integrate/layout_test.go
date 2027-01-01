@@ -495,12 +495,12 @@ func TestMarshalJSONReportsAValueItCannotEncode(t *testing.T) {
 }
 
 func TestUnwireProblems(t *testing.T) {
-	if err := homeless(t).unwire(Codex, stripClient(Codex)); err == nil {
+	if err := homeless(t).unwire(Codex, Layout{}.stripClient(Codex)); err == nil {
 		t.Fatal("no home but no error")
 	}
 	state := t.TempDir()
 	seedFile(t, manifestPath(state), "{")
-	if err := (Layout{StateDir: state}).unwire(Codex, stripClient(Codex)); err == nil {
+	if err := (Layout{StateDir: state}).unwire(Codex, Layout{}.stripClient(Codex)); err == nil {
 		t.Fatal("corrupt manifest ignored")
 	}
 }
@@ -534,7 +534,7 @@ func TestUnwireCannotReadOrChangeAFile(t *testing.T) {
 
 func TestRemoveLeavesForeignHooksShapedOddly(t *testing.T) {
 	data := []byte(`{"hooks":{"Stop":1,"Start":[{"hooks":[{"command":"mine"}]}]},"iris":{"kept":true}}`)
-	next, removed, err := stripClient(Codex)("hooks.json", data)
+	next, removed, err := Layout{}.stripClient(Codex)("hooks.json", data)
 	if err != nil || removed {
 		t.Fatal(removed, err)
 	}

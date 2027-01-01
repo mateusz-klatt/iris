@@ -3,7 +3,10 @@ package integrate
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func init() { register(grokClient{}) }
@@ -78,7 +81,7 @@ func (c grokClient) Install(l Layout, _ Plugins) error {
 		return err
 	}
 	block := wrapBlock(fmt.Sprintf("[mcp_servers.iris]\ncommand = %s\nargs = [\"mcp\", \"--client\", \"grok\"]\nenabled = true\n", tomlString(iris)))
-	ours := map[string]any{"command": iris, "args": []any{"mcp", "--client", Grok}, "enabled": true}
+	ours := grokServer(iris)
 	if err := l.update(Grok, files[1], func(existing []byte) ([]byte, error) {
 		next, err := upsertBlock(adoptTable(string(existing), "mcp_servers.iris", ours, block), block)
 		if err != nil {
@@ -129,7 +132,39 @@ func GrokWake(l Layout) (bool, error) {
 	return strings.TrimSpace(string(raw)) != "off", nil
 }
 
-func (c grokClient) Remove(l Layout, _ Plugins) error { return l.unwire(Grok, stripClient(Grok)) }
+func (c grokClient) Remove(l Layout, _ Plugins) error { return l.unwire(Grok, l.stripClient(Grok)) }
+
+func grokServer(iris string) map[string]any {
+	return map[string]any{"command": iris, "args": []any{"mcp", "--client", Grok}, "enabled": true}
+}
+
+// Grok drops the marker comments on save. Check the decoded server before
+// locating its lines, since a header can also occur in a multiline string.
+// Only accept an edit that leaves every other setting intact.
+func stripGrokTable(data []byte, iris string) ([]byte, bool, error) {
+	var before, after map[string]any
+	if toml.Unmarshal(data, &before) != nil {
+		return nil, false, ErrBroken
+	}
+	servers, _ := before["mcp_servers"].(map[string]any)
+	server, _ := servers["iris"].(map[string]any)
+	command, _ := server["command"].(string)
+	want := grokServer(command)
+	if !irisCommand(command, iris) || !reflect.DeepEqual(server["args"], want["args"]) {
+		return data, false, nil
+	}
+	next := []byte(adoptTable(string(data), "mcp_servers.iris", want, ""))
+	delete(servers, "iris")
+	err := toml.Unmarshal(next, &after)
+	// Removing the sole server can also remove its implicit parent.
+	if len(servers) == 0 && after["mcp_servers"] == nil {
+		delete(before, "mcp_servers")
+	}
+	if err != nil || !reflect.DeepEqual(before, after) {
+		return nil, false, fmt.Errorf("%w: check the unmarked [mcp_servers.iris] table before removing it", ErrBroken)
+	}
+	return next, true, nil
+}
 
 func (c grokClient) Canary(l Layout) (Invocation, error) {
 	files, err := c.Files(l)

@@ -3,11 +3,7 @@ package integrate
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/kimiwake"
@@ -105,28 +101,11 @@ func kimiChoice(root string, doc map[string]any, iris string, wake *bool) (strin
 func kimiLegacyWake(doc map[string]any, iris string) bool {
 	servers, _ := doc["mcpServers"].(map[string]any)
 	server, _ := servers["iris"].(map[string]any)
-	command, _ := server["command"].(string)
-	name := strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))
-	if command == "" || command != iris && name != "iris" && name != "iris.exe" {
+	if !ownsMCPServer(server, Kimi, iris) {
 		return false
 	}
-	values, _ := server["args"].([]any)
-	args := make([]string, 0, len(values))
-	for _, value := range values {
-		arg, ok := value.(string)
-		if !ok {
-			return false
-		}
-		args = append(args, arg)
-	}
-	if len(args) == 0 || args[0] != "mcp" {
-		return false
-	}
-	flags := flag.NewFlagSet("Kimi Iris MCP", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	client := flags.String("client", "", "")
-	wake := flags.Bool("wake", false, "")
-	return flags.Parse(args[1:]) == nil && flags.NArg() == 0 && *client == Kimi && *wake
+	args, _ := server["args"].([]any)
+	return len(args) == 4 && (args[3] == "--wake" || args[3] == "--wake=true")
 }
 
 // kimiSkillText is what the skill file should hold: the skill where the file is missing or empty,
@@ -150,20 +129,15 @@ func kimiMCPConfig(doc map[string]any, iris, home string) {
 	}
 	server, _ := servers["iris"].(map[string]any)
 	env, _ := server["env"].(map[string]any)
-	updated := make(map[string]any, len(server)+3)
-	for key, value := range server {
-		switch key {
-		case "url", "transport", "headers", "bearerTokenEnvVar":
-			continue
-		}
-		updated[key] = value
+	if server == nil {
+		server = map[string]any{}
 	}
-	updated["command"] = iris
-	updated["args"] = []any{"mcp", "--client", Kimi}
+	server["command"] = iris
+	server["args"] = []any{"mcp", "--client", Kimi}
 	if env == nil {
 		env = map[string]any{}
 	}
 	env["KIMI_CODE_HOME"] = home
-	updated["env"] = env
-	servers["iris"] = updated
+	server["env"] = env
+	servers["iris"] = server
 }

@@ -25,6 +25,9 @@ func (c cursorClient) Install(l Layout, _ Plugins) error {
 	if err != nil {
 		return err
 	}
+	if _, err := l.readMCPFile(files[1], Cursor); err != nil {
+		return err
+	}
 	iris := l.Iris()
 	events := []string{"sessionStart", "sessionEnd", "stop", "preToolUse", "postToolUse", "postToolUseFailure", "beforeShellExecution", "afterShellExecution", "afterFileEdit", "beforeMCPExecution"}
 	if err := l.update(Cursor, files[0], func(existing []byte) ([]byte, error) {
@@ -47,10 +50,9 @@ func (c cursorClient) Install(l Layout, _ Plugins) error {
 		return err
 	}
 	return l.update(Cursor, files[1], func(existing []byte) ([]byte, error) {
-		return writeObject(existing, func(doc map[string]any) error {
+		return writeMCP(existing, Cursor, iris, func(doc map[string]any) {
 			server := mcpServers(doc, iris, Cursor)
 			server["env"] = map[string]string{"IRIS_EPHEMERAL": "${env:IRIS_EPHEMERAL}"}
-			return nil
 		})
 	})
 }
@@ -100,7 +102,9 @@ func cursorWakePath(l Layout) (string, error) {
 	return filepath.Join(dir, cursorWakeFile), nil
 }
 
-func (c cursorClient) Remove(l Layout, _ Plugins) error { return l.unwire(Cursor, stripClient(Cursor)) }
+func (c cursorClient) Remove(l Layout, _ Plugins) error {
+	return l.unwire(Cursor, l.stripClient(Cursor))
+}
 
 func (c cursorClient) Canary(l Layout) (Invocation, error) {
 	files, err := c.Files(l)

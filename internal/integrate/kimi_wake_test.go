@@ -229,7 +229,14 @@ func kimiWakeMigrations(t *testing.T) {
 				}
 				seedFile(t, kimiwake.PreferencePath(root), tc.marker)
 			}
-			if err := (kimiClient{}).Install(layout, nil); err != nil {
+			err = (kimiClient{}).Install(layout, nil)
+			if tc.command != "" {
+				if !errors.Is(err, ErrBroken) || kimiServer(t, files[1])["command"] != tc.command {
+					t.Fatalf("replaced another program: %v", err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			if got := kimiPreference(t, layout); got != tc.want+"\n" {
@@ -285,25 +292,20 @@ func TestKimiLegacyWakeReadsOnlyAValidKimiInvocation(t *testing.T) {
 	}
 }
 
-func TestKimiWakeConvertsRemoteMCPToStdio(t *testing.T) {
-	doc := map[string]any{"mcpServers": map[string]any{"iris": map[string]any{
-		"url": "https://example.invalid/mcp", "transport": "http", "headers": map[string]any{"Authorization": "old"},
-		"bearerTokenEnvVar": "OLD_TOKEN", "startupTimeoutMs": 12345,
-		"env": map[string]any{"USER_SETTING": "retained"},
-	}}}
-	kimiMCPConfig(doc, "/opt/iris", "/home/person/.kimi-code")
-	server := doc["mcpServers"].(map[string]any)["iris"].(map[string]any)
-	for _, key := range []string{"url", "transport", "headers", "bearerTokenEnvVar"} {
-		if _, present := server[key]; present {
-			t.Fatalf("remote transport field %q survived stdio conversion: %+v", key, server)
-		}
+func TestKimiWakeKeepsARemoteServerNamedIris(t *testing.T) {
+	l := testLayout(t)
+	c := kimiClient{}
+	files, _ := c.Files(l)
+	const raw = `{"mcpServers":{"iris":{"url":"https://example.invalid/mcp","transport":"http","headers":{"Authorization":"old"},"bearerTokenEnvVar":"OLD_TOKEN","startupTimeoutMs":12345,"env":{"USER_SETTING":"retained"}}}}`
+	seedFile(t, files[1], raw)
+	if err := InstallKimiWake(l, true); !errors.Is(err, ErrBroken) {
+		t.Fatalf("remote server: %v", err)
 	}
-	if server["command"] != "/opt/iris" || server["startupTimeoutMs"] != 12345 ||
-		!reflect.DeepEqual(server["args"], []any{"mcp", "--client", "kimi"}) {
-		t.Fatalf("remote entry was not converted without losing its settings: %+v", server)
+	if got := string(mustRead(t, files[1])); got != raw {
+		t.Fatalf("changed remote server: %s", got)
 	}
-	if !reflect.DeepEqual(server["env"], map[string]any{"USER_SETTING": "retained", "KIMI_CODE_HOME": "/home/person/.kimi-code"}) {
-		t.Fatalf("MCP environment was not retained: %+v", server["env"])
+	if got := kimiPreference(t, l); got != "absent" {
+		t.Fatalf("wake preference written: %q", got)
 	}
 }
 

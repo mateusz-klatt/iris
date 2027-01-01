@@ -158,7 +158,7 @@ func hasNoContent(b []byte) bool {
 
 // stripClient handles the files every client but Claude writes. Hooks and MCP
 // servers never share a file, and each MCP file has mcp in its name.
-func stripClient(client string) stripFunc {
+func (l Layout) stripClient(client string) stripFunc {
 	return func(path string, data []byte) ([]byte, bool, error) {
 		switch {
 		case client == Grok && filepath.Base(path) == "SKILL.md":
@@ -167,22 +167,26 @@ func stripClient(client string) stripFunc {
 			return stripText(data, []byte(kimiSkill))
 		case client == Kimi && filepath.Base(path) == filepath.Base(kimiwake.PreferencePath("")):
 			// The wake preference is the only Kimi file of that name.
-			return stripWakeMarker(data)
-		case client == Grok && filepath.Base(path) == grokWakeFile:
-			return stripWakeMarker(data)
+			return stripWakeMarker(data, client)
+		case client == Grok && filepath.Base(path) == grokWakeFile,
+			client == Cursor && filepath.Base(path) == cursorWakeFile:
+			return stripWakeMarker(data, client)
 		case client == Antigravity && filepath.Base(path) == antigravityWakeFile:
 			// Only Iris writes the waiting-tool modes, and only Antigravity has them. A marker kept
 			// here would become off, and the next install would take that for the person's choice.
 			if wakeTextMCP(data) {
 				return nil, true, nil
 			}
-			return stripWakeMarker(data)
+			return stripWakeMarker(data, client)
+		case client == Grok && filepath.Base(path) == "config.toml" &&
+			!bytes.Contains(data, []byte(markerStart)) && !bytes.Contains(data, []byte(markerEnd)):
+			return stripGrokTable(data, l.Iris())
 		case strings.HasSuffix(path, ".toml"):
 			return stripBlock(data)
 		case client == Antigravity && filepath.Base(path) == "settings.json":
 			return stripObject(data, func(doc map[string]any) bool { return RemoveAllowRule(doc, AgyAllowRule) })
 		case strings.Contains(filepath.Base(path), "mcp"):
-			return stripObject(data, removeMCPServer)
+			return stripMCPServer(data, client, l.Iris())
 		default:
 			return stripObject(data, func(doc map[string]any) bool {
 				return removeHooks(doc, client)
@@ -191,16 +195,15 @@ func stripClient(client string) stripFunc {
 	}
 }
 
-// stripWakeMarker removes a local wake marker (Grok or Antigravity) only when it is
-// exactly on, off or default. Any other text was written by the person and stays,
+// Cursor writes only on and off. Other markers can also record default.
+// Any other text was written by the person and stays,
 // including a file Iris created and they then replaced.
-func stripWakeMarker(data []byte) ([]byte, bool, error) {
-	switch strings.TrimSpace(string(data)) {
-	case "on", "off", "default":
+func stripWakeMarker(data []byte, client string) ([]byte, bool, error) {
+	value := strings.TrimSpace(string(data))
+	if value == "on" || value == "off" || value == "default" && client != Cursor {
 		return nil, true, nil
-	default:
-		return data, false, nil
 	}
+	return data, false, nil
 }
 
 func stripObject(data []byte, edit func(map[string]any) bool) ([]byte, bool, error) {
@@ -213,14 +216,18 @@ func stripObject(data []byte, edit func(map[string]any) bool) ([]byte, bool, err
 	return next, removed, err
 }
 
-func removeMCPServer(doc map[string]any) bool {
-	servers, _ := doc["mcpServers"].(map[string]any)
-	_, removed := servers["iris"]
-	delete(servers, "iris")
-	if servers != nil && len(servers) == 0 {
-		delete(doc, "mcpServers")
-	}
-	return removed
+func stripMCPServer(data []byte, client, iris string) ([]byte, bool, error) {
+	return stripObject(data, func(doc map[string]any) bool {
+		servers, _ := doc["mcpServers"].(map[string]any)
+		if !ownsMCPServer(servers["iris"], client, iris) {
+			return false
+		}
+		delete(servers, "iris")
+		if len(servers) == 0 {
+			delete(doc, "mcpServers")
+		}
+		return true
+	})
 }
 
 // removeHooks drops Iris's hooks and any container left empty. Copilot and
@@ -313,7 +320,7 @@ func stripBlock(data []byte) ([]byte, bool, error) {
 }
 
 // stripClaude handles the plugin files, which Iris renders from templates.
-func stripClaude(root string) stripFunc {
+func (l Layout) stripClaude(root string) stripFunc {
 	return func(path string, data []byte) ([]byte, bool, error) {
 		rel, _ := filepath.Rel(root, path)
 		template, _ := claudeFS.ReadFile(claudeTemplateDir + "/" + filepath.ToSlash(rel))
@@ -327,7 +334,7 @@ func stripClaude(root string) stripFunc {
 				return removeHooks(doc, Claude)
 			})
 		case strings.HasSuffix(path, ".mcp.json"):
-			return stripObject(data, removeMCPServer)
+			return stripMCPServer(data, Claude, l.Iris())
 		default:
 			return stripObject(data, func(doc map[string]any) bool {
 				return removeTemplateKeys(doc, template)

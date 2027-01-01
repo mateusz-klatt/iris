@@ -41,11 +41,7 @@ func (c kimiClient) install(l Layout, wake *bool) error {
 	if err != nil {
 		return err
 	}
-	existingMCP, _, err := readExisting(files[1])
-	if err != nil {
-		return err
-	}
-	current, err := readObject(existingMCP)
+	current, err := l.readMCPFile(files[1], Kimi)
 	if err != nil {
 		return err
 	}
@@ -91,9 +87,8 @@ func (c kimiClient) install(l Layout, wake *bool) error {
 		{files[0], func(existing []byte) ([]byte, error) { return upsertHooks(existing, block) }},
 		{kimiwake.PreferencePath(root), func([]byte) ([]byte, error) { return []byte(choice + "\n"), nil }},
 		{files[1], func(existing []byte) ([]byte, error) {
-			return writeObject(existing, func(doc map[string]any) error {
+			return writeMCP(existing, Kimi, iris, func(doc map[string]any) {
 				kimiMCPConfig(doc, iris, filepath.Dir(files[0]))
-				return nil
 			})
 		}},
 	} {
@@ -111,7 +106,7 @@ func (c kimiClient) skill(l Layout, home string, on bool) error {
 	if on {
 		return l.update(Kimi, path, func(existing []byte) ([]byte, error) { return kimiSkillText(existing), nil })
 	}
-	return l.unwireWhere(Kimi, stripClient(Kimi), func(p string) bool { return p == path })
+	return l.unwireWhere(Kimi, l.stripClient(Kimi), func(p string) bool { return p == path })
 }
 
 // upsertHooks refuses a block with an unknown key before it reaches the file,
@@ -127,7 +122,7 @@ func upsertHooks(existing []byte, block string) ([]byte, error) {
 // Remove takes Iris out of Kimi's files and the wake preference, then stops the watchers that
 // removal leaves without a purpose. A failed stop is reported and does not keep the files.
 func (c kimiClient) Remove(l Layout, _ Plugins) error {
-	return errors.Join(l.unwire(Kimi, stripClient(Kimi)), stopKimiWatchers(l))
+	return errors.Join(l.unwire(Kimi, l.stripClient(Kimi)), stopKimiWatchers(l))
 }
 
 func (c kimiClient) Canary(l Layout) (Invocation, error) {

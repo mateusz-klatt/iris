@@ -174,7 +174,7 @@ func TestRemoveDoesNotBringBackAnIrisFromTheBackup(t *testing.T) {
 	c, _ := ByName(Copilot)
 	files, _ := c.Files(l)
 	old := `C:\old\iris.exe`
-	stale := `{"mcpServers":{"iris":{"command":` + mustQuote(old) + `},"other":{"command":"x"}}}` + "\n"
+	stale := `{"mcpServers":{"iris":{"command":` + mustQuote(old) + `,"args":["mcp","--client","copilot"]},"other":{"command":"x"}}}` + "\n"
 	seedFile(t, files[1], stale)
 	if err := c.Install(l, nil); err != nil {
 		t.Fatal(err)
