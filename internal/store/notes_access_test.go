@@ -194,7 +194,9 @@ func newNoteWorld(t *testing.T, off, later bool) *noteWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Consent can't name the two scopes yet, so the grants come without it.
+	// Exercise the grants independently of the hub switches. Seed even
+	// combinations the consent form refuses, such as updates without reads.
+	s.EnableConnectorHandoffs(true)
 	connect := func(name, person, account, grant, scopes string, expires int64) {
 		digest := sha256.Sum256([]byte(grant))
 		retentionWrite(t, s, `INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms,access_digest,access_scopes,access_expires_ms)
