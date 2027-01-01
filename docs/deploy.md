@@ -1177,9 +1177,9 @@ Handoffs and preferences ([ADR 057](adr/057-scoped-notes.md), [api.md](api.md#no
 `--notes` to the `serve` command to turn them on. Two things to know before you do:
 
 - It is only for a hub on which you can keep [the rule for backups](#backups-with-notes).
-- **After a restore from a backup, nobody can read the notes in it any more,** and no later version can open them
-  ([Restoring a backup with notes](#restoring-a-backup-with-notes)). If you need them after a restore, leave notes
-  off until a version of Iris can do that.
+- **After a restore from a backup, nobody can read the notes that it holds.** A later version can't open them in that
+  installed copy either ([Restoring a backup with notes](#restoring-a-backup-with-notes)). If you need your notes
+  after a restore, leave them off until a version of Iris can do that.
 
 | Switch | Default | Does |
 |---|---|---|
@@ -1289,9 +1289,9 @@ repositories and accounts can't use notes either.
 text.
 
 **A scope without notes can open again. One that holds notes stays closed for good.** Nothing in a restored
-database shows which of its notes were deleted, corrected or withdrawn after the backup. Only the database that the
-restore replaces could show it, at the moment of the restore, and this version doesn't look there. So it opens none
-of these notes, and a later version can't make up for it. They stay in the database, and nobody can read them.
+database shows which of its notes were deleted, corrected or withdrawn after the backup. This version doesn't compare
+it with the database that it replaces, and it keeps nothing that a later version could use for that. So no version
+can open these notes in the copy that you installed. They stay in the database, and nobody can read them.
 
 1. **Restore the backup** as described [above](#retention-and-restore-adr-006). On a hub with the named console that
    takes [two restores](console-activation.md#restore-a-database-with-browser-access-isolated), the private candidate
