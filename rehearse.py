@@ -41,9 +41,11 @@ STATUS = {"stream": "stream", "day": "recorded day", "today": "clock day", "obse
           "empty_accounts": "isolated empty accounts", "noted_accounts": "isolated accounts with notes", "purges": "pending purges", "retirements": "pending retirements"}
 CARRIES = r"the backup carries (\d+) scoped note record\(s\), (\d+) repository note scope\(s\), and (\d+) account note scope\(s\)"
 ISOLATES = "ok   the restored copy preserves the note records and isolates their scopes"
-# A word that has to be in the one line of a refusal.
-WHY = {"marker": r"start|marker", "running": r"open|running|in use", "stream": r"stream", "day": r"day", "no value": r"reviewed", "other value": r"reviewed|preview|changed",
-       "not reconciled": r"reconcile|recovery", "no recovery": r"recovery", "holds notes": r"notes|handoffs|proven", "bulk": r"discard"}
+# A word that has to be in the one line of a refusal. A wrong call has no reason of its own: the program answers it
+# with its usage text. That text names every command and flag, so it must never pass as one of the other reasons.
+WRONG_CALL = "usage: iris admin"
+WHY = {"marker": r"start|marker", "running": r"open|running|in use", "stream": r"stream", "day": r"day", "no value": None, "other value": r"reviewed|preview|changed",
+       "not reconciled": r"reconcile|recovery", "no recovery": r"recovery", "holds notes": r"notes|handoffs|proven", "bulk": None}
 
 NOTE_TABLES = ("NotePolicy", "NoteCountLimit", "NoteStream", "RepositoryNoteScope", "AccountNoteScope", "ScopedNote", "NoteRevision", "NoteDeletion")
 ACCESS_TABLES = ("ConsoleAccount", "ConsoleRepositoryAccess", "HostToken", "ConnectorClient", "ConnectorGrant")
@@ -218,8 +220,10 @@ def admin(hub, made, *command):
 
 
 def expect_refusal(why, command, done, log):
-    """A wrong call may end with the code for usage, any other refusal ends with 1. The one line says why."""
-    if done.returncode not in ((1, 2) if why == "bulk" else (1,)) or not re.search(WHY[why], done.stderr, re.I):
+    """Every refusal ends with 1 and says why in one line, except that a wrong call gets the usage text."""
+    wrong_call = WRONG_CALL in done.stderr
+    told = wrong_call if WHY[why] is None else not wrong_call and re.search(WHY[why], done.stderr, re.I)
+    if done.returncode != 1 or not told:
         raise Stop(f"{command[0]}, {why}: exit {done.returncode}, or the refusal gives another reason, see {log}")
 
 

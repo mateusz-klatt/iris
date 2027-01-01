@@ -171,7 +171,7 @@ def coordination(suffix):
     assert len(mine) == 1
     good(f"/v1/deliveries/{mine[0]['id']}/ack", {**b, "attempt": mine[0]["attempt"], "handled": True}, bearer=p["token"])
     claim = good("/v1/claims", {**a, "key": suffix + "-claim", "kind": "exact", "path": "rehearsal.txt"}, bearer=p["token"])
-    refused("/v1/claims", {**b, "key": suffix + "-claim", "kind": "exact", "path": "rehearsal.txt"}, 409, "conflict", bearer=p["token"])
+    refused("/v1/claims", {**b, "key": suffix + "-other-claim", "kind": "exact", "path": "rehearsal.txt"}, 409, "conflict", bearer=p["token"])
     good("/v1/claims/release", {**a, "fence": claim["fence"]}, bearer=p["token"])
     return True
 
