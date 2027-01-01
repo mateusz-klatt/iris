@@ -754,7 +754,8 @@ Before the upgrade:
    while the old hub still runs. The plain copy doesn't replace it.
 2. Stop the hub. A clean stop writes everything into `iris.db`. If an `iris.db-wal` is left that isn't
    empty, the copy would not be whole: start the old hub again and look for the reason.
-3. Copy `iris.db` to a private place, and check the copy with `PRAGMA quick_check`.
+3. Copy `iris.db` to a private place, and check the copy with `PRAGMA quick_check`. From schema 55 on that needs
+   SQLite 3.37 or newer, because the tables for notes are strict.
 4. Start the new image.
 
 To go back:
@@ -1177,8 +1178,8 @@ backups](#backups-with-notes).
 | Switch | Default | Does |
 |---|---|---|
 | `--notes` | off | Turns notes on |
-| `--notes-days` | 30 | How many whole UTC days of history a read can go back, 1 to 30 |
-| `--notes-versions` | 100 | How many recent versions of each note count, 1 to 100 |
+| `--notes-days` | the stored value, 30 at first | How many whole UTC days of history a read can go back, 1 to 30. Needs `--notes` |
+| `--notes-versions` | the stored value, 100 at first | How many recent versions of each note count, 1 to 100. Needs `--notes` |
 | `--connector-handoffs` | off | Lets an assistant list and read handoffs for a person who agrees |
 | `--connector-handoff-updates` | off | Lets it record handoffs too. Needs `--connector-handoffs` |
 
@@ -1187,9 +1188,11 @@ backups](#backups-with-notes).
   limit agents and assistants to reading, or shut them out, for each repository.
 - **Turning `--notes` off deletes nothing.** Nobody can read or record a note then, and the limits on history go on
   applying. An operator can still delete and purge handoffs, and each person their own preferences.
+- **The hub stores both limits.** A start without one of these switches keeps the value of the last one.
 - **A stricter limit applies at once, and a looser one brings nothing back.** After you lower
-  `--notes-versions`, every note has to follow the new limit before it can change again. If you change it
-  earlier, the hub starts all the same, keeps the limit that it has stored and writes that to its log.
+  `--notes-versions`, every note has to follow the new limit before it can change again. Both limits also wait for
+  [the recovery after a restore](#restoring-a-backup-with-notes). The hub starts all the same, and its log says
+  which limits it keeps.
 - **The two connector switches change no existing connection.** Each person has to connect the assistant again and
   tick the new box. Taking a switch away takes the right from every connection at once. Without
   `--connector-handoffs` there is no recording either.
@@ -1248,63 +1251,73 @@ real time reaches that day, new versions carry a time from that day. What applie
 A backup holds what was true when it was made. Since then notes may have been deleted, rights taken away and
 limits lowered, and a restore undoes all of that. So after a restore every scope is closed, an empty one too:
 nobody can list, read or change a note there, and agents and assistants are shut out of the handoffs. Mail and
-claims go on. A restart or `--notes` opens nothing. Until the recovery ends, no history expires, and new
+claims go on. A restart or `--notes` opens nothing. Until the recovery is done, no history expires, and new
 repositories and accounts can't use notes either.
 
 `iris admin notes status` shows how many scopes are closed and how many of them hold notes, without names or
 text.
 
-To open a scope that holds notes you need two things:
+To open a scope that holds notes you need three files:
 
-- **The last state of the old database.** That is the backup from
-  [step 1 of the restore](#retention-and-restore-adr-006). It shows which notes were deleted after the older
-  backup, and how far back history was still kept.
-- **A record of every restore,** written while you do it and kept with the backups, not on the hub. Two copies of
-  a database look alike afterwards, so the files alone can't prove which of them was in use.
+| | File | What it shows |
+|---|---|---|
+| **B** | The backup that you restore, untouched, as it came from the archive | What the restore brought back |
+| **F** | The last state of the database that you replace, from [step 1 of the restore](#retention-and-restore-adr-006) | Which notes were deleted after B, and how far back history was still kept |
+| **T** | The restored database, after a hub has started on it once | What is there now |
 
-```json
-{"last": {"sha256": "5b1c...", "stream": "7d2e..."},
- "restores": [
-  {"sha256": "c04e...", "prepared_sha256": "91aa...", "stream": "7d2e...", "new_stream": "b3f0..."},
-  {"sha256": "e7d9...", "prepared_sha256": "20bd...", "stream": "b3f0...", "new_stream": "48c6..."}]}
+**Keep a record outside the hub, and write it while you work:** the SHA-256 and the stream of B and F, and the
+stream after every first start on restored data. `iris admin restore-check` prints the values of a file, and
+`iris admin notes status` shows the stream of the running hub. Two copies of a database look alike afterwards.
+Only this record tells the one that was in use from a copy that lived on somewhere else.
+
+1. **Stop the hub and make F.** Check B and F with `iris admin restore-check`, and write down their values.
+2. **Restore B.** On a hub with the named console that takes
+   [two restores](console-activation.md#restore-a-database-with-browser-access-isolated), the private candidate
+   and then the target. B and F stay the same for both, and all notes stay closed. Review the accounts, roles and
+   grants on the candidate: whoever can read a repository will be able to read its handoffs.
+3. **Stop the target after its first start,** before you open the public address. See what has to change:
+
+   ```sh
+   iris admin notes reconcile iris.db --backup B.db --final F.db
+   ```
+
+   The command shows how many scopes are empty, proven or not proven, how many notes go again because they were
+   deleted after B, how many lose older history, and what was recorded after B and is lost. With `--apply` it
+   makes these changes. The scopes stay closed.
+4. **Open them:**
+
+   ```sh
+   iris admin notes reopen iris.db --all --backup B.db --final F.db --access-reviewed
+   ```
+
+   `--all` opens every scope that is empty or proven, and names the others with the reason. Take one scope with
+   `--repository` or `--account` and its ID. With `--access-reviewed` you say that you have done the review of
+   step 2. Iris can't check that. Without it the command only shows what it would do.
+5. **Start the hub and open the public address.** Then turn sharing on again in the console, for each repository
+   whose handoffs agents and assistants may use.
+
+In a container, run both commands with the image and the volume of the stopped hub, and mount the folder with B
+and F read-only.
+
+**If there is no F,** for example because the database was damaged, nobody can prove what was deleted. Then set the
+limits yourself and open the empty scopes, so that new repositories can use notes:
+
+```sh
+iris admin notes reconcile iris.db --no-final --days 30 --versions 100 --apply
+iris admin notes reopen iris.db --all --access-reviewed
 ```
 
-`iris admin backup` and `iris admin restore-check` print the SHA-256 and the stream of a backup, and
-`iris admin notes status` shows the stream of the running hub.
+Scopes that hold notes stay closed. To use one again, give up its notes:
+`iris admin notes reopen iris.db --repository rp_... --discard --access-reviewed` deletes them and opens the scope
+empty. In the console an operator can purge the handoffs of a repository, and each person their own preferences.
+A scope that was purged there is still closed until `reopen`.
 
-1. **Stop the hub, make its last backup,** and write it down as `last`.
-2. **Add an entry to `restores` for every first start on restored data:** the SHA-256 and the stream of the backup
-   as it came from the archive, the SHA-256 of the copy after `mark-restored`, and the stream after the start. A
-   hub with the named console has two such starts, the
-   [private candidate](console-activation.md#restore-a-database-with-browser-access-isolated) and the target.
-3. **Review on the candidate who has access:** accounts, roles and grants. Whoever can read a repository will be
-   able to read its handoffs.
-4. **On the target, before you open the public address,** see what has to change:
+**What this can't do:**
 
-   ```sh
-   iris admin notes reconcile --record recovery.json --last last.db --dry-run
-   ```
-
-   For each scope it shows how many notes go because they were deleted after the backup, for how many the
-   history gets shorter, and what stands in the way. Without `--dry-run` it makes these changes. The scopes stay
-   closed.
-5. **Open what you have checked,** one scope by its ID, or at once all that hold no note:
-
-   ```sh
-   iris admin notes reopen --record recovery.json --last last.db --repository rp_...
-   iris admin notes reopen --empty
-   ```
-
-   The command checks everything again. It refuses if the notes, the rights or the stream have changed since.
-6. **Open the public address.** Then turn sharing on again in the console, for each repository whose handoffs
-   agents and assistants may use.
-
-**If the last state is lost,** for example with a damaged database, nobody can prove what was deleted. Scopes that
-hold notes then stay closed until they are purged: by an operator for the handoffs of a repository, and by each
-person for their own preferences, in the console. A purged scope is empty, so `reopen --empty` opens it.
-
-What was recorded after the backup is lost, as with mail. **Another restore closes everything again,** and the
-record then needs one more entry.
+- It doesn't bring back what was recorded after B, as with mail.
+- It keeps the record of a deletion for 30 days. With an older B some scopes can't be proven.
+- It can't see that F is a copy of the same database that ran on separately. Your record has to show that.
+- It doesn't last. Another restore closes everything again.
 
 ## Computers that people add
 
