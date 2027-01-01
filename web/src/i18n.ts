@@ -668,7 +668,8 @@ const resources = {
           notesOff: "Handoffs are turned off on this hub.",
           noRepository: "Iris doesn't know this repository, or you may not read it.",
           noHandoff: "Iris doesn't know this handoff, or you may not read its repository.",
-          isolated: "The handoffs of this repository are closed until an operator has checked them.",
+          // Translators: here and below, closed means that nobody can open the handoffs now. It doesn't mean finished.
+          isolated: "The hub was restored from a backup, so the handoffs of this repository are closed. This version of Iris can't open them again. An operator can delete them all, and then new ones can be written.",
           purge: "Iris is deleting these handoffs. Try again in a minute.",
           recovery: "The hub was restored, and an operator has to finish the recovery. Until then, its handoffs are closed.",
           unavailable: "Iris can't show handoffs at the moment. Try again in a minute.",

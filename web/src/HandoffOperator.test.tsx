@@ -23,7 +23,7 @@ const notLoaded = "Iris could not load this. Try again.";
 const losses = [
   ["not_found", 404, {}, "Iris doesn't know this handoff, or you may not read its repository."],
   ["notes_off", 403, {}, "Handoffs are turned off on this hub."],
-  ["scope_closed", 409, { reason: "isolated" }, "The handoffs of this repository are closed until an operator has checked them."],
+  ["scope_closed", 409, { reason: "isolated" }, "The hub was restored from a backup, so the handoffs of this repository are closed. This version of Iris can't open them again. An operator can delete them all, and then new ones can be written."],
 ] as const;
 const head = { repository_id: "rp_iris", stream: "st_1", note_id: "nt_42", expected_head: 7 };
 const saved = { stream: "st_1", note_id: "nt_42", head_sequence: 8, recorded_at: "2027-01-01T10:01:00.000Z" };
