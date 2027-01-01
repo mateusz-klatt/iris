@@ -113,7 +113,7 @@ func TestNoteMutationLimits(t *testing.T) {
 		m := noteMutation{stream: s.stream, generation: currentNoteGeneration(t, s, o), name: "start"}
 		_, err := fixtureSave(t, s, o, m, new(full+"!"))
 		details := noteRefusal(t, err, "too_large")
-		if details["limit"] != "note_text" || details["max"] != test.bytes {
+		if details["limit"] != "note_text_limit" || details["max"] != test.bytes {
 			t.Fatal("wrong byte limit")
 		}
 		var last noteResult
@@ -132,7 +132,7 @@ func TestNoteMutationLimits(t *testing.T) {
 		m.name = "one-more"
 		_, err = fixtureSave(t, s, o, m, new("extra"))
 		details = noteRefusal(t, err, "too_large")
-		if details["limit"] != "note_count" || details["max"] != test.names {
+		if details["limit"] != "note_count_limit" || details["max"] != test.names {
 			t.Fatal("withdrawal freed capacity or wrong scope quota")
 		}
 		update.expectedHead = 2

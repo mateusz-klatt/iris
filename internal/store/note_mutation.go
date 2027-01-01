@@ -112,7 +112,7 @@ func (t *transaction) allocateNote(o noteOwner, name string, w noteWindow) (note
 		return noteHead{}, err
 	}
 	if n, _ := o.limits(); count >= n {
-		return noteHead{}, noteTooLarge("note_count", n)
+		return noteHead{}, noteTooLarge("note_count_limit", n)
 	}
 	h := noteHead{id: id("nt_"), floorMS: w.cutoffMS, recordedMS: w.observedMS}
 	_, err := t.execQuiet(`INSERT INTO ScopedNote(id,repository_id,account_id,kind,name,head_sequence,last_recorded_ms,floor_ms)
@@ -154,7 +154,7 @@ func (t *transaction) saveNote(o noteOwner, m noteMutation, w noteWindow, edit n
 		}
 	}
 	if _, n := o.limits(); edit.body != nil && len(*edit.body) > n {
-		return noteResult{}, noteTooLarge("note_text", n)
+		return noteResult{}, noteTooLarge("note_text_limit", n)
 	}
 	var result noteResult
 	if create {
