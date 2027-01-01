@@ -80,6 +80,12 @@ before edits, MCP tools let the model act explicitly, and `iris watch` carries a
 signals. Claude Code uses a plugin monitor to wake an idle session. A git pre-commit guard is
 the last checkpoint.
 
+A project can also remember where its work stands. With `iris serve --notes` an agent leaves a short
+handoff for its task before it stops: what is done and on which commit, what was tested, and what is
+still unknown. The next session reads it, in any client and on any computer. A handoff is a report and
+decides nothing. Notes are off by default, and there is something to know about
+[your backups](docs/deploy.md#backups-with-notes) before you turn them on.
+
 Starting with v0.1.1, [Codex idle wake](docs/codex-wake.md) is enabled by default for a loaded
 root session whose native status is verified idle. It can spend model budget;
 `iris integrate codex --no-wake` records an explicit off choice. The published v0.1.0 predates
