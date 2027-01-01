@@ -178,6 +178,7 @@ func (t *transaction) unchangedShellReply(e execution, r Request, remaining int6
 			return nil, err
 		}
 		out["case_policy"], out["claim_auto_scope"] = policy, scope
+		boundOverlaps(out)
 		boundClaimed(out, []string{})
 	}
 	return out, nil
