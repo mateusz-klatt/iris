@@ -106,7 +106,7 @@ func TestNoteScopeMatrix(t *testing.T) {
 						if (want != noStop || !gate.change) && o.queued != 0 {
 							t.Errorf("%s: asked for the writer", where)
 						}
-						if want != noStop || o.out == nil {
+						if want != noStop {
 							continue
 						}
 						if got := strings.Join(slices.Sorted(maps.Keys(o.out)), " "); got != gate.fields {
@@ -224,11 +224,7 @@ func TestNoteScopeRightsEndWhileAChangeWaits(t *testing.T) {
 			o := w.try(t, caller, operation, r)
 			w.beforeWriter = nil
 			execAll(t, w.s, f.undo)
-			want := noteCodes[f.stop]
-			if f.stop == stopRepository && kind == "preferences" {
-				want = noteCodes[stopRetirement]
-			}
-			if o.code != want || waits != 1 {
+			if want := noteCodes[f.stop]; o.code != want || waits != 1 {
 				t.Errorf("%s %s: got %q after %d waits, want %q after one", gate.act, kind, o.code, waits, want)
 			}
 			if after := tableState(t, w.s, tables); after != before {
@@ -313,7 +309,8 @@ func TestNoteScopeKeepsItsSharingOnAnyDay(t *testing.T) {
 	}
 }
 
-// No computer and no assistant manages notes, whatever its person may do in the browser.
+// No computer and no assistant manages notes, whatever its person may do in the browser. Their credential
+// decides that, before anybody looks at the form of the request.
 func TestNoteManagementBelongsToTheBrowser(t *testing.T) {
 	w := newNoteWorld(t, false, false)
 	execAll(t, w.s, noteHalfShared)
@@ -332,7 +329,7 @@ func TestNoteManagementBelongsToTheBrowser(t *testing.T) {
 				}
 				operation, r := ask(t, browser, kind, gate.act)
 				o := w.try(t, caller, operation, r)
-				if o.code != "forbidden" && o.code != "bad_request" || o.queued != 0 {
+				if o.code != noteCodes[stopClosed] || o.queued != 0 {
 					t.Errorf("%s, %s: got %q", caller, operation, o.code)
 				}
 			}
