@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,6 +69,17 @@ type Input struct {
 
 	DelegateExecutionID string `json:"delegate_execution_id,omitempty"`
 
+	// The rest of a handoff's request (ADR 057). Before is shared with other lists.
+	Task               string `json:"task,omitempty"`
+	NoteID             string `json:"note_id,omitempty"`
+	ValidAt            string `json:"valid_at,omitempty"`
+	RecordedAt         string `json:"recorded_at,omitempty"`
+	Stream             string `json:"stream,omitempty"`
+	CreationGeneration string `json:"creation_generation,omitempty"`
+	ExpectedHead       int64  `json:"expected_head,omitempty"`
+	Text               string `json:"text,omitempty"`
+	SourceCommit       string `json:"source_commit,omitempty"`
+
 	// Label and Tone are this agent's console presence. A nil pointer leaves
 	// the stored value; a pointer to an empty string clears it.
 	Label *string `json:"label,omitempty"`
@@ -80,6 +92,8 @@ type Input struct {
 //
 //   - whoami, peers, claims, receipts, history, thread and read change nothing. whoami's heartbeat renews this
 //     Execution's own lease, which is liveness, not data.
+//   - list_handoffs and read_handoff don't even do that: they write nothing at all at the hub (ADR 057).
+//   - record_handoff adds a version and keeps the one before. Repeating it is a conflict and changes nothing.
 //   - inbox is not read-only: each call records a delivery attempt and binds
 //     the deliveries to this Execution, so calling it again has an effect.
 //   - send, claim and watch_ticket add records. Without a key, which is
@@ -177,6 +191,24 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			"before": "next from the previous page.",
 			"limit":  "Votes in a page, 20 by default and 50 at most.",
 		}, nil, nil, nil, reads},
+		{"list_handoffs", "List this repository's handoffs: short notes, one for each task, that a session left for the next one. Call it when you start or resume work that somebody may have begun. It shows the tasks, authors and times, and read_handoff shows the text. If the first page is empty, nobody has left one. That doesn't mean that nobody has begun.", map[string]string{"before": "string"}, map[string]string{
+			"before": "next from the previous page.",
+		}, nil, nil, nil, reads},
+		{"read_handoff", "Read one handoff by task or note_id. Without times you get what applies now. valid_at asks what applied at a time, and recorded_at what was known then. Before you go on, check the commit, the current claims and the real state of any job: a handoff is a report, not proof.", map[string]string{"task": "string", "note_id": "string", "valid_at": "string", "recorded_at": "string"}, map[string]string{
+			"task":        "Name of the task, as list_handoffs shows it.",
+			"note_id":     "ID of the handoff, in place of task.",
+			"valid_at":    "Time in RFC 3339 and UTC, such as 2027-01-01T09:00:00Z.",
+			"recorded_at": "Time in RFC 3339 and UTC.",
+		}, nil, nil, nil, reads},
+		{"record_handoff", "Leave or update the handoff of one task, so that another session can go on: what is done and on which commit, what was tested and how it ended, what exists only on one computer, what is unknown, and the last confirmed step. For a new task pass task and creation_generation from list_handoffs, for an existing one note_id and expected_head from read_handoff, and always stream. After a conflict read again before you write. Write no secrets, raw output or transcripts. Everybody with access to this repository can read it.", map[string]string{"stream": "string", "task": "string", "creation_generation": "string", "note_id": "string", "expected_head": "integer", "text": "string", "source_commit": "string"}, map[string]string{
+			"stream":              "stream from list_handoffs or read_handoff.",
+			"task":                "Name for a new handoff: 1 to 64 characters of a-z, 0-9, dot, underscore and hyphen, such as issue-42.",
+			"creation_generation": "For a new handoff, from list_handoffs.",
+			"note_id":             "For an update, from list_handoffs or read_handoff.",
+			"expected_head":       "For an update, head_sequence from read_handoff.",
+			"text":                "The whole handoff, up to 4096 bytes. It replaces the text before.",
+			"source_commit":       "Commit that the text describes.",
+		}, nil, nil, []string{"stream", "text"}, writes(false, true)},
 		{"claim", "Claim one exact path or prefix (kind and path), several in one all-or-nothing batch (claims), or one shared resource (resource). Claims are advisory outside mediated actions.", map[string]string{"kind": "string", "path": "string", "claims": "array", "repo_wide": "boolean", "resource": "string", "new": "boolean", "ttl_s": "integer", "key": "string"}, map[string]string{
 			"kind":      "Claim kind for a single-path claim (\"exact\" or \"prefix\").",
 			"path":      "Repository-relative POSIX path for a single-path claim.",
@@ -238,12 +270,17 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			schema["required"] = spec.required
 		}
 		server.AddTool(&mcp.Tool{Name: spec.name, Description: spec.description, InputSchema: schema, Annotations: spec.hints}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			// The call's ids are noted before anything else, so a call that then fails still counts.
+			// The call's ids are noted before anything else, so a call that then fails still counts. This is the
+			// only thing that a read of handoffs can write on this computer: once per process, and a fixed text that
+			// depends neither on the tool nor on what the call finds (ADR 017, ADR 057).
 			session, thread := callIDs(resolver.Client, req.Params.Meta)
 			resolver.Note(session)
 			var in Input
 			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
 				return toolError(&hubclient.Error{Code: "bad_request", Message: "invalid tool arguments"}, false), nil
+			}
+			if name, found := unknownHandoffArgument(spec.name, req.Params.Arguments, properties); found {
+				return toolError(&hubclient.Error{Code: "bad_request", Message: spec.name + " has no argument " + strconv.Quote(name)}, false), nil
 			}
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
@@ -251,6 +288,9 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			// sample taken before the call. ON bytes require the setting to be
 			// on then, and no OFF observation anywhere in the call.
 			ctx = binding.WithSuccessionObservations(ctx)
+			if path, ok := handoffReads[spec.name]; ok {
+				return readHandoffs(ctx, resolver, path, in, session, thread), nil
+			}
 			b, primary, err := resolver.ResolveCall(ctx, in.Execution, session, thread)
 			var out any
 			if err == nil {
@@ -394,14 +434,23 @@ func toolError(err error, succession bool) *mcp.CallToolResult {
 }
 
 func toolErrorWithNotice(err error, succession bool, notice string) *mcp.CallToolResult {
-	var typed *hubclient.Error
-	if !errors.As(err, &typed) {
-		typed = &hubclient.Error{Code: "unavailable", Message: err.Error()}
-	}
+	typed := typedError(err)
 	if typed.Code == "lost" {
 		// Do not mutate a shared binding error or discard a mutation's retry key.
 		typed = &hubclient.Error{Code: typed.Code, Message: lostText(succession), Details: typed.Details}
 	}
+	return errorResult(typed, notice)
+}
+
+func typedError(err error) *hubclient.Error {
+	var typed *hubclient.Error
+	if !errors.As(err, &typed) {
+		typed = &hubclient.Error{Code: "unavailable", Message: err.Error()}
+	}
+	return typed
+}
+
+func errorResult(typed *hubclient.Error, notice string) *mcp.CallToolResult {
 	// The error leaves through one redaction step, the same one the CLI's diagnostics use, so
 	// a hub's or a proxy's text never shows a URL's credentials, in the text or the structured
 	// copy. An error without one keeps its bytes.
@@ -522,6 +571,8 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		q.Set("vote_id", in.Vote)
 		q.Set("before", in.Before)
 		q.Set("limit", fmtInt(in.Limit))
+	case "record_handoff":
+		path, body = hubclient.RecordHandoffPath, handoffBody(b, in)
 	case "claim":
 		body["key"] = in.Key
 		if in.Resource != "" {
@@ -669,6 +720,12 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 	}
 	if strings.HasPrefix(path, votesPath) && hubclient.OlderHub(err) {
 		return nil, olderHubVotesError()
+	}
+	if name == "record_handoff" {
+		if err != nil {
+			return nil, olderHubHandoffs(err)
+		}
+		return noticeResult(out, untrusted.NoteNotice), nil
 	}
 	if err == nil && name == "votes" {
 		return voteResult(out), nil

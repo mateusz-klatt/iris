@@ -139,6 +139,8 @@ func connectBindingSessions(resolver *binding.Resolver, sessions *hook.Sessions)
 	sessions.SetPublicationGuards(resolver.SuccessionObserved, resolver.ParentAlive)
 	resolver.Evidence = sessions
 	resolver.Recall = sessions.RecallBindingGeneration
+	resolver.Peek = sessions.PeekBindingGeneration
+	resolver.PeekExact = sessions.PeekExact
 	resolver.ObserveBindingRefusal = sessions.ObserveBindingRefusal
 }
 
