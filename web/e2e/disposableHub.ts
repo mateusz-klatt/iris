@@ -20,19 +20,23 @@ export async function withHub(testName: string, prefix: string, info: TestInfo, 
   });
   const hub = spawn(binary, ["-test.run", `^${testName}$`], { cwd: root });
   const closed = once(hub, "close");
+  let started = false;
   try {
-    const output = createInterface({ input: hub.stdout });
-    for await (const line of output) {
+    for await (const line of createInterface({ input: hub.stdout })) {
       const [first, origin, ...words] = line.split(" ");
       if (first === prefix && origin) {
+        started = true;
         await run(origin, words);
-        return;
+        break;
       }
     }
-    throw new Error("The disposable hub did not start");
   } finally {
     hub.stdin.end();
     await closed;
+  }
+  // The Go test can fail too, before the hub starts or while it stops.
+  if (!started || hub.exitCode !== 0) {
+    throw new Error(`The disposable hub ${started ? "did not stop cleanly" : "did not start"}: ${hub.signalCode ?? hub.exitCode}`);
   }
 }
 

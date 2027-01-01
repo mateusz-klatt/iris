@@ -3,15 +3,18 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { signIn, withHub } from "./disposableHub";
 
 const task = "parser-tests";
-type Hub = { origin: string; repositoryID: string };
+type Hub = { origin: string; repositoryID: string; observe: (page: Page) => void };
 const test = base.extend<{ hub: Hub }>({
   hub: async ({ page }, runWithHub, info) => {
     const errors: string[] = [];
     const addresses: string[] = [];
-    page.on("pageerror", (error) => { errors.push(error.message); });
-    page.on("request", (request) => { addresses.push(request.url()); });
-    page.on("framenavigated", (frame) => { addresses.push(frame.url()); });
-    await withHub("TestServeHandoffsPlaywright", "IRIS_HANDOFFS", info, (origin, [repositoryID]) => runWithHub({ origin, repositoryID: repositoryID! }));
+    const observe = (one: Page) => {
+      one.on("pageerror", (error) => { errors.push(error.message); });
+      one.on("request", (request) => { addresses.push(request.url()); });
+      one.on("framenavigated", (frame) => { addresses.push(frame.url()); });
+    };
+    observe(page);
+    await withHub("TestServeHandoffsPlaywright", "IRIS_HANDOFFS", info, (origin, [repositoryID]) => runWithHub({ origin, repositoryID: repositoryID!, observe }));
     expect(errors).toEqual([]);
     // An address ends in the log of a proxy, so none has the name of a task.
     expect(addresses.some((address) => address.includes("note_id="))).toBe(true);
@@ -116,6 +119,7 @@ test("a member is told of a version that somebody else has saved, and writes aft
   const other = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     const colleague = await other.newPage();
+    hub.observe(colleague);
     const operator = await openHandoffs(colleague, hub, "operator");
     await create(colleague, "Written by the operator.");
     await expect(operator.one.getByText("Saved as version 1.")).toBeVisible();
@@ -142,7 +146,7 @@ test("a member is told of a version that somebody else has saved, and writes aft
     await expect(one.getByText("Saved as version 3.")).toBeVisible();
     await expect(one.locator("pre")).toHaveText("Written by the member.");
     await expect(history.getByRole("listitem")).toHaveCount(3);
-    } finally {
+  } finally {
     await other.close();
   }
 });
