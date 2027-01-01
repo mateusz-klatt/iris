@@ -222,7 +222,8 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 	}
 	// A mounted console binds reads to its session even if another tab replaces
 	// the shared cookie. Bootstrap reads may omit the synchronizer token.
-	if r.Method == http.MethodGet && len(r.Header.Values("X-Iris-CSRF")) != 0 && !consoleCSRFMatches(r, h.console.csrf("session-csrf", token)) {
+	// Reading a note is a POST: a wrong token is answered here, a missing one below.
+	if (r.Method == http.MethodGet || noteRead(r)) && len(r.Header.Values("X-Iris-CSRF")) != 0 && !consoleCSRFMatches(r, h.console.csrf("session-csrf", token)) {
 		writeError(w, &store.Error{Code: "unauthorized", Message: "console session changed"})
 		return true
 	}
@@ -236,7 +237,8 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 			writeError(w, err)
 		} else {
 			session := map[string]any{"account": info.Account, "created_ms": info.CreatedMS, "expires_ms": info.ExpiresMS, "csrf": h.console.csrf("session-csrf", token),
-				"connectors": h.connectors, "connector_self_register": h.connectorSelfRegistration(), "host_self_register": h.hostSelfRegister}
+				"connectors": h.connectors, "connector_self_register": h.connectorSelfRegistration(), "host_self_register": h.hostSelfRegister,
+				"notes": h.store.NotesEnabled()}
 			if h.connectors {
 				session["connector_mcp_url"] = h.connectorIssuer()
 			}

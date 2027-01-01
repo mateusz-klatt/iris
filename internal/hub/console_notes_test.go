@@ -60,6 +60,10 @@ func noteSetup(t *testing.T) *noteConsole {
 // any: the statuses of the note refusals belong to errorStatus and its tests.
 func (c *noteConsole) do(t *testing.T, method, route, body string, b consoleBrowser, status int) *httptest.ResponseRecorder {
 	t.Helper()
+	return c.serve(t, c.request(method, route, body, b), status)
+}
+
+func (c *noteConsole) request(method, route, body string, b consoleBrowser) *http.Request {
 	r := httptest.NewRequest(method, c.base+"/v1/ui/"+route, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:1234"
 	r.Header.Set("Origin", c.base)
@@ -69,10 +73,15 @@ func (c *noteConsole) do(t *testing.T, method, route, body string, b consoleBrow
 	if b.csrf != "" {
 		r.Header.Set("X-Iris-CSRF", b.csrf)
 	}
+	return r
+}
+
+func (c *noteConsole) serve(t *testing.T, r *http.Request, status int) *httptest.ResponseRecorder {
+	t.Helper()
 	w := httptest.NewRecorder()
 	c.hub.ServeHTTP(w, r)
 	if status != 0 && w.Code != status {
-		t.Fatalf("%s %s: status %d, wanted %d: %s", method, route, w.Code, status, w.Body)
+		t.Fatalf("%s %s: status %d, wanted %d: %s", r.Method, r.URL.Path, w.Code, status, w.Body)
 	}
 	return w
 }
@@ -154,7 +163,23 @@ func TestConsoleNotesCheckTheCredentialBeforeTheForm(t *testing.T) {
 	if err := c.hub.store.DeleteConsoleSession(t.Context(), c.hub.console.mac("session", endedCookie.Value)); err != nil {
 		t.Fatal(err)
 	}
+	reads := map[string]bool{
+		"handoffs/list": true, "handoffs/read": true, "handoffs/history": true, "handoffs/delete/preview": true, "handoffs/purge/preview": true,
+		"preferences/list": true, "preferences/read": true, "preferences/history": true, "preferences/delete/preview": true, "preferences/purge/preview": true,
+	}
 	for _, route := range noteRoutes {
+		// A read with the CSRF token of another session is answered as a GET is, so the page signs out.
+		replacedStatus, replacedError := 403, map[string]any{"code": "forbidden", "message": "valid console CSRF token required", "details": map[string]any{}}
+		if reads[route] {
+			replacedStatus, replacedError = 401, consoleJSON(t, c.do(t, "GET", "session", "", consoleBrowser{c.browser.cookie, endedCSRF}, 401))["error"].(map[string]any)
+			if replacedError["message"] != "console session changed" {
+				t.Fatalf("a GET answers %v", replacedError)
+			}
+		}
+		w := c.do(t, "POST", route, `{"text":`, consoleBrowser{c.browser.cookie, endedCSRF}, replacedStatus)
+		if got := consoleJSON(t, w)["error"]; !reflect.DeepEqual(got, replacedError) {
+			t.Fatalf("%s, CSRF token of another session: %v, wanted %v", route, got, replacedError)
+		}
 		for _, test := range []struct {
 			name    string
 			browser consoleBrowser
@@ -163,7 +188,6 @@ func TestConsoleNotesCheckTheCredentialBeforeTheForm(t *testing.T) {
 		}{
 			{"no session", consoleBrowser{}, 401, "unauthorized"},
 			{"no CSRF header", consoleBrowser{cookie: c.browser.cookie}, 403, "forbidden"},
-			{"CSRF token of another session", consoleBrowser{c.browser.cookie, endedCSRF}, 403, "forbidden"},
 			{"ended session", consoleBrowser{endedCookie, endedCSRF}, 401, "unauthorized"},
 			{"signed in", c.browser, 400, "bad_request"},
 		} {
@@ -174,6 +198,80 @@ func TestConsoleNotesCheckTheCredentialBeforeTheForm(t *testing.T) {
 	}
 	if len(c.calls) != 0 {
 		t.Fatalf("a refused request reached the store: %q", c.calls[0].operation)
+	}
+}
+
+func TestConsoleNotesTakeNothingFromTheAddress(t *testing.T) {
+	c := noteSetup(t)
+	const want = `{"error":{"code":"bad_request","message":"a note route takes no query string","details":{}}}`
+	for _, route := range noteRoutes {
+		// The body is malformed too, so the fixed message also shows which check came first.
+		w := c.do(t, "POST", route+"?task="+noteText, `{"text":`, c.browser, 400)
+		if got := strings.TrimSpace(w.Body.String()); got != want {
+			t.Fatalf("%s: %s", route, got)
+		}
+		c.do(t, "POST", route+"?task="+noteText, `{}`, c.browser, 400)
+		if code := noteErrorCode(t, c.do(t, "POST", route+"?task="+noteText, `{}`, consoleBrowser{}, 401)); code != "unauthorized" {
+			t.Fatalf("%s: without a session: %v", route, code)
+		}
+	}
+	if len(c.calls) != 0 {
+		t.Fatalf("a request with a query string reached the store: %q", c.calls[0].operation)
+	}
+}
+
+func TestConsoleNotesRefuseMachinesAndOtherOrigins(t *testing.T) {
+	c := noteSetup(t)
+	hostToken, err := c.hub.store.AddHostToken(t.Context(), "computer", memberHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range noteRoutes {
+		for name, token := range map[string]string{"owner": "test-secret", "host": hostToken, "unknown": "unknown"} {
+			for _, browser := range []consoleBrowser{{}, c.browser} {
+				r := c.request("POST", route, `{}`, browser)
+				r.Header.Set("Authorization", "Bearer "+token)
+				if code := noteErrorCode(t, c.serve(t, r, 403)); code != "forbidden" {
+					t.Fatalf("%s, %s bearer, cookie %t: %v", route, name, browser.cookie != nil, code)
+				}
+			}
+		}
+		// The hub refuses a foreign origin for every route, and the console a missing one.
+		for _, test := range []struct {
+			origin string
+			status int
+			code   string
+		}{{"", 403, "forbidden"}, {"https://attacker.invalid", 401, "unauthorized"}, {"null", 401, "unauthorized"}} {
+			r := c.request("POST", route, `{}`, c.browser)
+			r.Header.Del("Origin")
+			if test.origin != "" {
+				r.Header.Set("Origin", test.origin)
+			}
+			if code := noteErrorCode(t, c.serve(t, r, test.status)); code != test.code {
+				t.Fatalf("%s, origin %q: %v", route, test.origin, code)
+			}
+		}
+	}
+	if len(c.calls) != 0 {
+		t.Fatalf("a refused request reached the store: %q", c.calls[0].operation)
+	}
+}
+
+func TestConsoleNotesRefuseABodyOverTheLimit(t *testing.T) {
+	c := noteSetup(t)
+	body := `{"text":"` + strings.Repeat("x", 64<<10) + `"}`
+	for _, route := range noteRoutes {
+		for _, length := range []int64{int64(len(body)), -1} { // declared, and found out while reading
+			r := c.request("POST", route, body, c.browser)
+			r.ContentLength = length
+			w := c.serve(t, r, 413)
+			if code := noteErrorCode(t, w); code != "too_large" || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("%s, length %d: %v with %v", route, length, code, w.Header())
+			}
+		}
+	}
+	if len(c.calls) != 0 {
+		t.Fatalf("an oversized request reached the store: %q", c.calls[0].operation)
 	}
 }
 
@@ -259,8 +357,22 @@ func TestConsoleNotesAnswerTheStoresMapAndLogNoContent(t *testing.T) {
 	if strings.Contains(w.Body.String(), noteText) {
 		t.Fatalf("the failure shows content: %s", w.Body)
 	}
-	if strings.Contains(lines.String(), noteText) {
-		t.Fatalf("the log shows content: %s", lines.String())
+	w = c.do(t, "POST", "handoffs/record", `{"text":"`+noteText, c.browser, 400)
+	if strings.Contains(w.Body.String(), noteText) {
+		t.Fatalf("the refusal shows content: %s", w.Body)
+	}
+	// The hub writes no line at all for a request with a cookie, neither for an answer nor for a
+	// failure: the access log is about bearers.
+	if lines.Len() != 0 {
+		t.Fatalf("the log has lines: %s", lines.String())
+	}
+	// A bearer on the same route is logged, so the log above was not empty for want of a logger.
+	// Its line has the path, without the query string or the body.
+	r := c.request("POST", "handoffs/record?task="+noteText, `{"text":"`+noteText+`"}`, c.browser)
+	r.Header.Set("Authorization", "Bearer test-secret")
+	c.serve(t, r, 403)
+	if line := lines.String(); !strings.Contains(line, `path="/v1/ui/handoffs/record"`) || strings.Contains(line, noteText) {
+		t.Fatalf("the log of a bearer is %q", line)
 	}
 }
 

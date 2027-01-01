@@ -20,11 +20,24 @@ var noteOperations = map[string]bool{
 	"preferences/purge/preview": true, "preferences/purge": true,
 }
 
+// noteReads are the operations that change nothing, for handoffs and for preferences.
+var noteReads = map[string]bool{
+	"list": true, "read": true, "history": true, "delete/preview": true, "purge/preview": true,
+}
+
 // noteOperation names the note operation of a request. Reads are POSTs too: a proxy logs the
 // address of a request, and a task name must not get there.
 func noteOperation(r *http.Request) (string, bool) {
 	operation := strings.TrimPrefix(r.URL.Path, "/v1/ui/")
 	return operation, r.Method == http.MethodPost && noteOperations[operation]
+}
+
+// noteRead reports whether the request only reads notes. Such a POST with the CSRF token of
+// another session is answered as a GET is.
+func noteRead(r *http.Request) bool {
+	operation, ok := noteOperation(r)
+	_, action, _ := strings.Cut(operation, "/")
+	return ok && noteReads[action]
 }
 
 // consoleNotes passes one note operation to the store, which decides every right. It logs nothing:
@@ -34,6 +47,11 @@ func (h *Hub) consoleNotes(w http.ResponseWriter, r *http.Request, p store.Princ
 	// the form of the request, so that only a signed-in caller learns anything about the form.
 	if _, err := h.store.ConsoleSessionAccount(r.Context(), p.SessionDigest); err != nil {
 		writeError(w, err)
+		return
+	}
+	// A field in the address would be ignored here, but a proxy would already have logged it.
+	if r.URL.RawQuery != "" {
+		writeError(w, &store.Error{Code: "bad_request", Message: "a note route takes no query string"})
 		return
 	}
 	var input store.NoteRequest
