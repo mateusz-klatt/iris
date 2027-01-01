@@ -41,12 +41,15 @@ func (t *transaction) shellSession(r *Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.SuccessionProof {
-		out["session"] = sess
-	} else {
-		out["session"] = map[string]any{"execution_id": r.ExecutionID, "generation": r.Generation, "capabilities": legacyCapabilities()}
-	}
+	out["session"] = shellSessionReply(r, sess)
 	return out, t.event("", "", "changed", "")
+}
+
+func shellSessionReply(r Request, sess map[string]any) map[string]any {
+	if r.SuccessionProof {
+		return sess
+	}
+	return map[string]any{"execution_id": sess["execution_id"], "generation": sess["generation"], "capabilities": legacyCapabilities()}
 }
 
 // reconcile compares a shell snapshot with the Execution's baseline. Every successful answer
