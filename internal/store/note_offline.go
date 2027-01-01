@@ -21,11 +21,12 @@ type StoppedNoteScopeReview struct {
 	Notes              int
 }
 
-type StoppedNoteRight struct{ Kind, ID, Access string }
+type StoppedNoteRight struct{ Kind, ID, Access, Name string }
 
 type StoppedNoteReview struct {
 	Stream          string
 	Days, Versions  int
+	PriorLimits     *NoteLimits
 	RecoveryPending bool
 	Reviewed        string
 	Applied         bool
@@ -85,8 +86,8 @@ func stoppedNotesReview(ctx context.Context, filename, command string, limits No
 		var opening []stoppedNoteScopeRow
 		var access stoppedNoteAccessReview
 		if reconcile {
+			report.PriorLimits = &policy.NoteLimits
 			report.Days, report.Versions = limits.Days, limits.Versions
-			report.RecoveryPending = false
 			for _, row := range scopes {
 				if row.Isolated {
 					report.Scopes = append(report.Scopes, StoppedNoteScopeReview{row.Kind, row.ID, "keep_isolated", row.Notes})
@@ -101,7 +102,7 @@ func stoppedNotesReview(ctx context.Context, filename, command string, limits No
 			for _, row := range opening {
 				if row.Kind == "repository" {
 					repositories = append(repositories, row.ID)
-					report.Rights = append(report.Rights, StoppedNoteRight{"repository sharing", row.ID, "disabled pending separate review"})
+					report.Rights = append(report.Rights, StoppedNoteRight{Kind: "repository sharing", ID: row.ID, Access: "disabled pending separate review"})
 				} else {
 					accounts = append(accounts, row.ID)
 				}
@@ -121,6 +122,7 @@ func stoppedNotesReview(ctx context.Context, filename, command string, limits No
 		}
 		if reconcile {
 			err = t.applyStoppedNoteLimits(policy, limits)
+			report.RecoveryPending = false
 		} else {
 			err = t.applyStoppedNoteReopen(opening, scope.Discard)
 		}

@@ -87,7 +87,7 @@ func TestStoppedNoteReconcileInstallsLimitsOnceAndPreservesMissedLimits(t *testi
 	limits := NoteLimits{Days: 7, Versions: 1}
 	preview, err := ReconcileStoppedNotes(t.Context(), file, limits, "")
 	if err != nil || len(preview.Reviewed) != 64 || preview.Applied || preview.Days != 7 || preview.Versions != 1 ||
-		preview.RecoveryPending || len(preview.Scopes) != 4 {
+		!preview.RecoveryPending || len(preview.Scopes) != 4 || preview.PriorLimits == nil || *preview.PriorLimits != (NoteLimits{Days: 30, Versions: 2}) {
 		t.Fatalf("preview = %+v, %v", preview, err)
 	}
 	if count := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM NotePolicy WHERE age_days=30 AND recent_limit=2
@@ -99,7 +99,7 @@ func TestStoppedNoteReconcileInstallsLimitsOnceAndPreservesMissedLimits(t *testi
 		t.Fatalf("review digest accepted new limits: %v", err)
 	}
 	result, err := ReconcileStoppedNotes(t.Context(), file, limits, preview.Reviewed)
-	if err != nil || !result.Applied {
+	if err != nil || !result.Applied || result.RecoveryPending {
 		t.Fatalf("apply = %+v, %v", result, err)
 	}
 	if count := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM NotePolicy WHERE age_days=7 AND recent_limit=1

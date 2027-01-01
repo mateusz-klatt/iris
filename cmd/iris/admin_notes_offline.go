@@ -89,13 +89,23 @@ func reopenStoppedNotesCommand(ctx context.Context, filename string, args []stri
 
 func printStoppedNoteReview(stdout io.Writer, review store.StoppedNoteReview) error {
 	var out strings.Builder
-	fmt.Fprintf(&out, "stream: %s\ndays: %d\nversions: %d\nrecovery pending: %d\napplied: %d\n",
-		terminal(review.Stream), review.Days, review.Versions, noteStatusFlag(review.RecoveryPending), noteStatusFlag(review.Applied))
+	fmt.Fprintf(&out, "stream: %s\n", terminal(review.Stream))
+	if review.PriorLimits != nil {
+		fmt.Fprintf(&out, "days before: %d\nversions before: %d\ndays after: %d\nversions after: %d\n",
+			review.PriorLimits.Days, review.PriorLimits.Versions, review.Days, review.Versions)
+	} else {
+		fmt.Fprintf(&out, "days: %d\nversions: %d\n", review.Days, review.Versions)
+	}
+	fmt.Fprintf(&out, "recovery pending: %d\napplied: %d\n", noteStatusFlag(review.RecoveryPending), noteStatusFlag(review.Applied))
 	for _, scope := range review.Scopes {
 		fmt.Fprintf(&out, "scope: %s %s %s (%d notes)\n", terminal(scope.Kind), terminal(scope.ID), terminal(scope.Decision), scope.Notes)
 	}
 	for _, right := range review.Rights {
-		fmt.Fprintf(&out, "right: %s %s %s\n", terminal(right.Kind), terminal(right.ID), terminal(right.Access))
+		fmt.Fprintf(&out, "right: %s %s %s", terminal(right.Kind), terminal(right.ID), terminal(right.Access))
+		if right.Name != "" {
+			fmt.Fprintf(&out, " name=%s", strconv.QuoteToASCII(right.Name))
+		}
+		out.WriteByte('\n')
 	}
 	if !review.Applied {
 		fmt.Fprintf(&out, "reviewed: %s\n", terminal(review.Reviewed))

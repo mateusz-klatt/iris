@@ -24,7 +24,8 @@ func TestAdminNotesReconcilePreviewsAndAppliesReviewedLimits(t *testing.T) {
 		}
 		digests = append(digests, reviewed)
 		return store.StoppedNoteReview{
-			Stream: "example", Days: limits.Days, Versions: limits.Versions, RecoveryPending: reviewed == "",
+			Stream: "example", Days: limits.Days, Versions: limits.Versions,
+			PriorLimits: &store.NoteLimits{Days: 7, Versions: 2}, RecoveryPending: reviewed == "",
 			Reviewed: testStoppedNotesDigest, Applied: reviewed != "",
 		}, nil
 	}
@@ -33,7 +34,7 @@ func TestAdminNotesReconcilePreviewsAndAppliesReviewedLimits(t *testing.T) {
 	if err := adminCommand(t.Context(), nil, preview, &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := "stream: example\ndays: 30\nversions: 100\nrecovery pending: 1\napplied: 0\nreviewed: " + testStoppedNotesDigest + "\n"; out.String() != want {
+	if want := "stream: example\ndays before: 7\nversions before: 2\ndays after: 30\nversions after: 100\nrecovery pending: 1\napplied: 0\nreviewed: " + testStoppedNotesDigest + "\n"; out.String() != want {
 		t.Fatalf("preview = %q, want %q", out.String(), want)
 	}
 	out.Reset()
@@ -41,7 +42,7 @@ func TestAdminNotesReconcilePreviewsAndAppliesReviewedLimits(t *testing.T) {
 	if err := adminCommand(t.Context(), nil, confirm, &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := "stream: example\ndays: 30\nversions: 100\nrecovery pending: 0\napplied: 1\n"; out.String() != want {
+	if want := "stream: example\ndays before: 7\nversions before: 2\ndays after: 30\nversions after: 100\nrecovery pending: 0\napplied: 1\n"; out.String() != want {
 		t.Fatalf("confirmation = %q, want %q", out.String(), want)
 	}
 	if want := []string{"", testStoppedNotesDigest}; !slices.Equal(digests, want) {
@@ -70,7 +71,7 @@ func TestAdminNotesReopenSelectsScopeAndPrintsCurrentRights(t *testing.T) {
 				return store.StoppedNoteReview{
 					Stream: "example", Days: 7, Versions: 5, Applied: reviewed != "", Reviewed: testStoppedNotesDigest,
 					Scopes: []store.StoppedNoteScopeReview{{Kind: "repository", ID: "rp_selected", Decision: "reopen\nnow", Notes: 0}},
-					Rights: []store.StoppedNoteRight{{Kind: "account", ID: "ca_selected", Access: "rw\tverified"}},
+					Rights: []store.StoppedNoteRight{{Kind: "account", ID: "ca_selected", Access: "rw\tverified", Name: "reviewer\nops\""}},
 				}, nil
 			}
 			var out bytes.Buffer
@@ -84,7 +85,7 @@ func TestAdminNotesReopenSelectsScopeAndPrintsCurrentRights(t *testing.T) {
 			} else {
 				want += "1\n"
 			}
-			want += "scope: repository rp_selected reopen\\u000anow (0 notes)\nright: account ca_selected rw\\u0009verified\n"
+			want += "scope: repository rp_selected reopen\\u000anow (0 notes)\nright: account ca_selected rw\\u0009verified " + `name="reviewer\nops\""` + "\n"
 			if test.reviewed == "" {
 				want += "reviewed: " + testStoppedNotesDigest + "\n"
 			}
