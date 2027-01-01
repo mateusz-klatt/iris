@@ -1,4 +1,4 @@
-export type ConsoleView = "messages" | "fleet" | "claims" | "votes" | "diagnostics" | "compose" | "account" | "access";
+export type ConsoleView = "messages" | "fleet" | "claims" | "votes" | "handoffs" | "diagnostics" | "compose" | "account" | "access";
 export type MailScope = "mine" | "all";
 export type SearchSort = "newest" | "relevance";
 
@@ -19,17 +19,26 @@ export interface MailFilters {
   includeInactive?: boolean;
 }
 
+/** The repository whose handoffs are shown, and the open one. An address never has a task's name. */
+export interface HandoffTarget {
+  repositoryId?: string;
+  noteId?: string;
+}
+
 export interface ConsoleRoute {
   view: ConsoleView;
   mailScope: MailScope;
   messageTarget?: MessageTarget;
   filters?: MailFilters;
+  handoff?: HandoffTarget;
 }
 
 export interface RoutePermissions {
   member: boolean;
   isOperator: boolean;
   canSend: boolean | null;
+  /** Whether the hub serves handoffs. */
+  notes: boolean;
 }
 
 const routes = new Map<string, ConsoleRoute>([
@@ -38,6 +47,7 @@ const routes = new Map<string, ConsoleRoute>([
   ["fleet", { view: "fleet", mailScope: "mine" }],
   ["claims", { view: "claims", mailScope: "mine" }],
   ["votes", { view: "votes", mailScope: "mine" }],
+  ["handoffs", { view: "handoffs", mailScope: "mine" }],
   ["diagnostics", { view: "diagnostics", mailScope: "mine" }],
   ["compose", { view: "compose", mailScope: "mine" }],
   ["account", { view: "account", mailScope: "mine" }],
@@ -91,7 +101,18 @@ export function messageTargetToHash(
   return `${targetHash}${serializeMailFilters(mailScope, filters)}`;
 }
 
+export function handoffToHash({ repositoryId, noteId }: HandoffTarget): string {
+  const params = new URLSearchParams({
+    ...(repositoryId === undefined ? {} : { repository_id: repositoryId }),
+    ...(noteId === undefined ? {} : { note_id: noteId }),
+  });
+  return params.size === 0 ? "#/handoffs" : `#/handoffs?${params.toString()}`;
+}
+
 export function canonicalRouteHash(route: ConsoleRoute): string {
+  if (route.handoff !== undefined) {
+    return handoffToHash(route.handoff);
+  }
   if (route.messageTarget !== undefined) {
     return messageTargetToHash(route.messageTarget, route.mailScope, route.filters);
   }
@@ -101,6 +122,7 @@ export function canonicalRouteHash(route: ConsoleRoute): string {
 const messageRoute = /^(messages|activity)\/thread\/([^/]+)(?:\/message\/([^/]+))?$/;
 const messageIdFormat = /^ms_[A-Za-z0-9_-]+$/;
 const repositoryIdFormat = /^[A-Za-z0-9_-]+$/;
+const noteIdFormat = /^nt_[A-Za-z0-9_-]+$/;
 // Reject control characters in agent names copied from URLs.
 // eslint-disable-next-line no-control-regex
 const controlChars = /[\u0000-\u001F\u007F]/;
@@ -158,6 +180,17 @@ function parseMailFilters(queryPart: string, mailScope: MailScope, member: boole
   return Object.keys(filters).length > 0 ? filters : undefined;
 }
 
+// The hub looks a handoff up inside its repository, so a note without one is dropped.
+function parseHandoffTarget(queryPart: string): HandoffTarget {
+  const params = new URLSearchParams(queryPart);
+  const repositoryId = params.get("repository_id");
+  if (repositoryId === null || !repositoryIdFormat.test(repositoryId)) {
+    return {};
+  }
+  const noteId = params.get("note_id");
+  return noteId !== null && noteIdFormat.test(noteId) ? { repositoryId, noteId } : { repositoryId };
+}
+
 function isRouteAuthorized(route: ConsoleRoute, permissions: RoutePermissions): boolean {
   switch (route.view) {
     case "diagnostics":
@@ -166,6 +199,8 @@ function isRouteAuthorized(route: ConsoleRoute, permissions: RoutePermissions): 
       return permissions.isOperator;
     case "compose":
       return permissions.canSend === true;
+    case "handoffs":
+      return permissions.notes;
     case "messages":
       return route.mailScope === "mine" || !permissions.member;
     default:
@@ -204,6 +239,9 @@ export function resolveConsoleHash(hash: string, permissions: RoutePermissions):
   }
   if (!isRouteAuthorized(parsed, permissions)) {
     return { kind: "fallback", route: fallbackRoute };
+  }
+  if (parsed.view === "handoffs") {
+    return { kind: "allowed", route: { ...parsed, handoff: parseHandoffTarget(queryPart) } };
   }
   const filters = parsed.view === "messages" && queryPart !== ""
     ? parseMailFilters(queryPart, parsed.mailScope, permissions.member)

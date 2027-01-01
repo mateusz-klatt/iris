@@ -3,6 +3,7 @@ import { setupServer } from "msw/node";
 
 import type { Agent, AgentsPage, Claim, DeliveryProblems, DoctorReport, DoctorReports, Overview, ThreadDetail, ThreadsPage } from "../api";
 import type { AccountSession } from "../accountApi";
+import type { Handoff, HandoffHistoryPage, HandoffsPage, NoteVersion } from "../notesApi";
 
 export const operatorSession: AccountSession = {
   account: { id: "ca_operator", username: "operator", display_name: "Iris operator", role: "operator", disabled: false, ui_locale: "en", correspondence_locale: "en", edit_revision: 1, auth_version: 1 },
@@ -122,7 +123,33 @@ export const threadDetail: ThreadDetail = {
   ],
 };
 
-let claims: Claim[] = sessionOverview.claims.map((claim) => ({ ...claim }));
+const handoffVersion: NoteVersion = {
+  sequence: 7,
+  valid_from: "2026-12-30T08:00:00.000Z",
+  recorded_at: "2026-12-30T09:00:00.000Z",
+  author: { kind: "agent", agent_id: "ag_claude" },
+};
+
+export const handoffsPage: HandoffsPage = {
+  stream: "st_1",
+  handoffs: [{
+    note_id: "nt_42", head_sequence: 7, state: "fact", version: handoffVersion, bytes: 812,
+    untrusted_data: { task: "issue-42", author_name: "claude-host", client: "claude" },
+  }],
+};
+
+export const handoffDetail: Handoff = {
+  stream: "st_1", note_id: "nt_42", head_sequence: 7, state: "fact", version: handoffVersion,
+  earliest: "2026-12-02T00:00:00.000Z", latest: "2027-01-01T10:00:00.000Z",
+  untrusted_data: { task: "issue-42", text: "The parser tests passed.", author_name: "claude-host", client: "claude" },
+};
+
+export const handoffHistory: HandoffHistoryPage = {
+  stream: "st_1", note_id: "nt_42", head_sequence: 7, earliest: handoffDetail.earliest, latest: handoffDetail.latest,
+  versions: [{ ...handoffVersion, state: "fact", untrusted_data: { text: "The parser tests passed.", author_name: "claude-host", client: "claude" } }],
+};
+
+let claims: Claim[] =sessionOverview.claims.map((claim) => ({ ...claim }));
 let humanUnread = sessionOverview.human_unread;
 let profile = { ...operatorSession.account };
 
@@ -194,6 +221,9 @@ export const server = setupServer(
     return HttpResponse.json(threadDetail);
   }),
   http.post("*/v1/ui/threads/:id/read/:message", () => HttpResponse.json({ read: 1 })),
+  http.post("*/v1/ui/handoffs/list", () => HttpResponse.json(handoffsPage)),
+  http.post("*/v1/ui/handoffs/read", () => HttpResponse.json(handoffDetail)),
+  http.post("*/v1/ui/handoffs/history", () => HttpResponse.json(handoffHistory)),
   http.post("*/v1/ui/messages", () => new HttpResponse(null, { status: 204 })),
   http.post("*/v1/ui/claims/:fence/revoke", ({ params }) => {
     const fence = Number(params.fence);

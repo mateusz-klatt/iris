@@ -1,0 +1,75 @@
+/* The rows of the list are those of the votes. */
+.operator-console .handoffs-panel > .handoff-picker {
+  display: grid;
+  gap: 0.35rem;
+  border-bottom: 1px solid var(--line);
+  padding: 1rem 1.2rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.operator-console .handoffs-panel .state-panel {
+  margin: 1rem;
+}
+
+.operator-console .handoffs-panel .panel-heading {
+  flex-wrap: wrap;
+}
+
+.operator-console .handoffs-panel .panel-heading h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.operator-console .handoffs-panel .back-link {
+  margin: 0.6rem 1rem;
+}
+
+.operator-console .handoff-body {
+  padding: 1rem 1.2rem;
+}
+
+.operator-console .handoff-body > p {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* Plain text that keeps its line breaks and wraps long lines. */
+.operator-console .handoff-text {
+  margin: 0 0 1rem;
+  font: inherit;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.operator-console .handoff-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.3rem 1rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.operator-console .handoff-facts dt {
+  color: var(--muted);
+}
+
+.operator-console .handoff-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .operator-console .handoff-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .operator-console .handoff-facts dd {
+    margin-bottom: 0.5rem;
+  }
+}
