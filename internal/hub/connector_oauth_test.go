@@ -35,7 +35,12 @@ func connectorChallenge(verifier string) string {
 // connectorSetup is a hub behind its public origin, as claude.ai and ChatGPT reach it.
 func connectorSetup(t *testing.T, configure ...func(*Hub)) (*Hub, string) {
 	t.Helper()
-	h, _, file := consoleSetup(t)
+	return connectorSetupClock(t, nil, configure...)
+}
+
+func connectorSetupClock(t *testing.T, clock store.Clock, configure ...func(*Hub)) (*Hub, string) {
+	t.Helper()
+	h, _, file := consoleSetupClock(t, clock)
 	if err := h.SetPublicURL(connectorOrigin); err != nil {
 		t.Fatal(err)
 	}

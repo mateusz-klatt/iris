@@ -5,13 +5,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/mateusz-klatt/iris/internal/untrusted"
 )
 
 func TestConnectorHandoffMCPRealStore(t *testing.T) {
-	h, file := connectorSetup(t, func(h *Hub) { h.EnableConnectorHandoffs(true) })
+	h, file := connectorSetupClock(t, newLockedClock(time.Now()), func(h *Hub) { h.EnableConnectorHandoffs(true) })
 	if _, err := h.store.EnableNotes(t.Context(), store.NoteLimits{}); err != nil {
 		t.Fatal(err)
 	}
