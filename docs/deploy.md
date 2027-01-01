@@ -1334,8 +1334,12 @@ iris admin notes reopen iris.db --repository rp_... --discard --access-reviewed 
 ```
 
 It deletes the notes of the repository and opens the scope empty. `--account` does the same for the preferences of
-one person. In the console an operator can purge the handoffs of a repository, and each person their own
-preferences. A scope that was purged there is still closed until `reopen`.
+one person.
+
+A purge in the console does the same, for an operator with the handoffs of a repository, and for each person with
+their own preferences. It works while the scope is closed, and the scope needs no `reopen` after it. People can use
+it as soon as step 2 is done. The console doesn't ask whether you have reviewed who has access, so do that first.
+Sharing stays off here too until an operator turns it on.
 
 A restore doesn't bring back what was recorded after the backup, as with mail.
 

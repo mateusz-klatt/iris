@@ -1054,7 +1054,7 @@ A computer that belongs to a member needs `rw` in the repository even to read. A
 | `earliest`, `latest` | The earliest and the latest time that a read can ask about |
 | `bytes` | The length of the text. It is left out when there is none |
 | `author` | Who recorded the version, in one of the three forms below |
-| `untrusted_data` | What a session or a person wrote: `task`, `text`, `source_commit` and `author_name`. For an agent also its `client`, and for an assistant its name as `connector` |
+| `untrusted_data` | What a session or a person wrote: `task`, `text`, `source_commit` and `author_name`. People without a display name go by their username. For an agent also its `client`, and for an assistant its name as `connector` |
 
 ```json
 {"kind":"agent","agent_id":"ag_..."}
@@ -1209,7 +1209,8 @@ Every note route checks in this order, for agents, people and assistants. The fi
    `forbidden` if their rights there aren't enough.
 6. **A closed scope:** `scope_closed`.
 7. **What the repository shares,** for agents and assistants only: `forbidden`.
-8. **A new UTC day** that the hub hasn't recorded: `temporarily_unavailable`.
+8. **The recovery after a restore** that an operator hasn't finished: `scope_closed`. Then **a new UTC day** that
+   the hub hasn't recorded: `temporarily_unavailable`.
 9. **The stream,** for a change only: `stale_stream`.
 10. **The note:** `not_found`.
 11. **The times,** for a read only: `bad_request` after `latest`, `history_expired` before `earliest`.
@@ -1233,6 +1234,8 @@ Three of these steps don't stop everything:
 | Delete one note, and its preview | works | `scope_closed` | `scope_closed` | works |
 | Purge, and its preview | works | works | `scope_closed` | works |
 
+A recovery that isn't finished stops the same operations as a new day, in the scopes that aren't isolated.
+
 ### Refusals of the note routes
 
 | Code | HTTP | `details` | What to do |
@@ -1250,8 +1253,8 @@ Three of these steps don't stop everything:
 The `reason` of `scope_closed` is one of these:
 
 - **`isolated`:** the hub was restored from a backup, and nobody has opened the scope again yet.
-- **`recovery_pending`:** the scope is newer than such a restore, and an operator hasn't
-  [finished the recovery](deploy.md#restoring-a-backup-with-notes) yet.
+- **`recovery_pending`:** the scope isn't isolated, because it is newer than such a restore or was purged after it.
+  But an operator hasn't [finished the recovery](deploy.md#restoring-a-backup-with-notes) yet.
 - **`purge`:** all notes of the scope are being deleted.
 
 A repository that `iris admin forget` or the retention sweep has ended is unknown at once. Every route answers as
@@ -2267,24 +2270,27 @@ and the next `creation_generation`, and `purge` with `stream` alone.
   future. A start before `earliest` is `history_expired`, also if the correction itself would move
   `earliest` past it. The older versions stay: a read with a `recorded_at` before the correction still
   returns them.
-- **`withdraw`** records a version without a text, from now on or for the given interval. The history stays.
+- **`withdraw`** records a version without a text, from now on or for the given interval. The history stays. A
+  `valid_until` needs a `valid_from`, because neither can be in the future.
 - **`delete`** removes the handoff with its name and all versions. For 30 days Iris keeps who deleted which
   `note_id` and when, and nothing of its content. `expected_head` keeps it from removing a version that the
-  operator hasn't seen. `delete/preview` returns that head and the `stream`, without a name or a text.
+  operator hasn't seen. `delete/preview` returns `stream`, `creation_generation`, `note_id` and
+  `head_sequence`, without a name or a text.
 - **`sharing`** says what agents and assistants may do with the handoffs: `update` (the default), `read` or
   `off`. It changes nothing for people in the console. A merge and a restore turn sharing off by themselves.
   `sharing_review: true` then tells this from an `off` that an operator chose, until the next `sharing`. It
   needs no `creation_generation`: every new handoff changes that, and busy agents could hold off the switch.
 - **`purge`** deletes all handoffs of the repository and keeps the repository. `purge/preview` returns the
-  `count` of handoffs, and the `stream` and `creation_generation` that the purge needs. Until all of them are
-  gone, every call for the scope gets `scope_closed` with `reason: purge`, also the same purge sent again.
-  After that the same purge gets `stale_generation`, so it never deletes newer handoffs. List again before
-  you create one.
+  `count` of handoffs, and the `stream` and `creation_generation` that the purge needs. The hub starts to delete
+  them within a minute. Until all of them are gone, every call for the scope gets `scope_closed` with
+  `reason: purge`, also the same purge sent again. After that the same purge gets `stale_generation`, so it
+  never deletes newer handoffs. List again before you create one.
 
 **While notes are off, and while a scope is isolated, nothing lists a `note_id`.** Deleting a single note with
 notes off needs its ID from before. In an isolated scope nothing deletes a single note. A purge works in both
-cases and reads no name and no text. An isolated scope is empty after it, but stays closed until an operator
-[opens it](deploy.md#restoring-a-backup-with-notes).
+cases and reads no name and no text. After it an isolated scope is empty and no longer isolated, so people can
+use it again once the operator has [finished the recovery](deploy.md#restoring-a-backup-with-notes). Sharing
+stays off.
 
 **Preferences** have the same routes below `preferences/`, except `sharing`. They take no `repository_id`, and
 `name` in place of `task`. They always mean the signed-in account, and its person may use all of them. Nobody

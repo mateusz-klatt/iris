@@ -2697,7 +2697,8 @@ no such limit. The count is in memory, so a restart resets it.
   until an operator [opens the scope again](deploy.md#restoring-a-backup-with-notes), with commands that work on the
   stopped database. Only a scope without notes can open. One with notes stays closed, because nothing in a restored
   copy shows what was deleted, corrected or withdrawn after the backup, and a file that somebody picks later can't
-  prove it. An operator can give up the notes of one scope and open it empty.
+  prove it. An operator can give up the notes of one scope and open it empty, with the same commands or with a
+  purge in the console.
 - **An older hub that ran in between** on the same stream isolates nothing. It knows nothing of notes and can
   have merged repositories, so the next start turns sharing off and changes the creation generations, as a merge
   does.
