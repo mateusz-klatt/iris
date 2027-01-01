@@ -227,7 +227,7 @@ func TestConnectResetSnapshotAndAckFailure(t *testing.T) {
 		}
 		defer func() { _ = conn.CloseNow() }()
 		ctx := r.Context()
-		body := []byte(`{"kind":"reset"}`)
+		body := []byte(`{"stream":"s","cursor":9,"kind":"reset"}`)
 		switch mode {
 		case "bad":
 			body = []byte("not-json")
