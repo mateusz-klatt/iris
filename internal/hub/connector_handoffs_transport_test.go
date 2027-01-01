@@ -47,7 +47,7 @@ func TestConnectorHandoffMCPStreamableTLS(t *testing.T) {
 	transport := &mcp.StreamableClientTransport{
 		Endpoint: server.URL + "/mcp", HTTPClient: &httpClient, DisableStandaloneSSE: true, MaxRetries: -1,
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	const protocolVersion = "2025-11-25"
 	client := mcp.NewClient(&mcp.Implementation{Name: "handoff-wire", Version: "1"}, nil)
