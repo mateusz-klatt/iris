@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -480,6 +483,52 @@ func TestNoteDayDiagnosticReportsNewDaysAndLimitsRepeatedWarnings(t *testing.T) 
 		!diagnostic.shouldLog(now.Add(time.Hour+time.Minute), errors.New("test storage failure")) {
 		t.Fatal("a new jump or a storage fault was suppressed")
 	}
+}
+
+func TestNoteMaintenanceChecksMidnightDuringCleanupBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		midnight := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+		synctest.Sleep(time.Until(midnight) - time.Second)
+		s, err := Open(filepath.Join(t.TempDir(), "notes.db"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		s.stopCheckpointer()
+		start := maintenancePolicy(t, s)
+		retentionWrite(t, s, `INSERT INTO NoteDeletion(note_id,actor_id,deleted_ms,action)
+ VALUES('old','a',?,'delete')`, start.dayMS-30*noteDayMS)
+		execAll(t, s, `CREATE TRIGGER note_test_block_audit BEFORE DELETE ON NoteDeletion
+ BEGIN SELECT RAISE(ABORT,'test audit failure'); END`)
+
+		var log syncLog
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.RunNoteMaintenance(ctx, time.Minute, &log)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		synctest.Wait()
+		if got := log.String(); !strings.Contains(got, "note cleanup failed:") || !strings.Contains(got, "test audit failure") {
+			t.Fatalf("startup did not report the failed cleanup: %q", got)
+		}
+		if got := maintenancePolicy(t, s); got != start {
+			t.Fatalf("policy moved before midnight: %+v", got)
+		}
+
+		synctest.Sleep(time.Second)
+		synctest.Wait()
+		if got := maintenancePolicy(t, s); got.dayMS != midnight.UnixMilli() || got.cutoffMS != start.cutoffMS+noteDayMS {
+			t.Fatalf("cleanup backoff delayed the midnight advance: %+v", got)
+		}
+		if got := strings.Count(log.String(), "note cleanup failed:"); got != 1 {
+			t.Fatalf("midnight restarted cleanup during its backoff: %q", log.String())
+		}
+	})
 }
 
 func TestNoteMaintenanceRunsWhileNotesAreOff(t *testing.T) {

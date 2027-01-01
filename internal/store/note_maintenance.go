@@ -318,7 +318,9 @@ func (s *Store) RunNoteMaintenance(ctx context.Context, interval time.Duration, 
 	for ctx.Err() == nil {
 		now := time.Now()
 		if !now.Before(nextDay) {
-			nextDay = now.Truncate(interval).Add(interval)
+			// Use the wall clock to align to the UTC boundary, while keeping
+			// the deadline monotonic if the wall clock is later corrected.
+			nextDay = now.Add(interval - now.Sub(now.Truncate(interval)))
 			if err := s.advanceNotesAutomatically(ctx); err != nil && ctx.Err() == nil {
 				now = time.Now()
 				if diagnostic.shouldLog(now, err) {
