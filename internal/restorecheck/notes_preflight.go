@@ -105,11 +105,14 @@ func readRestoreMetadata(ctx context.Context, db *sql.DB) (backupRestoreState, e
 		return state, fmt.Errorf("this backup can hold notes (schema %d) and has no restore marker. Run `iris admin mark-restored` on the copy first", version)
 	}
 	var boundStream string
+	// An absent or stale notes epoch still permits startup to isolate the scopes.
+	var notesEpoch sql.NullInt64
 	var policies int
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT stream_id FROM NoteStream WHERE id=1),
+ (SELECT boot_epoch FROM FeatureEpoch WHERE feature='notes'),
  (SELECT COUNT(*) FROM NotePolicy WHERE id=1), (SELECT COUNT(*) FROM ScopedNote), (SELECT COUNT(*) FROM NoteRevision),
  (SELECT COUNT(*) FROM RepositoryNoteScope), (SELECT COUNT(*) FROM AccountNoteScope)`).Scan(
-		&boundStream, &policies, &state.notes, &state.revisions, &state.repositoryScopes, &state.accountScopes); err != nil {
+		&boundStream, &notesEpoch, &policies, &state.notes, &state.revisions, &state.repositoryScopes, &state.accountScopes); err != nil {
 		return state, fmt.Errorf("read scoped-note restore metadata: %w", err)
 	}
 	if boundStream == "" || policies != 1 || state.stream == "" {

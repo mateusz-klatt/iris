@@ -47,6 +47,8 @@ func TestRestoreCheckRefusesAmbiguousMetadataBeforeCreatingScratch(t *testing.T)
 		{"malformed marker id", `DROP TABLE RestoreMarker; CREATE TABLE RestoreMarker(id TEXT, made_ms INTEGER); INSERT INTO RestoreMarker VALUES('1',1)`, "invalid restore marker"},
 		{"several markers", `DROP TABLE RestoreMarker; CREATE TABLE RestoreMarker(id INTEGER, made_ms INTEGER); INSERT INTO RestoreMarker VALUES(1,1),(2,2)`, "invalid restore marker"},
 		{"missing notes stream binding", "DELETE FROM NoteStream; INSERT INTO RestoreMarker VALUES(1,1)", "read scoped-note restore metadata"},
+		{"missing feature epoch table", "DROP TABLE FeatureEpoch; INSERT INTO RestoreMarker VALUES(1,1)", "read scoped-note restore metadata"},
+		{"unreadable notes epoch", "UPDATE FeatureEpoch SET boot_epoch='invalid' WHERE feature='notes'; INSERT INTO RestoreMarker VALUES(1,1)", "read scoped-note restore metadata"},
 		{"missing notes policy", "DELETE FROM NotePolicy; INSERT INTO RestoreMarker VALUES(1,1)", "incomplete scoped-note restore metadata"},
 		{"unreadable scope generation", `DROP TABLE AccountNoteScope; CREATE TABLE AccountNoteScope(account_id TEXT); INSERT INTO RestoreMarker VALUES(1,1)`, "read note scope generations"},
 		{"null scope generation", `DROP TABLE AccountNoteScope; CREATE TABLE AccountNoteScope(account_id TEXT,generation TEXT); INSERT INTO AccountNoteScope VALUES('account',NULL); INSERT INTO RestoreMarker VALUES(1,1)`, "read a note scope generation"},
@@ -112,15 +114,15 @@ func TestRestoreCheckReportsOnlyAggregateNotesAndRehearsesRecovery(t *testing.T)
 	for _, tc := range []struct {
 		name     string
 		enforced bool
+		setup    string
 	}{
-		{"compatibility destination", false},
-		{"enforced destination after old hub consumed a marker", true},
+		{"compatibility destination with missing notes epoch", false, "DELETE FROM FeatureEpoch WHERE feature='notes'"},
+		{"enforced destination after old hub consumed a marker", true, `UPDATE NoteStream SET stream_id='readable-prior-stream';
+UPDATE FeatureEpoch SET boot_epoch=boot_epoch-1 WHERE feature='notes'`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := populatedNoteBackup(t)
-			if tc.enforced {
-				execBackup(t, source, "UPDATE NoteStream SET stream_id='readable-prior-stream'")
-			}
+			execBackup(t, source, tc.setup)
 			before, err := os.ReadFile(source)
 			if err != nil {
 				t.Fatal(err)
