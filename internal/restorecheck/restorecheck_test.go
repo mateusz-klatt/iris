@@ -23,9 +23,15 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-// backup makes a hub database with one session still active, as a backup taken while the hub
-// ran holds, and returns its path.
+// backup represents a database copied for restore on the current hub schema.
 func backup(t *testing.T, active bool) string {
+	t.Helper()
+	path := unmarkedBackup(t, active)
+	markBackup(t, path)
+	return path
+}
+
+func unmarkedBackup(t *testing.T, active bool) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "backup.db")
 	s, err := store.Open(path, nil)
@@ -40,6 +46,29 @@ func backup(t *testing.T, active bool) string {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+// toPreNotes gives a current database the shape of schema 54.
+const toPreNotes = `DROP TRIGGER note_repository_insert;
+DROP TRIGGER note_account_insert;
+DROP TABLE NoteRevision;
+DROP TABLE ScopedNote;
+DROP TABLE RepositoryNoteScope;
+DROP TABLE AccountNoteScope;
+DROP TABLE NoteDeletion;
+DROP TABLE NotePolicy;
+DROP TABLE NoteCountLimit;
+DROP TABLE NoteStream;
+DELETE FROM FeatureEpoch WHERE feature='notes';
+PRAGMA user_version=54;`
+
+// Synthetic pre-notes scenarios retain the schema 54 shape. The compat fixture
+// separately opens a database written by the actual previous hub.
+func preNotesBackup(t *testing.T, active bool) string {
+	t.Helper()
+	path := unmarkedBackup(t, active)
+	execBackup(t, path, toPreNotes)
 	return path
 }
 
@@ -62,9 +91,11 @@ func TestARestoredHubPassesEveryCheck(t *testing.T) {
 		name := map[bool]string{true: "with a live session", false: "with none"}[tc.active] + map[bool]string{true: ", marked", false: ", unmarked"}[tc.marked]
 		active := tc.active
 		t.Run(name, func(t *testing.T) {
-			src := backup(t, active)
+			var src string
 			if tc.marked {
-				markBackup(t, src)
+				src = backup(t, active)
+			} else {
+				src = preNotesBackup(t, active)
 			}
 			before, _ := os.ReadFile(src)
 			var out bytes.Buffer
@@ -102,7 +133,6 @@ func TestRestoreCheckOpensTheNamedScratchCopy(t *testing.T) {
 		name += "?restored"
 	}
 	src := backup(t, true)
-	markBackup(t, src)
 	var out bytes.Buffer
 	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), name), Options{}, &out); err != nil {
 		t.Fatalf("%v\n%s", err, &out)
@@ -193,7 +223,7 @@ func TestTheRestoreCheckFailsIfEndingOrRetryingTheTerminalGenerationGoesWrong(t 
 	}
 }
 
-// restore-check can be run on the scratch copy that an earlier restore-check left. That copy holds
+// restore-check can be run on a newly marked copy that an earlier restore-check left. That copy holds
 // the earlier check's own session, recovering after the next start, so the monitor check needs a
 // session new to the copy: with a fixed one, the hub refused the registration, and the check
 // failed as though the monitor had not been reset.
@@ -203,6 +233,7 @@ func TestARestoreCheckChecksTheCopyAnEarlierCheckLeft(t *testing.T) {
 	if err := Run(context.Background(), backup(t, false), first, Options{}, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
+	markBackup(t, filepath.Join(first, "hub.db"))
 	for range 2 {
 		out.Reset()
 		if err := Run(context.Background(), filepath.Join(first, "hub.db"), filepath.Join(t.TempDir(), "again"), Options{}, &out); err != nil || !strings.Contains(out.String(), "ok   a monitor whose cursor is ahead of the restored history gets a reset") {
@@ -234,6 +265,10 @@ func TestTheRestoreCheckRefusesWhatIsNotACleanCopy(t *testing.T) {
 	}
 	if err := Run(context.Background(), junk, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil {
 		t.Fatal("a file that is not a database passed")
+	}
+	// The copy can also become unreadable after the backup was accepted.
+	if err := checkScratchIntegrity(t.Context(), junk); err == nil || !strings.Contains(err.Error(), "run SQLite's integrity check") {
+		t.Fatalf("an unreadable scratch copy returned %v", err)
 	}
 }
 
@@ -293,15 +328,20 @@ func TestACopyThatIsNotAHubOrNoPortIsAnError(t *testing.T) {
 	}
 	unrelated := filepath.Join(t.TempDir(), "unrelated.db")
 	execBackup(t, unrelated, "CREATE TABLE Unrelated (value TEXT)")
-	if err := Run(t.Context(), unrelated, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil || !strings.Contains(err.Error(), "read the copy") {
+	if err := Run(t.Context(), unrelated, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil || !strings.Contains(err.Error(), "unrecognized backup schema") {
 		t.Fatalf("an intact SQLite database without hub tables returned %v", err)
+	}
+	noDeadlines := backup(t, false)
+	execBackup(t, noDeadlines, "ALTER TABLE Execution RENAME COLUMN recovery_deadline TO unavailable")
+	if err := Run(t.Context(), noDeadlines, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil || !strings.Contains(err.Error(), "read the copy: ") {
+		t.Fatalf("a copy whose sessions cannot be read returned %v", err)
 	}
 	odd := filepath.Join(t.TempDir(), "odd.db")
 	db, err := sql.Open("sqlite", odd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"CREATE TABLE Execution(id TEXT, host_id TEXT, client TEXT, session_id TEXT, worktree TEXT, generation INTEGER, state TEXT, recovery_deadline INTEGER)", "INSERT INTO Execution VALUES('ex','h','codex','s','/w',1,'active',NULL)", "CREATE TABLE Repository(wrong TEXT)"} {
+	for _, q := range []string{"PRAGMA user_version=2", "CREATE TABLE Meta(id INTEGER PRIMARY KEY, stream_id TEXT)", "CREATE TABLE Execution(id TEXT, host_id TEXT, client TEXT, session_id TEXT, worktree TEXT, generation INTEGER, state TEXT, recovery_deadline INTEGER)", "INSERT INTO Execution VALUES('ex','h','codex','s','/w',1,'active',NULL)", "CREATE TABLE Repository(wrong TEXT)"} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -448,6 +488,7 @@ func TestRecoveryDeadlinesAgreeWithStartup(t *testing.T) {
 		}
 		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS, expiredID))
 		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET state='lost',recovery_deadline=%d WHERE id='%s'", atMS-60_000, alreadyLostID))
+		markBackup(t, src)
 
 		scratch := filepath.Join(t.TempDir(), "scratch")
 		var out bytes.Buffer
@@ -484,6 +525,7 @@ func TestRecoveryDeadlinesAgreeWithStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS+1, openID))
+		markBackup(t, src)
 
 		scratch := filepath.Join(t.TempDir(), "scratch")
 		var out bytes.Buffer
@@ -524,6 +566,7 @@ func TestRecoveryDeadlinesAgreeWithStartup(t *testing.T) {
 		}
 		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS-21_287, expiredID))
 		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS+1, openID))
+		markBackup(t, src)
 
 		scratch := filepath.Join(t.TempDir(), "scratch")
 		var out bytes.Buffer
