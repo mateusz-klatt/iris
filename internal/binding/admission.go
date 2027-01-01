@@ -153,18 +153,23 @@ func (r *Resolver) checkCandidate(b Bound, retained int, ownSession, allowHookle
 	if !hookless {
 		return nil
 	}
-	record := snap.Record
-	if snap.RecordState != sessionproof.FileValid || record.Origin != sessionproof.OriginShim ||
-		record.Pair() != (sessionproof.Pair{Generation: b.Generation, ExecutionID: b.ExecutionID}) ||
-		record.PriorGeneration != b.Class.PriorGeneration || record.PriorExecutionID != b.Class.PriorExecutionID {
+	if !provesSuccessor(snap, b) {
 		if r.Evidence != nil {
 			r.Evidence.ObserveRefusal(r.Client, b.SessionID, ".execution", false)
 		}
 		return errGenerationFloor
 	}
-	if snap.Ended >= record.PriorGeneration {
+	if snap.Ended >= b.Class.PriorGeneration {
 		r.Evidence.ObserveRefusal(r.Client, b.SessionID, ".ended", false)
 		return errGenerationFloor
 	}
 	return nil
+}
+
+// provesSuccessor says that the exact record is the one that a shim wrote for the hookless successor b.
+func provesSuccessor(snap sessionproof.Snapshot, b Bound) bool {
+	record := snap.Record
+	return snap.RecordState == sessionproof.FileValid && record.Origin == sessionproof.OriginShim &&
+		record.Pair() == (sessionproof.Pair{Generation: b.Generation, ExecutionID: b.ExecutionID}) &&
+		record.PriorGeneration == b.Class.PriorGeneration && record.PriorExecutionID == b.Class.PriorExecutionID
 }

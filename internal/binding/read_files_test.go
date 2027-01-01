@@ -1,12 +1,15 @@
 package binding
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
@@ -173,38 +176,201 @@ func TestAReadIsRefusedByTheFilesThatRefuseACall(t *testing.T) {
 	}
 }
 
-// A process can have continued a session itself, where no hook did. The hook that ends the session later
-// knows only the generation before, so its marker ends the child too.
-func TestAnEndMarkerAlsoEndsTheChildThatNoHookKnows(t *testing.T) {
-	for ended, gone := range map[int]bool{0: false, 1: false, 2: true, 3: true} {
-		child := func() *Resolver {
-			h := &readHub{script: func(*http.Request) (int, any) {
-				return http.StatusOK, map[string]any{
-					"execution_id": m2eChild, "generation": 3, "session_id": "S", "hook_seen": false, "prior_execution_id": m2ePrior,
-					"capabilities": []string{hubclient.SuccessionProofCapability}, "creation_source": "shim", "creation_proof": "shim_succession",
+// exactFiles are the files of a session with its exact record, for both readers: the quiet one of a read, and the
+// ordinary one, which takes the sessions lock and records what it refuses.
+type exactFiles struct {
+	sessionproof.Snapshot
+	late             bool      // they can't be read in time
+	deadline         time.Time // that the last read gave
+	locked, recorded int
+}
+
+func (f *exactFiles) peek(_, _ string, deadline time.Time) (sessionproof.Snapshot, error) {
+	f.deadline = deadline
+	if f.late {
+		return sessionproof.Snapshot{}, os.ErrDeadlineExceeded
+	}
+	return f.Snapshot, nil
+}
+
+func (f *exactFiles) InspectEvidence(client, session string, deadline time.Time, _, _ bool) (sessionproof.Snapshot, error) {
+	f.locked++
+	return f.peek(client, session, deadline)
+}
+
+func (f *exactFiles) ObserveRefusal(string, string, string, bool) { f.recorded++ }
+
+// keptChild is a process that keeps the child of a session that it has continued itself, where no hook did. keep
+// binds it. The files have what the shim wrote then.
+func keptChild(t *testing.T, client string, env map[string]string, keep func(r *Resolver)) (*Resolver, *readHub, *exactFiles) {
+	t.Helper()
+	h := &readHub{script: func(*http.Request) (int, any) {
+		return http.StatusOK, map[string]any{
+			"execution_id": m2eChild, "generation": 3, "session_id": "S", "hook_seen": false, "prior_execution_id": m2ePrior,
+			"capabilities": []string{hubclient.SuccessionProofCapability}, "creation_source": "shim", "creation_proof": "shim_succession",
+		}
+	}}
+	r, files := tickResolver(h.client(), client, env, proc.Ancestor{}), &exactFiles{Snapshot: shimSnap(3, m2eChild, m2ePrior)}
+	r.SuccessionEnabled, r.ParentAlive = enableResolverSuccession, func() bool { return true }
+	r.Evidence, r.PeekExact = files, files.peek
+	keep(r)
+	if kept := boundNow(r); kept.ExecutionID != m2eChild || !kept.Class.IsHooklessSuccession() {
+		t.Fatalf("the process keeps no such child: %+v", kept)
+	}
+	h.take()
+	files.locked = 0
+	return r, h, files
+}
+
+// Nothing but the exact record of the shim stands for a child that no hook knows. So an ordinary call uses it only
+// from the shim's own session, without a handle and while the client lives, and the record has to name the child
+// and the session before. This goes through what can change meanwhile, and a read has to follow the same rule. It
+// leaves no trace of what it found, and it takes no lock and doesn't ask whether succession is on.
+func TestAReadWithAChildThatNoHookKnowsNeedsWhatACallNeeds(t *testing.T) {
+	none, root, subagent := toolCall{}, toolCall{session: "S", thread: "S"}, toolCall{session: "S", thread: "T"}
+	byCall := func(call toolCall) func(r *Resolver) {
+		return func(r *Resolver) { _, _, _ = r.ResolveCall(t.Context(), call.handle, call.session, call.thread) }
+	}
+	byTick := func(r *Resolver) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.lookupHeld(t.Context())
+	}
+	for _, p := range []struct {
+		name, client string
+		env          map[string]string
+		keep         func(r *Resolver)
+		call         toolCall
+		// foreign says that the call doesn't come from the shim's own session, so nothing helps it.
+		foreign bool
+	}{
+		{"old chain", "claude", sessionS, byCall(none), none, false},
+		{"old chain, kept by a tick", "claude", sessionS, byTick, none, false},
+		{"Codex root", "codex", nil, byCall(root), root, false},
+		{"Codex root, a call that names no session", "codex", nil, byCall(root), none, false},
+		{"a sub-agent's first call, kept by a tick", "claude", sessionS, byTick, subagent, true},
+	} {
+		for _, c := range []struct {
+			name    string
+			change  func(r *Resolver, files *exactFiles)
+			handle  string
+			refused bool
+		}{
+			{name: "nothing has changed"},
+			{name: "the call names it", handle: m2eChild, refused: true},
+			{name: "the call names a session that was lost", handle: m2eOther, refused: true, change: func(r *Resolver, _ *exactFiles) {
+				r.mu.Lock()
+				r.markLostHeld(Bound{ExecutionID: m2eOther}, true)
+				r.mu.Unlock()
+			}},
+			{name: "the client has exited", refused: true, change: func(r *Resolver, _ *exactFiles) { r.ParentAlive = func() bool { return false } }},
+			{name: "nothing says whether the client lives", refused: true, change: func(r *Resolver, _ *exactFiles) { r.ParentAlive = nil }},
+			{name: "no record", refused: true, change: func(_ *Resolver, f *exactFiles) {
+				f.Record, f.RecordState = sessionproof.Record{}, sessionproof.FileAbsent
+			}},
+			{name: "a damaged record", refused: true, change: func(_ *Resolver, f *exactFiles) { f.RecordState = sessionproof.FileDamaged }},
+			{name: "a damaged generation", refused: true, change: func(_ *Resolver, f *exactFiles) { f.GenerationState = sessionproof.FileDamaged }},
+			{name: "a damaged end marker", refused: true, change: func(_ *Resolver, f *exactFiles) { f.EndedState = sessionproof.FileDamaged }},
+			{name: "a record by a hook", refused: true, change: func(_ *Resolver, f *exactFiles) { f.Record.Origin = sessionproof.OriginHook }},
+			{name: "a record of another Execution", refused: true, change: func(_ *Resolver, f *exactFiles) { f.Record.ExecutionID = m2eOther }},
+			{name: "a record after another Execution", refused: true, change: func(_ *Resolver, f *exactFiles) { f.Record.PriorExecutionID = m2eOther }},
+			{name: "the record of the next child", refused: true, change: func(_ *Resolver, f *exactFiles) { f.Snapshot = shimSnap(4, m2eOther, m2eChild) }},
+			{name: "a later generation", refused: true, change: func(_ *Resolver, f *exactFiles) { f.Generation = 4 }},
+			{name: "no generation", change: func(_ *Resolver, f *exactFiles) { f.Generation, f.GenerationState = 0, sessionproof.FileAbsent }},
+			{name: "an earlier end", change: func(_ *Resolver, f *exactFiles) { f.Ended, f.EndedState = 1, sessionproof.FileValid }},
+			// No hook knows the child, so the hook that ends the session names the one before.
+			{name: "the end of the session before", refused: true, change: func(_ *Resolver, f *exactFiles) { f.Ended, f.EndedState = 2, sessionproof.FileValid }},
+			{name: "its own end", refused: true, change: func(_ *Resolver, f *exactFiles) { f.Ended, f.EndedState = 3, sessionproof.FileValid }},
+		} {
+			t.Run(p.name+", "+c.name, func(t *testing.T) {
+				process := func() (*Resolver, *readHub, *exactFiles) {
+					r, h, files := keptChild(t, p.client, p.env, p.keep)
+					if c.change != nil {
+						c.change(r, files)
+					}
+					return r, h, files
 				}
-			}}
-			r := tickResolver(h.client(), "claude", sessionS, proc.Ancestor{})
-			proof := shimSnap(3, m2eChild, m2ePrior)
-			r.SuccessionEnabled, r.ParentAlive = enableResolverSuccession, func() bool { return true }
-			evidence := &seqEvidence{snaps: []sessionproof.Snapshot{proof}}
-			r.Evidence = evidence
-			if b, _, err := r.ResolveCall(t.Context(), "", "", ""); err != nil || !b.Class.IsHooklessSuccession() {
-				t.Fatalf("the process has no such child: %+v, %v", b, err)
-			}
-			if proof.Ended = ended; ended > 0 {
-				proof.EndedState = sessionproof.FileValid
-			}
-			evidence.snaps = []sessionproof.Snapshot{proof}
-			r.Peek = (&sessionFiles{session: "S", live: 3, ended: ended}).peek
-			return r
+				refused := p.foreign || c.refused
+
+				r, h, files := process()
+				r.SuccessionEnabled = func(context.Context) bool {
+					t.Error("the read asked whether succession is on")
+					return true
+				}
+				r.Peek = func(string, string) (int, int, error) {
+					t.Error("the read took the files without the record")
+					return 0, 0, nil
+				}
+				before := stateOf(r)
+				b, err := r.ReadCall(t.Context(), c.handle, p.call.session, p.call.thread)
+				if (err != nil) != refused || err != nil && (b != Bound{} || !SessionGone(err)) || err == nil && b != boundNow(r) {
+					t.Errorf("the read was for %+v, %v, want it refused: %v", b, err, refused)
+				}
+				if asked := h.take(); len(asked) != 0 || stateOf(r) != before || files.locked != 0 || files.recorded != 0 {
+					t.Errorf("the read asked %v, took the lock %d times, recorded %d things and changed\n%s\nto\n%s", asked, files.locked, files.recorded, before, stateOf(r))
+				}
+
+				r, _, _ = process()
+				if bound, _, err := r.ResolveCall(t.Context(), c.handle, p.call.session, p.call.thread); (err != nil) != refused || err == nil && bound != b {
+					t.Errorf("the call bound %+v, %v, want it refused: %v", bound, err, refused)
+				}
+			})
 		}
-		b, err := child().ReadCall(t.Context(), "", "", "")
-		if (err != nil) != gone || err != nil && !SessionGone(err) || err == nil && b.ExecutionID != m2eChild {
-			t.Errorf("ended through %d: read for %+v, %v, want it refused: %v", ended, b, err, gone)
+	}
+}
+
+// Files that can't be read in time say nothing about the child. So the read fails for now, as any other call does
+// then, and nobody has to bind first: the next read finds out. Its time is what its call has left.
+func TestAReadThatCannotSeeTheRecordInTimeCanBeRepeated(t *testing.T) {
+	keep := func(r *Resolver) { _, _, _ = r.ResolveCall(t.Context(), "", "", "") }
+	r, _, files := keptChild(t, "claude", sessionS, keep)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+	defer cancel()
+	files.late = true
+	before := stateOf(r)
+	b, err := r.ReadCall(ctx, "", "", "")
+	assertEvidenceTimeoutErr(t, err)
+	if b != (Bound{}) || SessionGone(err) || stateOf(r) != before {
+		t.Errorf("read for %+v, %v, and the process has\n%s\nafter\n%s", b, err, stateOf(r), before)
+	}
+	if until, _ := ctx.Deadline(); !files.deadline.Equal(until) {
+		t.Errorf("the files could take until %v, want %v", files.deadline, until)
+	}
+	files.late = false
+	if b, err = r.ReadCall(ctx, "", "", ""); err != nil || b.ExecutionID != m2eChild {
+		t.Errorf("the next read was for %+v, %v", b, err)
+	}
+
+	r, _, files = keptChild(t, "claude", sessionS, keep)
+	files.late = true
+	_, _, err = r.ResolveCall(t.Context(), "", "", "")
+	assertEvidenceTimeoutErr(t, err)
+}
+
+// The exact record counts only for a child that no hook knows. A session that a hook has registered needs none, so
+// a read doesn't look for it, and succession can be on.
+func TestAReadForASessionThatAHookRegisteredNeedsNoRecord(t *testing.T) {
+	for _, bound := range []bool{false, true} {
+		h := &readHub{script: func(*http.Request) (int, any) {
+			return http.StatusOK, map[string]any{
+				"execution_id": m2eChild, "generation": 3, "session_id": "S", "repository_id": "rp", "hook_seen": true, "prior_execution_id": m2ePrior,
+				"capabilities": []string{hubclient.SuccessionProofCapability}, "creation_source": "hook", "creation_proof": "stale_retry",
+			}
+		}}
+		r := tickResolver(h.client(), "claude", sessionS, proc.Ancestor{})
+		files := &exactFiles{Snapshot: sessionproof.Snapshot{Generation: 3, GenerationState: sessionproof.FileValid, RecordState: sessionproof.FileAbsent}}
+		r.SuccessionEnabled, r.Evidence, r.Peek = enableResolverSuccession, files, (&sessionFiles{session: "S", live: 3}).peek
+		r.PeekExact = func(string, string, time.Time) (sessionproof.Snapshot, error) {
+			t.Error("the read looked for the record")
+			return files.Snapshot, nil
 		}
-		if _, _, err = child().ResolveCall(t.Context(), "", "", ""); (err != nil) != gone {
-			t.Errorf("ended through %d: the call got %v, want it refused: %v", ended, err, gone)
+		if bound {
+			if b, _, err := r.ResolveCall(t.Context(), "", "", ""); err != nil || !b.HookSeen {
+				t.Fatalf("bound %+v, %v", b, err)
+			}
+		}
+		if b, err := r.ReadCall(t.Context(), "", "", ""); err != nil || b.ExecutionID != m2eChild {
+			t.Errorf("bound %v: read for %+v, %v", bound, b, err)
 		}
 	}
 }

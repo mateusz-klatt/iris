@@ -140,6 +140,7 @@ func connectBindingSessions(resolver *binding.Resolver, sessions *hook.Sessions)
 	resolver.Evidence = sessions
 	resolver.Recall = sessions.RecallBindingGeneration
 	resolver.Peek = sessions.PeekBindingGeneration
+	resolver.PeekExact = sessions.PeekExact
 	resolver.ObserveBindingRefusal = sessions.ObserveBindingRefusal
 }
 

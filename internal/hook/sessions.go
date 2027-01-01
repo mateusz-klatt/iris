@@ -176,6 +176,15 @@ func (s *Sessions) PeekBindingGeneration(client, session string) (generation, en
 	return generation, endedThrough, err
 }
 
+// PeekExact is PeekBindingGeneration with the exact record, for a successor that only this record stands for.
+// InspectEvidence reads the same under the sessions lock. For that it can create the lock file and wait for a
+// hook, and it refreshes the time of files. PeekExact does neither. So a file that a hook replaces at the same
+// moment can look damaged to it. Its only error is that the deadline has passed.
+func (s *Sessions) PeekExact(client, session string, deadline time.Time) (sessionproof.Snapshot, error) {
+	snap, _, err := s.memory.readShimSnapshot(s.memory.name(client, session), deadline)
+	return snap, err
+}
+
 // bindingGeneration reads both files of a session. With an error, path is the file that it is about.
 func (s *Sessions) bindingGeneration(client, session string) (generation, endedThrough int, path string, err error) {
 	if client == "" || session == "" {

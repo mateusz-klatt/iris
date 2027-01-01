@@ -202,8 +202,8 @@ func codeOf(err error) string {
 func stateOf(r *Resolver) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return fmt.Sprintf("mode %s, bound %+v, published %+v, last %+v, remembered %+v, lost %v %v %v, own %v, fallback %+v, pending %v, waiting %v, succession %v, seen %q %v %v",
-		decidedMode(r), r.bound, loaded(&r.published), r.last, loaded(&r.remembered), r.lost, r.gone, r.legacyGone, r.own, r.fallback, r.pending, !r.since.IsZero(), r.succession, r.seen, r.twoSeen, r.unusable.Load())
+	return fmt.Sprintf("mode %s, bound %+v, published %+v, unadmitted %+v, last %+v, remembered %+v, lost %v %v %v, own %v, fallback %+v, pending %v, waiting %v, succession %v, seen %q %v %v",
+		decidedMode(r), r.bound, loaded(&r.published), loaded(&r.unadmitted), r.last, loaded(&r.remembered), r.lost, r.gone, r.legacyGone, r.own, r.fallback, r.pending, !r.since.IsZero(), r.succession, r.seen, r.twoSeen, r.unusable.Load())
 }
 
 // The hub checks a binding together with the read that uses it. So a process that keeps one doesn't ask
@@ -359,20 +359,6 @@ func TestAReadFollowsEveryChangeOfTheBinding(t *testing.T) {
 			}
 			return r
 		}, "ex_own"},
-		// The hub has the session already, so the process keeps it, although the call fails.
-		{"it registers one and can't read its files in time", func(t *testing.T, h *readHub) *Resolver {
-			slow := false
-			r := registering(t, h, func() { slow = true })
-			r.SuccessionEnabled, r.ParentAlive = enableResolverSuccession, func() bool { return true }
-			r.Evidence = &scriptedEvidence{inspect: func(string, string, time.Time, bool, bool) (sessionproof.Snapshot, error) {
-				if slow {
-					return sessionproof.Snapshot{}, os.ErrDeadlineExceeded
-				}
-				return sessionproof.Snapshot{}, nil
-			}}
-			assertEvidenceTimeoutErr(t, call(t, r))
-			return r
-		}, "ex_own"},
 		{"it gives its own up for the hook's", func(t *testing.T, h *readHub) *Resolver {
 			r := registering(t, h, func() {})
 			if err := call(t, r); err != nil {
@@ -425,7 +411,7 @@ func TestAReadFollowsEveryChangeOfTheBinding(t *testing.T) {
 			if got := h.take(); err != nil || b != want || !slices.Equal(got, asked) {
 				t.Fatalf("read for %+v, %v and asked %v\nwant %+v and %v", b, err, got, want, asked)
 			}
-			// The files of the session count for each of these, also for the one that no call has admitted yet.
+			// The files of the session count for each of these.
 			files := &sessionFiles{session: "S", damaged: true}
 			r.Peek = files.peek
 			if b, err = r.ReadCall(t.Context(), "", "", ""); b != (Bound{}) || !SessionGone(err) {
@@ -436,6 +422,90 @@ func TestAReadFollowsEveryChangeOfTheBinding(t *testing.T) {
 				t.Errorf("once the files can be read, the read was for %+v, %v, want %+v", b, err, want)
 			}
 		})
+	}
+}
+
+// The hub has a session as soon as this process has registered it. But while the files of that session can't be
+// read in time, no call has admitted it, and a read must not be the first to use it: neither as what the process
+// keeps nor as what the hub finds. Another session that the hub finds is no such case. The next call or tick
+// admits the registration, and then a read uses it as it is.
+func TestAReadWaitsUntilItsProcessHasAdmittedARegistration(t *testing.T) {
+	admits := map[string]func(ctx context.Context, r *Resolver) error{
+		"a call admits it": func(ctx context.Context, r *Resolver) error {
+			_, _, err := r.ResolveCall(ctx, "", "", "")
+			return err
+		},
+		"a tick admits it": func(ctx context.Context, r *Resolver) error { return r.Heartbeat(ctx, "shim") },
+	}
+	for _, c := range []struct {
+		name, session string
+		env           map[string]string
+		process       proc.Ancestor
+		rung          int
+		handle        string
+		asks          string
+	}{
+		{"the hub finds it by the session", "S", sessionS, proc.Ancestor{}, 2, "", theSession},
+		{"a handle doesn't lead past it", "S", sessionS, proc.Ancestor{}, 2, "ex_handle", theSession},
+		{"the hub finds it by the process", "mcp-1-2", nil, clientProcess, 3, "", theProcess},
+		{"the call names it", "S", nil, proc.Ancestor{}, 2, "ex_own", named("execution", "ex_own")},
+	} {
+		for how, admit := range admits {
+			t.Run(c.name+", "+how, func(t *testing.T) {
+				finds, late := "ex_own", false
+				h := &readHub{script: func(req *http.Request) (int, any) {
+					switch req.URL.Path {
+					case "/v1/sessions/outside":
+						late = true // the files are slow from here on
+					case "/v1/executions/ex_own/heartbeat":
+						return leaseGranted()
+					}
+					return http.StatusOK, map[string]any{"execution_id": finds, "generation": 1, "repository_id": "rp", "session_id": c.session}
+				}}
+				r := tickResolver(h.client(), "claude", c.env, c.process)
+				r.CWD, r.SuccessionEnabled = t.TempDir(), enableResolverSuccession
+				r.Evidence = &scriptedEvidence{inspect: func(string, string, time.Time, bool, bool) (sessionproof.Snapshot, error) {
+					if late {
+						return sessionproof.Snapshot{}, os.ErrDeadlineExceeded
+					}
+					return sessionproof.Snapshot{}, nil
+				}}
+				r.mu.Lock()
+				_, err := r.register(t.Context(), c.session, c.process, c.rung == 3, c.rung, true)
+				r.mu.Unlock()
+				assertEvidenceTimeoutErr(t, err)
+				if kept := boundNow(r); kept.ExecutionID != "ex_own" {
+					t.Fatalf("the process keeps %+v, so it can't finish its registration", kept)
+				}
+				h.take()
+
+				before := stateOf(r)
+				for _, when := range []string{"while the files can't be read", "before a call has looked at them"} {
+					b, err := r.ReadCall(t.Context(), c.handle, "", "")
+					if asked := h.take(); b != (Bound{}) || !SessionGone(err) || !slices.Equal(asked, reads("claude", c.asks)) {
+						t.Errorf("%s the read was for %+v, %v and asked %v", when, b, err, asked)
+					}
+					late = false
+				}
+				finds = "ex_next"
+				if b, err := r.ReadCall(t.Context(), c.handle, "", ""); err != nil || b.ExecutionID != "ex_next" {
+					t.Errorf("with another session at the hub the read was for %+v, %v", b, err)
+				}
+				if after := stateOf(r); after != before {
+					t.Errorf("the reads changed\n%s\nto\n%s", before, after)
+				}
+
+				finds = "ex_own"
+				if err = admit(t.Context(), r); err != nil {
+					t.Fatal(err)
+				}
+				h.take()
+				b, err := r.ReadCall(t.Context(), c.handle, "", "")
+				if kept := boundNow(r); err != nil || b != kept || b.ExecutionID != "ex_own" {
+					t.Errorf("the process keeps %+v now, and the read was for %+v, %v", kept, b, err)
+				}
+			})
+		}
 	}
 }
 

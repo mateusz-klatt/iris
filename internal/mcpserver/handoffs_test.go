@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -25,6 +26,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/mcpserver/testdata/mcptest"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/mateusz-klatt/iris/internal/untrusted"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -449,6 +451,59 @@ func TestAReadWithoutALiveSessionSaysToBindFirst(t *testing.T) {
 		}
 		h.expect(t)
 	})
+}
+
+// A process can keep a child of its session that no hook knows. Then a read needs the record that its shim wrote.
+// Without it the read reaches no note route, and its caller has to bind first. If the record can't be read in
+// time, there is nothing to bind: the caller can try again, and the session is as good as before.
+func TestAReadWithAChildThatNoHookKnowsNeedsItsRecord(t *testing.T) {
+	const prior, child = "ex_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ex_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	bound := hubAnswer{body: fmt.Sprintf(`{"execution_id":%q,"generation":3,"repository_id":"rp","session_id":"s","hook_seen":false,"prior_execution_id":%q,"capabilities":["succession_proof"],"creation_source":"shim","creation_proof":"shim_succession"}`, child, prior)}
+	s, resolver, h := coldProcess(t, hubAnswers{bindRoute: bound, "/v1/executions/" + child + "/heartbeat": bound})
+	record := sessionproof.Snapshot{
+		Generation: 3, GenerationState: sessionproof.FileValid, RecordState: sessionproof.FileValid, EndedState: sessionproof.FileAbsent,
+		Record: sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginShim, Generation: 3, ExecutionID: child, PriorGeneration: 2, PriorExecutionID: prior,
+		},
+	}
+	resolver.Evidence = &timeoutEvidenceStore{snap: record}
+	resolver.ParentAlive = func() bool { return true }
+	resolver.SuccessionEnabled = func(context.Context) bool { return true }
+	if result := callTool(t, s, "whoami", nil); result.IsError {
+		t.Fatalf("the process didn't bind the child: %+v", result.Content)
+	}
+	h.take()
+	resolver.SuccessionEnabled = func(context.Context) bool {
+		t.Error("a read asked whether succession is on")
+		return true
+	}
+	for _, c := range []struct {
+		name  string
+		files sessionproof.Snapshot
+		err   error
+		want  map[string]any
+	}{
+		{name: "the record", files: record},
+		{name: "no record", want: map[string]any{"code": "lost", "message": bindFirst, "details": map[string]any{}}},
+		{name: "not in time", err: os.ErrDeadlineExceeded, want: map[string]any{"code": "unavailable", "message": "local session evidence inspection timed out; retry", "details": nil}},
+		{name: "the record again", files: record},
+	} {
+		resolver.PeekExact = func(string, string, time.Time) (sessionproof.Snapshot, error) { return c.files, c.err }
+		for _, call := range readCalls {
+			result := callTool(t, s, call.tool, call.args)
+			if c.want != nil {
+				assertToolError(t, result, c.want)
+				h.expect(t)
+				continue
+			}
+			if result.IsError {
+				t.Fatalf("%s, %s: %+v", c.name, call.tool, result.Content)
+			}
+			if asked := h.expect(t, call.route); asked[0].body["execution_id"] != child || asked[0].body["generation"] != 3.0 {
+				t.Errorf("%s, %s was for %v", c.name, call.tool, asked[0].body)
+			}
+		}
+	}
 }
 
 // A read leaves one line on this computer: that its process serves a second session (ADR 017). It is written

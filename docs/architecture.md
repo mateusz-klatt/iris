@@ -1345,9 +1345,10 @@ Changes from the reference schema:
    generation-zero fallback. A Codex id-mode lookup checks the named session's end marker, and
    checks live proof for its native session. Generation refusals based on local files report the
    path in `iris doctor`. A read of handoffs ([ADR 057](adr/057-scoped-notes.md)) makes the same
-   check, for a binding that the process keeps and for one that the hub finds. It reports nothing,
-   because what a read leaves behind must not depend on what it found. The next ordinary call
-   does. For deployment order and empty-hub recovery, see the
+   check, for a binding that the process keeps and for one that the hub finds. A kept successor
+   that no hook has seen also needs its exact record, as it does for any other call. The read takes
+   no sessions lock. It reports nothing either, because what a read leaves behind must not depend
+   on what it found. The next ordinary call does. For deployment order and empty-hub recovery, see the
    [ADR 006 addendum](adr/006-retention-and-restore.md#addendum-of-2026-11-22-the-restore-generation-floor).
 
    MCP `lost` answers give fixed, conditional recovery guidance at the shim boundary, without

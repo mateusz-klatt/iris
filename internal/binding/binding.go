@@ -78,6 +78,9 @@ type Resolver struct {
 	Recall func(client, session string) (generation, endedThrough int, err error)
 	// Peek reads what Recall reads, for ReadCall, and leaves no record of it, also not of damage.
 	Peek func(client, session string) (generation, endedThrough int, err error)
+	// PeekExact reads the exact record beside the same two files, for a read with a successor that no hook has
+	// seen. It takes no lock and leaves no record either. An error says that the deadline has passed.
+	PeekExact func(client, session string, deadline time.Time) (sessionproof.Snapshot, error)
 	// ObserveBindingRefusal records the local proof that refused binding or renewal. Like Recall,
 	// it may run with the resolver lock held and must not call back into the resolver.
 	ObserveBindingRefusal func(client, session string, ended bool)
@@ -97,6 +100,8 @@ type Resolver struct {
 	bound           Bound
 	// published is a copy of bound for ReadCall, which reads it without mu. See setBoundHeld.
 	published atomic.Pointer[Bound]
+	// unadmitted is set instead while bound is a registration that isn't admitted yet. See keepUnadmittedHeld.
+	unadmitted atomic.Pointer[Bound]
 	// last preserves the most recently bound process-owned Execution (rungs 2 and 3, including
 	// SessionID, Rung and HookSeen) after a confirmed loss clears bound, so memory-based
 	// reattachment retains positive session evidence even for clients without a session
@@ -511,11 +516,14 @@ func (r *Resolver) bindExecutionHeld(ctx context.Context, orig Bound, opted bool
 }
 
 // shimSessionHeld identifies the only cached paths allowed to use a hookless succession child.
-func (r *Resolver) shimSessionHeld(b Bound) bool {
+func (r *Resolver) shimSessionHeld(b Bound) bool { return r.shimSessionIn(r.decided.Load(), b) }
+
+// shimSessionIn is shimSessionHeld for a call that binds in the mode m, without mu. See isOwnIn.
+func (r *Resolver) shimSessionIn(m *callMode, b Bound) bool {
 	if b.Rung != 2 || r.HeartbeatSource == "watch" {
 		return false
 	}
-	if m := r.decided.Load(); m != nil && m.mode != legacy {
+	if m != nil && m.mode != legacy {
 		return m.mode == root && m.session == b.SessionID
 	}
 	return b.SessionID != "" && b.SessionID == r.envSession()
@@ -966,7 +974,7 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 		if errors.Is(err, errEvidenceTimeout) {
 			// The hub has it already. Whoever binds next checks it again, and must know it as this
 			// process's own to give it up for the hook's.
-			r.setBoundHeld(b)
+			r.keepUnadmittedHeld(b)
 			r.own = true
 		}
 		return Bound{}, err
