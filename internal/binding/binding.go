@@ -76,6 +76,11 @@ type Resolver struct {
 	// Recall reads the hook's live generation proof and end marker without creating files.
 	// Both clients check them for binding and renewal. Only live proof can enable reattachment.
 	Recall func(client, session string) (generation, endedThrough int, err error)
+	// Peek reads what Recall reads, for ReadCall, and leaves no record of it, also not of damage.
+	Peek func(client, session string) (generation, endedThrough int, err error)
+	// PeekExact reads the exact record beside the same two files, for a read with a successor that no hook has
+	// seen. It takes no lock and leaves no record either. An error says that the deadline has passed.
+	PeekExact func(client, session string, deadline time.Time) (sessionproof.Snapshot, error)
 	// ObserveBindingRefusal records the local proof that refused binding or renewal. Like Recall,
 	// it may run with the resolver lock held and must not call back into the resolver.
 	ObserveBindingRefusal func(client, session string, ended bool)
@@ -93,17 +98,25 @@ type Resolver struct {
 	HeartbeatSource string
 	mu              sync.Mutex
 	bound           Bound
+	// published is a copy of bound for ReadCall, which reads it without mu. See setBoundHeld.
+	published atomic.Pointer[Bound]
+	// unadmitted is set instead while bound is a registration that isn't admitted yet. See keepUnadmittedHeld.
+	unadmitted atomic.Pointer[Bound]
 	// last preserves the most recently bound process-owned Execution (rungs 2 and 3, including
 	// SessionID, Rung and HookSeen) after a confirmed loss clears bound, so memory-based
 	// reattachment retains positive session evidence even for clients without a session
 	// environment variable, without ever leaking a foreign Rung-1 or Rung-4 handle.
 	last Bound
+	// remembered is a copy of last for ReadCall, which reads it without mu.
+	remembered atomic.Pointer[Bound]
 	// lost records the dropped cache until a fresh bind succeeds. gone records loss
 	// confirmed by an opted hub request. legacyGone retains the pre-opt-in behavior
 	// for confirmed un-opted heartbeat losses.
 	lost       bool
 	gone       map[string]bool
 	legacyGone map[string]bool
+	// lostHandles has the keys of gone and legacyGone for ReadCall, which reads them without mu.
+	lostHandles sync.Map
 	// Grace is how long the first bind keeps looking for the session's hook's Execution
 	// before this process registers one of its own. The MCP often starts before SessionStart
 	// has registered the session, so registering at once would split it. New sets 15 s.
@@ -352,18 +365,21 @@ func (r *Resolver) rememberLastHeld(b Bound) {
 	if rung := r.processRungHeld(b); rung > 0 && b.Generation >= r.processGenerationHeld(b.SessionID) {
 		b.Rung = rung
 		r.last = b
+		r.remembered.Store(&b)
 	}
 }
 
 // processRungHeld identifies the session as the process's own, even when an explicit handle
 // selected it. Retain the positively known session/process rung when the handle is gone.
-func (r *Resolver) processRungHeld(b Bound) int {
+func (r *Resolver) processRungHeld(b Bound) int { return r.processRung(b, r.last) }
+
+func (r *Resolver) processRung(b, last Bound) int {
 	if b.Rung == 2 || b.Rung == 3 {
 		return b.Rung
 	}
 	if b.SessionID != "" {
-		if b.SessionID == r.last.SessionID {
-			return r.last.Rung
+		if b.SessionID == last.SessionID {
+			return last.Rung
 		}
 		if b.SessionID == r.envSession() {
 			return 2
@@ -373,17 +389,27 @@ func (r *Resolver) processRungHeld(b Bound) int {
 }
 
 func (r *Resolver) processGenerationHeld(session string) int {
-	if session != "" && r.last.SessionID == session {
-		return r.last.Generation
+	return rememberedGeneration(r.last, session)
+}
+
+// rememberedGeneration is the generation that the process's last own binding had for session, or 0.
+func rememberedGeneration(last Bound, session string) int {
+	if session != "" && last.SessionID == session {
+		return last.Generation
 	}
 	return 0
 }
 
 func (r *Resolver) recallGeneration(session string) (generation, endedThrough int, err error) {
-	if r.Recall == nil {
+	return r.fileGenerations(r.Recall, session)
+}
+
+// fileGenerations asks Recall or Peek what the files of session say. Without that function nothing is known.
+func (r *Resolver) fileGenerations(read func(client, session string) (int, int, error), session string) (generation, endedThrough int, err error) {
+	if read == nil {
 		return 0, 0, nil
 	}
-	gen, ended, err := r.Recall(r.Client, session)
+	gen, ended, err := read(r.Client, session)
 	if err != nil || gen < 0 || ended < 0 {
 		return 0, 0, errMalformedGeneration
 	}
@@ -403,7 +429,7 @@ func (r *Resolver) keepHeld(b Bound) {
 	} else if r.fallback.ExecutionID != "" && r.fallback.ExecutionID == b.ExecutionID {
 		r.fallback, r.own = Bound{}, true
 	}
-	r.bound = b
+	r.setBoundHeld(b)
 	r.rememberLastHeld(b)
 	r.lost = false
 }
@@ -421,13 +447,15 @@ func (r *Resolver) markLostHeld(b Bound, opted bool) {
 		*gone = make(map[string]bool)
 	}
 	(*gone)[b.ExecutionID] = true
+	r.lostHandles.Store(b.ExecutionID, true)
 	r.dropHeld(b)
 }
 
 func (r *Resolver) dropHeld(b Bound) {
 	if r.bound.ExecutionID == b.ExecutionID && r.bound.Generation == b.Generation {
 		r.rememberLastHeld(b)
-		r.bound, r.lost, r.own = Bound{}, true, false
+		r.setBoundHeld(Bound{})
+		r.lost, r.own = true, false
 	}
 	if r.fallback.ExecutionID == b.ExecutionID && r.fallback.Generation == b.Generation {
 		r.fallback = Bound{}
@@ -488,11 +516,14 @@ func (r *Resolver) bindExecutionHeld(ctx context.Context, orig Bound, opted bool
 }
 
 // shimSessionHeld identifies the only cached paths allowed to use a hookless succession child.
-func (r *Resolver) shimSessionHeld(b Bound) bool {
+func (r *Resolver) shimSessionHeld(b Bound) bool { return r.shimSessionIn(r.decided.Load(), b) }
+
+// shimSessionIn is shimSessionHeld for a call that binds in the mode m, without mu. See isOwnIn.
+func (r *Resolver) shimSessionIn(m *callMode, b Bound) bool {
 	if b.Rung != 2 || r.HeartbeatSource == "watch" {
 		return false
 	}
-	if m := r.decided.Load(); m != nil && m.mode != legacy {
+	if m != nil && m.mode != legacy {
 		return m.mode == root && m.session == b.SessionID
 	}
 	return b.SessionID != "" && b.SessionID == r.envSession()
@@ -943,11 +974,13 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 		if errors.Is(err, errEvidenceTimeout) {
 			// The hub has it already. Whoever binds next checks it again, and must know it as this
 			// process's own to give it up for the hook's.
-			r.bound, r.own = b, true
+			r.keepUnadmittedHeld(b)
+			r.own = true
 		}
 		return Bound{}, err
 	}
-	r.bound, r.own = b, true
+	r.setBoundHeld(b)
+	r.own = true
 	return b, nil
 }
 
@@ -1498,7 +1531,7 @@ func (r *Resolver) lookupHeld(ctx context.Context) bool {
 		return false
 	}
 	if r.wasLostHeld(b.ExecutionID) {
-		r.bound = Bound{}
+		r.setBoundHeld(Bound{})
 		return false
 	}
 	lost := r.lost

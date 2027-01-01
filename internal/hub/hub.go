@@ -159,6 +159,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 	h.connectorRoutes()
 	h.ownerAccountsRoutes()
 	h.noteAdminRoutes()
+	h.handoffRoutes()
 	h.mux.HandleFunc("GET /v1/watch", h.watch)
 	h.mux.HandleFunc("POST /v1/wake-tickets", h.wakeTicket)
 	return h

@@ -162,19 +162,45 @@ func (s *Sessions) RecallGeneration(client, session string) (int, bool, error) {
 // RecallBindingGeneration returns live proof and the last recorded end separately. A zero
 // value means that file was absent. Damage to either file is recorded for doctor.
 func (s *Sessions) RecallBindingGeneration(client, session string) (generation, endedThrough int, err error) {
-	if client == "" || session == "" {
-		return 0, 0, nil
+	generation, endedThrough, path, err := s.bindingGeneration(client, session)
+	if err != nil {
+		s.observeBinding(client, damagedGenerationObservation(path))
 	}
-	path := s.memory.name(client, session)
+	return generation, endedThrough, err
+}
+
+// PeekBindingGeneration is RecallBindingGeneration for a caller that must leave nothing behind, whatever
+// it finds (ADR 057). Damage is an error here too, and the next ordinary call records it.
+func (s *Sessions) PeekBindingGeneration(client, session string) (generation, endedThrough int, err error) {
+	generation, endedThrough, _, err = s.bindingGeneration(client, session)
+	return generation, endedThrough, err
+}
+
+// PeekExact is PeekBindingGeneration with the exact record, for a successor that only this record stands for.
+// InspectEvidence reads the same under the sessions lock. For that it can create the lock file and wait for a
+// hook, and it refreshes the time of files. PeekExact does neither. So a file that a hook replaces at the same
+// moment can look damaged to it. Its only error is that the deadline has passed.
+func (s *Sessions) PeekExact(client, session string, deadline time.Time) (sessionproof.Snapshot, error) {
+	snap, _, err := s.memory.readShimSnapshot(s.memory.name(client, session), deadline)
+	if deadlineExpired(s.memory.monoClock(), deadline) {
+		// A slow look at the last file can end in another error, and the parser takes that for damage.
+		err = os.ErrDeadlineExceeded
+	}
+	return snap, err
+}
+
+// bindingGeneration reads both files of a session. With an error, path is the file that it is about.
+func (s *Sessions) bindingGeneration(client, session string) (generation, endedThrough int, path string, err error) {
+	if client == "" || session == "" {
+		return 0, 0, "", nil
+	}
+	path = s.memory.name(client, session)
 	generation, err = readGeneration(path)
 	if err == nil {
 		path += ".ended"
 		endedThrough, err = readGeneration(path)
 	}
-	if err != nil {
-		s.observeBinding(client, damagedGenerationObservation(path))
-	}
-	return generation, endedThrough, err
+	return generation, endedThrough, path, err
 }
 
 // InspectEvidence reads the session's generation, exact record, and end marker under a single
