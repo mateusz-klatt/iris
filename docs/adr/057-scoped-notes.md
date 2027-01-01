@@ -260,10 +260,10 @@ reads enforce the stricter formula, including on untouched notes. Transactions c
 or changing notes also persist their new floor. The sweep records the tighter floor on
 the remaining notes in small batches and leaves isolated scopes alone. Refuse another
 count change until that sweep has completed durably for every scope that is not
-isolated. Keep each lower limit durably with the generation that set it. A note that
-has not recorded a generation is bound by the lowest limit set since then, and its
-scope opens only after that floor is recorded on the note. A later increase cannot
-revive a discarded interval, also not in a scope that was isolated in between.
+isolated. Keep each lower limit durably with the generation that set it. An isolated
+note is bound by the lowest limit set after the generation that it last recorded,
+and its scope opens only after that floor is recorded on the note. A later increase
+cannot revive a discarded interval, also not in a scope that was isolated in between.
 Raising age leaves the persisted cutoff in place until the new window catches up.
 
 This works because every finite interval recorded by F has ended by F. Every open interval
