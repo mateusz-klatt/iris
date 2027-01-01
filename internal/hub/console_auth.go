@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -41,10 +42,12 @@ type consoleAuth struct {
 	aggregate  passwordAttempt
 	verify     func(string, string) (bool, error)
 	create     func(string) (string, error)
+	// notes is Store.Notes; tests replace it to give the answers and refusals of the store.
+	notes func(*store.Store, context.Context, string, store.NoteRequest) (map[string]any, error)
 }
 
 func newConsoleAuth(key []byte) *consoleAuth {
-	return &consoleAuth{key: append([]byte(nil), key...), challenges: map[string]time.Time{}, attempts: map[string]passwordAttempt{}, verify: consoleauth.VerifyPassword, create: consoleauth.CreatePassword}
+	return &consoleAuth{key: append([]byte(nil), key...), challenges: map[string]time.Time{}, attempts: map[string]passwordAttempt{}, verify: consoleauth.VerifyPassword, create: consoleauth.CreatePassword, notes: (*store.Store).Notes}
 }
 
 func (c *consoleAuth) mac(domain, value string) []byte {
@@ -300,7 +303,11 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 			h.consoleWatch(w, r, p, account.ID)
 		}
 	default:
-		h.consoleOperation(w, r, p)
+		if operation, ok := noteOperation(r); ok {
+			h.consoleNotes(w, r, p, operation)
+		} else {
+			h.consoleOperation(w, r, p)
+		}
 	}
 	return true
 }
