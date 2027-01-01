@@ -79,7 +79,11 @@ func (s *Store) EnableNotes(ctx context.Context, wish NoteLimits) (NoteLimits, e
 	if err != nil {
 		return NoteLimits{}, err
 	}
-	s.noteNow(p.dayMS)
+	// A clock observed before restore review could otherwise advance the
+	// cutoff after recovery, even if the operator corrected it meanwhile.
+	if !p.recoveryPending {
+		s.noteNow(p.dayMS)
+	}
 	s.notes.enabled.Store(true)
 	return p.NoteLimits, nil
 }
