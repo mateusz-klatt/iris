@@ -196,6 +196,24 @@ func TestNoteAdminConfirmDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("respects the smaller hub body limit", func(t *testing.T) {
+		if len(payload) < 2 || len(payload) >= noteAdminConfirmDayBodyLimit {
+			t.Fatalf("confirmation payload must fit within the route limit: %d bytes", len(payload))
+		}
+		oldLimit := h.MaxRequestBytes
+		h.MaxRequestBytes = int64(len(payload) - 1)
+		defer func() { h.MaxRequestBytes = oldLimit }()
+
+		refusal := machineHTTPTestRequest(t, h, "local-owner", http.MethodPost, noteAdminConfirmDayPath, input, http.StatusRequestEntityTooLarge)
+		failure := refusal["error"].(map[string]any)
+		if failure["code"] != "too_large" || failure["details"].(map[string]any)["limit"] != "request_body_limit" {
+			t.Fatalf("wrong body limit refusal: %v", refusal)
+		}
+		after := machineHTTPTestRequest(t, h, "local-owner", http.MethodGet, noteAdminStatusPath, nil, http.StatusOK)
+		if after["recorded_day"] != input.PreviousDay {
+			t.Fatalf("oversized confirmation changed the recorded day: %v", after)
+		}
+	})
 	for _, site := range []struct{ host, origin string }{
 		{"untrusted.test", ""},
 		{"iris.test", "https://untrusted.test"},

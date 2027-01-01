@@ -11,12 +11,23 @@ func TestNoteAdminStatusCountsIsolationAndPendingWorkWithoutTheWriter(t *testing
 	s, _ := mutationFixture(t)
 	addMaintenanceHistory(t, s, noteOwner{id: "r"}, "handoff", 10)
 	addMaintenanceHistory(t, s, noteOwner{id: "a", preferences: true}, "personal", 10)
+	if err := s.transact(t.Context(), "test_shared_resource", func(tx *transaction) error {
+		_, _, err := tx.resourceNamed("home/heavy", true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	execAll(t, s,
 		`UPDATE RepositoryNoteScope SET isolated=1,mcp_read=0,mcp_update=0,sharing_review=1`,
 		`UPDATE AccountNoteScope SET isolated=1`,
 		`UPDATE RepositoryNoteScope SET pending='retire' WHERE repository_id='r'`,
+		`UPDATE RepositoryNoteScope SET pending='purge' WHERE repository_id='r2'`,
 		`UPDATE AccountNoteScope SET pending='purge' WHERE account_id='b'`,
 		`UPDATE NotePolicy SET recovery_pending=1,count_pending=1`)
+	if n := rowCount(t, s, `SELECT count(*) FROM RepositoryNoteScope n JOIN RepositoryAlias a ON a.repository_id=n.repository_id
+ WHERE a.alias=? AND n.isolated=1`, resourcesAlias); n != 1 {
+		t.Fatal("the fixture needs an isolated shared-resource scope")
+	}
 	policy := maintenancePolicy(t, s)
 	clock := s.clock.(*fakeClock)
 	clock.wall = time.UnixMilli(policy.dayMS - noteDayMS)
@@ -30,7 +41,7 @@ func TestNoteAdminStatusCountsIsolationAndPendingWorkWithoutTheWriter(t *testing
 		Stream: s.stream, RecordedDay: utcNoteDate(policy.dayMS), ClockDay: utcNoteDate(clock.wall.UnixMilli()),
 		ObservedDay: utcNoteDate(policy.dayMS), Days: 30, Versions: 100, RecoveryPending: true, CountPending: true,
 		IsolatedEmptyRepositories: 1, IsolatedRepositoriesWithNotes: 1, IsolatedEmptyAccounts: 1, IsolatedAccountsWithNotes: 1,
-		PendingPurges: 1, PendingRetirements: 1,
+		PendingPurges: 2, PendingRetirements: 1,
 	}
 	if err != nil || status != want || maintenancePolicy(t, s) != policy || s.notes.hasObserved {
 		t.Fatalf("read-only notes status = %+v, %v; want %+v", status, err, want)
