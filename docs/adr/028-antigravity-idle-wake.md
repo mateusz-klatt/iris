@@ -726,7 +726,9 @@ already recorded.
   synchronously or time out); remains a request rather than enforcement (a model can ignore `Stop`
   and leave no tool waiting, which `iris doctor` surfaces); receives no `notifications/cancelled`
   on `/clear` (so Iris supersedes older waiters when a new call arrives or `SessionStart` advances
-  `current_session_id`, and relies on stdin EOF on exit); wakes once on reaching its 4-hour
+  `current_session_id`). On exit it gets stdin EOF only when no other process holds the pipe, so a
+  wait also checks every few seconds that `agy` and the parent of `iris mcp` still run, and it ends
+  when one of them is gone (#1075). It wakes once on reaching its 4-hour
   per-call time limit or after 150 s of confirmed reachable-hub session loss; **disarms watching if
   either exit (`lost` past the 150 s recovery grace or the 4-hour timeout) occurs while `agy`
   cannot run a model turn (for example, while the user's 5-hour model quota is exhausted), because

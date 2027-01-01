@@ -314,6 +314,20 @@ func (w *antigravityWaiter) wakeDisabled() bool {
 	return w.cfg.ConfigDir != "" && !hook.AntigravityMCPWakeEnabled(w.cfg.ConfigDir)
 }
 
+// clientGone reports whether nobody can get the answer of a wait any more. The MCP server stops when its
+// parent does, but it lets a running call finish first, and standard input stays open as long as any other
+// process holds the pipe. agy itself is checked as well, because a launcher between the two can outlive it.
+func (w *antigravityWaiter) clientGone(resolver *binding.Resolver, anc proc.Ancestor, hasAnc bool) bool {
+	if resolver.ParentAlive != nil && !resolver.ParentAlive() {
+		return true
+	}
+	if !hasAnc {
+		return false
+	}
+	now, ok := w.cfg.Lookup(anc.PID)
+	return !ok || now.StartMS != anc.StartMS
+}
+
 // sessionSuperseded reports whether /clear moved this agy process to a newer conversation.
 // Unlike wakeDisabled, a superseded waiter stays quiet rather than returning early while idle,
 // because agy 1.6.4 reuses the MCP process across /clear without cancelling the old request and
@@ -434,6 +448,9 @@ func (w *antigravityWaiter) Wait(ctx context.Context, resolver *binding.Resolver
 		}
 		if runCtx.Err() != nil {
 			return w.contextResult(ctx, waitCtx)
+		}
+		if w.clientGone(resolver, anc, hasAnc) {
+			return waitStoppedResult(), nil
 		}
 		if currentExec != "" && !resolver.Lost() {
 			hbCtx, hbCancel := context.WithTimeout(runCtx, w.cfg.RPCTimeout)
@@ -684,7 +701,7 @@ func (w *antigravityWaiter) watchStream(
 		case rerr := <-fail:
 			return nil, false, rerr
 		case <-tick.C:
-			if w.wakeDisabled() {
+			if w.wakeDisabled() || w.clientGone(resolver, anc, hasAnc) {
 				return waitStoppedResult(), true, nil
 			}
 			if resolver.Lost() || resolver.Rebound(b) {
