@@ -128,7 +128,8 @@ func readRestoreMetadata(ctx context.Context, db *sql.DB) (backupRestoreState, e
  (SELECT COUNT(*) FROM NotePolicy WHERE id=1), (SELECT COUNT(*) FROM ScopedNote), (SELECT COUNT(*) FROM NoteRevision),
  (SELECT COUNT(*) FROM RepositoryNoteScope), (SELECT COUNT(*) FROM AccountNoteScope), (SELECT COUNT(*) FROM NoteCountLimit),
  (SELECT COUNT(*) FROM NoteCountLimit l WHERE NOT EXISTS (SELECT 1 FROM NotePolicy p WHERE p.id=1
- AND l.recent_limit BETWEEN 1 AND 99 AND l.count_generation BETWEEN 1 AND p.count_generation))`).Scan(
+ AND typeof(l.recent_limit)='integer' AND l.recent_limit BETWEEN 1 AND 99
+ AND typeof(l.count_generation)='integer' AND l.count_generation BETWEEN 1 AND p.count_generation))`).Scan(
 		&boundStream, &notesEpoch, &policies, &state.notes, &state.revisions, &state.repositoryScopes, &state.accountScopes,
 		&state.countLimits, &invalidLimits); err != nil {
 		return state, fmt.Errorf("read scoped-note restore metadata: %w", err)

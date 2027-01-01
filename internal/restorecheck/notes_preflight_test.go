@@ -64,6 +64,10 @@ CREATE TRIGGER note_count_tighten AFTER UPDATE ON RepositoryNoteScope BEGIN SELE
 		{"count limit newer than the policy", "INSERT INTO NoteCountLimit VALUES(2,1); INSERT INTO RestoreMarker VALUES(1,1)", "invalid note count limits"},
 		{"count limit that limits nothing", `DROP TABLE NoteCountLimit; CREATE TABLE NoteCountLimit(recent_limit INTEGER,count_generation INTEGER);
 UPDATE NotePolicy SET count_generation=1; INSERT INTO NoteCountLimit VALUES(NULL,1); INSERT INTO RestoreMarker VALUES(1,1)`, "invalid note count limits"},
+		{"count limit with a fraction", `DROP TABLE NoteCountLimit; CREATE TABLE NoteCountLimit(recent_limit,count_generation);
+UPDATE NotePolicy SET count_generation=2; INSERT INTO NoteCountLimit VALUES(1.5,1); INSERT INTO RestoreMarker VALUES(1,1)`, "invalid note count limits"},
+		{"count limit whose generation has a fraction", `DROP TABLE NoteCountLimit; CREATE TABLE NoteCountLimit(recent_limit,count_generation);
+UPDATE NotePolicy SET count_generation=2; INSERT INTO NoteCountLimit VALUES(1,1.5); INSERT INTO RestoreMarker VALUES(1,1)`, "invalid note count limits"},
 		{"unreadable scope generation", `DROP TABLE AccountNoteScope; CREATE TABLE AccountNoteScope(account_id TEXT); INSERT INTO RestoreMarker VALUES(1,1)`, "read note scope generations"},
 		{"null scope generation", `DROP TABLE AccountNoteScope; CREATE TABLE AccountNoteScope(account_id TEXT,generation TEXT); INSERT INTO AccountNoteScope VALUES('account',NULL); INSERT INTO RestoreMarker VALUES(1,1)`, "read a note scope generation"},
 	} {
