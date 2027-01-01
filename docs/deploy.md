@@ -1246,23 +1246,65 @@ real time reaches that day, new versions carry a time from that day. What applie
 ### Restoring a backup with notes
 
 A backup holds what was true when it was made. Since then notes may have been deleted, rights taken away and
-limits lowered, and a restore undoes all of that. So after a restore every scope is closed: nobody can list,
-read or change a note, agents and assistants are shut out of the handoffs, and mail and claims go on. Restarts
-and `--notes` change nothing about that.
+limits lowered, and a restore undoes all of that. So after a restore every scope is closed, an empty one too:
+nobody can list, read or change a note there, and agents and assistants are shut out of the handoffs. Mail and
+claims go on. A restart or `--notes` opens nothing. Until the recovery ends, no history expires, and new
+repositories and accounts can't use notes either.
 
-`iris admin notes status` shows how many scopes are closed, and no name and no text.
+`iris admin notes status` shows how many scopes are closed and how many of them hold notes, without names or
+text.
 
-**Each scope opens in one of two ways:**
+To open a scope that holds notes you need two things:
 
-- **Purge it,** if its notes aren't needed any more. An operator does it for the handoffs of a repository, and
-  each person for their own preferences, in the console. The scope is empty then and can be used again.
-- **Reconcile it,** if you still have the database from right before the restore. That is the copy that
-  [step 1 of the restore](#retention-and-restore-adr-006) told you to keep. It shows which notes were deleted
-  after the backup, and how far back history was still kept. Without it nobody can prove what was deleted,
-  and the scope has to stay closed or be purged.
+- **The last state of the old database.** That is the backup from
+  [step 1 of the restore](#retention-and-restore-adr-006). It shows which notes were deleted after the older
+  backup, and how far back history was still kept.
+- **A record of every restore,** written while you do it and kept with the backups, not on the hub. Two copies of
+  a database look alike afterwards, so the files alone can't prove which of them was in use.
 
-What was recorded after the backup is lost, as with mail. Sharing with agents and assistants stays off after
-both ways, until an operator turns it on again in the console for each repository.
+```json
+{"last": {"sha256": "5b1c...", "stream": "7d2e..."},
+ "restores": [
+  {"sha256": "c04e...", "prepared_sha256": "91aa...", "stream": "7d2e...", "new_stream": "b3f0..."},
+  {"sha256": "e7d9...", "prepared_sha256": "20bd...", "stream": "b3f0...", "new_stream": "48c6..."}]}
+```
+
+`iris admin backup` and `iris admin restore-check` print the SHA-256 and the stream of a backup, and
+`iris admin notes status` shows the stream of the running hub.
+
+1. **Stop the hub, make its last backup,** and write it down as `last`.
+2. **Add an entry to `restores` for every first start on restored data:** the SHA-256 and the stream of the backup
+   as it came from the archive, the SHA-256 of the copy after `mark-restored`, and the stream after the start. A
+   hub with the named console has two such starts, the
+   [private candidate](console-activation.md#restore-a-database-with-browser-access-isolated) and the target.
+3. **Review on the candidate who has access:** accounts, roles and grants. Whoever can read a repository will be
+   able to read its handoffs.
+4. **On the target, before you open the public address,** see what has to change:
+
+   ```sh
+   iris admin notes reconcile --record recovery.json --last last.db --dry-run
+   ```
+
+   For each scope it shows how many notes go because they were deleted after the backup, for how many the
+   history gets shorter, and what stands in the way. Without `--dry-run` it makes these changes. The scopes stay
+   closed.
+5. **Open what you have checked,** one scope by its ID, or at once all that hold no note:
+
+   ```sh
+   iris admin notes reopen --record recovery.json --last last.db --repository rp_...
+   iris admin notes reopen --empty
+   ```
+
+   The command checks everything again. It refuses if the notes, the rights or the stream have changed since.
+6. **Open the public address.** Then turn sharing on again in the console, for each repository whose handoffs
+   agents and assistants may use.
+
+**If the last state is lost,** for example with a damaged database, nobody can prove what was deleted. Scopes that
+hold notes then stay closed until they are purged: by an operator for the handoffs of a repository, and by each
+person for their own preferences, in the console. A purged scope is empty, so `reopen --empty` opens it.
+
+What was recorded after the backup is lost, as with mail. **Another restore closes everything again,** and the
+record then needs one more entry.
 
 ## Computers that people add
 

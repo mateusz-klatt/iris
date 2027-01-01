@@ -1030,7 +1030,8 @@ Every request has `execution_id` and `generation`. The repository is that of the
 changes it. Besides:
 
 - **`list`** takes an optional `before`, an opaque cursor: the `next` of the page before. The last page has no
-  `next`.
+  `next`. If the last handoff of a page has been deleted since, its cursor is `bad_request`. Then list from the
+  start.
 - **`read`** takes either `task` or `note_id`, and optionally [the times](#two-times) `valid_at` and
   `recorded_at`.
 - **`record`** takes `stream`, `text` and an optional `source_commit`. For a new task it also needs `task` and
@@ -1249,6 +1250,8 @@ Three of these steps don't stop everything:
 The `reason` of `scope_closed` is one of these:
 
 - **`isolated`:** the hub was restored from a backup, and nobody has opened the scope again yet.
+- **`recovery_pending`:** the scope is newer than such a restore, and an operator hasn't
+  [finished the recovery](deploy.md#restoring-a-backup-with-notes) yet.
 - **`purge`:** all notes of the scope are being deleted.
 - **`retirement`:** the hub is removing the repository or account that the scope belongs to.
 
@@ -2275,7 +2278,8 @@ and the next `creation_generation`, and `purge` with `stream` alone.
 **While notes are off, and while a scope is isolated, nothing lists a `note_id`.** Deleting a single note with
 notes off needs its ID from before. In an isolated scope only the
 [operator's commands](deploy.md#restoring-a-backup-with-notes) delete single notes. A purge works in both
-cases, reads no name and no text, and makes an isolated scope usable again, because it is empty then.
+cases and reads no name and no text. An isolated scope is empty after it, but stays closed until an operator
+opens it.
 
 **Preferences** have the same routes below `preferences/`, except `sharing`. They take no `repository_id`, and
 `name` in place of `task`. They always mean the signed-in account, and its person may use all of them. Nobody

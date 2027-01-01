@@ -2693,9 +2693,11 @@ no such limit. The count is in memory, so a restart resets it.
 
 - **A restore isolates every scope.** That happens at the first start on a marked backup, and at any start on a
   database that an older hub has opened since, or whose notes belong to another stream. Nobody can then read or
-  change the notes, sharing is off, and every creation generation changes. It happens with notes off too, and
-  lasts over restarts until an operator [opens the scope again](deploy.md#restoring-a-backup-with-notes) or
-  purges it.
+  change the notes, sharing is off, and every creation generation changes. It happens with notes off and to empty
+  scopes too, and lasts over restarts until an operator
+  [opens the scope again](deploy.md#restoring-a-backup-with-notes). For a scope with notes that takes the last
+  state of the old database and a record of every restore, kept outside the hub. A purge needs neither, because
+  nothing is left to prove. The database can't prove by itself which of two copies was in use.
 - **A merge** is refused while the source owns notes. The notes of the destination stay, and its sharing goes off
   until an operator turns it on again.
 - **A purge, `iris admin forget` of a repository and the end of a silent repository** close the scope first. Then
