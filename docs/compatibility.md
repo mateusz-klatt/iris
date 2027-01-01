@@ -100,6 +100,9 @@ versions before and after the upgrade, and which procedure to use.
 
 For schema 55 going back to v2.0.1 (schema 54), restore a compatible pre-upgrade copy, with notes on or off.
 For schema 54 going back to v1.10.1 (schema 53), do the same.
+Never start v2.0.1 on a database with schema 55. It starts without a warning, but it knows nothing of notes. When
+the newer hub is back, agents and assistants are shut out of the handoffs of every repository until an operator
+turns [sharing](api.md#handoffs-and-preferences) on again. Nothing is deleted by that.
 Stop affected Antigravity sessions and their Iris helpers before switching versions. After
 the previous hub and clients are back, start fresh Antigravity processes and conversations.
 
