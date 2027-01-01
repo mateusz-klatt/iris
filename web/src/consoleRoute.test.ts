@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { canonicalRouteHash, connectRequestFromHash, fallbackRoute, messageTargetToHash, resolveConsoleHash, routeToHash } from "./consoleRoute";
 
-const operator = { member: false, isOperator: true, canSend: true };
-const memberPending = { member: true, isOperator: false, canSend: null };
-const memberReadOnly = { member: true, isOperator: false, canSend: false };
-const memberWritable = { member: true, isOperator: false, canSend: true };
-const nonOperatorMember = { member: false, isOperator: false, canSend: true };
+const operator = { member: false, isOperator: true, canSend: true, notes: true };
+const memberPending = { member: true, isOperator: false, canSend: null, notes: true };
+const memberReadOnly = { member: true, isOperator: false, canSend: false, notes: true };
+const memberWritable = { member: true, isOperator: false, canSend: true, notes: false };
+const nonOperatorMember = { member: false, isOperator: false, canSend: true, notes: false };
 
 describe("consoleRoute", () => {
   it("formats canonical hashes for every view and mail scope", () => {
@@ -169,6 +169,29 @@ describe("consoleRoute", () => {
     });
     expect(routeToHash("fleet", "mine", activityFilters)).toBe("#/fleet");
     expect(canonicalRouteHash({ view: "fleet", mailScope: "mine" })).toBe("#/fleet");
+  });
+
+  it("keeps the repository and the open handoff in the address, for everyone on a hub with handoffs", () => {
+    for (const [handoff, hash] of [
+      [{}, "#/handoffs"],
+      [{ repositoryId: "rp_iris" }, "#/handoffs?repository_id=rp_iris"],
+      [{ repositoryId: "rp_iris", noteId: "nt_1" }, "#/handoffs?repository_id=rp_iris&note_id=nt_1"],
+    ] as const) {
+      const route = { view: "handoffs", mailScope: "mine", handoff } as const;
+      expect(canonicalRouteHash(route)).toBe(hash);
+      expect(resolveConsoleHash(hash, operator)).toEqual({ kind: "allowed", route });
+      expect(resolveConsoleHash(hash, memberReadOnly)).toEqual({ kind: "allowed", route });
+      expect(resolveConsoleHash(hash, memberWritable)).toEqual({ kind: "fallback", route: fallbackRoute });
+    }
+  });
+
+  it.each([
+    ["#/handoffs?note_id=nt_1", {}],
+    ["#/handoffs?repository_id=bad/id&note_id=nt_1", {}],
+    ["#/handoffs?repository_id=rp_iris&note_id=issue-42", { repositoryId: "rp_iris" }],
+    ["#/handoffs?repository_id=rp_iris&task=issue-42", { repositoryId: "rp_iris" }],
+  ])("drops from %s what does not name a handoff", (hash, handoff) => {
+    expect(resolveConsoleHash(hash, operator)).toEqual({ kind: "allowed", route: { view: "handoffs", mailScope: "mine", handoff } });
   });
 
   it("accepts bounded base64url signed requests in connect links", () => {
