@@ -1174,8 +1174,12 @@ the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webro
 ## Notes
 
 Handoffs and preferences ([ADR 057](adr/057-scoped-notes.md), [api.md](api.md#notes)) are off by default. Add
-`--notes` to the `serve` command to turn them on, but only if you can keep [the rule for
-backups](#backups-with-notes).
+`--notes` to the `serve` command to turn them on. Two things to know before you do:
+
+- It is only for a hub on which you can keep [the rule for backups](#backups-with-notes).
+- **After a restore from a backup, nobody can read the notes in it any more,** and no later version can open them
+  ([Restoring a backup with notes](#restoring-a-backup-with-notes)). If you need them after a restore, leave notes
+  off until a version of Iris can do that.
 
 | Switch | Default | Does |
 |---|---|---|
@@ -1284,9 +1288,10 @@ repositories and accounts can't use notes either.
 `iris admin notes status` shows how many scopes are closed and how many of them hold notes, without names or
 text.
 
-**A scope without notes can open again. One that holds notes stays closed.** Nothing in a restored database shows
-which of its notes were deleted, corrected or withdrawn after the backup. This version can't prove it either, so it
-opens none of them. The notes stay in the database, and nobody can read them.
+**A scope without notes can open again. One that holds notes stays closed for good.** Nothing in a restored
+database shows which of its notes were deleted, corrected or withdrawn after the backup. Only the database that the
+restore replaces could show it, at the moment of the restore, and this version doesn't look there. So it opens none
+of these notes, and a later version can't make up for it. They stay in the database, and nobody can read them.
 
 1. **Restore the backup** as described [above](#retention-and-restore-adr-006). On a hub with the named console that
    takes [two restores](console-activation.md#restore-a-database-with-browser-access-isolated), the private candidate
