@@ -78,7 +78,12 @@ func TestAnEnforcedDestinationIsCheckedApartFromTheRehearsal(t *testing.T) {
 			ready: "ok   an enforced destination (--require-host-tokens, the snapshot's saved policy) can start this copy: no copied host credential is active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := backup(t, true)
+			var src string
+			if tc.marked {
+				src = backup(t, true)
+			} else {
+				src = preNotesBackup(t, true)
+			}
 			credentials(t, src, tc.unbound, tc.bound)
 			if tc.saved {
 				execBackup(t, src, "UPDATE HostTokenPolicy SET mode='enforced'")
@@ -87,8 +92,6 @@ func TestAnEnforcedDestinationIsCheckedApartFromTheRehearsal(t *testing.T) {
 				if err := store.MarkRestoredWithHostTokens(context.Background(), src, time.Now()); err != nil {
 					t.Fatal(err)
 				}
-			} else if tc.marked {
-				markBackup(t, src)
 			}
 			before, _ := os.ReadFile(src)
 			var out bytes.Buffer

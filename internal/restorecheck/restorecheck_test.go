@@ -23,9 +23,15 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-// backup makes a hub database with one session still active, as a backup taken while the hub
-// ran holds, and returns its path.
+// backup represents a database copied for restore on the current hub schema.
 func backup(t *testing.T, active bool) string {
+	t.Helper()
+	path := unmarkedBackup(t, active)
+	markBackup(t, path)
+	return path
+}
+
+func unmarkedBackup(t *testing.T, active bool) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "backup.db")
 	s, err := store.Open(path, nil)
@@ -40,6 +46,25 @@ func backup(t *testing.T, active bool) string {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+// Synthetic pre-notes scenarios retain the schema 54 shape. The compat fixture
+// separately opens a database written by the actual previous hub.
+func preNotesBackup(t *testing.T, active bool) string {
+	t.Helper()
+	path := unmarkedBackup(t, active)
+	execBackup(t, path, `DROP TRIGGER note_repository_insert;
+DROP TRIGGER note_account_insert;
+DROP TABLE NoteRevision;
+DROP TABLE ScopedNote;
+DROP TABLE RepositoryNoteScope;
+DROP TABLE AccountNoteScope;
+DROP TABLE NoteDeletion;
+DROP TABLE NotePolicy;
+DROP TABLE NoteStream;
+DELETE FROM FeatureEpoch WHERE feature='notes';
+PRAGMA user_version=54;`)
 	return path
 }
 
@@ -62,9 +87,11 @@ func TestARestoredHubPassesEveryCheck(t *testing.T) {
 		name := map[bool]string{true: "with a live session", false: "with none"}[tc.active] + map[bool]string{true: ", marked", false: ", unmarked"}[tc.marked]
 		active := tc.active
 		t.Run(name, func(t *testing.T) {
-			src := backup(t, active)
+			var src string
 			if tc.marked {
-				markBackup(t, src)
+				src = backup(t, active)
+			} else {
+				src = preNotesBackup(t, active)
 			}
 			before, _ := os.ReadFile(src)
 			var out bytes.Buffer
@@ -102,7 +129,6 @@ func TestRestoreCheckOpensTheNamedScratchCopy(t *testing.T) {
 		name += "?restored"
 	}
 	src := backup(t, true)
-	markBackup(t, src)
 	var out bytes.Buffer
 	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), name), Options{}, &out); err != nil {
 		t.Fatalf("%v\n%s", err, &out)
@@ -193,7 +219,7 @@ func TestTheRestoreCheckFailsIfEndingOrRetryingTheTerminalGenerationGoesWrong(t 
 	}
 }
 
-// restore-check can be run on the scratch copy that an earlier restore-check left. That copy holds
+// restore-check can be run on a newly marked copy that an earlier restore-check left. That copy holds
 // the earlier check's own session, recovering after the next start, so the monitor check needs a
 // session new to the copy: with a fixed one, the hub refused the registration, and the check
 // failed as though the monitor had not been reset.
@@ -203,6 +229,7 @@ func TestARestoreCheckChecksTheCopyAnEarlierCheckLeft(t *testing.T) {
 	if err := Run(context.Background(), backup(t, false), first, Options{}, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
+	markBackup(t, filepath.Join(first, "hub.db"))
 	for range 2 {
 		out.Reset()
 		if err := Run(context.Background(), filepath.Join(first, "hub.db"), filepath.Join(t.TempDir(), "again"), Options{}, &out); err != nil || !strings.Contains(out.String(), "ok   a monitor whose cursor is ahead of the restored history gets a reset") {

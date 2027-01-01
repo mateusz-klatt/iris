@@ -12,12 +12,18 @@ import (
 	"modernc.org/sqlite/vfs"
 )
 
-const scopedNotesSchema = 55 // ADR 057
+const (
+	firstScopedNotesSchema = 55 // ADR 057
+	lastKnownRestoreSchema = 55
+)
+
+type noteScope struct{ kind, id string }
 
 type backupRestoreState struct {
-	stream                                 string
-	marked, scoped                         bool
-	notes, repositoryScopes, accountScopes int
+	stream                                            string
+	marked, scoped                                    bool
+	notes, revisions, repositoryScopes, accountScopes int
+	generations                                       map[noteScope]string
 }
 
 // backupSnapshot exposes the bytes prepare will copy, without opening the source through
@@ -67,10 +73,10 @@ func readRestoreMetadata(ctx context.Context, db *sql.DB) (backupRestoreState, e
 	if err != nil {
 		return state, fmt.Errorf("inspect schema: %w", err)
 	}
-	if version < 1 || version > scopedNotesSchema {
+	if version < 1 || version > lastKnownRestoreSchema {
 		return state, fmt.Errorf("unrecognized backup schema %d", version)
 	}
-	state.scoped = version == scopedNotesSchema
+	state.scoped = version >= firstScopedNotesSchema
 	if (!state.scoped && noteTables != 0) || (state.scoped && noteTables != 7) {
 		return state, errors.New("scoped-note schema metadata does not match the backup version")
 	}
@@ -96,20 +102,40 @@ func readRestoreMetadata(ctx context.Context, db *sql.DB) (backupRestoreState, e
 		return state, nil
 	}
 	if !state.marked {
-		return state, errors.New("a backup on a scoped-note schema requires a restore marker; mark the copy you intend to restore first")
+		return state, fmt.Errorf("this backup can hold notes (schema %d) and has no restore marker. Run `iris admin mark-restored` on the copy first", version)
 	}
 	var boundStream string
 	var policies int
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT stream_id FROM NoteStream WHERE id=1),
- (SELECT COUNT(*) FROM NotePolicy WHERE id=1), (SELECT COUNT(*) FROM ScopedNote),
+ (SELECT COUNT(*) FROM NotePolicy WHERE id=1), (SELECT COUNT(*) FROM ScopedNote), (SELECT COUNT(*) FROM NoteRevision),
  (SELECT COUNT(*) FROM RepositoryNoteScope), (SELECT COUNT(*) FROM AccountNoteScope)`).Scan(
-		&boundStream, &policies, &state.notes, &state.repositoryScopes, &state.accountScopes); err != nil {
+		&boundStream, &policies, &state.notes, &state.revisions, &state.repositoryScopes, &state.accountScopes); err != nil {
 		return state, fmt.Errorf("read scoped-note restore metadata: %w", err)
 	}
 	if boundStream == "" || policies != 1 || state.stream == "" {
 		return state, errors.New("incomplete scoped-note restore metadata")
 	}
-	return state, nil
+	state.generations, err = readScopeGenerations(ctx, db)
+	return state, err
+}
+
+func readScopeGenerations(ctx context.Context, db *sql.DB) (map[noteScope]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT 'repository',repository_id,generation FROM RepositoryNoteScope
+ UNION ALL SELECT 'account',account_id,generation FROM AccountNoteScope`)
+	if err != nil {
+		return nil, fmt.Errorf("read note scope generations: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	generations := make(map[noteScope]string)
+	for rows.Next() {
+		var scope noteScope
+		var generation string
+		if err := rows.Scan(&scope.kind, &scope.id, &generation); err != nil {
+			return nil, fmt.Errorf("read a note scope generation: %w", err)
+		}
+		generations[scope] = generation
+	}
+	return generations, rows.Err()
 }
 
 // checkRestoredNotes runs before the throwaway server can receive requests. An older
@@ -118,19 +144,29 @@ func checkRestoredNotes(ctx context.Context, path string, expected backupRestore
 	db, _ := sql.Open("sqlite", sqlitefile.URI(path)+"?mode=ro&_pragma=query_only(ON)")
 	defer func() { _ = db.Close() }()
 	var pending, bound, unprotected bool
-	var notes, repositoryScopes, accountScopes int
+	var notes, revisions, repositoryScopes, accountScopes int
 	err := db.QueryRowContext(ctx, `SELECT recovery_pending,
  EXISTS(SELECT 1 FROM NoteStream n JOIN Meta m ON n.id=m.id AND n.stream_id=m.stream_id WHERE n.id=1),
  EXISTS(SELECT 1 FROM RepositoryNoteScope WHERE isolated<>1 OR mcp_read<>0 OR mcp_update<>0)
  OR EXISTS(SELECT 1 FROM AccountNoteScope WHERE isolated<>1),
- (SELECT COUNT(*) FROM ScopedNote), (SELECT COUNT(*) FROM RepositoryNoteScope),
+ (SELECT COUNT(*) FROM ScopedNote), (SELECT COUNT(*) FROM NoteRevision), (SELECT COUNT(*) FROM RepositoryNoteScope),
  (SELECT COUNT(*) FROM AccountNoteScope) FROM NotePolicy WHERE id=1`).Scan(
-		&pending, &bound, &unprotected, &notes, &repositoryScopes, &accountScopes)
+		&pending, &bound, &unprotected, &notes, &revisions, &repositoryScopes, &accountScopes)
 	if err != nil {
 		return fmt.Errorf("verify notes in the restored copy: %w", err)
 	}
-	if !pending || !bound || unprotected || notes != expected.notes || repositoryScopes != expected.repositoryScopes || accountScopes != expected.accountScopes {
+	if !pending || !bound || unprotected || notes != expected.notes || revisions != expected.revisions ||
+		repositoryScopes != expected.repositoryScopes || accountScopes != expected.accountScopes {
 		return errors.New("the restored copy did not preserve the notes and isolate their scopes")
+	}
+	generations, err := readScopeGenerations(ctx, db)
+	if err != nil {
+		return err
+	}
+	for scope, previous := range expected.generations {
+		if current, ok := generations[scope]; !ok || current == previous {
+			return errors.New("the restored copy did not renew every scoped-note creation generation")
+		}
 	}
 	return nil
 }

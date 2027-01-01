@@ -27,7 +27,12 @@ func TestTheRestoreCheckReportsCopiedConnectorGrants(t *testing.T) {
 		{"unreadable", false, false, "not json", "warn a production startup keeps 1 live connector grant(s)", "FAIL count the copy's connector grants", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := backup(t, false)
+			var src string
+			if tc.marked {
+				src = backup(t, false)
+			} else {
+				src = preNotesBackup(t, false)
+			}
 			const token, resource = "synthetic-connector-access", "https://hub.example/mcp"
 			digest := sha256.Sum256([]byte(token))
 			// The second grant has no live credential left, so nothing counts it.
@@ -37,9 +42,6 @@ INSERT INTO ConnectorClient(id,name,secret_digest,auth_method,redirect_uris,crea
 INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms,access_digest,access_scopes,access_expires_ms)
  VALUES('cg_1','cc_1','ca_person','iris.read','%s',1,X'%x','iris.read',9e15),
  ('cg_2','cc_1','ca_person','iris.read','%s',1,NULL,'',NULL)`, tc.uris, resource, digest, resource))
-			if tc.marked {
-				markBackup(t, src)
-			}
 			var out bytes.Buffer
 			err := Run(context.Background(), src, filepath.Join(t.TempDir(), "scratch"), Options{RequireHostTokens: tc.enforced}, &out)
 			if (err != nil) != tc.fails {
@@ -65,7 +67,7 @@ INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms,ac
 }
 
 func TestRestoreCheckFlagsUnreadableProductionConnectorGrants(t *testing.T) {
-	src := backup(t, false)
+	src := preNotesBackup(t, false)
 	execBackup(t, src, "ALTER TABLE ConnectorGrant RENAME COLUMN access_expires_ms TO unavailable")
 	var out bytes.Buffer
 	err := Run(t.Context(), src, filepath.Join(t.TempDir(), "scratch"), Options{}, &out)
