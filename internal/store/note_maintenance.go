@@ -75,9 +75,11 @@ func (t *transaction) compactNextNote(w noteWindow, countPending bool) (bool, er
 	return err == nil, err
 }
 
-// Empty retirements remain pending for the repository or account lifecycle
-// finalizer. Purges must also be selected when already empty so they reopen.
-// Isolation cannot stop a drain that was committed before a restore.
+// A repository retirement normally ends with the transaction deleting its
+// last handoff. If an older hub used the repository in between, an empty
+// retirement may remain for explicit forget. Selecting it again could block
+// other drains. An empty purge still needs to reopen, and isolation cannot
+// stop a drain that was committed before a restore.
 const nextNoteDrainSQL = `SELECT repository_id,0,pending FROM RepositoryNoteScope s
  WHERE pending<>'' AND (pending='purge' OR EXISTS(SELECT 1 FROM ScopedNote WHERE repository_id=s.repository_id))
  UNION ALL
@@ -118,6 +120,8 @@ func (t *transaction) drainNextNote() (bool, error) {
 		_, err = t.execQuiet(`UPDATE `+table+` SET pending='',generation=? WHERE `+ownerColumn+`=? AND pending='purge'
  AND NOT EXISTS(SELECT 1 FROM ScopedNote WHERE `+ownerColumn+`=?)`,
 			id(""), drain.owner.id, drain.owner.id)
+	} else if !drain.owner.preferences {
+		err = t.finishNoteRetirement(drain.owner.id)
 	}
 	return err == nil, err
 }

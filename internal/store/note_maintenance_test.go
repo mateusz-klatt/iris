@@ -248,6 +248,54 @@ func TestNoteRetirementMaintenanceLeavesEmptyParentPending(t *testing.T) {
 	}
 }
 
+func TestNoteRepositoryRetirementCompletesAtomicallyAfterRestart(t *testing.T) {
+	s, clock, file := testStore(t)
+	repo, _ := lostProject(t, s, clock, "retiring")
+	owner := noteOwner{id: repo}
+	first := addMaintenanceHistory(t, s, owner, "first", 10, 20)
+	last := addMaintenanceHistory(t, s, owner, "last", 30, 40)
+	clock.advance(finishedHorizon)
+	ended := clock.Now().UnixMilli()
+	if got := sweep(t, s); got["repositories"] != 1 {
+		t.Fatalf("sweep did not start repository retirement: %v", got)
+	}
+	if changed, err := drainMaintenanceNote(t, s); !changed || err != nil {
+		t.Fatalf("first drain: changed=%t err=%v", changed, err)
+	}
+	if rowCount(t, s, `SELECT count(*) FROM ScopedNote WHERE id=?`, first.id) != 0 ||
+		rowCount(t, s, `SELECT count(*) FROM Repository WHERE id=?`, repo) != 1 {
+		t.Fatal("first drain did not keep the parent and remove only the first handoff")
+	}
+
+	s = restart(t, s, file, clock)
+	execAll(t, s, `CREATE TRIGGER note_test_block_retirement BEFORE DELETE ON Repository
+ BEGIN SELECT RAISE(ABORT,'test retirement failure'); END`)
+	if changed, err := drainMaintenanceNote(t, s); changed || err == nil {
+		t.Fatalf("failed finalization: changed=%t err=%v", changed, err)
+	}
+	if _, _, _, revisions := maintenanceState(t, s, last.id); revisions != 2 {
+		t.Fatalf("failed finalization lost handoff revisions: %d", revisions)
+	}
+	if rowCount(t, s, `SELECT count(*) FROM RepositoryNoteScope WHERE repository_id=? AND pending='retire'`, repo) != 1 {
+		t.Fatal("failed finalization changed the pending scope")
+	}
+
+	execAll(t, s, `DROP TRIGGER note_test_block_retirement`)
+	if changed, err := drainMaintenanceNote(t, s); !changed || err != nil {
+		t.Fatalf("retried finalization: changed=%t err=%v", changed, err)
+	}
+	if rowCount(t, s, `SELECT (SELECT count(*) FROM Repository WHERE id=?1)+
+ (SELECT count(*) FROM RepositoryNoteScope WHERE repository_id=?1)+
+ (SELECT count(*) FROM ScopedNote WHERE repository_id=?1)+
+ (SELECT count(*) FROM NoteRevision WHERE note_id IN (?2,?3))`, repo, first.id, last.id) != 0 {
+		t.Fatal("retirement left the repository or its handoffs behind")
+	}
+	if rowCount(t, s, `SELECT count(*) FROM NoteDeletion WHERE note_id IN (?,?) AND actor_id='system' AND deleted_ms=? AND action='retire'`,
+		first.id, last.id, ended) != 2 {
+		t.Fatal("the resumed drain changed the retirement audit")
+	}
+}
+
 func TestNotePurgeCompletionFailureRollsBackFinalDrain(t *testing.T) {
 	s, _ := mutationFixture(t)
 	repo := noteOwner{id: "r"}
