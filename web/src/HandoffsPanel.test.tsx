@@ -88,6 +88,7 @@ describe("the list of handoffs", () => {
       named("person", { state: "withdrawn", bytes: undefined, version: { ...version, sequence: 3, author: { kind: "person", account_id: "ca_1" } }, untrusted_data: { task: "", author_name: "Anna" } }),
       named("assistant", { version: { ...version, author: { kind: "assistant", account_id: "ca_1" } }, untrusted_data: { task: "", author_name: "Anna", connector: "ChatGPT" } }),
       named("none", { state: "no_fact", bytes: undefined, version: undefined }),
+      named("unnamed", { version: { ...version, author: { kind: "person", account_id: "ca_2" } }, untrusted_data: { task: "", author_name: "" } }),
     ] });
     open();
     expect(said(list())).toHaveTextContent("Loading handoffs…");
@@ -99,6 +100,8 @@ describe("the list of handoffs", () => {
     expect(parts(rows[1]!)).toEqual(["Withdrawn", "Person · Anna", "Version 3"]);
     expect(parts(rows[2]!)).toEqual(["Applies now", "Assistant · Anna · ChatGPT", "Version 7", "Bytes: 812"]);
     expect(parts(rows[3]!)).toEqual(["Nothing applies now"]);
+    // An author whose name the hub doesn't know is shown by kind alone, without a separator.
+    expect(parts(rows[4]!)).toEqual(["Applies now", "Person", "Version 7", "Bytes: 812"]);
     const time = rows[0]!.querySelector("time")!;
     expect(time).toHaveTextContent(formatWhenShort(version.recorded_at, "en").replace(/\s/g, " "));
     expect(time).toHaveAttribute("datetime", version.recorded_at);

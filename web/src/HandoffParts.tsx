@@ -60,10 +60,12 @@ export function When({ at }: { at: string }) {
   return <time dateTime={at}>{formatWhen(at, i18n.language)}</time>;
 }
 
+/** The kind of the author, then the names that the hub knows. It may know none, as of a person who has set no name. */
 export function Author({ version, untrusted }: { version: NoteVersion; untrusted: NoteUntrusted }) {
   const { t } = useTranslation();
   return <>
-    {t(authorKeys[version.author.kind])} · <bdi>{untrusted.author_name}</bdi>
+    {t(authorKeys[version.author.kind])}
+    {untrusted.author_name ? <> · <bdi>{untrusted.author_name}</bdi></> : null}
     {untrusted.connector ? <> · <bdi>{untrusted.connector}</bdi></> : null}
   </>;
 }
