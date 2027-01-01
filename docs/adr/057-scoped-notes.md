@@ -258,9 +258,13 @@ Allow 1–30 days and 1–100 recent revisions. Reject other values. On a lower 
 persist the new policy and a pending cleanup generation together. From that commit onward
 reads enforce the stricter formula, including on untouched notes. Transactions creating
 or changing notes also persist their new floor. The sweep records the tighter floor on
-the remaining notes in small batches. Refuse another count change until that sweep has
-completed durably. A later increase cannot revive a discarded interval. Raising age
-leaves the persisted cutoff in place until the new window catches up.
+the remaining notes in small batches and leaves isolated scopes alone. Refuse another
+count change until that sweep has completed durably for every scope that is not
+isolated. Keep each lower limit durably with the generation that set it. A note that
+has not recorded a generation is bound by the lowest limit set since then, and its
+scope opens only after that floor is recorded on the note. A later increase cannot
+revive a discarded interval, also not in a scope that was isolated in between.
+Raising age leaves the persisted cutoff in place until the new window catches up.
 
 This works because every finite interval recorded by F has ended by F. Every open interval
 recorded by F has already started. The winner among older versions is therefore constant for
@@ -315,12 +319,11 @@ empty row stays until the owner forgets it. Explicit forget ends a repository in
 same way, also an isolated scope or one with a pending purge, and keeps audit entries
 that exist.
 
-Defer new
-automatic retirement of an isolated scope that holds a note until recovery reconciles
-it. An empty isolated scope does not hold back retirement. Check eligibility and
-emptiness together in the transaction that sets retirement pending. Otherwise a restore
-would stop [ADR 006](006-retention-and-restore.md) retention on every hub, including
-one that never enabled notes. Nothing reopens and no ID is reused. Resume any
+Defer new automatic retirement of an isolated scope that holds a note until recovery
+reconciles it. An empty isolated scope does not hold back retirement. Check eligibility
+and emptiness together in the transaction that sets retirement pending. Otherwise a
+restore would stop [ADR 006](006-retention-and-restore.md) retention on every hub,
+including one that never enabled notes. Nothing reopens and no ID is reused. Resume any
 pending retirement or purge recorded in the restored copy.
 
 Avoid a cascade across every retiring repository in one sweep. Include these operations
@@ -421,8 +424,11 @@ Isolation survives restarts and feature toggles. It blocks ordinary reads, edits
 discovery in the console and both MCP endpoints. Suspend advancement of the note day
 and age cutoff until the verified live policy, clock and durable cutoff are installed.
 Keep compaction and count cleanup paused for every isolated scope until its effective
-floors are reconciled. A count sweep can progress on accessible scopes and reaches
-durable completion after each remaining scope is reconciled or purged.
+floors are reconciled. A count sweep progresses on accessible scopes and completes
+without the isolated ones, so an isolated scope never blocks a later change of the
+limit. The transaction that clears an isolation first records, on the unchanged
+versions of each note, the floor of the lowest limit set since the note last recorded
+one. It does so also when the limit was raised again in between.
 The restored policy could otherwise expire history at midnight even before compaction.
 Before reopening, the operator must verify current access independently of the restored
 grants and reapply deletions through the last committed write, including a deletion
@@ -472,13 +478,15 @@ Version 2.1 is narrower than the rules above allow.
   achieve that, because a read returns the newest version at or below its time.
   Absence alone proves nothing. Notes in a pending purge or retirement count as
   deleted. Until all of this holds, the scope stays isolated with its rows.
-- **Without evidence,** install explicitly reviewed limits. New and empty scopes
-  work again. A populated scope stays isolated. Emptying it is an explicit choice of
-  the operator for one named scope, never a default and never for all scopes at
-  once. An empty scope cannot end the global pause by itself.
+- **Without evidence,** install explicitly reviewed limits. This ends a pending
+  recovery once, including a count sweep that the copy brought along. A later review
+  cannot replace the live policy. New and empty scopes work again. A populated scope
+  stays isolated. Emptying it is an explicit choice of the operator for one named
+  scope, never a default and never for all scopes at once. An empty scope cannot end
+  the global pause by itself.
 - **Opening.** `reopen` requires an empty scope, or a proven one with nothing left to
-  remove or raise. The database keeps no receipt. A flag acknowledges the access
-  review and cannot prove it. Sharing stays off.
+  remove or raise. A flag acknowledges the access review and cannot prove it. Sharing
+  stays off.
 - **What it cannot do.** A deletion whose record has expired cannot be proved. The
   lock cannot see a hub that opened the target through a hard link or another mount.
 
@@ -555,7 +563,10 @@ durable floor applies. Repeat after maintenance commits and a read reports expir
 Reopen with the same clock rollback and verify that the expired interval stays unavailable.
 
 Lower and raise limits around repeat sweeps. Restart midway and update at the durable
-head after pruning. Disable destination sharing on merge even when the source has
+head after pruning. Lower the limit and raise it again while a scope is isolated,
+restart during the sweep, and open the scope. Verify that the sweep completed without
+it and that no version is readable that the lowest limit had cut off.
+Disable destination sharing on merge even when the source has
 no notes. Fail the restore transaction once and retry. Restart and toggle the feature
 while isolated. Test missing evidence, recreated names, changes in access, a pre-restore
 update with the same head and a purged scope. Verify text remains hidden until clearance
