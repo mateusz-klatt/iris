@@ -16,6 +16,26 @@ CREATE TABLE IF NOT EXISTS NotePolicy (
  recovery_pending INTEGER NOT NULL DEFAULT 0 CHECK(recovery_pending IN (0,1))
 ) STRICT;
 
+-- A count sweep can finish while restored notes are still isolated. For
+-- each possible tightening keep only its latest generation. It applies to
+-- exactly the notes that have not yet persisted a floor at that generation
+-- or later, even after the operator raises the limit again.
+CREATE TABLE IF NOT EXISTS NoteCountLimit (
+ recent_limit INTEGER PRIMARY KEY CHECK(recent_limit BETWEEN 1 AND 99),
+ count_generation INTEGER NOT NULL CHECK(count_generation>0)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS note_count_monotone
+ BEFORE UPDATE OF recent_limit,count_generation ON NotePolicy
+ WHEN NEW.count_generation<OLD.count_generation OR
+      (NEW.recent_limit<OLD.recent_limit AND NEW.count_generation=OLD.count_generation) BEGIN
+ SELECT RAISE(ABORT,'invalid note count generation');
+END;
+CREATE TRIGGER IF NOT EXISTS note_count_tighten
+ AFTER UPDATE OF recent_limit ON NotePolicy WHEN NEW.recent_limit<OLD.recent_limit BEGIN
+ INSERT INTO NoteCountLimit(recent_limit,count_generation) VALUES(NEW.recent_limit,NEW.count_generation)
+ ON CONFLICT(recent_limit) DO UPDATE SET count_generation=excluded.count_generation;
+END;
+
 -- An intervening hub can merge repositories without changing the stream.
 -- Initialize once, including on an offline upgrade without a hub start.
 INSERT OR REPLACE INTO FeatureEpoch(feature,boot_epoch)

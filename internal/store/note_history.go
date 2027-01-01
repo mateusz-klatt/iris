@@ -55,8 +55,14 @@ func expiredNoteHistory(floor int64) error {
 // A policy tightening applies before the physical sweep reaches this note.
 // Read all retained metadata, since even a very old row may win at the floor.
 func (t *transaction) noteHistory(head noteHead, window noteWindow) (noteHistory, error) {
-	rows, err := t.rows(`SELECT sequence,recorded_ms,valid_from_ms,valid_until_ms
- FROM NoteRevision WHERE note_id=? ORDER BY sequence DESC`, head.id)
+	// A sweep can skip an isolated note. The uncorrelated subquery finds
+	// the tightest limit since its last compaction once for this note.
+	// Apply it only to the existing rows. A new edit uses the live limit.
+	limit := window.limit
+	rows, err := t.rows(`SELECT sequence,recorded_ms,valid_from_ms,valid_until_ms,
+ (SELECT COALESCE(MIN(recent_limit),?2) FROM NoteCountLimit
+  WHERE count_generation>(SELECT count_generation FROM ScopedNote WHERE id=?1))
+ FROM NoteRevision WHERE note_id=?1 ORDER BY sequence DESC`, head.id, window.limit)
 	if err != nil {
 		return noteHistory{}, err
 	}
@@ -64,13 +70,13 @@ func (t *transaction) noteHistory(head noteHead, window noteWindow) (noteHistory
 	var revisions []notehistory.Revision
 	for rows.Next() {
 		var r notehistory.Revision
-		rows.Scan(&r.Sequence, &r.RecordedMS, &r.ValidFromMS, &r.ValidUntilMS)
+		rows.Scan(&r.Sequence, &r.RecordedMS, &r.ValidFromMS, &r.ValidUntilMS, &limit)
 		revisions = append(revisions, r)
 	}
 	if err := rows.Err(); err != nil {
 		return noteHistory{}, err
 	}
-	head.floorMS = notehistory.Floor(revisions, head.floorMS, window.cutoffMS, window.limit)
+	head.floorMS = notehistory.Floor(revisions, head.floorMS, window.cutoffMS, min(limit, window.limit))
 	now := notehistory.EffectiveNow(window.observedMS, head.floorMS, head.recordedMS)
 	return noteHistory{head, window, now, revisions}, nil
 }
