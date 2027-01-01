@@ -266,18 +266,22 @@ func (m *noteModel) history(tx *transaction, n *modelNote) (noteHistory, error) 
 	return tx.noteHistory(head, m.w)
 }
 
-// write runs one change. One in six first fails at one of its statements. Neither that nor a refusal may
-// leave anything in any row.
+// write runs one change. One in six first fails at one of its statements, and must say so. Neither that
+// nor a refusal may leave anything in any row.
 func (m *noteModel) write(f func(*transaction) error) error {
 	if m.rnd.IntN(6) == 0 {
 		before := tableState(m.T, m.s, noteModelTables)
 		m.fault.at, m.fault.count = 1+m.rnd.IntN(19), 0 // no change here has more
 		err := m.s.transact(m.Context(), "test_write", f)
+		failed := m.fault.count >= m.fault.at
 		m.fault.at = 0
+		if failed != errors.Is(err, errStorageFault) {
+			m.Fatalf("a change hid a storage fault: %v", err)
+		}
 		if err != nil && tableState(m.T, m.s, noteModelTables) != before {
 			m.Fatalf("a change that failed left something behind: %v", err)
 		}
-		if !errors.Is(err, errStorageFault) {
+		if !failed {
 			return err
 		}
 		m.seen["storage fault"]++
@@ -513,14 +517,14 @@ func (m *noteModel) compareRows(n *modelNote, row modelRow, stored []modelVersio
 		m.Fatalf("%s of %s is not due but keeps too much: %+v", n.name, n.owner.id, kept)
 	}
 	head := n.head()
-	for situation, now := range map[string]bool{
+	for situation, reached := range map[string]bool{
 		"clock behind the note":   m.w.observedMS < head.recorded,
 		"clock behind the cutoff": m.w.observedMS < m.w.cutoffMS,
 		"head pruned":             kept[len(kept)-1] != head,
 		"several versions at the bound": 1 < len(slices.DeleteFunc(slices.Clone(n.versions),
 			func(v modelVersion) bool { return v.recorded != n.bound })),
 	} {
-		if now {
+		if reached {
 			m.seen[situation]++
 		}
 	}
