@@ -23,14 +23,7 @@ func withStoppedNotes(ctx context.Context, filename string, apply bool, fn func(
 }
 
 func withStoppedNotesDriver(ctx context.Context, filename string, apply bool, driverName string, fn func(*transaction, stoppedNoteTarget) error) error {
-	info, err := os.Stat(filename)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("note recovery requires an existing regular database file")
-	}
-	path, err := resolveDatabasePath(filename, filepath.Abs, filepath.EvalSymlinks)
+	path, err := stoppedNoteDatabasePath(filename, filepath.Abs, filepath.EvalSymlinks)
 	if err != nil {
 		return err
 	}
@@ -69,6 +62,35 @@ func withStoppedNotesDriver(ctx context.Context, filename string, apply bool, dr
 	}
 	defer func() { _ = db.Close() }()
 	return stoppedNoteTransaction(ctx, db, path, true, fn)
+}
+
+// Match the hub's canonical lock path for an existing database while checking
+// that lexical normalization did not switch targets. In particular, cleaning
+// a path that crosses a directory symlink before ".." can name another file.
+func stoppedNoteDatabasePath(filename string, absolute, evalLinks func(string) (string, error)) (string, error) {
+	original, err := os.Stat(filename)
+	if err != nil {
+		return "", err
+	}
+	if !original.Mode().IsRegular() {
+		return "", errors.New("note recovery requires an existing regular database file")
+	}
+	abs, err := absolute(filename)
+	if err != nil {
+		return "", err
+	}
+	path, err := evalLinks(abs)
+	if err != nil {
+		return "", err
+	}
+	canonical, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !canonical.Mode().IsRegular() || !os.SameFile(original, canonical) {
+		return "", errors.New("note recovery path resolves to a different database file")
+	}
+	return path, nil
 }
 
 func stoppedNoteTransaction(ctx context.Context, db *sql.DB, path string, apply bool, fn func(*transaction, stoppedNoteTarget) error) error {
