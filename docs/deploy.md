@@ -1132,7 +1132,7 @@ scope from existing grants immediately without revoking `iris.read`. Because mig
 `ConsoleAction.actor_connector`, rolling back across this upgrade requires restoring the
 pre-upgrade database backup.
 `--connector-handoffs` and `--connector-handoff-updates` let an assistant read and record handoffs. They need
-`--connectors`, and handoffs themselves need `--notes` ([Notes](#notes)).
+both `--connectors` and `--notes` ([Notes](#notes)).
 `--connector-self-register`, which needs `--connectors`, lets every person who can sign in add up to
 ten assistants of their own on the console's Account page, with any HTTPS callback
 ([connectors.md](connectors.md#in-the-console), [ADR 050](adr/050-self-service-connector-clients.md)).
@@ -1182,7 +1182,7 @@ backups](#backups-with-notes).
 | `--notes` | off | Turns notes on |
 | `--notes-days` | the stored value, 30 at first | How many whole UTC days of history a read can go back, 1 to 30. Needs `--notes` |
 | `--notes-versions` | the stored value, 100 at first | How many recent versions of each note count, 1 to 100. Needs `--notes` |
-| `--connector-handoffs` | off | Lets an assistant list and read handoffs for a person who agrees |
+| `--connector-handoffs` | off | Lets an assistant list and read handoffs for a person who agrees. Needs `--connectors` and `--notes` |
 | `--connector-handoff-updates` | off | Lets it record handoffs too. Needs `--connector-handoffs` |
 
 - **`--notes` opens the handoffs of every repository at once,** except where a restore has closed them. All its
@@ -1193,6 +1193,8 @@ backups](#backups-with-notes).
   applying. In the console an operator can still purge all handoffs of a repository. Deleting a single one takes its
   ID and [the console's API](api.md#handoffs-and-preferences), because nothing lists it any more. Over that API
   people can also delete and purge their own preferences.
+- **Take the other four switches away together with `--notes`.** With any of them and without `--notes` the hub
+  doesn't start, and then there is no mail and no claim either.
 - **The hub stores both limits.** A start without one of these switches keeps the value of the last one.
 - **A stricter limit applies at once, and a looser one brings nothing back.** After you lower
   `--notes-versions`, the hub first removes the old versions from every note that isn't closed, and keeps the new
