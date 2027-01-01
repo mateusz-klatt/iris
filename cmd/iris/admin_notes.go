@@ -41,6 +41,10 @@ pending retirements: %d
 		return err
 	case len(args) > 0 && args[0] == "confirm-day":
 		return confirmNotesDayCommand(ctx, client, args[1:], stdout)
+	case len(args) > 1 && args[0] == "reconcile":
+		return reconcileStoppedNotesCommand(ctx, args[1], args[2:], stdout)
+	case len(args) > 1 && args[0] == "reopen":
+		return reopenStoppedNotesCommand(ctx, args[1], args[2:], stdout)
 	default:
 		return errors.New(adminUsage)
 	}
