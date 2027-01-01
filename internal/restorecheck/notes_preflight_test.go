@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/store"
+	"modernc.org/sqlite/vfs"
 )
 
 func populatedNoteBackup(t *testing.T) string {
@@ -20,6 +21,8 @@ func populatedNoteBackup(t *testing.T) string {
 INSERT INTO ConsoleAccount(id,username,login_key,password_hash,role,disabled,created_ms)
  VALUES('ca_fixture','fixture','fixture','unused','member',0,1);
 UPDATE RepositoryNoteScope SET generation='backed-up-generation' WHERE repository_id='rp_fixture_active';
+UPDATE NotePolicy SET recent_limit=2,count_generation=1;
+UPDATE NotePolicy SET recent_limit=100;
 INSERT INTO ScopedNote(id,repository_id,account_id,kind,name,head_sequence,last_recorded_ms,floor_ms)
  VALUES('note_fixture_active','rp_fixture_active',NULL,'handoff','private-project-stage',1,1,1),
  ('note_fixture_withdrawn','rp_fixture_withdrawn',NULL,'handoff','private-withdrawn',2,2,1),
@@ -39,7 +42,14 @@ func TestRestoreCheckRefusesAmbiguousMetadataBeforeCreatingScratch(t *testing.T)
 		{"empty notes schema without a marker", "", "Run `iris admin mark-restored`"},
 		{"notes schema with wrong version", "PRAGMA user_version=54", "scoped-note schema metadata does not match"},
 		{"notes schema below expected shape", "DROP TABLE NoteRevision", "scoped-note schema metadata does not match"},
+		{"notes schema without the count limits", "DROP TABLE NoteCountLimit", "scoped-note schema metadata does not match"},
+		{"notes schema without the lowest generation", "DROP TRIGGER note_count_monotone", "scoped-note schema metadata does not match"},
+		{"notes schema that records no lower limit", "DROP TRIGGER note_count_tighten", "scoped-note schema metadata does not match"},
+		{"notes schema with the trigger on another table", `DROP TRIGGER note_count_tighten;
+CREATE TRIGGER note_count_tighten AFTER UPDATE ON RepositoryNoteScope BEGIN SELECT 1; END`, "scoped-note schema metadata does not match"},
+		{"older schema with the count limits only", toPreNotes + "CREATE TABLE NoteCountLimit(recent_limit INTEGER PRIMARY KEY,count_generation INTEGER)", "scoped-note schema metadata does not match"},
 		{"unknown schema", "PRAGMA user_version=56", "unrecognized backup schema"},
+		{"unreadable schema", "PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql='broken' WHERE name='Meta'", "inspect schema"},
 		{"current hub without a stream", "DELETE FROM Meta", "read the backup stream"},
 		{"missing marker table", "DROP TABLE RestoreMarker", "missing restore marker table"},
 		{"unreadable marker", `DROP TABLE RestoreMarker; CREATE TABLE RestoreMarker(id INTEGER); INSERT INTO RestoreMarker VALUES(1)`, "read the restore marker"},
@@ -50,6 +60,10 @@ func TestRestoreCheckRefusesAmbiguousMetadataBeforeCreatingScratch(t *testing.T)
 		{"missing feature epoch table", "DROP TABLE FeatureEpoch; INSERT INTO RestoreMarker VALUES(1,1)", "read scoped-note restore metadata"},
 		{"unreadable notes epoch", "UPDATE FeatureEpoch SET boot_epoch='invalid' WHERE feature='notes'; INSERT INTO RestoreMarker VALUES(1,1)", "read scoped-note restore metadata"},
 		{"missing notes policy", "DELETE FROM NotePolicy; INSERT INTO RestoreMarker VALUES(1,1)", "incomplete scoped-note restore metadata"},
+		{"unreadable count limits", "DROP TABLE NoteCountLimit; CREATE TABLE NoteCountLimit(id INTEGER); INSERT INTO RestoreMarker VALUES(1,1)", "read scoped-note restore metadata"},
+		{"count limit newer than the policy", "INSERT INTO NoteCountLimit VALUES(2,1); INSERT INTO RestoreMarker VALUES(1,1)", "invalid note count limits"},
+		{"count limit that limits nothing", `DROP TABLE NoteCountLimit; CREATE TABLE NoteCountLimit(recent_limit INTEGER,count_generation INTEGER);
+UPDATE NotePolicy SET count_generation=1; INSERT INTO NoteCountLimit VALUES(NULL,1); INSERT INTO RestoreMarker VALUES(1,1)`, "invalid note count limits"},
 		{"unreadable scope generation", `DROP TABLE AccountNoteScope; CREATE TABLE AccountNoteScope(account_id TEXT); INSERT INTO RestoreMarker VALUES(1,1)`, "read note scope generations"},
 		{"null scope generation", `DROP TABLE AccountNoteScope; CREATE TABLE AccountNoteScope(account_id TEXT,generation TEXT); INSERT INTO AccountNoteScope VALUES('account',NULL); INSERT INTO RestoreMarker VALUES(1,1)`, "read a note scope generation"},
 	} {
@@ -78,6 +92,33 @@ func TestRestoreCheckRefusesAmbiguousMetadataBeforeCreatingScratch(t *testing.T)
 	}
 }
 
+func TestRestoreCheckStopsBeforeScratchWhenSQLiteCannotReadTheBackup(t *testing.T) {
+	real, failed := newSnapshotVFS, errors.New("no memory for the snapshot")
+	newSnapshotVFS = func(fs.FS) (string, *vfs.FS, error) { return "", nil, failed }
+	t.Cleanup(func() { newSnapshotVFS = real })
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	var out bytes.Buffer
+	if err := Run(t.Context(), backup(t, false), scratch, Options{}, &out); !errors.Is(err, failed) {
+		t.Fatalf("restore-check returned %v, want %v", err, failed)
+	}
+	if _, err := os.Stat(scratch); !errors.Is(err, fs.ErrNotExist) || out.Len() != 0 {
+		t.Fatalf("scratch exists or a rehearsal started: %v, %q", err, out.String())
+	}
+}
+
+// Something in the copy can undo what the hub's startup does. Then the notes would be open after a real
+// restore, and the check says so.
+func TestRestoreCheckFailsWhenStartupLeavesNotesOpen(t *testing.T) {
+	source := populatedNoteBackup(t)
+	execBackup(t, source, `CREATE TRIGGER reopen_fixture AFTER UPDATE OF isolated ON AccountNoteScope WHEN NEW.isolated=1
+ BEGIN UPDATE AccountNoteScope SET isolated=0 WHERE account_id=NEW.account_id; END`)
+	var out bytes.Buffer
+	err := Run(t.Context(), source, filepath.Join(t.TempDir(), "scratch"), Options{}, &out)
+	if err == nil || !strings.Contains(err.Error(), "did not preserve the notes and isolate their scopes") || strings.Contains(out.String(), "preserves the note records") {
+		t.Fatalf("open notes passed: %v\n%s", err, &out)
+	}
+}
+
 func TestRestoreCheckReportsTheRetentionSweepError(t *testing.T) {
 	source := populatedNoteBackup(t)
 	execBackup(t, source, `CREATE TRIGGER reject_fixture_sweep BEFORE DELETE ON Repository
@@ -99,7 +140,7 @@ func TestMarkedNotesBackupCopiesExactlyWhatPreflightRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state := copy.restore; !state.marked || !state.scoped || state.notes != 3 || state.repositoryScopes != 3 || state.accountScopes != 1 || state.stream == "" {
+	if state := copy.restore; !state.marked || !state.scoped || state.notes != 3 || state.repositoryScopes != 3 || state.accountScopes != 1 || state.countLimits != 1 || state.stream == "" {
 		t.Fatalf("unexpected restore preflight state: %+v", state)
 	}
 	if copied, err := os.ReadFile(copy.path); err != nil || !bytes.Equal(copied, before) {
@@ -177,6 +218,8 @@ func TestRestoreCheckVerifiesScopesAndNoteCountAfterStartup(t *testing.T) {
 		{"DELETE FROM RepositoryNoteScope WHERE repository_id='rp_fixture_expired'", "did not preserve the notes and isolate"},
 		{"DELETE FROM ScopedNote", "did not preserve the notes and isolate"},
 		{"DELETE FROM NoteRevision", "did not preserve the notes and isolate"},
+		{"DELETE FROM NoteCountLimit", "did not preserve the notes and isolate"},
+		{"DROP TABLE NoteCountLimit", "verify notes in the restored copy"},
 		{"ALTER TABLE AccountNoteScope RENAME COLUMN generation TO unavailable", "read note scope generations"},
 		{"UPDATE RepositoryNoteScope SET generation='backed-up-generation' WHERE repository_id='rp_fixture_active'", "did not renew every scoped-note creation generation"},
 	} {

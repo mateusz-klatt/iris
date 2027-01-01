@@ -362,21 +362,16 @@ func prepare(ctx context.Context, backup, scratch string) (preparedCopy, error) 
 	if len(entries) > 0 {
 		return preparedCopy{}, errors.New("the scratch directory is not empty")
 	}
-	if absErr != nil {
-		return preparedCopy{}, absErr
-	}
 	raw, err := os.ReadFile(resolved)
 	if err != nil {
 		return preparedCopy{}, err
-	}
-	if int64(len(raw)) != info.Size() {
-		return preparedCopy{}, errors.New("the backup size changed while being read")
 	}
 	restore, err := inspectRestoreBackup(ctx, raw, info)
 	if err != nil {
 		return preparedCopy{}, fmt.Errorf("read the backup's restore metadata: %w", err)
 	}
-	if err := os.MkdirAll(scratch, 0o700); err != nil {
+	// An Abs failure leaves scratch empty, which MkdirAll also refuses.
+	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
 		return preparedCopy{}, err
 	}
 	db := filepath.Join(scratch, "hub.db")
