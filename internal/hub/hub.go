@@ -582,12 +582,15 @@ func writeOAuthRefusal(w http.ResponseWriter, domain *store.Error) {
 // retryAfter is the number of seconds after which a refused caller may try again, or 0 if the refusal
 // doesn't say. temporarily_unavailable is the answer until the hub has recorded a new day (ADR 057).
 func retryAfter(domain *store.Error) int {
-	if domain.Code == "temporarily_unavailable" {
+	switch domain.Code {
+	case "temporarily_unavailable":
 		return 60
+	case "rate_limited":
+		details, _ := domain.Details.(map[string]any)
+		seconds, _ := details["retry_after_s"].(int)
+		return seconds
 	}
-	details, _ := domain.Details.(map[string]any)
-	seconds, _ := details["retry_after_s"].(int)
-	return seconds
+	return 0
 }
 
 // errorStatus is the HTTP status of a domain error code.

@@ -67,11 +67,30 @@ func TestNoteRefusalsHaveAStatusAndSayWhenToTryAgain(t *testing.T) {
 }
 
 // The hub's own limits set Retry-After before they refuse, and their refusal has no number in its details.
-func TestARefusalWithoutANumberKeepsTheRetryAfterOfItsCaller(t *testing.T) {
-	w := httptest.NewRecorder()
-	w.Header().Set("Retry-After", "7")
-	writeError(w, &store.Error{Code: "rate_limited", Message: "request rate exceeded"})
-	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "7" {
-		t.Fatalf("status %d and Retry-After %q, want 429 and 7", w.Code, w.Header().Get("Retry-After"))
+// In any other refusal retry_after_s is a detail like the rest and sets no header.
+func TestOnlyARateLimitTakesRetryAfterFromItsDetails(t *testing.T) {
+	for _, tc := range []struct {
+		name, code, details string
+		status              int
+		carried             any
+	}{
+		{"a limit without a number", "rate_limited", "{}", http.StatusTooManyRequests, nil},
+		{"another refusal with a number", "conflict", `{"retry_after_s":12}`, http.StatusConflict, map[string]any{"retry_after_s": 12}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, set := range []string{"", "7"} {
+				w := httptest.NewRecorder()
+				if set != "" {
+					w.Header().Set("Retry-After", set)
+				}
+				writeError(w, &store.Error{Code: tc.code, Message: "refused", Details: tc.carried})
+				if w.Code != tc.status || w.Header().Get("Retry-After") != set {
+					t.Errorf("status %d and Retry-After %q, want %d and %q", w.Code, w.Header().Get("Retry-After"), tc.status, set)
+				}
+				if want := `{"error":{"code":"` + tc.code + `","message":"refused","details":` + tc.details + "}}\n"; w.Body.String() != want {
+					t.Errorf("body %s, want %s", w.Body, want)
+				}
+			}
+		})
 	}
 }
