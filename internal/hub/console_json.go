@@ -15,15 +15,25 @@ import (
 // replaces malformed UTF-8 and unpaired surrogate escapes with U+FFFD before
 // password and username validation can see them. ServeHTTP bounds this body.
 func consoleDecode(w http.ResponseWriter, r *http.Request, out any) bool {
+	return strictDecode(w, r, out, "invalid console request")
+}
+
+// machineDecode is the same for a route of ADR 057. Its refusal repeats nothing of the request, which
+// may hold a note, because an error can end up in a log.
+func machineDecode(w http.ResponseWriter, r *http.Request, out any) bool {
+	return strictDecode(w, r, out, "this route takes a JSON object with its own fields only")
+}
+
+func strictDecode(w http.ResponseWriter, r *http.Request, out any, refusal string) bool {
 	raw, err := io.ReadAll(r.Body)
 	if err != nil || !validJSONUnicode(raw) {
-		writeError(w, &store.Error{Code: "bad_request", Message: "invalid console request"})
+		writeError(w, &store.Error{Code: "bad_request", Message: refusal})
 		return false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(out); err != nil {
-		writeError(w, &store.Error{Code: "bad_request", Message: "invalid console request"})
+		writeError(w, &store.Error{Code: "bad_request", Message: refusal})
 		return false
 	}
 	if decoder.Decode(new(any)) != io.EOF {

@@ -165,7 +165,7 @@ func TestEveryToolIsListed(t *testing.T) {
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
 	}
-	for _, want := range []string{"whoami", "peers", "send", "inbox", "ack", "receipts", "read", "history", "thread", "open_vote", "vote", "votes", "claim", "release", "claims", "watch_ticket", "set_agent_presence"} {
+	for _, want := range []string{"whoami", "peers", "send", "inbox", "ack", "receipts", "read", "history", "thread", "open_vote", "vote", "votes", "claim", "release", "claims", "watch_ticket", "set_agent_presence", "list_handoffs", "read_handoff", "record_handoff"} {
 		if !strings.Contains(strings.Join(names, ","), want) {
 			t.Fatal(want, names)
 		}
@@ -187,9 +187,11 @@ func TestToolAnnotationsSayWhatEachToolDoesToTheHub(t *testing.T) {
 	type hint struct{ readOnly, destructive, idempotent bool }
 	want := map[string]hint{
 		"whoami": {readOnly: true}, "peers": {readOnly: true}, "claims": {readOnly: true}, "receipts": {readOnly: true}, "read": {readOnly: true}, "history": {readOnly: true}, "thread": {readOnly: true}, "votes": {readOnly: true},
+		"list_handoffs": {readOnly: true}, "read_handoff": {readOnly: true},
 		"inbox": {}, "send": {}, "open_vote": {}, "vote": {}, "claim": {}, "watch_ticket": {},
 		"ack":                     {idempotent: true},
 		"set_agent_presence":      {idempotent: true},
+		"record_handoff":          {idempotent: true},
 		"release":                 {destructive: true, idempotent: true},
 		"invite_claim_delegate":   {},
 		"accept_claim_parent":     {idempotent: true},

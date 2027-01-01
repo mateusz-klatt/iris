@@ -62,9 +62,9 @@ func tokenScopeRequest(r *http.Request) bool {
 	return r.URL.Path == tokenScopePath && (r.Method == http.MethodGet || r.Method == http.MethodHead)
 }
 
-// These read-only probes do not record token use or look up revoked names.
+// These read-only requests do not record token use or look up revoked names.
 func tokenLookupOnly(r *http.Request) bool {
-	return tokenScopeRequest(r) || noteAdminStatusRequest(r)
+	return tokenScopeRequest(r) || noteAdminStatusRequest(r) || handoffReadRequest(r)
 }
 
 func (h *Hub) authenticate(r *http.Request) principal {

@@ -93,6 +93,8 @@ type Resolver struct {
 	HeartbeatSource string
 	mu              sync.Mutex
 	bound           Bound
+	// published is a copy of bound for ReadCall, which reads it without mu. See setBoundHeld.
+	published atomic.Pointer[Bound]
 	// last preserves the most recently bound process-owned Execution (rungs 2 and 3, including
 	// SessionID, Rung and HookSeen) after a confirmed loss clears bound, so memory-based
 	// reattachment retains positive session evidence even for clients without a session
@@ -104,6 +106,8 @@ type Resolver struct {
 	lost       bool
 	gone       map[string]bool
 	legacyGone map[string]bool
+	// lostHandles has the keys of gone and legacyGone for ReadCall, which reads them without mu.
+	lostHandles sync.Map
 	// Grace is how long the first bind keeps looking for the session's hook's Execution
 	// before this process registers one of its own. The MCP often starts before SessionStart
 	// has registered the session, so registering at once would split it. New sets 15 s.
@@ -403,7 +407,7 @@ func (r *Resolver) keepHeld(b Bound) {
 	} else if r.fallback.ExecutionID != "" && r.fallback.ExecutionID == b.ExecutionID {
 		r.fallback, r.own = Bound{}, true
 	}
-	r.bound = b
+	r.setBoundHeld(b)
 	r.rememberLastHeld(b)
 	r.lost = false
 }
@@ -421,13 +425,15 @@ func (r *Resolver) markLostHeld(b Bound, opted bool) {
 		*gone = make(map[string]bool)
 	}
 	(*gone)[b.ExecutionID] = true
+	r.lostHandles.Store(b.ExecutionID, true)
 	r.dropHeld(b)
 }
 
 func (r *Resolver) dropHeld(b Bound) {
 	if r.bound.ExecutionID == b.ExecutionID && r.bound.Generation == b.Generation {
 		r.rememberLastHeld(b)
-		r.bound, r.lost, r.own = Bound{}, true, false
+		r.setBoundHeld(Bound{})
+		r.lost, r.own = true, false
 	}
 	if r.fallback.ExecutionID == b.ExecutionID && r.fallback.Generation == b.Generation {
 		r.fallback = Bound{}
@@ -943,11 +949,13 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 		if errors.Is(err, errEvidenceTimeout) {
 			// The hub has it already. Whoever binds next checks it again, and must know it as this
 			// process's own to give it up for the hook's.
-			r.bound, r.own = b, true
+			r.setBoundHeld(b)
+			r.own = true
 		}
 		return Bound{}, err
 	}
-	r.bound, r.own = b, true
+	r.setBoundHeld(b)
+	r.own = true
 	return b, nil
 }
 
@@ -1498,7 +1506,7 @@ func (r *Resolver) lookupHeld(ctx context.Context) bool {
 		return false
 	}
 	if r.wasLostHeld(b.ExecutionID) {
-		r.bound = Bound{}
+		r.setBoundHeld(Bound{})
 		return false
 	}
 	lost := r.lost
