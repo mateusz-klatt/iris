@@ -559,6 +559,9 @@ func writeError(w http.ResponseWriter, err error) {
 		boundConflictList(details)
 		domain.Message = boundConflictMessage(domain.Message)
 	}
+	if seconds := retryAfter(domain); seconds > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(errorStatus(domain.Code))
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": domain})
@@ -576,23 +579,36 @@ func writeOAuthRefusal(w http.ResponseWriter, domain *store.Error) {
 	oauthError(w, errorStatus(domain.Code), code, domain.Message)
 }
 
+// retryAfter is the number of seconds after which a refused caller may try again, or 0 if the refusal
+// doesn't say. temporarily_unavailable is the answer until the hub has recorded a new day (ADR 057).
+func retryAfter(domain *store.Error) int {
+	if domain.Code == "temporarily_unavailable" {
+		return 60
+	}
+	details, _ := domain.Details.(map[string]any)
+	seconds, _ := details["retry_after_s"].(int)
+	return seconds
+}
+
 // errorStatus is the HTTP status of a domain error code.
 func errorStatus(code string) int {
 	status := http.StatusBadRequest
 	switch code {
 	case "unauthorized":
 		status = http.StatusUnauthorized
-	case "forbidden":
+	case "forbidden", "notes_off":
 		status = http.StatusForbidden
 	case "not_found", "unknown_resource":
 		status = http.StatusNotFound
-	case "conflict", "key_reused", "lost", "ambiguous", "unbound":
+	case "conflict", "key_reused", "lost", "ambiguous", "unbound", "scope_closed", "stale_generation", "stale_stream":
 		status = http.StatusConflict
+	case "history_expired":
+		status = http.StatusGone
 	case "rate_limited":
 		status = http.StatusTooManyRequests
 	case "too_large":
 		status = http.StatusRequestEntityTooLarge
-	case "unavailable":
+	case "unavailable", "temporarily_unavailable":
 		status = http.StatusServiceUnavailable
 	}
 	return status
