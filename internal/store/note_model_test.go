@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -17,7 +16,7 @@ const (
 	noteModelSeeds  = 12
 	noteModelSteps  = 100
 	noteModelDay    = 6 // milliseconds in a day of the model's calendar
-	noteModelTables = noteHistoryTables + " AccountNoteScope NoteDeletion"
+	noteModelTables = noteHistoryTables + " AccountNoteScope NoteDeletion NoteCountLimit"
 )
 
 // modelNote keeps every version for ever and answers by the words of ADR 057. It prunes nothing, so
@@ -68,6 +67,16 @@ func (n *modelNote) at(v, r int64) (winner modelVersion) {
 	return winner
 }
 
+// cleanup is the oldest time recorded after the saved bound. When the cutoff gets there, the row is due.
+func (n *modelNote) cleanup() int64 {
+	for _, version := range n.versions {
+		if version.recorded > n.savedBound {
+			return version.recorded
+		}
+	}
+	return math.MaxInt64
+}
+
 // kept is the version that answers at (bound,bound), and every one recorded after the bound.
 func (n *modelNote) kept(bound int64) (kept []modelVersion) {
 	if boundary := n.at(bound, bound); boundary.sequence != 0 {
@@ -87,9 +96,11 @@ type noteModel struct {
 	s           *Store
 	fault       *storageFault
 	rnd         *rand.Rand
-	quiet       int // of 20 steps, those that only move the clock
+	quiet       int // of 40 steps, those that only move the clock
 	day         int64
 	w           noteWindow
+	pending     bool                   // the open notes don't all follow the last lower limit yet
+	closed      map[noteOwner]bool     // by a restore
 	notes       []*modelNote           // in the order of their keys
 	gone        string                 // the ID of a deleted note
 	generations map[noteOwner][]string // newest last
@@ -103,13 +114,14 @@ type noteModel struct {
 func TestNoteHistoryMatchesAnUnprunedModel(t *testing.T) {
 	s, file := mutationFixture(t)
 	fault := installFaultDriver(t, s, file)
-	// Nothing here has to survive a crash, and waiting for the disk would take most of the time.
-	execAll(t, s, "PRAGMA synchronous=OFF")
+	// Nothing here has to survive a crash, and waiting for the disk would take most of the time. The
+	// committed day is past every day of the model, because the policy refuses a cutoff after it.
+	execAll(t, s, "PRAGMA synchronous=OFF", "UPDATE NotePolicy SET committed_day_ms=22000*86400000")
 	seen, ran := map[string]int{}, 0
 	for seed := range uint64(noteModelSeeds) {
 		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
 			ran++
-			execAll(t, s, "DELETE FROM ScopedNote")
+			execAll(t, s, "DELETE FROM ScopedNote", "UPDATE RepositoryNoteScope SET isolated=0", "UPDATE AccountNoteScope SET isolated=0")
 			m := &noteModel{T: t, s: s, fault: fault, rnd: rand.New(rand.NewPCG(seed, 57)), seen: seen}
 			m.run(seed)
 		})
@@ -119,9 +131,10 @@ func TestNoteHistoryMatchesAnUnprunedModel(t *testing.T) {
 	}
 	// Without these situations equal answers would prove little.
 	for _, situation := range []string{
-		"conflict", "bad_request", "history_expired", "stale_generation", "not_found",
+		"conflict", "bad_request", "history_expired", "stale_generation", "not_found", "scope_closed",
 		"open correction", "finite correction", "open withdrawal", "finite withdrawal", "no fact", "withdrawn",
 		"clock behind the note", "clock behind the cutoff", "cleanup behind", "higher limit",
+		"a limit had to wait for the sweep", "a sweep ended without a closed note", "a lower limit came and went while a note was closed",
 		"head pruned", "several versions at the bound", "storage fault",
 	} {
 		if seen[situation] == 0 {
@@ -134,7 +147,9 @@ func (m *noteModel) run(seed uint64) {
 	// Zero and negative times are ordinary times. They must never stand for a missing one.
 	m.day = []int64{0, -2 * noteModelDay, 1_800_000_000_000, -60_000_000_000_000}[seed%4]
 	m.w = noteWindow{observedMS: m.day, cutoffMS: m.day - noteModelDay, limit: 1 + m.rnd.IntN(5)}
-	m.quiet = 1 + m.rnd.IntN(10)
+	m.quiet, m.closed = 1+m.rnd.IntN(10), map[noteOwner]bool{}
+	retentionWrite(m.T, m.s, "UPDATE NotePolicy SET count_generation=count_generation+1,recent_limit=?,count_pending=0,age_cutoff_ms=?", m.w.limit, m.w.cutoffMS)
+	m.w.countGeneration = int64(count(m.T, m.s, "SELECT count_generation FROM NotePolicy"))
 	project, account := noteOwner{id: "r"}, noteOwner{id: "a", preferences: true}
 	m.notes = []*modelNote{{owner: project, name: "key-one"}, {owner: project, name: "key-two"}, {owner: account, name: "key-one"}}
 	m.generations = map[noteOwner][]string{
@@ -149,39 +164,86 @@ func (m *noteModel) run(seed uint64) {
 	for range noteModelSteps {
 		m.step()
 	}
+	// At the end both scopes open, and the cleanup finishes.
+	for _, o := range []noteOwner{project, account} {
+		if m.closed[o] {
+			m.reopen(o, true)
+		}
+	}
+	for m.sweep() {
+	}
+	m.check(m.notes, m.notes[0])
 	if m.s.changed != changed || count(m.T, m.s, "SELECT count(*) FROM Event") != events {
 		m.Fatal("a note woke a stream or wrote an event")
 	}
 }
 
+// What a step does when it isn't a tick of the clock. A word that stands here twice comes twice as often.
+var noteModelWork = strings.Fields(strings.Repeat("edit ", 30) + strings.Repeat("day limit sweep finish ", 3) +
+	"limit limit scope scope create delete closure closure")
+
+// step picks a note and something to do with it or around it.
 func (m *noteModel) step() {
-	n := m.notes[m.rnd.IntN(len(m.notes))]
-	// A policy or a clock reaches every note. A change of one note must not, which the next move of
-	// the clock shows.
+	n, do := m.notes[m.rnd.IntN(len(m.notes))], noteModelWork[m.rnd.IntN(len(noteModelWork))]
+	if m.rnd.IntN(40) < m.quiet {
+		do = "tick"
+	} else if n.id == "" {
+		do = "create"
+	}
+	if do != "closure" || m.closed[n.owner] {
+		m.do(n, do)
+		return
+	}
+	// The notes of a scope have some history when it closes, and a low limit comes and goes before it
+	// opens. Chance alone would seldom get there.
+	for _, do := range strings.Fields("finish high finish tick edit tick edit tick edit scope limit finish low finish limit finish high finish scope edit") {
+		m.do(n, do)
+	}
+}
+
+func (m *noteModel) do(n *modelNote, do string) {
+	// A policy, a clock or a scope reaches every note. A change of one note must not, which the next
+	// move of the clock shows.
 	touched := m.notes
-	switch k := m.rnd.IntN(20); {
-	case k < m.quiet:
+	switch do {
+	case "tick":
 		m.tick()
-	case n.id == "":
-		m.create(n)
-	case k == 10 || k == 11:
+	case "day":
 		m.newDay()
-	case k == 12:
-		m.newLimit()
-	case k == 13 || k == 14:
-		m.sweep("next_cleanup_ms<=? OR count_generation<?", m.w.cutoffMS, m.w.countGeneration)
-	case k == 15 && m.rnd.IntN(3) == 0:
-		m.remove(n)
-	case k == 16 && m.rnd.IntN(3) == 0:
+	case "limit":
+		m.newLimit(1 + m.rnd.IntN(5))
+	case "low":
+		m.newLimit(1 + m.rnd.IntN(2))
+	case "high":
+		m.newLimit(4 + m.rnd.IntN(2))
+	case "sweep":
+		m.sweep()
+	case "finish":
+		for m.sweep() {
+		}
+	case "scope":
+		if m.closed[n.owner] {
+			m.reopen(n.owner, m.rnd.IntN(2) == 0)
+		} else {
+			m.shut(n.owner)
+		}
+	case "create":
 		m.create(n)
+	case "delete":
+		m.remove(n)
 	default:
 		m.edit(n)
 		touched = []*modelNote{n}
 	}
+	m.check(touched, n)
+}
+
+func (m *noteModel) check(touched []*modelNote, n *modelNote) {
+	m.Helper()
 	if err := m.s.readTransact(m.Context(), func(tx *transaction) error {
 		for _, n := range touched {
 			if n.id != "" {
-				n.bound = n.floor(m.w) // at once, before any cleanup
+				n.bound = n.floor(m.w) // at once, before any cleanup, and in a closed scope too
 				m.compare(tx, n)
 			}
 		}
@@ -218,44 +280,127 @@ func (m *noteModel) newDay() {
 	m.day += noteModelDay * (1 + m.rnd.Int64N(2))
 	m.w.observedMS = max(m.w.observedMS, m.day)
 	m.w.cutoffMS = max(m.w.cutoffMS, m.day-noteModelDay*(1+m.rnd.Int64N(2)))
+	retentionWrite(m.T, m.s, "UPDATE NotePolicy SET age_cutoff_ms=?", m.w.cutoffMS)
 	m.did("day %d, cutoff %d", m.day, m.w.cutoffMS)
 }
 
-// newLimit first finishes the sweep of the previous count change, which the policy waits for. Otherwise
-// a higher limit could bring back what a reader was already refused.
-func (m *noteModel) newLimit() {
-	for range m.notes {
-		m.sweep("count_generation<?", m.w.countGeneration)
-	}
-	limit := 1 + m.rnd.IntN(5)
-	if limit < m.w.limit {
+// newLimit asks for another limit, as a start of the hub may do. The limit stays until the open notes
+// have followed the last lower one. Otherwise a higher one could show again what a reader was refused.
+func (m *noteModel) newLimit(limit int) {
+	m.did("limit %d", limit)
+	switch {
+	case limit == m.w.limit:
+	case m.pending:
+		m.seen["a limit had to wait for the sweep"]++
+		limit = m.w.limit
+	case limit < m.w.limit:
 		m.w.countGeneration++
-	} else if limit > m.w.limit {
+		m.pending = true
+	default:
 		m.seen["higher limit"]++
 	}
 	m.w.limit = limit
-	m.did("limit %d", limit)
+	if got, err := m.s.EnableNotes(m.Context(), NoteLimits{Versions: limit}); err != nil || got != (NoteLimits{30, limit}) {
+		m.Fatalf("limits %+v, %v, want %d versions", got, err, limit)
+	}
 }
 
-// sweep cleans one note. Only the columns of its row tell that it is due.
-func (m *noteModel) sweep(due string, args ...any) {
+// sweep is one turn of the hub's cleanup, and tells whether it did anything. It leaves the notes of a
+// closed scope alone, and they don't hold it up.
+func (m *noteModel) sweep() (changed bool) {
+	m.did("sweep")
 	var id string
-	err := m.s.db.QueryRow("SELECT id FROM ScopedNote WHERE "+due+" ORDER BY kind,name LIMIT 1", args...).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return
-	}
-	n := m.notes[slices.IndexFunc(m.notes, func(n *modelNote) bool { return n.id == id })]
-	m.did("sweep %s of %s", n.name, n.owner.id)
-	if err = m.write(func(tx *transaction) error {
-		h, err := m.history(tx, n)
+	if err := m.write(func(tx *transaction) error {
+		p, err := tx.notePolicy()
 		if err != nil {
 			return err
 		}
-		return tx.compactNote(h)
+		work, err := tx.nextNoteCompaction(p.cleanupWindow(), p.countPending)
+		if err != nil {
+			return err
+		}
+		id = work.head.id
+		changed, err = tx.compactNextNote(p.cleanupWindow(), p.countPending)
+		return err
 	}); err != nil {
 		m.Fatal(err)
 	}
-	n.savedBound, n.savedCount = n.floor(m.w), m.w.countGeneration
+	behind := func(n *modelNote) bool {
+		if m.pending {
+			return n.savedCount < m.w.countGeneration
+		}
+		return n.cleanup() <= m.w.cutoffMS
+	}
+	due := func(n *modelNote) bool { return n.id != "" && !m.closed[n.owner] && behind(n) }
+	if id != "" {
+		n := m.notes[slices.IndexFunc(m.notes, func(n *modelNote) bool { return n.id == id })]
+		m.steps[len(m.steps)-1] += " " + n.name + " of " + n.owner.id
+		if !changed || !due(n) {
+			m.Fatalf("swept %s of %s, which isn't due", n.name, n.owner.id)
+		}
+		n.savedBound, n.savedCount = n.floor(m.w), m.w.countGeneration
+		return changed
+	}
+	if changed != m.pending || slices.ContainsFunc(m.notes, due) {
+		m.Fatal("the sweep ended too early or not at all")
+	}
+	if m.pending && slices.ContainsFunc(m.notes, func(n *modelNote) bool { return n.id != "" && behind(n) }) {
+		m.seen["a sweep ended without a closed note"]++
+	}
+	m.pending = false
+	return changed
+}
+
+// shut is what a restore does to a scope. Days, limits and sweeps go on without it.
+func (m *noteModel) shut(o noteOwner) {
+	m.did("close %s", o.id)
+	m.closed[o] = true
+	if o.preferences {
+		retentionWrite(m.T, m.s, "UPDATE AccountNoteScope SET isolated=1 WHERE account_id=?", o.id)
+	} else {
+		retentionWrite(m.T, m.s, "UPDATE RepositoryNoteScope SET isolated=1,sharing_review=1,mcp_read=0,mcp_update=0 WHERE repository_id=?", o.id)
+	}
+}
+
+// reopen ends the isolation. An operator's command first writes the bound that each note has earned
+// meanwhile. Without that the rows stay as they were, and the answers must be the same.
+func (m *noteModel) reopen(o noteOwner, clean bool) {
+	m.did("open %s, clean=%t", o.id, clean)
+	table, column := "RepositoryNoteScope", "repository_id"
+	if o.preferences {
+		table, column = "AccountNoteScope", "account_id"
+	}
+	notes := slices.DeleteFunc(slices.Clone(m.notes), func(n *modelNote) bool { return n.id == "" || n.owner != o })
+	for _, n := range notes {
+		// With the limit in force alone, the stored rows would answer where a reader was refused before.
+		if (&modelNote{versions: n.versions, bound: n.savedBound}).floor(m.w) < n.bound {
+			m.seen["a lower limit came and went while a note was closed"]++
+		}
+	}
+	if err := m.write(func(tx *transaction) error {
+		for _, n := range notes {
+			if !clean {
+				break
+			}
+			h, err := m.history(tx, n)
+			if err != nil {
+				return err
+			}
+			if err = tx.compactNote(h); err != nil {
+				return err
+			}
+		}
+		_, err := tx.execQuiet("UPDATE "+table+" SET isolated=0 WHERE "+column+"=?", o.id)
+		return err
+	}); err != nil {
+		m.Fatal(err)
+	}
+	for _, n := range notes {
+		if clean {
+			n.savedBound, n.savedCount = n.floor(m.w), m.w.countGeneration
+		}
+	}
+	m.closed[o] = false
 }
 
 func (m *noteModel) history(tx *transaction, n *modelNote) (noteHistory, error) {
@@ -301,6 +446,8 @@ func (m *noteModel) refused(n *modelNote, err error, want string, bound int64) {
 	case "history_expired":
 		at, invalid := time.Parse(time.RFC3339, fmt.Sprint(details["earliest"])) // as a client reads it
 		ok = len(details) == 1 && invalid == nil && at.UnixMilli() == bound
+	case "scope_closed":
+		ok = len(details) == 1 && details["reason"] == "isolated"
 	}
 	if !ok || strings.Contains(err.Error(), "key-") || strings.Contains(err.Error(), "text-") {
 		m.Fatalf("%s of %s with bound %d: %v %v", n.name, n.owner.id, bound, err, details)
@@ -311,9 +458,12 @@ func (m *noteModel) create(n *modelNote) {
 	generations := m.generations[n.owner]
 	mutation := noteMutation{stream: m.s.stream, name: n.name, generation: generations[len(generations)-1]}
 	want := ""
-	if n.id != "" {
+	switch {
+	case m.closed[n.owner]:
+		want = "scope_closed"
+	case n.id != "":
 		want = "conflict"
-	} else if len(generations) > 1 && m.rnd.IntN(3) == 0 {
+	case len(generations) > 1 && m.rnd.IntN(3) == 0:
 		// It was sent before the last create or delete in this scope, and arrives now.
 		want, mutation.generation = "stale_generation", generations[len(generations)-2]
 	}
@@ -371,6 +521,8 @@ func (m *noteModel) edit(n *modelNote) {
 	mutation := noteMutation{stream: m.s.stream, noteID: n.id, expectedHead: head}
 	want, bound := "", n.floor(m.w, version)
 	switch {
+	case m.closed[n.owner]:
+		want = "scope_closed"
 	case m.rnd.IntN(24) == 0 && m.gone != "":
 		want, mutation.noteID = "not_found", m.gone
 	case m.rnd.IntN(24) == 0:
@@ -408,6 +560,10 @@ func (m *noteModel) remove(n *modelNote) {
 		generation, err = tx.deleteNote(n.owner, mutation, "a", m.w.observedMS)
 		return err
 	})
+	if m.closed[n.owner] {
+		m.refused(n, err, "scope_closed", 0)
+		return
+	}
 	if err != nil || count(m.T, m.s, "SELECT count(*) FROM NoteRevision WHERE note_id=?", n.id) != 0 ||
 		count(m.T, m.s, "SELECT count(*) FROM NoteDeletion WHERE note_id=?", n.id) != 1 {
 		m.Fatalf("a deleted note left a version, or no record of its deletion: %v", err)
@@ -504,10 +660,7 @@ func (m *noteModel) compareRows(n *modelNote, row modelRow, stored []modelVersio
 	m.Helper()
 	kept := n.kept(n.savedBound)
 	// The cleanup is due when the cutoff reaches the oldest time recorded after the bound.
-	want := modelRow{n.savedBound, math.MaxInt64, n.savedCount}
-	if i := slices.IndexFunc(kept, func(v modelVersion) bool { return v.recorded > n.savedBound }); i >= 0 {
-		want.cleanup = kept[i].recorded
-	}
+	want := modelRow{n.savedBound, n.cleanup(), n.savedCount}
 	if row != want || !slices.Equal(stored, kept) {
 		m.Fatalf("%s of %s has %+v and keeps\n%+v, want %+v and\n%+v", n.name, n.owner.id, row, stored, want, kept)
 	}
