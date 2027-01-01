@@ -630,7 +630,7 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 	}
 	for _, updates := range []bool{false, true} {
 		t.Run(map[bool]string{false: "connector-handoff-reads", true: "connector-handoff-updates"}[updates], func(t *testing.T) {
-			args := []string{"--public-url", "https://iris.example", "--connectors", "--connector-handoffs"}
+			args := []string{"--public-url", "https://iris.example", "--connectors", "--notes", "--connector-handoffs"}
 			if updates {
 				args = append(args, "--connector-handoff-updates")
 			}

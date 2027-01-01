@@ -398,6 +398,14 @@ func TestServeRejectsBadFlagsAndStopsWhenSignalled(t *testing.T) {
 			t.Fatalf("%s without connectors: %v", flagName, err)
 		}
 	}
+	if err := run([]string{"serve", "--db", db, "--token-file", token, "--connectors", "--public-url", "https://iris.example", "--connector-handoffs"}); err == nil || !strings.Contains(err.Error(), "--connector-handoffs needs --notes") {
+		t.Fatal("handoff reads without notes", err)
+	}
+	for _, path := range []string{db, token} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("invalid handoff configuration accessed %q: %v", path, err)
+		}
+	}
 	if err := run([]string{"serve", "--connectors", "--public-url", "https://iris.example", "--connector-handoff-updates"}); err == nil || !strings.Contains(err.Error(), "--connector-handoff-updates needs --connector-handoffs") {
 		t.Fatal("handoff updates without handoff reads", err)
 	}

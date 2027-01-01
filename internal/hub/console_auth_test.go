@@ -35,8 +35,13 @@ type consoleBrowser struct {
 
 func consoleSetup(t *testing.T) (*Hub, *httptest.Server, string) {
 	t.Helper()
+	return consoleSetupClock(t, nil)
+}
+
+func consoleSetupClock(t *testing.T, clock store.Clock) (*Hub, *httptest.Server, string) {
+	t.Helper()
 	filename := filepath.Join(t.TempDir(), "console.db")
-	s, err := store.Open(filename, nil)
+	s, err := store.Open(filename, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
