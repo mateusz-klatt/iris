@@ -75,6 +75,9 @@ func (c antigravityClient) installFiles(l Layout, mcpWake bool) error {
 	if err != nil {
 		return err
 	}
+	if _, err := l.readMCPFile(files[1], Antigravity); err != nil {
+		return err
+	}
 	iris := l.Iris()
 	if err := l.update(Antigravity, files[0], func(existing []byte) ([]byte, error) {
 		return writeObject(existing, func(doc map[string]any) error {
@@ -92,7 +95,7 @@ func (c antigravityClient) installFiles(l Layout, mcpWake bool) error {
 		return err
 	}
 	if err := l.update(Antigravity, files[1], func(existing []byte) ([]byte, error) {
-		return writeObject(existing, func(doc map[string]any) error {
+		return writeMCP(existing, Antigravity, iris, func(doc map[string]any) {
 			server := mcpServers(doc, iris, Antigravity)
 			if mcpWake {
 				server["args"] = []any{"mcp", "--client", Antigravity, "--mcp-wake"}
@@ -104,7 +107,6 @@ func (c antigravityClient) installFiles(l Layout, mcpWake bool) error {
 					},
 				}
 			}
-			return nil
 		})
 	}); err != nil {
 		return err
@@ -389,7 +391,7 @@ func AntigravityWake(l Layout) (bool, error) {
 }
 
 func (c antigravityClient) Remove(l Layout, _ Plugins) error {
-	err := l.unwire(Antigravity, stripClient(Antigravity))
+	err := l.unwire(Antigravity, l.stripClient(Antigravity))
 	configDir, cfgErr := l.IrisConfigDir()
 	pinnedDir, pinnedErr := l.pinnedConfigDir()
 	if pinnedErr != nil {

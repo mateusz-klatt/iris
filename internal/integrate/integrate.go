@@ -348,9 +348,9 @@ func (l Layout) pinnedConfigDir() (string, error) {
 }
 
 // A saved command can come from an older install or a different platform.
-func irisCommand(command string) bool {
+func irisCommand(command, current string) bool {
 	name := strings.ToLower(path.Base(strings.ReplaceAll(command, `\`, "/")))
-	return name == "iris" || name == "iris.exe"
+	return command != "" && (command == current || name == "iris" || name == "iris.exe")
 }
 
 // Iris is the stable path from LookPath. Symlinks are not resolved, so a

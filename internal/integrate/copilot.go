@@ -43,6 +43,9 @@ func (c copilotClient) Install(l Layout, _ Plugins) error {
 	if err != nil {
 		return err
 	}
+	if _, err := l.readMCPFile(files[1], Copilot); err != nil {
+		return err
+	}
 	iris := l.Iris()
 	watcher := ownedCopilotFile([]byte(copilotWatcher))
 	extension := ownedCopilotFile(renderCopilotExtension(iris))
@@ -90,10 +93,9 @@ func (c copilotClient) Install(l Layout, _ Plugins) error {
 		return err
 	}
 	if err := l.update(Copilot, files[1], func(existing []byte) ([]byte, error) {
-		return writeObject(existing, func(doc map[string]any) error {
+		return writeMCP(existing, Copilot, iris, func(doc map[string]any) {
 			server := mcpServers(doc, iris, Copilot)
 			server["env"] = map[string]string{"IRIS_EPHEMERAL": "${IRIS_EPHEMERAL:-0}"}
-			return nil
 		})
 	}); err != nil {
 		return err
@@ -123,7 +125,7 @@ func (c copilotClient) Remove(l Layout, _ Plugins) error {
 			}
 		}
 	}
-	return l.unwire(Copilot, stripCopilot())
+	return l.unwire(Copilot, l.stripCopilot())
 }
 
 func (c copilotClient) Canary(l Layout) (Invocation, error) {
@@ -193,8 +195,8 @@ func irisCopilotFile(data []byte) bool {
 // the record too, so the command fails until the file is moved aside and then finishes on a retry.
 var errChangedExtension = errors.New("not a file Iris wrote, or it was edited since, so it stays; move it aside, then run iris integrate --remove copilot again")
 
-func stripCopilot() stripFunc {
-	strip := stripClient(Copilot)
+func (l Layout) stripCopilot() stripFunc {
+	strip := l.stripClient(Copilot)
 	return func(path string, data []byte) ([]byte, bool, error) {
 		if filepath.Ext(path) != ".mjs" {
 			return strip(path, data)

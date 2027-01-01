@@ -170,6 +170,7 @@ func TestRemoveGrokAfterSettingsSave(t *testing.T) {
 	}
 	for _, tail := range []string{"", "\n# My settings\n[other]\nkey = 1\n", "\n[[items]]\nname = 'second'\n"} {
 		l := testLayout(t)
+		l.LookPath = func(string) (string, error) { return "/opt/iris-build", nil }
 		c, _ := ByName(Grok)
 		if err := c.Install(l, nil); err != nil {
 			t.Fatal(err)

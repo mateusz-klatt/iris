@@ -76,7 +76,7 @@ func TestANameWindowsCannotHoldIsRefused(t *testing.T) {
 	if err := (Layout{StateDir: filepath.Join(dir, "state")}).update(Codex, bad, writeNext); !errors.Is(err, windows.ERROR_INVALID_NAME) {
 		t.Fatalf("update: %v", err)
 	}
-	if err := unwireFile(filepath.Join(dir, "state"), bad, manifestFile{Client: Codex}, stripClient(Codex)); !errors.Is(err, windows.ERROR_INVALID_NAME) {
+	if err := unwireFile(filepath.Join(dir, "state"), bad, manifestFile{Client: Codex}, Layout{}.stripClient(Codex)); !errors.Is(err, windows.ERROR_INVALID_NAME) {
 		t.Fatalf("unwire: %v", err)
 	}
 }

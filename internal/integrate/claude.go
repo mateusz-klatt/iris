@@ -43,10 +43,14 @@ func (c claudeClient) Files(l Layout) ([]string, error) {
 		filepath.Join(root, ".claude-plugin", "marketplace.json"),
 		filepath.Join(plugin, ".claude-plugin", "plugin.json"),
 		filepath.Join(plugin, "hooks", "hooks.json"),
-		filepath.Join(plugin, ".mcp.json"),
+		claudeMCPPath(root),
 		filepath.Join(plugin, "monitors", "monitors.json"),
 		filepath.Join(plugin, "skills", "iris", "SKILL.md"),
 	}, nil
+}
+
+func claudeMCPPath(root string) string {
+	return filepath.Join(root, "plugins", "iris", ".mcp.json")
 }
 
 func (c claudeClient) Install(l Layout, p Plugins) error {
@@ -55,6 +59,9 @@ func (c claudeClient) Install(l Layout, p Plugins) error {
 	}
 	root, err := c.root(l)
 	if err != nil {
+		return err
+	}
+	if _, err := l.readMCPFile(claudeMCPPath(root), Claude); err != nil {
 		return err
 	}
 	iris := l.Iris()
@@ -97,7 +104,7 @@ func (c claudeClient) Remove(l Layout, p Plugins) error {
 	if err != nil {
 		return err
 	}
-	if err := l.unwire(Claude, stripClaude(root)); err != nil {
+	if err := l.unwire(Claude, l.stripClaude(root)); err != nil {
 		return errors.Join(uninstall, err)
 	}
 	pruneEmptyDirs(root)
@@ -180,16 +187,15 @@ func mergeObjects(existing, rendered []byte) ([]byte, error) {
 }
 
 func mergeMCPFile(existing, rendered []byte) ([]byte, error) {
-	base := map[string]any{}
-	if len(bytes.TrimSpace(existing)) != 0 {
-		var err error
-		base, err = readObject(existing)
-		if err != nil {
-			return nil, err
-		}
-	}
 	var add map[string]any
 	if err := json.Unmarshal(rendered, &add); err != nil {
+		return nil, err
+	}
+	servers, _ := add["mcpServers"].(map[string]any)
+	server, _ := servers["iris"].(map[string]any)
+	command, _ := server["command"].(string)
+	base, err := readMCP(existing, Claude, command)
+	if err != nil {
 		return nil, err
 	}
 	for k, v := range add {
@@ -200,7 +206,6 @@ func mergeMCPFile(existing, rendered []byte) ([]byte, error) {
 			base[k] = v
 		}
 	}
-	servers, _ := add["mcpServers"].(map[string]any)
 	if iris, ok := servers["iris"]; ok {
 		cur, _ := base["mcpServers"].(map[string]any)
 		if cur == nil {

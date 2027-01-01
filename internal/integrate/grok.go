@@ -132,7 +132,7 @@ func GrokWake(l Layout) (bool, error) {
 	return strings.TrimSpace(string(raw)) != "off", nil
 }
 
-func (c grokClient) Remove(l Layout, _ Plugins) error { return l.unwire(Grok, stripClient(Grok)) }
+func (c grokClient) Remove(l Layout, _ Plugins) error { return l.unwire(Grok, l.stripClient(Grok)) }
 
 func grokServer(iris string) map[string]any {
 	return map[string]any{"command": iris, "args": []any{"mcp", "--client", Grok}, "enabled": true}
@@ -141,7 +141,7 @@ func grokServer(iris string) map[string]any {
 // Grok drops the marker comments on save. Check the decoded server before
 // locating its lines, since a header can also occur in a multiline string.
 // Only accept an edit that leaves every other setting intact.
-func stripGrokTable(data []byte) ([]byte, bool, error) {
+func stripGrokTable(data []byte, iris string) ([]byte, bool, error) {
 	var before, after map[string]any
 	if toml.Unmarshal(data, &before) != nil {
 		return nil, false, ErrBroken
@@ -150,7 +150,7 @@ func stripGrokTable(data []byte) ([]byte, bool, error) {
 	server, _ := servers["iris"].(map[string]any)
 	command, _ := server["command"].(string)
 	want := grokServer(command)
-	if !irisCommand(command) || !reflect.DeepEqual(server["args"], want["args"]) {
+	if !irisCommand(command, iris) || !reflect.DeepEqual(server["args"], want["args"]) {
 		return data, false, nil
 	}
 	next := []byte(adoptTable(string(data), "mcp_servers.iris", want, ""))
