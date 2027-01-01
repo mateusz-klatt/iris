@@ -291,6 +291,13 @@ func run(args []string) error {
 		defer close(sweepsDone)
 		s.RunSweeps(sweepsCtx, time.Hour, os.Stderr)
 	}()
+	// Notes (ADR 057): finish durable cleanup even when note access is off.
+	notesCtx, stopNotes := context.WithCancel(ctx)
+	notesDone := make(chan struct{})
+	go func() {
+		defer close(notesDone)
+		s.RunNoteMaintenance(notesCtx, time.Minute, os.Stderr)
+	}()
 	// Repository search indexes (ADR 048): build pending batches in the background until the hub stops.
 	searchCtx, stopSearch := context.WithCancel(ctx)
 	searchDone := make(chan struct{})
@@ -304,6 +311,8 @@ func run(args []string) error {
 	} else {
 		err = server.Serve(listener)
 	}
+	stopNotes()
+	<-notesDone
 	stopSearch()
 	<-searchDone
 	stopSweeps()
