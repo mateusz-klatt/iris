@@ -27,7 +27,7 @@ func TestNoteQuotaAdmission(t *testing.T) {
 		refuseNote(t, s, ctx, "handoffs/record", req, "stale_stream")
 		h.clock.advance(1500 * time.Millisecond)
 	}
-	checkWait := func(seconds int64) {
+	checkWait := func(seconds int) {
 		t.Helper()
 		e := refuseNote(t, s, ctx, "handoffs/record", req, "rate_limited")
 		if e.Details.(map[string]any)["retry_after_s"] != seconds {

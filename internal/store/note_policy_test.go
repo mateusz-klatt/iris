@@ -162,7 +162,16 @@ func TestNotePolicyStartupJumpAndRestore(t *testing.T) {
 	before := tableState(t, s, "NotePolicy")
 	checkNoteLimits(t, s, NoteLimits{1, 1}, NoteLimits{7, 100})
 	_, err = readPolicyWindow(t.Context(), s)
-	noteRefusal(t, err, "temporarily_unavailable")
+	if d := noteRefusal(t, err, "scope_closed"); d["reason"] != "recovery_pending" || len(d) != 1 {
+		t.Fatalf("recovery requires an operator, got %v", d)
+	}
+	account := newSessionAccount(t, s, "after-restore", "operator")
+	ctx := WithAuthorization(t.Context(), consoleTestPrincipal(t, s, account))
+	out, err := s.Notes(ctx, "preferences/list", NoteRequest{})
+	machineTestError(t, err, "scope_closed", "recovery_pending")
+	if out != nil {
+		t.Fatal("new scope returned preferences before recovery")
+	}
 	if tableState(t, s, "NotePolicy") != before {
 		t.Fatal("startup changed the policy before restore recovery")
 	}
