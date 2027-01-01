@@ -1,6 +1,7 @@
 package binding
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -45,8 +46,10 @@ type toolCall struct{ handle, session, thread string }
 // rest, a handle is lost, and a session or a process is unbound. A bind and a read get the same answer, so
 // that a test can compare them, and every request is kept, so that it sees all that was sent.
 type readHub struct {
-	mu       sync.Mutex
-	finds    map[string]string
+	mu    sync.Mutex
+	finds map[string]string
+	// sessions has the session of each Execution that the hub has found by a session's ID. See sessionOf.
+	sessions map[string]string
 	requests []readRequest
 	// script answers a request before finds does, unless its status is 0. It may wait.
 	script func(req *http.Request) (status int, answer any)
@@ -63,7 +66,7 @@ func (h *readHub) RoundTrip(req *http.Request) (*http.Response, error) {
 	h.mu.Lock()
 	h.requests = append(h.requests, readRequest{req.URL.Path, evidence, string(body)})
 	found, known := h.finds[evidence]
-	script := h.script
+	session, script := h.sessionOf(found), h.script
 	h.mu.Unlock()
 	var status int
 	var answer any
@@ -76,7 +79,7 @@ func (h *readHub) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch {
 	case status != 0:
 	case strings.HasPrefix(found, "ex_"):
-		status, answer = http.StatusOK, map[string]any{"execution_id": found, "generation": 3, "repository_id": "rp_" + found}
+		status, answer = http.StatusOK, map[string]any{"execution_id": found, "generation": 3, "repository_id": "rp_" + found, "session_id": session}
 	case known:
 		status, answer = refused(found)
 	case strings.HasPrefix(evidence, `"execution"`):
@@ -88,6 +91,20 @@ func (h *readHub) RoundTrip(req *http.Request) (*http.Response, error) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(answer)
 	return w.Result(), nil
+}
+
+// sessionOf is the session of an Execution, with mu held: the one whose ID finds it, and it stays that one
+// when the ID finds another later. An Execution that no ID has found has a session of its own.
+func (h *readHub) sessionOf(execution string) string {
+	for evidence, found := range h.finds {
+		if id, ok := strings.CutPrefix(evidence, `"session_id":`); ok {
+			if h.sessions == nil {
+				h.sessions = map[string]string{}
+			}
+			h.sessions[found], _ = strconv.Unquote(id)
+		}
+	}
+	return cmp.Or(h.sessions[execution], "of_"+execution)
 }
 
 // evidenceOf is what a request names. The hub looks at a handle first, then at the session, and at the
@@ -121,6 +138,7 @@ func (h *readHub) set(evidence, answer string) {
 	if h.finds == nil {
 		h.finds = map[string]string{}
 	}
+	h.sessionOf("") // keeps the sessions of before
 	h.finds[evidence] = answer
 	if answer == "" {
 		delete(h.finds, evidence)
@@ -152,9 +170,23 @@ func reads(client string, evidence ...string) []readRequest {
 	return requests
 }
 
-// foundByRead is what a read knows of an Execution that readHub finds.
+// foundByRead is what a read knows of an Execution that readHub finds by the evidence in its name. Any other
+// name is of the session S, found by its ID.
 func foundByRead(execution string) Bound {
-	return Bound{ExecutionID: execution, Generation: 3, RepositoryID: "rp_" + execution}
+	b := Bound{ExecutionID: execution, Generation: 3, RepositoryID: "rp_" + execution, SessionID: "of_" + execution}
+	switch execution {
+	case "ex_override":
+		b.Rung = 1
+	case "ex_process":
+		b.Rung = 3
+	case "ex_handle":
+		b.Rung = 4
+	case "ex_other":
+		b.Rung, b.SessionID = 2, "other"
+	default:
+		b.Rung, b.SessionID = 2, "S"
+	}
+	return b
 }
 
 // codeOf is the code of a hub's refusal, or "".
@@ -170,12 +202,8 @@ func codeOf(err error) string {
 func stateOf(r *Resolver) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var published Bound
-	if b := r.published.Load(); b != nil {
-		published = *b
-	}
-	return fmt.Sprintf("mode %s, bound %+v, published %+v, last %+v, lost %v %v %v, own %v, fallback %+v, pending %v, waiting %v, succession %v, seen %q %v %v",
-		decidedMode(r), r.bound, published, r.last, r.lost, r.gone, r.legacyGone, r.own, r.fallback, r.pending, !r.since.IsZero(), r.succession, r.seen, r.twoSeen, r.unusable.Load())
+	return fmt.Sprintf("mode %s, bound %+v, published %+v, last %+v, remembered %+v, lost %v %v %v, own %v, fallback %+v, pending %v, waiting %v, succession %v, seen %q %v %v",
+		decidedMode(r), r.bound, loaded(&r.published), r.last, loaded(&r.remembered), r.lost, r.gone, r.legacyGone, r.own, r.fallback, r.pending, !r.since.IsZero(), r.succession, r.seen, r.twoSeen, r.unusable.Load())
 }
 
 // The hub checks a binding together with the read that uses it. So a process that keeps one doesn't ask
@@ -196,7 +224,7 @@ func TestAReadUsesTheBindingThatItsProcessKeeps(t *testing.T) {
 		{"Codex root, by its session", "codex", nil, root, "root", "ex_session",
 			[]toolCall{root, {}, {handle: "ex_handle"}, {"ex_handle", "S", "S"}, {session: "S", thread: "T"}}},
 		{"by the override, and no call has decided the mode", "codex", overrideSet, root, "undecided", "ex_override",
-			[]toolCall{{}, {handle: "ex_override"}, root, {session: "S", thread: "T"}, {session: "other", thread: "other"}}},
+			[]toolCall{{}, {handle: "ex_override"}, {handle: "ex_handle"}, root, {session: "S", thread: "T"}, {session: "other", thread: "other"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := &readHub{finds: map[string]string{theOverride: "ex_override", theSession: "ex_session", theHandle: "ex_handle"}}
@@ -396,6 +424,16 @@ func TestAReadFollowsEveryChangeOfTheBinding(t *testing.T) {
 			b, err := r.ReadCall(t.Context(), "", "", "")
 			if got := h.take(); err != nil || b != want || !slices.Equal(got, asked) {
 				t.Fatalf("read for %+v, %v and asked %v\nwant %+v and %v", b, err, got, want, asked)
+			}
+			// The files of the session count for each of these, also for the one that no call has admitted yet.
+			files := &sessionFiles{session: "S", damaged: true}
+			r.Peek = files.peek
+			if b, err = r.ReadCall(t.Context(), "", "", ""); b != (Bound{}) || !SessionGone(err) {
+				t.Errorf("while the files can't be read, the read was for %+v, %v", b, err)
+			}
+			files.damaged = false
+			if b, err = r.ReadCall(t.Context(), "", "", ""); err != nil || b != want {
+				t.Errorf("once the files can be read, the read was for %+v, %v, want %+v", b, err, want)
 			}
 		})
 	}
@@ -613,8 +651,7 @@ func TestAReadFindsTheSessionThatACallBinds(t *testing.T) {
 		readAsked := asked("/v1/bind/existing", h.take())
 		bound, _, callErr := r.ResolveCall(t.Context(), handle, "", "")
 		callAsked := asked("/v1/bind", h.take())
-		if read.ExecutionID != bound.ExecutionID || read.Generation != bound.Generation || read.RepositoryID != bound.RepositoryID ||
-			codeOf(readErr) != codeOf(callErr) || !slices.Equal(readAsked, callAsked) {
+		if read != bound || codeOf(readErr) != codeOf(callErr) || !slices.Equal(readAsked, callAsked) {
 			t.Fatalf("with %v\na read asked %v and got %+v, %v\na call asked %v and got %+v, %v", finds, readAsked, read, readErr, callAsked, bound, callErr)
 		}
 	}
@@ -690,7 +727,6 @@ func TestAReadForAnotherSessionLeavesTheKeptBindingAlone(t *testing.T) {
 		{"old chain, another handle", "codex", nil, toolCall{handle: "ex_kept"}, toolCall{handle: "ex_handle"}, "ex_kept", theHandle, "ex_handle"},
 		{"old chain, another handle that is lost", "codex", nil, toolCall{handle: "ex_kept"}, toolCall{handle: "ex_gone"}, "ex_kept", named("execution", "ex_gone"), ""},
 		{"old chain, the session of the environment comes before a handle", "claude", sessionS, toolCall{}, toolCall{handle: "ex_handle"}, "ex_session", theSession, "ex_session"},
-		{"the override comes before a handle", "codex", overrideSet, root, toolCall{handle: "ex_handle"}, "ex_override", theOverride, "ex_override"},
 		{"Codex root, another session", "codex", nil, root, toolCall{session: "other", thread: "other"}, "ex_session", named("session_id", "other"), "ex_other"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -783,13 +819,12 @@ func TestAReadBeforeTheFirstCallLeavesNoTrace(t *testing.T) {
 	}
 }
 
-// A heartbeat can find the override lost before any call has. The process notes that behind its lock, so
-// a read still asks for the override. The hub answers lost, and one ordinary call is enough: after that
-// the read is for the session that the call has bound.
-func TestAReadWithALostOverrideNeedsOneOrdinaryCall(t *testing.T) {
+// A heartbeat can find the override lost before any call has. Then the override counts for nothing any more,
+// for a read as for a call, although no call has decided yet how the process binds.
+func TestAReadPassesAnOverrideThatAHeartbeatFoundLost(t *testing.T) {
 	for _, c := range []struct{ name, client, session string }{{"old chain", "claude", ""}, {"Codex root", "codex", "S"}} {
 		t.Run(c.name, func(t *testing.T) {
-			h := &readHub{finds: map[string]string{theOverride: "ex_override", theSession: "ex_session"}}
+			h := &readHub{finds: map[string]string{theOverride: "ex_override", theSession: "ex_session", named("execution", "ex_session"): "ex_session"}}
 			env := map[string]string{"IRIS_EXECUTION": "ex_override", "CLAUDE_CODE_SESSION_ID": "S"}
 			r := tickResolver(h.client(), c.client, env, proc.Ancestor{})
 			if _, _, err := r.ResolveCall(t.Context(), "", c.session, c.session); err != nil {
@@ -799,20 +834,28 @@ func TestAReadWithALostOverrideNeedsOneOrdinaryCall(t *testing.T) {
 			if err := r.Heartbeat(t.Context(), "shim"); !IsCode(err, "lost") {
 				t.Fatal(err)
 			}
-			h.take()
-			_, err := r.ReadCall(t.Context(), "", c.session, c.session)
-			if asked := h.take(); !SessionGone(err) || !slices.Equal(asked, reads(c.client, theOverride)) {
-				t.Fatalf("the read got %v and asked %v", err, asked)
+			read := func(when string, asks ...string) {
+				t.Helper()
+				h.take()
+				b, err := r.ReadCall(t.Context(), "", c.session, c.session)
+				if asked := h.take(); err != nil || b != foundByRead("ex_session") || !slices.Equal(asked, reads(c.client, asks...)) {
+					t.Fatalf("%s the read was for %+v, %v and asked %v", when, b, err, asked)
+				}
 			}
-			bound, _, err := r.ResolveCall(t.Context(), "", c.session, c.session)
-			if err != nil || bound.ExecutionID != "ex_session" {
+			read("after the heartbeat", theSession)
+			r.mu.Lock()
+			r.lookupHeld(t.Context()) // as on the next tick, which looks up no session for Codex
+			r.mu.Unlock()
+			if c.client == "claude" {
+				read("after the tick")
+			}
+			if decidedMode(r) != "undecided" {
+				t.Fatal("a call has decided, so this shows nothing")
+			}
+			if bound, _, err := r.ResolveCall(t.Context(), "", c.session, c.session); err != nil || bound != foundByRead("ex_session") {
 				t.Fatalf("the call bound %+v, %v", bound, err)
 			}
-			h.take()
-			b, err := r.ReadCall(t.Context(), "", c.session, c.session)
-			if asked := h.take(); err != nil || b != bound || len(asked) != 0 {
-				t.Fatalf("read for %+v, %v and asked %v", b, err, asked)
-			}
+			read("after the call")
 		})
 	}
 }
@@ -986,13 +1029,14 @@ func TestSessionGoneHoldsOnlyWhereBindingCanHelp(t *testing.T) {
 }
 
 // Reads run beside calls that bind, lose and bind again. Each read is for one whole binding, and never for
-// an older one than a call has already returned. The race detector sees here that no lock is missing.
+// an older one than a call has already returned. One can be refused only while a call finds the Execution
+// lost that the hub has just given to the read. The race detector sees here that no lock is missing.
 func TestReadsBesideCallsGetWholeAndCurrentBindings(t *testing.T) {
 	for _, c := range []struct{ name, client, session string }{{"old chain", "claude", ""}, {"Codex root", "codex", "S"}} {
 		t.Run(c.name, func(t *testing.T) {
 			h := &readHub{finds: map[string]string{theSession: "ex_0"}}
 			r := tickResolver(h.client(), c.client, sessionS, proc.Ancestor{})
-			var bound atomic.Int64
+			var bound, losses atomic.Int64
 			var readers sync.WaitGroup
 			done := make(chan struct{})
 			for range 4 {
@@ -1003,8 +1047,11 @@ func TestReadsBesideCallsGetWholeAndCurrentBindings(t *testing.T) {
 							return
 						default:
 						}
-						oldest := bound.Load()
+						oldest, before := bound.Load(), losses.Load()
 						b, err := r.ReadCall(t.Context(), "", c.session, c.session)
+						if SessionGone(err) && losses.Load() != before {
+							continue
+						}
 						number, _ := strconv.ParseInt(strings.TrimPrefix(b.ExecutionID, "ex_"), 10, 64)
 						if err != nil || b.Generation != 3 || b.RepositoryID != "rp_"+b.ExecutionID || number < oldest {
 							t.Errorf("after ex_%d a read was for %+v, %v", oldest, b, err)
@@ -1017,12 +1064,18 @@ func TestReadsBesideCallsGetWholeAndCurrentBindings(t *testing.T) {
 				next := fmt.Sprintf("ex_%d", number)
 				h.set(named("execution", next), next)
 				h.set(theSession, next)
+				losses.Add(1)
 				h.set(named("execution", fmt.Sprintf("ex_%d", number-1)), "")
-				if b, _, err := r.ResolveCall(t.Context(), "", c.session, c.session); err != nil || b.ExecutionID != next {
+				b, _, err := r.ResolveCall(t.Context(), "", c.session, c.session)
+				if err != nil || b.ExecutionID != next {
 					t.Errorf("the call bound %+v, %v", b, err)
 					break
 				}
 				bound.Store(number)
+				if own, err := r.ReadCall(t.Context(), "", c.session, c.session); err != nil || own != b {
+					t.Errorf("after the call a read was for %+v, %v, want %+v", own, err, b)
+					break
+				}
 			}
 			close(done)
 			readers.Wait()
@@ -1075,7 +1128,7 @@ func TestReadsAgainstTheHubLeaveItsSessionsAsTheyAre(t *testing.T) {
 		} {
 			clock.Advance(time.Second)
 			b, err := by.r.ReadCall(t.Context(), by.handle, "", "")
-			if b != want || (err == nil) != (want != Bound{}) {
+			if want.Rung = b.Rung; b != want || (err == nil) != (want.ExecutionID != "") {
 				t.Errorf("%s, by %s: read for %+v, %v", when, by.name, b, err)
 			}
 			if err != nil && (codeOf(err) != refusals[i] || !SessionGone(err)) {
@@ -1091,7 +1144,7 @@ func TestReadsAgainstTheHubLeaveItsSessionsAsTheyAre(t *testing.T) {
 	expired := hook("sessions", store.Request{SessionID: "first", ClientPID: 41, ClientPIDStartMS: 100})["execution_id"].(string)
 	clock.Advance(10 * time.Minute)
 	out := hook("sessions", store.Request{SessionID: "S", ClientPID: 42, ClientPIDStartMS: 100})
-	live := Bound{ExecutionID: out["execution_id"].(string), Generation: 1, RepositoryID: out["repository_id"].(string)}
+	live := Bound{ExecutionID: out["execution_id"].(string), Generation: 1, RepositoryID: out["repository_id"].(string), SessionID: "S"}
 	clock.Advance(10 * time.Minute)
 	expect("a live session", "S", live.ExecutionID, 42, live)
 	expect("a session without a lease", "first", expired, 41, Bound{}, "unbound", "unbound", "lost")

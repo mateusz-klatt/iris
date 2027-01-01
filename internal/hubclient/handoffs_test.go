@@ -15,7 +15,7 @@ func TestBindExistingSendsOnlyTheEvidenceThatIsSet(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		request, token = r.Method+" "+r.URL.RequestURI()+" "+string(body), r.Header.Get("Authorization")
-		_, _ = w.Write([]byte(`{"execution_id":"ex_1","generation":4,"repository_id":"rp_1"}`))
+		_, _ = w.Write([]byte(`{"execution_id":"ex_1","generation":4,"repository_id":"rp_1","session_id":"S"}`))
 	}))
 	defer srv.Close()
 	c := &Client{Config: staticConfig{url: srv.URL, token: "tok"}}
@@ -33,7 +33,7 @@ func TestBindExistingSendsOnlyTheEvidenceThatIsSet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			found, err := c.BindExisting(t.Context(), tc.by)
-			if want := (Existing{ExecutionID: "ex_1", Generation: 4, RepositoryID: "rp_1"}); err != nil || found != want {
+			if want := (Existing{ExecutionID: "ex_1", Generation: 4, RepositoryID: "rp_1", SessionID: "S"}); err != nil || found != want {
 				t.Errorf("found %+v, %v", found, err)
 			}
 			if want := "POST /v1/bind/existing " + tc.body; request != want || token != "Bearer tok" {

@@ -2,6 +2,8 @@ package hook
 
 import (
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,6 +111,73 @@ func TestBindingRecallKeepsLiveProofAndEndedThroughSeparate(t *testing.T) {
 	if gen, ended, err := s.RecallBindingGeneration("claude", "s"); gen != 4 || ended != 3 || err != nil {
 		t.Fatalf("new session: generation %d, ended through %d, %v", gen, ended, err)
 	}
+}
+
+// PeekBindingGeneration answers as RecallBindingGeneration does, in every state of the two files. But it
+// writes nothing, not even that one of them is damaged.
+func TestPeekingAtAGenerationLeavesNothingBehind(t *testing.T) {
+	for name, c := range map[string]struct {
+		live, ended string
+		damaged     bool
+	}{
+		"no files":            {},
+		"a live session":      {live: "3\n"},
+		"an ended session":    {ended: "3\n"},
+		"both files":          {live: "4\n", ended: "3\n"},
+		"a damaged session":   {live: "three\n", ended: "3\n", damaged: true},
+		"a damaged end":       {live: "4\n", ended: "-3\n", damaged: true},
+		"an empty generation": {live: "\n", damaged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			token := filepath.Join(t.TempDir(), "hub.token")
+			s := NewTestSessions(token, nil, never)
+			if err := os.MkdirAll(s.Dir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := s.memory.name("claude", "s")
+			for file, text := range map[string]string{path: c.live, path + ".ended": c.ended} {
+				if text == "" {
+					continue
+				}
+				if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := filesBelow(t, filepath.Dir(token))
+			live, ended, err := s.PeekBindingGeneration("claude", "s")
+			if after := filesBelow(t, filepath.Dir(token)); !maps.Equal(after, before) {
+				t.Errorf("peeking changed the files\n%q\nto\n%q", before, after)
+			}
+			if (err != nil) != c.damaged || err != nil && !errors.Is(err, ErrInvalidGeneration) {
+				t.Errorf("damaged %v: %v", c.damaged, err)
+			}
+			recalledLive, recalledEnded, recallErr := s.RecallBindingGeneration("claude", "s")
+			if live != recalledLive || ended != recalledEnded || !errors.Is(recallErr, err) {
+				t.Errorf("peeking gives %d, %d, %v and recalling %d, %d, %v", live, ended, err, recalledLive, recalledEnded, recallErr)
+			}
+			if recorded := !maps.Equal(filesBelow(t, filepath.Dir(token)), before); recorded != c.damaged {
+				t.Errorf("recalling recorded something: %v, want %v", recorded, c.damaged)
+			}
+		})
+	}
+}
+
+// filesBelow has every file below dir with its content.
+func filesBelow(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		files[path] = string(raw)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }
 
 func assertRecallObservation(t *testing.T, token, want string) {

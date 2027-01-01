@@ -76,6 +76,8 @@ type Resolver struct {
 	// Recall reads the hook's live generation proof and end marker without creating files.
 	// Both clients check them for binding and renewal. Only live proof can enable reattachment.
 	Recall func(client, session string) (generation, endedThrough int, err error)
+	// Peek reads what Recall reads, for ReadCall, and leaves no record of it, also not of damage.
+	Peek func(client, session string) (generation, endedThrough int, err error)
 	// ObserveBindingRefusal records the local proof that refused binding or renewal. Like Recall,
 	// it may run with the resolver lock held and must not call back into the resolver.
 	ObserveBindingRefusal func(client, session string, ended bool)
@@ -100,6 +102,8 @@ type Resolver struct {
 	// reattachment retains positive session evidence even for clients without a session
 	// environment variable, without ever leaking a foreign Rung-1 or Rung-4 handle.
 	last Bound
+	// remembered is a copy of last for ReadCall, which reads it without mu.
+	remembered atomic.Pointer[Bound]
 	// lost records the dropped cache until a fresh bind succeeds. gone records loss
 	// confirmed by an opted hub request. legacyGone retains the pre-opt-in behavior
 	// for confirmed un-opted heartbeat losses.
@@ -356,18 +360,21 @@ func (r *Resolver) rememberLastHeld(b Bound) {
 	if rung := r.processRungHeld(b); rung > 0 && b.Generation >= r.processGenerationHeld(b.SessionID) {
 		b.Rung = rung
 		r.last = b
+		r.remembered.Store(&b)
 	}
 }
 
 // processRungHeld identifies the session as the process's own, even when an explicit handle
 // selected it. Retain the positively known session/process rung when the handle is gone.
-func (r *Resolver) processRungHeld(b Bound) int {
+func (r *Resolver) processRungHeld(b Bound) int { return r.processRung(b, r.last) }
+
+func (r *Resolver) processRung(b, last Bound) int {
 	if b.Rung == 2 || b.Rung == 3 {
 		return b.Rung
 	}
 	if b.SessionID != "" {
-		if b.SessionID == r.last.SessionID {
-			return r.last.Rung
+		if b.SessionID == last.SessionID {
+			return last.Rung
 		}
 		if b.SessionID == r.envSession() {
 			return 2
@@ -377,17 +384,27 @@ func (r *Resolver) processRungHeld(b Bound) int {
 }
 
 func (r *Resolver) processGenerationHeld(session string) int {
-	if session != "" && r.last.SessionID == session {
-		return r.last.Generation
+	return rememberedGeneration(r.last, session)
+}
+
+// rememberedGeneration is the generation that the process's last own binding had for session, or 0.
+func rememberedGeneration(last Bound, session string) int {
+	if session != "" && last.SessionID == session {
+		return last.Generation
 	}
 	return 0
 }
 
 func (r *Resolver) recallGeneration(session string) (generation, endedThrough int, err error) {
-	if r.Recall == nil {
+	return r.fileGenerations(r.Recall, session)
+}
+
+// fileGenerations asks Recall or Peek what the files of session say. Without that function nothing is known.
+func (r *Resolver) fileGenerations(read func(client, session string) (int, int, error), session string) (generation, endedThrough int, err error) {
+	if read == nil {
 		return 0, 0, nil
 	}
-	gen, ended, err := r.Recall(r.Client, session)
+	gen, ended, err := read(r.Client, session)
 	if err != nil || gen < 0 || ended < 0 {
 		return 0, 0, errMalformedGeneration
 	}

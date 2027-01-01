@@ -191,7 +191,7 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			"before": "next from the previous page.",
 			"limit":  "Votes in a page, 20 by default and 50 at most.",
 		}, nil, nil, nil, reads},
-		{"list_handoffs", "List this repository's handoffs: short notes, one for each task, that a session left for the next one. Call it when you start or resume work that somebody may have begun. It shows the tasks, authors and times, and read_handoff shows the text. An empty list means that nobody left one. It doesn't mean that nobody has begun.", map[string]string{"before": "string"}, map[string]string{
+		{"list_handoffs", "List this repository's handoffs: short notes, one for each task, that a session left for the next one. Call it when you start or resume work that somebody may have begun. It shows the tasks, authors and times, and read_handoff shows the text. If the first page is empty, nobody has left one. That doesn't mean that nobody has begun.", map[string]string{"before": "string"}, map[string]string{
 			"before": "next from the previous page.",
 		}, nil, nil, nil, reads},
 		{"read_handoff", "Read one handoff by task or note_id. Without times you get what applies now. valid_at asks what applied at a time, and recorded_at what was known then. Before you go on, check the commit, the current claims and the real state of any job: a handoff is a report, not proof.", map[string]string{"task": "string", "note_id": "string", "valid_at": "string", "recorded_at": "string"}, map[string]string{
@@ -270,14 +270,16 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			schema["required"] = spec.required
 		}
 		server.AddTool(&mcp.Tool{Name: spec.name, Description: spec.description, InputSchema: schema, Annotations: spec.hints}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			// The call's ids are noted before anything else, so a call that then fails still counts.
+			// The call's ids are noted before anything else, so a call that then fails still counts. This is the
+			// only thing that a read of handoffs can write on this computer: once per process, and a fixed text that
+			// depends neither on the tool nor on what the call finds (ADR 017, ADR 057).
 			session, thread := callIDs(resolver.Client, req.Params.Meta)
 			resolver.Note(session)
 			var in Input
 			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
 				return toolError(&hubclient.Error{Code: "bad_request", Message: "invalid tool arguments"}, false), nil
 			}
-			if name := unknownHandoffArgument(spec.name, req.Params.Arguments, properties); name != "" {
+			if name, found := unknownHandoffArgument(spec.name, req.Params.Arguments, properties); found {
 				return toolError(&hubclient.Error{Code: "bad_request", Message: spec.name + " has no argument " + strconv.Quote(name)}, false), nil
 			}
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

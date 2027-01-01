@@ -20,21 +20,21 @@ var handoffReads = map[string]string{
 	"read_handoff":  hubclient.ReadHandoffPath,
 }
 
-// unknownHandoffArgument is the first argument of a handoff tool's call that the tool doesn't have, and ""
-// for any other tool. Without it, a misspelt valid_at would read what applies now, and the answer would
-// not say so.
-func unknownHandoffArgument(tool string, arguments json.RawMessage, known map[string]any) string {
+// unknownHandoffArgument finds the first argument of a handoff tool's call that the tool doesn't have. Its
+// name can be empty too. Without this check, a misspelt valid_at would read what applies now, and the
+// answer would not say so. For any other tool it finds none.
+func unknownHandoffArgument(tool string, arguments json.RawMessage, known map[string]any) (string, bool) {
 	if handoffReads[tool] == "" && tool != "record_handoff" {
-		return ""
+		return "", false
 	}
 	var given map[string]json.RawMessage
 	_ = json.Unmarshal(arguments, &given) // decoded before, so it is an object
 	for _, name := range slices.Sorted(maps.Keys(given)) {
 		if known[name] == nil {
-			return name
+			return name, true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // bindFirst answers a read without a live session. It is fixed text, so the answer needs neither the

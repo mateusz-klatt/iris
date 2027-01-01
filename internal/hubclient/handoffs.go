@@ -22,11 +22,12 @@ type ExistingRequest struct {
 	ClientPIDStartMS int64  `json:"client_pid_start_ms,omitempty"`
 }
 
-// Existing is a live session that the hub already knew.
+// Existing is a live session that the hub already knew. SessionID is the client's own ID of it.
 type Existing struct {
 	ExecutionID  string `json:"execution_id"`
 	Generation   int    `json:"generation"`
 	RepositoryID string `json:"repository_id"`
+	SessionID    string `json:"session_id"`
 }
 
 // BindExisting asks for a session without registering, renewing or recovering one.

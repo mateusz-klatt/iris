@@ -113,13 +113,16 @@ func (h *lookupHub) bindRefuses(t *testing.T, p Principal, by Request, want erro
 	}
 }
 
-// The answer names the session for the read that follows, and nothing else. Bind's other fields serve
-// clients that go on to write.
+// The answer names the session for the read that follows, and its ID for the caller's own check of the files
+// that it has of that session. There is nothing else: bind's other fields serve clients that go on to write.
 func TestALookupFindsALiveSessionByEachSelector(t *testing.T) {
 	h := newLookupHub(t)
 	want := map[string]any{}
-	for _, field := range []string{"execution_id", "generation", "repository_id"} {
+	for _, field := range []string{"execution_id", "generation", "repository_id", "session_id"} {
 		want[field] = h.session[field]
+	}
+	if want["session_id"] != "first" {
+		t.Fatalf("the session has no ID: %v", want)
 	}
 	for name, by := range h.selectors() {
 		t.Run(name, func(t *testing.T) {
@@ -161,6 +164,63 @@ func TestALookupNeedsTheTokenOfTheSessionsHost(t *testing.T) {
 			h.bindRefuses(t, owner, by, h.refuses(t, owner, by, "unauthorized", "host_binding_required"))
 		})
 	}
+}
+
+// A credential that can't look anything up here must not learn anything either. What bind says to one without
+// a host depends on the session that the request names. So the lookup refuses it before it looks at one.
+func TestALookupRefusesAnUnfitCredentialWhateverItAsksFor(t *testing.T) {
+	h := newLookupHub(t)
+	session := func(name string, pid int64) Request {
+		r := deskSession(name)
+		r.ClientPID = pid
+		return r
+	}
+	person := call(t, h.s, "sessions", session("person", 4343))["execution_id"].(string)
+	execAll(t, h.s, "UPDATE Execution SET client='human' WHERE session_id='person'")
+	ended := call(t, h.s, "sessions", session("ended", 4444))["execution_id"].(string)
+	call(t, h.s, "sessions_end", Request{Client: "claude", Host: "desk", SessionID: "ended", Generation: 1})
+	elsewhere := session("theirs", 4545)
+	elsewhere.Host = "laptop"
+	foreign := call(t, h.s, "sessions", elsewhere)["execution_id"].(string)
+
+	requests := h.selectors()
+	for name, by := range map[string]Request{
+		"a person's session": {Client: "claude", Host: "desk", Execution: person}, "an ended session": {Client: "claude", Host: "desk", Execution: ended},
+		"another host's session": {Client: "claude", Host: "desk", Execution: foreign}, "an unknown handle": {Client: "claude", Host: "desk", Execution: "ex_missing"},
+		"an unknown session": {Client: "claude", Host: "desk", SessionID: "unknown"}, "a person": {Client: "human", Host: "desk"},
+		"half a process": {Client: "claude", Host: "desk", ClientPID: 4242}, "no host": {Client: "claude", SessionID: "first"}, "nothing": {},
+	} {
+		requests[name] = by
+	}
+	owner := Principal{Kind: OwnerPrincipal}
+	both := h.desk
+	both.SessionDigest = make([]byte, 32)
+	for name, c := range map[string]struct {
+		p            Principal
+		code, reason string
+	}{
+		"the owner":                     {owner, "unauthorized", "host_binding_required"},
+		"a token without a host":        {machineTestPrincipal(t, h.s, "legacy-token", ""), "unauthorized", "host_binding_required"},
+		"a person at the console":       {Principal{Kind: ConsolePrincipal, SessionDigest: make([]byte, 32)}, "unauthorized", "host_binding_required"},
+		"a connector":                   {Principal{Kind: ConnectorPrincipal, CredentialDigest: make([]byte, 32)}, "unauthorized", "host_binding_required"},
+		"an unknown token":              {Principal{Kind: HostPrincipal, CredentialDigest: make([]byte, 32)}, "unauthorized", ""},
+		"no token":                      {Principal{Kind: HostPrincipal}, "unauthorized", ""},
+		"a token and a console session": {both, "forbidden", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := h.refuses(t, c.p, requests["handle"], c.code, c.reason)
+			for asked, by := range requests {
+				if err := h.refuses(t, c.p, by, c.code, c.reason); !reflect.DeepEqual(err, first) {
+					t.Errorf("for %s the answer is %v, for a live session %v", asked, err, first)
+				}
+			}
+		})
+	}
+	// The owner does learn from bind which of two handles is a person's, so this test would see the difference.
+	_, toPerson := h.s.CallAuthorized(t.Context(), owner, "bind", requests["a person's session"])
+	_, toEnded := h.s.CallAuthorized(t.Context(), owner, "bind", requests["an ended session"])
+	machineTestError(t, toPerson, "forbidden", "")
+	machineTestError(t, toEnded, "lost", "")
 }
 
 // Nobody learns from a handle that another computer has a session.

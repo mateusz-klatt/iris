@@ -143,10 +143,10 @@ var handoffBodies = map[string]string{
 }
 
 // The client's own request names a session in each of its ways, and the answer says which one it is and
-// nothing else.
+// nothing else. The session's ID is for the client, which has files of it.
 func TestTheLookupRouteFindsALiveSession(t *testing.T) {
 	h := newHandoffHub(t)
-	want := map[string]any{"execution_id": h.live["execution_id"], "generation": float64(1), "repository_id": h.live["repository_id"]}
+	want := map[string]any{"execution_id": h.live["execution_id"], "generation": float64(1), "repository_id": h.live["repository_id"], "session_id": "kingfisher"}
 	for name, by := range map[string]hubclient.ExistingRequest{
 		"handle":              {Execution: h.live["execution_id"].(string)},
 		"session":             {SessionID: "kingfisher"},
@@ -175,6 +175,8 @@ func TestTheLookupRouteSaysWhyItFindsNoSession(t *testing.T) {
 	h.register(t, "den", "stork", 4444)
 	h.register(t, "desk", "crane", 4545)
 	h.register(t, "desk", "egret", 4545)
+	person := h.register(t, "desk", "wren", 4646)["execution_id"]
+	consoleDB(t, h.file, "UPDATE Execution SET client='human' WHERE id=?", person)
 	handle := func(id any) hubclient.ExistingRequest {
 		return hubclient.ExistingRequest{Client: "claude", Host: "desk", Execution: id.(string)}
 	}
@@ -184,6 +186,7 @@ func TestTheLookupRouteSaysWhyItFindsNoSession(t *testing.T) {
 		want  answer
 	}{
 		"the owner's bearer":            {"test-secret", handle(h.live["execution_id"]), answer{401, "unauthorized", "host_binding_required"}},
+		"the owner for a person":        {"test-secret", handle(person), answer{401, "unauthorized", "host_binding_required"}},
 		"a token without a host":        {legacy, handle(h.live["execution_id"]), answer{401, "unauthorized", "host_binding_required"}},
 		"a token of another host":       {den, handle(h.live["execution_id"]), answer{401, "unauthorized", "host_mismatch"}},
 		"an unknown handle":             {h.desk, handle("ex_missing"), answer{401, "unauthorized", "execution_unavailable"}},
@@ -207,6 +210,9 @@ func (h *handoffHub) note(t *testing.T, path string, r store.NoteRequest, want a
 	w := h.ask(t, "POST", path, h.desk, jsonText(t, r))
 	if got, message := answerOf(t, w); got != want {
 		t.Fatalf("%s: %v %q, want %v", path, got, message, want)
+	}
+	if strings.Contains(w.Body.String(), "session_id") {
+		t.Errorf("%s: only the lookup names a session's ID: %s", path, w.Body)
 	}
 	return connectorJSON(t, w)
 }
