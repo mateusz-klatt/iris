@@ -26,7 +26,7 @@ func TestScratchDirectoryMustBeListable(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(scratch, 0o700) })
-	if _, err := prepare(src, scratch); !errors.Is(err, os.ErrPermission) {
+	if _, err := prepare(t.Context(), src, scratch); !errors.Is(err, os.ErrPermission) {
 		t.Errorf("expected a listing permission error, got %v", err)
 	}
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, first) {
@@ -44,7 +44,7 @@ func TestScratchDirectoryMustBeCreatable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
 	scratch := filepath.Join(parent, "scratch")
-	if _, err := prepare(src, scratch); !errors.Is(err, os.ErrPermission) {
+	if _, err := prepare(t.Context(), src, scratch); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("expected a creation permission error, got %v", err)
 	}
 	if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {

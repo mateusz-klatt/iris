@@ -62,6 +62,11 @@ func tokenScopeRequest(r *http.Request) bool {
 	return r.URL.Path == tokenScopePath && (r.Method == http.MethodGet || r.Method == http.MethodHead)
 }
 
+// These read-only probes do not record token use or look up revoked names.
+func tokenLookupOnly(r *http.Request) bool {
+	return tokenScopeRequest(r) || noteAdminStatusRequest(r)
+}
+
 func (h *Hub) authenticate(r *http.Request) principal {
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") {
@@ -73,7 +78,7 @@ func (h *Hub) authenticate(r *http.Request) principal {
 		return principal{ownerName, tokenDigest(token)}
 	}
 	lookup := h.store.AuthenticateToken
-	if tokenScopeRequest(r) {
+	if tokenLookupOnly(r) {
 		lookup = h.store.LookupToken
 	}
 	name, err := lookup(r.Context(), token)

@@ -100,6 +100,13 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 	if _, err = db.Exec(eventNumbersSchema); err != nil {
 		t.Fatal(err)
 	}
+	// Today's registration passes over a repository that has ended (ADR 057). Migration 055 makes this table only
+	// where it is missing, so no fixture has to drop it.
+	_, scope, _ := strings.Cut(noteSchema, "CREATE TABLE IF NOT EXISTS RepositoryNoteScope")
+	scope, _, _ = strings.Cut(scope, ";")
+	if _, err = db.Exec("CREATE TABLE RepositoryNoteScope" + scope); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +137,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = eventExecutionIndexVersion
+const latestVersion = noteSchemaVersion
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()

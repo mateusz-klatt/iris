@@ -14,7 +14,8 @@ import (
 )
 
 // credentials gives the backup at path copied credentials: unbound and bound to laptop, the host
-// of backup's session. It returns nothing; the rows are what a live hub had issued.
+// of backup's session. It returns nothing; the rows are what a live hub had issued. Opening the
+// store uses up a restore marker, so a marked copy gets its marker after this.
 func credentials(t *testing.T, path string, unbound, bound bool) {
 	t.Helper()
 	s, err := store.Open(path, nil)
@@ -78,17 +79,20 @@ func TestAnEnforcedDestinationIsCheckedApartFromTheRehearsal(t *testing.T) {
 			ready: "ok   an enforced destination (--require-host-tokens, the snapshot's saved policy) can start this copy: no copied host credential is active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := backup(t, true)
+			src := unmarkedBackup(t, true)
 			credentials(t, src, tc.unbound, tc.bound)
 			if tc.saved {
 				execBackup(t, src, "UPDATE HostTokenPolicy SET mode='enforced'")
 			}
-			if tc.name == "a copy prepared with mark-restored --require-host-tokens" {
+			switch {
+			case tc.name == "a copy prepared with mark-restored --require-host-tokens":
 				if err := store.MarkRestoredWithHostTokens(context.Background(), src, time.Now()); err != nil {
 					t.Fatal(err)
 				}
-			} else if tc.marked {
+			case tc.marked:
 				markBackup(t, src)
+			default:
+				execBackup(t, src, toPreNotes)
 			}
 			before, _ := os.ReadFile(src)
 			var out bytes.Buffer
@@ -133,8 +137,9 @@ func TestAnEnforcedDestinationIsCheckedApartFromTheRehearsal(t *testing.T) {
 // A compatibility destination keeps the owner bearer for every probe and says how to name an
 // enforced one; no scratch bearer is enrolled.
 func TestACompatibilityDestinationSaysHowToNameAnEnforcedOne(t *testing.T) {
-	src := backup(t, true)
+	src := unmarkedBackup(t, true)
 	credentials(t, src, true, true)
+	markBackup(t, src)
 	var out bytes.Buffer
 	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "scratch"), Options{HostTokenMarker: filepath.Join(t.TempDir(), "no-marker")}, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
@@ -148,8 +153,9 @@ func TestACompatibilityDestinationSaysHowToNameAnEnforcedOne(t *testing.T) {
 // A person can remove their own computer at any time. A backup from before that brings its token back
 // on a hub in compatibility mode. A hub that enforces host tokens doesn't start with it at all.
 func TestACopyWithPeoplesOwnComputersWarnsOfThem(t *testing.T) {
-	src := backup(t, true)
+	src := unmarkedBackup(t, true)
 	credentials(t, src, true, true)
+	markBackup(t, src)
 	const warning = "warn 1 of those credentials belong to computers that people added themselves (ADR 051). One that was removed after the backup works again."
 	run := func(opts Options) string {
 		var out bytes.Buffer

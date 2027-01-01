@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -41,10 +42,12 @@ type consoleAuth struct {
 	aggregate  passwordAttempt
 	verify     func(string, string) (bool, error)
 	create     func(string) (string, error)
+	// notes is Store.Notes; tests replace it to give the answers and refusals of the store.
+	notes func(*store.Store, context.Context, string, store.NoteRequest) (map[string]any, error)
 }
 
 func newConsoleAuth(key []byte) *consoleAuth {
-	return &consoleAuth{key: append([]byte(nil), key...), challenges: map[string]time.Time{}, attempts: map[string]passwordAttempt{}, verify: consoleauth.VerifyPassword, create: consoleauth.CreatePassword}
+	return &consoleAuth{key: append([]byte(nil), key...), challenges: map[string]time.Time{}, attempts: map[string]passwordAttempt{}, verify: consoleauth.VerifyPassword, create: consoleauth.CreatePassword, notes: (*store.Store).Notes}
 }
 
 func (c *consoleAuth) mac(domain, value string) []byte {
@@ -219,7 +222,8 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 	}
 	// A mounted console binds reads to its session even if another tab replaces
 	// the shared cookie. Bootstrap reads may omit the synchronizer token.
-	if r.Method == http.MethodGet && len(r.Header.Values("X-Iris-CSRF")) != 0 && !consoleCSRFMatches(r, h.console.csrf("session-csrf", token)) {
+	// Reading a note is a POST: a wrong token is answered here, a missing one below.
+	if (r.Method == http.MethodGet || noteRead(r)) && len(r.Header.Values("X-Iris-CSRF")) != 0 && !consoleCSRFMatches(r, h.console.csrf("session-csrf", token)) {
 		writeError(w, &store.Error{Code: "unauthorized", Message: "console session changed"})
 		return true
 	}
@@ -233,7 +237,8 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 			writeError(w, err)
 		} else {
 			session := map[string]any{"account": info.Account, "created_ms": info.CreatedMS, "expires_ms": info.ExpiresMS, "csrf": h.console.csrf("session-csrf", token),
-				"connectors": h.connectors, "connector_self_register": h.connectorSelfRegistration(), "host_self_register": h.hostSelfRegister}
+				"connectors": h.connectors, "connector_self_register": h.connectorSelfRegistration(), "host_self_register": h.hostSelfRegister,
+				"notes": h.store.NotesEnabled()}
 			if h.connectors {
 				session["connector_mcp_url"] = h.connectorIssuer()
 			}
@@ -300,7 +305,11 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 			h.consoleWatch(w, r, p, account.ID)
 		}
 	default:
-		h.consoleOperation(w, r, p)
+		if operation, ok := noteOperation(r); ok {
+			h.consoleNotes(w, r, p, operation)
+		} else {
+			h.consoleOperation(w, r, p)
+		}
 	}
 	return true
 }

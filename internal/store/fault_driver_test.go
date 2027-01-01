@@ -153,7 +153,7 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 }
 
 func TestStorageFailuresRollBackAndRetry(t *testing.T) {
-	for _, op := range []string{"sessions", "sessions-supersede", "sessions-outside-supersede", "sessions-end", "sessions-end-replay", "succeed", "succeed-replay", "hook-repair-successor", "session-resume", "session-resume-new-process", "session-adopt-key", "session-lost-place", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "session-clone", "session-clone-live", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "bind-wake-successor", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "vote-open", "vote-open-cached", "vote-cast", "vote-cast-cached", "votes", "votes-one", "agent_presence", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "agents-page", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_threads-relevance", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind", "resource", "resource-first", "resource-renewed", "resource-cached", "resource-covered", "resource-conflict", "resource-remove"} {
+	for _, op := range []string{"sessions", "sessions-supersede", "sessions-outside-supersede", "sessions-end", "sessions-end-replay", "succeed", "succeed-replay", "hook-repair-successor", "session-resume", "session-resume-new-process", "session-adopt-key", "session-lost-place", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "session-clone", "session-clone-live", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "bind-wake-successor", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "vote-open", "vote-open-cached", "vote-cast", "vote-cast-cached", "votes", "votes-one", "agent_presence", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "agents-page", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_threads-relevance", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "note-retirement", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind", "resource", "resource-first", "resource-renewed", "resource-cached", "resource-covered", "resource-conflict", "resource-remove"} {
 		t.Run(op, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			a, ar := session(t, s, 1)
@@ -718,6 +718,11 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 			case "sweep":
 				// Old enough for every rule, so each of its deletes has rows to remove.
 				call(t, s, "end", c)
+				// A project that ends with a handoff keeps its row for now, and one without any loses it.
+				if _, err := s.db.Exec("INSERT INTO Repository(id,root_commit,empty_since_ms) VALUES('noted','noted',0),('empty','empty',0); INSERT INTO RepositoryAlias VALUES('remote:noted','noted'),('remote:empty','empty')"); err != nil {
+					t.Fatal(err)
+				}
+				recordHandoffs(t, s, "noted", 1)
 				clock.advance(31 * 24 * 3600 * 1000 * 1000 * 1000) // 31 days
 			case "forget":
 				// b holds no claims, so once its session ends it can go, mail and all.
@@ -728,6 +733,14 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				other := call(t, s, "sessions", Request{Client: "codex", Host: "gone", SessionID: "gone", Cwd: "/gone", RemoteURL: "https://gone.example/gone.git"})
 				call(t, s, "end", Request{ExecutionID: other["execution_id"].(string), Generation: other["generation"].(int64)})
 				r = Request{RepositoryID: other["repository_id"].(string)}
+				recordHandoffs(t, s, r.RepositoryID, 1)
+			case "note-retirement":
+				r = Request{RepositoryID: "ended"}
+				if _, err := s.db.Exec("INSERT INTO Repository(id,root_commit) VALUES('ended','root')"); err != nil {
+					t.Fatal(err)
+				}
+				recordHandoffs(t, s, r.RepositoryID, 1)
+				call(t, s, "forget", r)
 			case "unalias", "unalias-dry-run":
 				route = "unalias"
 				r = Request{RepositoryID: repo, Aliases: []string{"local:host:/repo/w1", "local:host:/never"}, DryRun: op == "unalias-dry-run"}
@@ -751,6 +764,7 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				if _, err := s.db.Exec("INSERT INTO Waiter(execution_id,repository_id,path_key,kind,expires_ms) VALUES(?,?,'waiting','exact',?)", otherRequest.ExecutionID, otherID, clock.Now().UnixMilli()+60000); err != nil {
 					t.Fatal(err)
 				}
+				recordHandoffs(t, s, repo, 1)
 				r = mergeRequest(otherID, repo, op == "merge-dry-run")
 			case "sessions-outside", "sessions-outside-known":
 				// A host's context is made by its first session outside git, found by the next (ADR 034).
@@ -845,6 +859,14 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				if op == "sweep" {
 					_, err := s.Sweep(context.Background())
 					return nil, err
+				}
+				if op == "note-retirement" {
+					return nil, s.transact(t.Context(), "test_write", func(tx *transaction) error {
+						if _, err := tx.exec("DELETE FROM ScopedNote WHERE repository_id=?", r.RepositoryID); err != nil {
+							return err
+						}
+						return tx.finishNoteRetirement(r.RepositoryID)
+					})
 				}
 				if op == "resource-remove" {
 					return s.CallConsole(context.Background(), console, "ui_resource_remove", r)

@@ -4,9 +4,17 @@ import { ApiError } from "./api";
 import { focusLost } from "./focusLost";
 import { refusalOf } from "./handoffRefusals";
 
+/** What a page says about the state that the hub answered from. */
+interface Basis {
+  /** A restored hub has another one. */
+  stream: string;
+  /** Where the time starts that the hub answers for, on a page that says it. Older versions go when it moves. */
+  earliest?: string;
+}
+
 interface Asked {
-  /** Where the page starts, and the stream of the pages before it. Absent for the first one. */
-  after?: { before: string; stream: string };
+  /** Where the page starts, and the basis of the pages before it. Absent for the first one. */
+  after?: Basis & { before: string };
   /** Set after a refusal that can mean that the reader has lost access. Then only an answer keeps what is shown. */
   doubted?: boolean;
 }
@@ -35,15 +43,19 @@ export function landFocus(section: HTMLElement): void {
 
 /**
  * Reads the first page at once and others when they are asked for. Nothing is read again by itself,
- * except from the first page when a later one comes from another stream. A new request ends the one
- * before it. What is shown stays after a failure that will pass, unless a refusal has put the
- * reader's access in doubt. After any other refusal it goes, because the reader may have lost access.
+ * with one exception: a later page can show that the hub answers from another state than it did for
+ * the pages before. Then those pages go at once, because they can hold what the hub no longer
+ * gives, and the reading starts again from the first page. A new request ends the one before it.
+ * What is shown stays after a failure that will pass, unless a refusal has put the reader's access
+ * in doubt. After any other refusal it goes, because the reader may have lost access.
  *
- * read keeps its identity for as long as the component is mounted: use a key for another list.
+ * read and moved keep their identity for as long as the component is mounted: use a key for another list.
  */
-export function useNotePages<Page extends { stream: string }>(
+export function useNotePages<Page extends Basis>(
   section: RefObject<HTMLElement | null>,
   read: (before: string | undefined, signal: AbortSignal) => Promise<Page>,
+  /** Called when the reading starts again by itself, for what the page shows beside these pages. */
+  moved?: () => void,
 ) {
   const [asked, setAsked] = useState<Asked>({});
   const [held, setHeld] = useState<Held<Page>>({ asked: null, pages: [], failure: null });
@@ -51,8 +63,12 @@ export function useNotePages<Page extends { stream: string }>(
     const controller = new AbortController();
     const { after } = asked;
     void read(after?.before, controller.signal).then((page) => () => {
-      if (after !== undefined && after.stream !== page.stream) {
+      if (after !== undefined && (after.stream !== page.stream || after.earliest !== page.earliest)) {
+        // The hub was restored, or versions have gone since the pages before. The request counts as
+        // answered, so that the focus lands on the heading when the rows go.
+        setHeld({ asked, pages: [], failure: null });
         setAsked({});
+        moved?.();
       } else {
         setHeld((current) => ({ asked, pages: after === undefined ? [page] : [...current.pages, page], failure: null }));
       }
@@ -64,7 +80,7 @@ export function useNotePages<Page extends { stream: string }>(
       }
     });
     return () => controller.abort();
-  }, [asked, read]);
+  }, [asked, read, moved]);
 
   // The first answer follows no action of the reader, so it leaves the focus alone.
   const first = useRef<Asked | null>(null);
@@ -78,8 +94,7 @@ export function useNotePages<Page extends { stream: string }>(
 
   const last = held.pages.at(-1);
   const busy = held.asked !== asked;
-  const refresh = () => setAsked({});
-  const forget = useCallback(() => setHeld((current) => ({ ...current, pages: [] })), []);
+  const refresh = useCallback(() => setAsked({}), []);
   return {
     pages: held.pages,
     last,
@@ -93,6 +108,7 @@ export function useNotePages<Page extends { stream: string }>(
      */
     lost: !busy && held.failure !== null && !passes(held.failure.error) && refusalOf(held.failure.error).code !== "bad_request",
     busy,
+    /** Reads again from the first page. What is shown stays until the answer. It keeps its identity. */
     refresh,
     /**
      * Reads again after a refusal that can mean that the reader has lost access. Only an answer of
@@ -101,10 +117,10 @@ export function useNotePages<Page extends { stream: string }>(
     recheck: () => setAsked({ doubted: true }),
     /**
      * Takes away what is shown, for a page that has learnt in another way that the reader may have
-     * lost access. Only a new answer of the hub shows something again. It keeps its identity.
+     * lost access. Only a new answer of the hub shows something again.
      */
-    forget,
-    more: (before: string) => setAsked({ after: { before, stream: last!.stream } }),
+    forget: () => setHeld((current) => ({ ...current, pages: [] })),
+    more: (before: string) => setAsked({ after: { before, stream: last!.stream, earliest: last!.earliest } }),
     /**
      * Asks for the same page again if the failure will pass. After a refusal it starts over: no page
      * is left to add to, and a cursor stops working when the note that it names is deleted. Only for

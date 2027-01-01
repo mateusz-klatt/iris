@@ -393,10 +393,21 @@ func TestServeRejectsBadFlagsAndStopsWhenSignalled(t *testing.T) {
 	if err := run([]string{"serve", "--connectors", "--public-url", "https://iris.example", "--connector-people"}); err == nil || !strings.Contains(err.Error(), "--connector-send") {
 		t.Fatal("connector people without connector send", err)
 	}
-	for _, flagName := range []string{"--connector-mark-read", "--connector-operate", "--connector-access"} {
+	for _, flagName := range []string{"--connector-mark-read", "--connector-operate", "--connector-access", "--connector-handoffs"} {
 		if err := run([]string{"serve", "--public-url", "https://iris.example", flagName}); err == nil || !strings.Contains(err.Error(), flagName+" needs --connectors") {
 			t.Fatalf("%s without connectors: %v", flagName, err)
 		}
+	}
+	if err := run([]string{"serve", "--db", db, "--token-file", token, "--connectors", "--public-url", "https://iris.example", "--connector-handoffs"}); err == nil || !strings.Contains(err.Error(), "--connector-handoffs needs --notes") {
+		t.Fatal("handoff reads without notes", err)
+	}
+	for _, path := range []string{db, token} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("invalid handoff configuration accessed %q: %v", path, err)
+		}
+	}
+	if err := run([]string{"serve", "--connectors", "--public-url", "https://iris.example", "--connector-handoff-updates"}); err == nil || !strings.Contains(err.Error(), "--connector-handoff-updates needs --connector-handoffs") {
+		t.Fatal("handoff updates without handoff reads", err)
 	}
 	if err := run([]string{"serve", "--public-url", "https://iris.example", "--connector-self-register"}); err == nil || !strings.Contains(err.Error(), "--connector-self-register needs --connectors") {
 		t.Fatal("self-registration without connectors", err)

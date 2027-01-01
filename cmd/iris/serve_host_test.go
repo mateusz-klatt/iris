@@ -628,6 +628,20 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 			}
 		})
 	}
+	for _, updates := range []bool{false, true} {
+		t.Run(map[bool]string{false: "connector-handoff-reads", true: "connector-handoff-updates"}[updates], func(t *testing.T) {
+			args := []string{"--public-url", "https://iris.example", "--connectors", "--notes", "--connector-handoffs"}
+			if updates {
+				args = append(args, "--connector-handoff-updates")
+			}
+			addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", args...)
+			defer shutdown()
+			_, body := doHostRequest(t, client, "http://"+addr+"/.well-known/oauth-authorization-server/mcp", "iris.example", "")
+			if !strings.Contains(body, "iris.handoffs.read") || strings.Contains(body, "iris.handoffs.update") != updates {
+				t.Fatalf("handoff updates %t: discovery offers %q", updates, body)
+			}
+		})
+	}
 	t.Run("connector-console-scopes-independent-of-send", func(t *testing.T) {
 		addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0",
 			"--public-url", "https://iris.example",

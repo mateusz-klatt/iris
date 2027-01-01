@@ -22,15 +22,17 @@ interface HistoryProps {
   noteId: string;
   /** Called with a refusal after which the page may no longer show the note. */
   onLost: (error: unknown) => void;
+  /** Called when the history starts again by itself, because the hub answers from another state than before. It keeps its identity. */
+  onMoved: () => void;
 }
 
-function HandoffHistory({ scope, noteId, onLost }: HistoryProps) {
+function HandoffHistory({ scope, noteId, onLost, onMoved }: HistoryProps) {
   const { t } = useTranslation();
   const section = useRef<HTMLElement>(null);
   const history = useNotePages(section, useCallback(
     (before: string | undefined, signal: AbortSignal) => readHandoffHistory(scope, { note_id: noteId, before }, signal),
     [scope, noteId],
-  ));
+  ), onMoved);
   const { last, pages, failure, lost, busy } = history;
   useEffect(() => {
     if (lost) {
@@ -91,22 +93,21 @@ export function HandoffView({ scope, repository, noteId, canManage, saved, headi
   ));
   // A refresh reads the history again too, from its first page.
   const [round, setRound] = useState(0);
-  // A refusal of the history takes the text away as well, until the hub answers a new read: a read
-  // that fails in a way that will pass must not bring back what the hub has just refused.
+  // A refusal of the history takes the text away as well, until the reader asks again. An answer
+  // to a read that was already on its way doesn't bring it back.
   const [lost, setLost] = useState<{ error: unknown } | null>(null);
   useEffect(() => {
     if (lost !== null) {
       landFocus(section.current!);
     }
   }, [lost]);
-  const { forget } = reading;
-  const onLost = useCallback((error: unknown) => { setLost({ error }); forget(); }, [forget]);
+  const onLost = useCallback((error: unknown) => setLost({ error }), []);
   // The open form, and the version that it was opened for.
   const [editing, setEditing] = useState<{ form: keyof typeof forms; handoff: Handoff } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const failure = lost ?? reading.failure;
-  const handoff = reading.last;
+  const handoff = lost === null ? reading.last : undefined;
   const current = failure === null && !reading.busy;
   // The fields can hold the hub's text, so the form goes with the note. Any other failure leaves the draft.
   if (editing !== null && handoff === undefined) {
@@ -121,6 +122,11 @@ export function HandoffView({ scope, repository, noteId, canManage, saved, headi
   }, [passed, onSaved]);
   const savedLine = saved === undefined || passed ? undefined : t("handoffs.saved", { sequence: saved.head_sequence });
   const read = (how: () => void) => () => {
+    // What was read before the history was refused stays away: while the new read runs, and when
+    // it fails in a way that will pass. Only a new answer of the hub shows the note again.
+    if (lost !== null) {
+      reading.forget();
+    }
     setLost(null);
     how();
     setRound((count) => count + 1);
@@ -177,7 +183,8 @@ export function HandoffView({ scope, repository, noteId, canManage, saved, headi
           </div>
         )}
       </section>
-      {handoff === undefined ? null : <HandoffHistory key={round} scope={scope} noteId={noteId} onLost={onLost} />}
+      {/* When the history starts again, the times that the note gives for the hub's answers are old too. */}
+      {handoff === undefined ? null : <HandoffHistory key={round} scope={scope} noteId={noteId} onLost={onLost} onMoved={reading.refresh} />}
     </>
   );
 }

@@ -47,13 +47,15 @@ const (
 	// MaxConnectorOriginBytes bounds both the configured public URL and its normalized origin.
 	MaxConnectorOriginBytes = 1024
 
-	ConnectorScopeRead     = "iris.read"
-	ConnectorScopeSend     = "iris.send"
-	ConnectorScopePeople   = "iris.people"
-	ConnectorScopeMarkRead = "iris.mark_read"
-	ConnectorScopeOperate  = "iris.operate"
-	ConnectorScopeAccess   = "iris.access"
-	ConnectorScopeOffline  = "offline_access"
+	ConnectorScopeRead           = "iris.read"
+	ConnectorScopeSend           = "iris.send"
+	ConnectorScopePeople         = "iris.people"
+	ConnectorScopeMarkRead       = "iris.mark_read"
+	ConnectorScopeOperate        = "iris.operate"
+	ConnectorScopeAccess         = "iris.access"
+	ConnectorScopeHandoffsRead   = "iris.handoffs.read"
+	ConnectorScopeHandoffsUpdate = "iris.handoffs.update"
+	ConnectorScopeOffline        = "offline_access"
 
 	ConnectorSecretBasic = "client_secret_basic"
 	ConnectorSecretPost  = "client_secret_post"
@@ -76,6 +78,8 @@ var connectorScopes = []string{
 	ConnectorScopeMarkRead,
 	ConnectorScopeOperate,
 	ConnectorScopeAccess,
+	ConnectorScopeHandoffsRead,
+	ConnectorScopeHandoffsUpdate,
 	ConnectorScopeOffline,
 }
 
@@ -318,12 +322,12 @@ func ValidateConnectorClient(name string, redirects []string, method string) err
 
 // connectorScopeSet parses a space-delimited scope and returns it in canonical order. Only
 // the connector scopes are known, iris.read is required, and iris.people, which adds people to
-// the recipients of a send, comes only with iris.send.
+// the recipients of a send, comes only with iris.send. Handoff updates require handoff reads.
 func connectorScopeSet(raw string) (string, error) {
 	seen := map[string]bool{}
 	for _, scope := range strings.Split(raw, " ") {
 		if !slices.Contains(connectorScopes, scope) {
-			return "", fail("invalid_scope", "scope may name only iris.read, iris.send, iris.people, iris.mark_read, iris.operate, iris.access and offline_access")
+			return "", fail("invalid_scope", "scope may name only "+strings.Join(connectorScopes, ", "))
 		}
 		seen[scope] = true
 	}
@@ -332,6 +336,9 @@ func connectorScopeSet(raw string) (string, error) {
 	}
 	if seen[ConnectorScopePeople] && !seen[ConnectorScopeSend] {
 		return "", fail("invalid_scope", "iris.people needs iris.send")
+	}
+	if seen[ConnectorScopeHandoffsUpdate] && !seen[ConnectorScopeHandoffsRead] {
+		return "", fail("invalid_scope", "iris.handoffs.update needs iris.handoffs.read")
 	}
 	var out []string
 	for _, scope := range connectorScopes {
@@ -359,6 +366,13 @@ func (s *Store) EnableConnectorOperate() { s.connectorOperate = true }
 // EnableConnectorAccess lets operator connectors hold and use iris.access (ADR 053). Call before serving.
 func (s *Store) EnableConnectorAccess() { s.connectorAccess = true }
 
+// EnableConnectorHandoffs lets connectors read handoffs and, with updates, record them.
+// Call before serving.
+func (s *Store) EnableConnectorHandoffs(updates bool) {
+	s.connectorHandoffs = true
+	s.connectorHandoffUpdates = updates
+}
+
 // connectorScopesNow is what is left of a grant's scopes on a hub that may not allow them all.
 func (s *Store) connectorScopesNow(scopes string) string {
 	var without []string
@@ -377,13 +391,21 @@ func (s *Store) connectorScopesNow(scopes string) string {
 	if !s.connectorAccess {
 		without = append(without, ConnectorScopeAccess)
 	}
+	if !s.connectorHandoffs {
+		without = append(without, ConnectorScopeHandoffsRead)
+	}
+	if !s.connectorHandoffUpdates {
+		without = append(without, ConnectorScopeHandoffsUpdate)
+	}
 	return scopesWithout(scopes, without)
 }
 
-// scopesWithout drops scopes. Without iris.send there is no iris.people either.
+// scopesWithout drops the named scopes and capabilities that depend on them.
 func scopesWithout(scopes string, without []string) string {
 	return strings.Join(slices.DeleteFunc(strings.Split(scopes, " "), func(scope string) bool {
-		return slices.Contains(without, scope) || (scope == ConnectorScopePeople && slices.Contains(without, ConnectorScopeSend))
+		return slices.Contains(without, scope) ||
+			(scope == ConnectorScopePeople && slices.Contains(without, ConnectorScopeSend)) ||
+			(scope == ConnectorScopeHandoffsUpdate && slices.Contains(without, ConnectorScopeHandoffsRead))
 	}), " ")
 }
 

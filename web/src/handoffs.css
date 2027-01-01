@@ -66,6 +66,11 @@
   font-size: 0.85rem;
 }
 
+/* The sentence after the facts stands apart from their last row. */
+.operator-console .handoff-facts + p {
+  margin-top: 0.75rem;
+}
+
 .operator-console .handoff-facts dt {
   color: var(--muted);
 }
@@ -149,5 +154,9 @@
 
   .operator-console .handoff-facts dd {
     margin-bottom: 0.5rem;
+  }
+
+  .operator-console .handoff-facts + p {
+    margin-top: 0.25rem;
   }
 }
