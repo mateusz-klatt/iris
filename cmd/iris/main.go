@@ -137,6 +137,7 @@ func run(args []string) error {
 	connectorHandoffUpdates := flags.Bool("connector-handoff-updates", false, "let connectors record project handoffs with consent (needs --connector-handoffs; ADR 057)")
 	connectorSelfRegister := flags.Bool("connector-self-register", false, "let a signed-in person register their own assistant in the console (needs --connectors; ADR 050)")
 	hostSelfRegister := flags.Bool("host-self-register", false, "let a signed-in person add their own computer in the console (ADR 051)")
+	notes := newNoteFlags(flags)
 	limits := hub.RateLimitFlags(flags)
 	var hosts string
 	flags.StringVar(&hosts, "allowed-hosts", "", "additional allowed Host authorities, including ports")
@@ -144,6 +145,9 @@ func run(args []string) error {
 		return err
 	}
 	if err = limits.Validate(); err != nil {
+		return err
+	}
+	if err = notes.validate(); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
@@ -223,6 +227,9 @@ func run(args []string) error {
 	defer func() { _ = s.Close() }()
 	if s.Restored() {
 		fmt.Fprintln(os.Stderr, "Iris: this database is a restored backup, so the hub runs on a new stream (ADR 006)")
+	}
+	if err = notes.enable(context.Background(), s, os.Stderr); err != nil {
+		return err
 	}
 	listener, err := serveListen("tcp", cfg.Listen)
 	if err != nil {
