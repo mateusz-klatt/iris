@@ -256,10 +256,12 @@ type Store struct {
 	connectorPeople bool
 	// connectorMarkRead, connectorOperate and connectorAccess gate the console mutation and
 	// operator scopes of ADR 053. Set before serving.
-	connectorMarkRead bool
-	connectorOperate  bool
-	connectorAccess   bool
-	connectorWriters  map[string]int
+	connectorMarkRead       bool
+	connectorOperate        bool
+	connectorAccess         bool
+	connectorHandoffs       bool
+	connectorHandoffUpdates bool
+	connectorWriters        map[string]int
 	// The connector clock (connectorNow) is the last connector time handed out, in
 	// milliseconds, and the monotonic tick when it was. Startup seeds it from the persisted
 	// floor in ConnectorRequestExpiry.

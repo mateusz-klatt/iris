@@ -31,8 +31,7 @@ const (
 )
 
 // connectorScopesSupported is what discovery offers. It leaves out what this hub does not let
-// connectors do: iris.send without --connector-send, iris.people without --connector-people, and
-// iris.mark_read, iris.operate and iris.access without their switches (ADR 053).
+// connectors do. Optional capabilities require their deployment switches.
 func (h *Hub) connectorScopesSupported() []string {
 	scopes := []string{store.ConnectorScopeRead}
 	if h.connectorSend {
@@ -49,6 +48,12 @@ func (h *Hub) connectorScopesSupported() []string {
 	}
 	if h.connectorAccess {
 		scopes = append(scopes, store.ConnectorScopeAccess)
+	}
+	if h.connectorHandoffs {
+		scopes = append(scopes, store.ConnectorScopeHandoffsRead)
+		if h.connectorHandoffUpdates {
+			scopes = append(scopes, store.ConnectorScopeHandoffsUpdate)
+		}
 	}
 	return append(scopes, store.ConnectorScopeOffline)
 }
@@ -87,6 +92,13 @@ func (h *Hub) EnableConnectorOperate() {
 func (h *Hub) EnableConnectorAccess() {
 	h.connectorAccess = true
 	h.store.EnableConnectorAccess()
+}
+
+// EnableConnectorHandoffs opts into remote handoffs (ADR 057). Call before EnableConnectors.
+func (h *Hub) EnableConnectorHandoffs(updates bool) {
+	h.connectorHandoffs = true
+	h.connectorHandoffUpdates = updates
+	h.store.EnableConnectorHandoffs(updates)
 }
 
 // EnableConnectorSelfRegister lets a signed-in person register a connector client of their own in
@@ -386,6 +398,14 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 		refuse("invalid_scope", "this hub does not let connectors manage console accounts")
 		return
 	}
+	if !h.connectorHandoffs && slices.Contains(requested, store.ConnectorScopeHandoffsRead) {
+		refuse("invalid_scope", "this hub does not let connectors read handoffs")
+		return
+	}
+	if (!h.connectorHandoffs || !h.connectorHandoffUpdates) && slices.Contains(requested, store.ConnectorScopeHandoffsUpdate) {
+		refuse("invalid_scope", "this hub does not let connectors record handoffs")
+		return
+	}
 	request, err := h.store.RequestConnectorAuthorization(r.Context(), issuer, store.ConnectorAuthorization{
 		ClientID: values.Get("client_id"), RedirectURI: redirect, CodeChallenge: values.Get("code_challenge"),
 		CodeChallengeMethod: values.Get("code_challenge_method"), State: values.Get("state"), Scope: scope, Resource: values.Get("resource"),
@@ -569,12 +589,14 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		return
 	}
 	var input struct {
-		Request       string `json:"request"`
-		AllowSend     bool   `json:"allow_send"`
-		AllowPeople   bool   `json:"allow_people"`
-		AllowMarkRead bool   `json:"allow_mark_read"`
-		AllowOperate  bool   `json:"allow_operate"`
-		AllowAccess   bool   `json:"allow_access"`
+		Request             string `json:"request"`
+		AllowSend           bool   `json:"allow_send"`
+		AllowPeople         bool   `json:"allow_people"`
+		AllowMarkRead       bool   `json:"allow_mark_read"`
+		AllowOperate        bool   `json:"allow_operate"`
+		AllowAccess         bool   `json:"allow_access"`
+		AllowHandoffsRead   bool   `json:"allow_handoffs_read"`
+		AllowHandoffsUpdate bool   `json:"allow_handoffs_update"`
 	}
 	if !consoleDecode(w, r, &input) {
 		return
@@ -605,6 +627,12 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 	}
 	if !input.AllowAccess {
 		without = append(without, store.ConnectorScopeAccess)
+	}
+	if !input.AllowHandoffsRead {
+		without = append(without, store.ConnectorScopeHandoffsRead)
+	}
+	if !input.AllowHandoffsUpdate {
+		without = append(without, store.ConnectorScopeHandoffsUpdate)
 	}
 	var decision store.ConnectorRedirect
 	var err error
