@@ -108,7 +108,7 @@ func TestServeStartsWhileALimitHasToWait(t *testing.T) {
 			if _, err := serveOnce(t, dir); err != nil {
 				t.Fatal(err)
 			}
-			noteSQL(t, dir, "UPDATE NotePolicy SET recent_limit=50,"+tc.state)
+			noteSQL(t, dir, "UPDATE NotePolicy SET recent_limit=50,count_generation=count_generation+1,"+tc.state)
 			logs, err := serveOnce(t, dir, "--notes", "--notes-days", "7", "--notes-versions", "20")
 			if err != nil || !strings.Contains(logs, "Iris: notes keep "+tc.keeps+" for now. ") || !strings.Contains(logs, "Iris listening on ") {
 				t.Fatalf("serve returned %v\n%s", err, logs)
