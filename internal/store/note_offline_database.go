@@ -19,6 +19,10 @@ type stoppedNoteTarget struct {
 // withStoppedNotes takes the same path lock as the hub and mark-restored. It
 // opens SQLite directly so no startup, migration or marker consumption runs.
 func withStoppedNotes(ctx context.Context, filename string, apply bool, fn func(*transaction, stoppedNoteTarget) error) error {
+	return withStoppedNotesDriver(ctx, filename, apply, "sqlite", fn)
+}
+
+func withStoppedNotesDriver(ctx context.Context, filename string, apply bool, driverName string, fn func(*transaction, stoppedNoteTarget) error) error {
 	info, err := os.Stat(filename)
 	if err != nil {
 		return err
@@ -53,12 +57,12 @@ func withStoppedNotes(ctx context.Context, filename string, apply bool, fn func(
 	if apply {
 		inspect = func(*transaction, stoppedNoteTarget) error { return nil }
 	}
-	if err := withReadOnlySQLiteSnapshot(path, "sqlite", wal != nil, newReadOnlyVFS, func(db *sql.DB) error {
+	if err := withReadOnlySQLiteSnapshot(path, driverName, wal != nil, newReadOnlyVFS, func(db *sql.DB) error {
 		return stoppedNoteTransaction(ctx, db, path, false, inspect)
 	}); err != nil || !apply {
 		return err
 	}
-	db, err := openSQLite("sqlite", sqlitefile.URI(path)+"?mode=rw", 1,
+	db, err := openSQLite(driverName, sqlitefile.URI(path)+"?mode=rw", 1,
 		"PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA temp_store=MEMORY")
 	if err != nil {
 		return err

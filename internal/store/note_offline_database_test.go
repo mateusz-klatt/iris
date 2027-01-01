@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -205,5 +206,72 @@ func TestStoppedNotesRefusesAmbiguousSidecars(t *testing.T) {
 				t.Fatalf("path %q: got %v, want an unchanged file and %q", path, err, tc.reason)
 			}
 		})
+	}
+}
+
+func TestStoppedNotesPreflightStorageFailuresReleaseTheDatabase(t *testing.T) {
+	s, _, path := testStore(t)
+	closeNoteRecoveryStore(t, s)
+	before := readNoteRecoveryFile(t, path)
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault := &storageFault{}
+	driver := registerFaultDriver(fault)
+	ready := errors.New("reached the reviewed operation")
+	calls := 0
+	apply := func(*transaction, stoppedNoteTarget) error {
+		calls++
+		return ready
+	}
+	if err := withStoppedNotesDriver(t.Context(), path, true, driver, apply); !errors.Is(err, ready) || calls != 1 {
+		t.Fatalf("cannot reach the writer with a valid target: %v, %d calls", err, calls)
+	}
+	steps := slices.Clone(fault.trace)
+	read := slices.Index(steps, "BEGIN DEFERRED")
+	write := slices.Index(steps, "BEGIN IMMEDIATE")
+	if read != 0 || write <= read || !slices.Contains(steps[:write], "PRAGMA synchronous=FULL") ||
+		!slices.Contains(steps[:write], "PRAGMA main.user_version") || !slices.Contains(steps[write+1:], "PRAGMA main.user_version") {
+		t.Fatalf("preflight missed the preview or writer: %v", steps)
+	}
+	for i, statement := range steps {
+		fault.at, fault.count, fault.trace = i+1, 0, nil
+		calls = 0
+		err := withStoppedNotesDriver(t.Context(), path, true, driver, apply)
+		if !errors.Is(err, errStorageFault) || calls != 0 {
+			t.Fatalf("failure at %d (%q) reached an operation or disappeared: %v, %d calls", i+1, statement, err, calls)
+		}
+		if !bytes.Equal(before, readNoteRecoveryFile(t, path)) {
+			t.Fatalf("failure at %d (%q) published database changes", i+1, statement)
+		}
+		lock, err := lockDatabase(canonical + ".lock")
+		if err != nil {
+			t.Fatalf("failure at %d (%q) left the database locked: %v", i+1, statement, err)
+		}
+		unlockDatabase(lock)
+	}
+}
+
+func TestStoppedNotesCancellationDoesNotLeaveAReadOpen(t *testing.T) {
+	s, _, path := testStore(t)
+	closeNoteRecoveryStore(t, s)
+	before := readNoteRecoveryFile(t, path)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := withStoppedNotes(ctx, path, false, func(*transaction, stoppedNoteTarget) error {
+		t.Fatal("canceled preview reached the callback")
+		return nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled preview returned %v", err)
+	}
+	result := errors.New("fresh read reached the callback")
+	if err := withStoppedNotes(t.Context(), path, false, func(*transaction, stoppedNoteTarget) error {
+		return result
+	}); !errors.Is(err, result) {
+		t.Fatalf("next preview could not read the file: %v", err)
+	}
+	if !bytes.Equal(before, readNoteRecoveryFile(t, path)) {
+		t.Fatal("a canceled preview changed the database")
 	}
 }

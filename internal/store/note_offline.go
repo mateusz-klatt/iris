@@ -67,71 +67,83 @@ func stoppedNotesReview(ctx context.Context, filename, command string, limits No
 	}
 	var report StoppedNoteReview
 	err := withStoppedNotes(ctx, filename, reviewed != "", func(t *transaction, target stoppedNoteTarget) error {
-		policy, err := t.notePolicy()
-		if err != nil {
-			return err
-		}
-		reconcile := command == "reconcile"
-		if reconcile != policy.recoveryPending {
-			if reconcile {
-				return fail("conflict", "note policy recovery is no longer pending")
-			}
-			return fail("conflict", "reconcile the pending note policy recovery before reopening scopes")
-		}
-		scopes, err := t.stoppedNoteScopes(scope)
-		if err != nil {
-			return err
-		}
-		report = StoppedNoteReview{Stream: target.stream, Days: policy.Days, Versions: policy.Versions, RecoveryPending: policy.recoveryPending}
-		var opening []stoppedNoteScopeRow
-		var access stoppedNoteAccessReview
-		if reconcile {
-			report.PriorLimits = &policy.NoteLimits
-			report.Days, report.Versions = limits.Days, limits.Versions
-			for _, row := range scopes {
-				if row.Isolated {
-					report.Scopes = append(report.Scopes, StoppedNoteScopeReview{row.Kind, row.ID, "keep_isolated", row.Notes})
-				}
-			}
-		} else {
-			opening, err = report.planStoppedNoteReopen(scopes, scope)
-			if err != nil {
-				return err
-			}
-			var repositories, accounts []string
-			for _, row := range opening {
-				if row.Kind == "repository" {
-					repositories = append(repositories, row.ID)
-					report.Rights = append(report.Rights, StoppedNoteRight{Kind: "repository sharing", ID: row.ID, Access: "disabled pending separate review"})
-				} else {
-					accounts = append(accounts, row.ID)
-				}
-			}
-			access, err = t.stoppedNoteAccess(repositories, accounts)
-			if err != nil {
-				return err
-			}
-			report.Rights = append(report.Rights, access.Rights...)
-		}
-		report.Reviewed, err = t.stoppedNoteReviewDigest(target, command, scope, policy, report, scopes, access.Fingerprint)
-		if err != nil || reviewed == "" {
-			return err
-		}
-		if reviewed != report.Reviewed {
-			return fail("conflict", "reviewed notes state changed; request a new preview")
-		}
-		if reconcile {
-			err = t.applyStoppedNoteLimits(policy, limits)
-			report.RecoveryPending = false
-		} else {
-			err = t.applyStoppedNoteReopen(opening, scope.Discard)
-		}
-		report.Applied = err == nil
+		var err error
+		report, err = t.reviewStoppedNotes(target, command, limits, scope, reviewed)
 		return err
 	})
 	if err != nil {
 		return StoppedNoteReview{}, err
 	}
+	return report, nil
+}
+
+func (t *transaction) reviewStoppedNotes(target stoppedNoteTarget, command string, limits NoteLimits, scope StoppedNoteScope, reviewed string) (StoppedNoteReview, error) {
+	policy, err := t.notePolicy()
+	if err != nil {
+		return StoppedNoteReview{}, err
+	}
+	reconcile := command == "reconcile"
+	if reconcile != policy.recoveryPending {
+		if reconcile {
+			return StoppedNoteReview{}, fail("conflict", "note policy recovery is no longer pending")
+		}
+		return StoppedNoteReview{}, fail("conflict", "reconcile the pending note policy recovery before reopening scopes")
+	}
+	scopes, err := t.stoppedNoteScopes(scope)
+	if err != nil {
+		return StoppedNoteReview{}, err
+	}
+	report := StoppedNoteReview{Stream: target.stream, Days: policy.Days, Versions: policy.Versions, RecoveryPending: policy.recoveryPending}
+	var opening []stoppedNoteScopeRow
+	var access stoppedNoteAccessReview
+	if reconcile {
+		report.PriorLimits = &policy.NoteLimits
+		report.Days, report.Versions = limits.Days, limits.Versions
+		for _, row := range scopes {
+			if row.Isolated {
+				report.Scopes = append(report.Scopes, StoppedNoteScopeReview{row.Kind, row.ID, "keep_isolated", row.Notes})
+			}
+		}
+	} else {
+		opening, err = report.planStoppedNoteReopen(scopes, scope)
+		if err != nil {
+			return StoppedNoteReview{}, err
+		}
+		var repositories, accounts []string
+		for _, row := range opening {
+			if row.Kind == "repository" {
+				repositories = append(repositories, row.ID)
+				report.Rights = append(report.Rights, StoppedNoteRight{Kind: "repository sharing", ID: row.ID, Access: "disabled pending separate review"})
+			} else {
+				accounts = append(accounts, row.ID)
+			}
+		}
+		access, err = t.stoppedNoteAccess(repositories, accounts)
+		if err != nil {
+			return StoppedNoteReview{}, err
+		}
+		report.Rights = append(report.Rights, access.Rights...)
+	}
+	report.Reviewed, err = t.stoppedNoteReviewDigest(target, command, scope, policy, report, scopes, access.Fingerprint)
+	if err != nil {
+		return StoppedNoteReview{}, err
+	}
+	if reviewed == "" {
+		return report, nil
+	}
+	if reviewed != report.Reviewed {
+		return StoppedNoteReview{}, fail("conflict", "reviewed notes state changed; request a new preview")
+	}
+	if reconcile {
+		err = t.applyStoppedNoteLimits(policy, limits)
+		report.RecoveryPending = false
+	} else {
+		err = t.applyStoppedNoteReopen(opening, scope.Discard)
+	}
+	if err != nil {
+		return StoppedNoteReview{}, err
+	}
+	report.Applied = true
 	return report, nil
 }
 

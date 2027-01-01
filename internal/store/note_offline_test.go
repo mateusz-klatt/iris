@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -251,5 +252,103 @@ func TestStoppedNoteReopenSkipsPendingScopes(t *testing.T) {
 	}
 	if _, err := ReopenStoppedNotes(t.Context(), file, StoppedNoteScope{AccountID: "b"}, ""); err == nil || !strings.Contains(err.Error(), "not isolated") {
 		t.Fatalf("named reopen of an already open scope = %v", err)
+	}
+	preview, err = ReopenStoppedNotes(t.Context(), file, all, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReopenStoppedNotes(t.Context(), file, all, preview.Reviewed); err == nil || !strings.Contains(err.Error(), "no isolated notes scope is eligible") {
+		t.Fatalf("bulk apply without an eligible scope = %v", err)
+	}
+}
+
+func TestStoppedNoteApplyFailuresLeaveTheReviewedStateIntact(t *testing.T) {
+	for _, command := range []string{"reconcile", "reopen"} {
+		t.Run(command, func(t *testing.T) {
+			file, handoff, _ := stoppedNoteFixture(t)
+			limits := NoteLimits{Days: 7, Versions: 1}
+			scope := StoppedNoteScope{All: true}
+			if command == "reopen" {
+				reconcileStoppedNoteFixture(t, file, limits)
+				limits = NoteLimits{}
+				scope = StoppedNoteScope{RepositoryID: "r", Discard: true}
+			}
+			path, err := resolveDatabasePath(file, filepath.Abs, filepath.EvalSymlinks)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := &Store{db: stoppedNoteFixtureDB(t, file)}
+			const tables = "NotePolicy NoteCountLimit RepositoryNoteScope AccountNoteScope ScopedNote NoteRevision NoteDeletion"
+			before := tableState(t, state, tables)
+			fault := &storageFault{}
+			db, err := sql.Open(registerFaultDriver(fault), sqlitefile.URI(path)+"?mode=rw")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			var preview StoppedNoteReview
+			if err := stoppedNoteTransaction(t.Context(), db, path, false, func(tx *transaction, target stoppedNoteTarget) error {
+				var err error
+				preview, err = tx.reviewStoppedNotes(target, command, limits, scope, "")
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var report StoppedNoteReview
+			apply := func() error {
+				return stoppedNoteTransaction(t.Context(), db, path, true, func(tx *transaction, target stoppedNoteTarget) error {
+					var err error
+					report, err = tx.reviewStoppedNotes(target, command, limits, scope, preview.Reviewed)
+					return err
+				})
+			}
+			everyMaintenanceFault(t, fault, apply, func() {
+				t.Helper()
+				if got := tableState(t, state, tables); got != before {
+					t.Fatal("an offline storage failure changed the reviewed policy, scope, note or audit")
+				}
+			})
+			if err := apply(); err != nil || !report.Applied {
+				t.Fatalf("retry after removing the fault = %+v, %v", report, err)
+			}
+			if command == "reopen" {
+				if n := stoppedNoteFixtureCount(t, state.db, `SELECT count(*) FROM NoteDeletion WHERE note_id=? AND action='purge'`, handoff.id); n != 1 {
+					t.Fatalf("successful retry left %d deletion audits", n)
+				}
+			} else if n := stoppedNoteFixtureCount(t, state.db, `SELECT count(*) FROM NotePolicy WHERE age_days=7 AND recent_limit=1 AND recovery_pending=0`); n != 1 {
+				t.Fatal("successful retry did not record the reviewed policy")
+			}
+		})
+	}
+}
+
+func TestStoppedNoteApplyRejectsAnIgnoredPolicyOrScopeUpdate(t *testing.T) {
+	file, handoff, _ := stoppedNoteFixture(t)
+	db := stoppedNoteFixtureDB(t, file)
+	limits := NoteLimits{Days: 7, Versions: 1}
+	preview, err := ReconcileStoppedNotes(t.Context(), file, limits, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stoppedNoteFixtureExec(t, db, `CREATE TRIGGER test_ignore_policy BEFORE UPDATE OF recovery_pending ON NotePolicy BEGIN SELECT RAISE(IGNORE); END`)
+	if _, err := ReconcileStoppedNotes(t.Context(), file, limits, preview.Reviewed); err == nil || !strings.Contains(err.Error(), "changed before reconciliation") {
+		t.Fatalf("ignored policy update = %v", err)
+	}
+	if n := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM NoteCountLimit WHERE count_generation>1`); n != 0 {
+		t.Fatal("ignored policy update created a tightening")
+	}
+	stoppedNoteFixtureExec(t, db, `DROP TRIGGER test_ignore_policy`)
+	reconcileStoppedNoteFixture(t, file, limits)
+	scope := StoppedNoteScope{RepositoryID: "r", Discard: true}
+	preview, err = ReopenStoppedNotes(t.Context(), file, scope, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stoppedNoteFixtureExec(t, db, `CREATE TRIGGER test_ignore_scope BEFORE UPDATE OF isolated ON RepositoryNoteScope BEGIN SELECT RAISE(IGNORE); END`)
+	if _, err := ReopenStoppedNotes(t.Context(), file, scope, preview.Reviewed); err == nil || !strings.Contains(err.Error(), "changed before reopening") {
+		t.Fatalf("ignored scope update = %v", err)
+	}
+	if n := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM ScopedNote WHERE id=?`, handoff.id); n != 1 {
+		t.Fatal("ignored scope update lost a handoff")
 	}
 }
