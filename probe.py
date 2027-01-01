@@ -301,9 +301,10 @@ def after_backup():
 
 
 def end_scopes():
-    """A purge, and the end of a project. The hub deletes the handoffs at the next full minute, so it has to stop before."""
+    """A purge, and the end of a project. The hub cleans up when it starts and then once a minute, counted from its start.
+    So this waits until such a round has just passed, and the hub has to stop before the next one."""
     sign_in()
-    while not 2 <= time.time() % 60 <= 25:
+    while not 5 <= (time.time() - p["ready_at"]) % 60 <= 25:
         time.sleep(0.5)
     where = {"repository_id": p["purged"]}
     preview = ui("handoffs/purge/preview", where)

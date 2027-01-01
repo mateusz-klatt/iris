@@ -283,6 +283,8 @@ def start(hub, made, stage, *flags):
     run(["docker", "run", "-d", "--name", container, "--no-healthcheck", *limits(made), *program(hub), "serve", "--listen", "127.0.0.1:17878",
          "--db", "/scratch/iris.db", "--token-file", "/scratch/owner.token", "--console-key-file", "/scratch/console.key", "--require-host-tokens", *flags], timeout=60)
     status = probe(made, "ready")
+    global ready_at
+    ready_at = time.time()
     report(stage, ready_s=round(time.monotonic() - begin, 1), version=status["version"].split(" ")[0], flags=list(flags))
     return status["stream"]
 
@@ -292,7 +294,8 @@ def stop(stage, made):
     ended = run(["docker", "inspect", "--format", "{{.State.ExitCode}}", container])
     logs = subprocess.run(["docker", "logs", container], capture_output=True, timeout=60)
     (out / f"{len(stages):02d}-{stage}.log").write_bytes(logs.stdout + logs.stderr)
-    run(["docker", "rm", container])
+    # The image declares a volume for /data. The hubs here use another folder, so it is empty, and -v takes it away too.
+    run(["docker", "rm", "-v", container])
     if ended != "0":
         raise Stop(f"{stage}: the hub ended with {ended}")
     # Put the log back into the database, so that it is one whole file.
@@ -508,7 +511,7 @@ def rehearse():
     same("after a restart", first, again, "stream", "digest", "handoffs", "preferences", "sharing")
     later = probe(active, "after-backup", token=token, **scopes)
     latest = probe(active, "state", token=token, **scopes)
-    probe(active, "end-scopes", token=token, **scopes)
+    probe(active, "end-scopes", token=token, ready_at=ready_at, **scopes)
     stop("new-lower-limit", active)
     wants("the last state", evidence("last state", active, args.new_schema), versions_kept=2, lower_limits=1, purges=1, retirements=1, notes=base["notes"], deletions=4)
     copy(active / "iris.db", out / "last-state.db")
@@ -672,7 +675,7 @@ finally:
     if left:
         logs = subprocess.run(["docker", "logs", container], capture_output=True, timeout=60)
         (out / "interrupted.log").write_bytes(logs.stdout + logs.stderr)
-        subprocess.run(["docker", "rm", "-f", *left], capture_output=True, timeout=60)
+        subprocess.run(["docker", "rm", "-f", "-v", *left], capture_output=True, timeout=60)
     (out / "result.json").write_text(json.dumps({"result": result, "old": args.old, "new": args.new, "stages": stages,
                                                  "at": time.strftime("%FT%TZ", time.gmtime())}, indent=1) + "\n")
     print(json.dumps({"result": result, "receipt": str(out / "result.json")}), flush=True)
