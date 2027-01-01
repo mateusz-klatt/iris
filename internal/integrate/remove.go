@@ -167,16 +167,17 @@ func stripClient(client string) stripFunc {
 			return stripText(data, []byte(kimiSkill))
 		case client == Kimi && filepath.Base(path) == filepath.Base(kimiwake.PreferencePath("")):
 			// The wake preference is the only Kimi file of that name.
-			return stripWakeMarker(data)
-		case client == Grok && filepath.Base(path) == grokWakeFile:
-			return stripWakeMarker(data)
+			return stripWakeMarker(data, client)
+		case client == Grok && filepath.Base(path) == grokWakeFile,
+			client == Cursor && filepath.Base(path) == cursorWakeFile:
+			return stripWakeMarker(data, client)
 		case client == Antigravity && filepath.Base(path) == antigravityWakeFile:
 			// Only Iris writes the waiting-tool modes, and only Antigravity has them. A marker kept
 			// here would become off, and the next install would take that for the person's choice.
 			if wakeTextMCP(data) {
 				return nil, true, nil
 			}
-			return stripWakeMarker(data)
+			return stripWakeMarker(data, client)
 		case strings.HasSuffix(path, ".toml"):
 			return stripBlock(data)
 		case client == Antigravity && filepath.Base(path) == "settings.json":
@@ -191,16 +192,15 @@ func stripClient(client string) stripFunc {
 	}
 }
 
-// stripWakeMarker removes a local wake marker (Grok or Antigravity) only when it is
-// exactly on, off or default. Any other text was written by the person and stays,
+// Cursor writes only on and off. Other markers can also record default.
+// Any other text was written by the person and stays,
 // including a file Iris created and they then replaced.
-func stripWakeMarker(data []byte) ([]byte, bool, error) {
-	switch strings.TrimSpace(string(data)) {
-	case "on", "off", "default":
+func stripWakeMarker(data []byte, client string) ([]byte, bool, error) {
+	value := strings.TrimSpace(string(data))
+	if value == "on" || value == "off" || value == "default" && client != Cursor {
 		return nil, true, nil
-	default:
-		return data, false, nil
 	}
+	return data, false, nil
 }
 
 func stripObject(data []byte, edit func(map[string]any) bool) ([]byte, bool, error) {
