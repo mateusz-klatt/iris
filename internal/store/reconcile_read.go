@@ -167,7 +167,7 @@ func (t *transaction) unchangedShellReply(e execution, r Request, remaining int6
 		return nil, err
 	}
 	out := map[string]any{"message": "", "conflicts": []map[string]any{},
-		"session": shellSessionReply(r, session), "attention": session["attention"]}
+		"session": shellSessionReply(r.SuccessionProof, session), "attention": session["attention"]}
 	if r.Kind == "after" {
 		policy, _, err := t.policy(e.Repo)
 		if err != nil {

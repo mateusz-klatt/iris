@@ -41,12 +41,12 @@ func (t *transaction) shellSession(r *Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out["session"] = shellSessionReply(r, sess)
+	out["session"] = shellSessionReply(r.SuccessionProof, sess)
 	return out, t.event("", "", "changed", "")
 }
 
-func shellSessionReply(r Request, sess map[string]any) map[string]any {
-	if r.SuccessionProof {
+func shellSessionReply(classified bool, sess map[string]any) map[string]any {
+	if classified {
 		return sess
 	}
 	return map[string]any{"execution_id": sess["execution_id"], "generation": sess["generation"], "capabilities": legacyCapabilities()}
