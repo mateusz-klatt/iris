@@ -286,8 +286,10 @@ describe("a refusal", () => {
 });
 
 describe("an open handoff", () => {
-  it("shows the text as it was written, and never as Markdown or a link", async () => {
-    const text = "# Done\n\n- [link](https://example.test)\n  <img src=x onerror=alert(1)>\nhttps://example.test";
+  it.each([
+    "# Done\n\n- [link](https://example.test)\n  <img src=x onerror=alert(1)>\nhttps://example.test",
+    "https://example.test",
+  ])("shows the text as it was written, and never as Markdown or a link (%j)", async (text) => {
     hub.read = () => ({ ...handoffDetail, untrusted_data: { ...handoffDetail.untrusted_data, text } });
     hub.history = () => ({ ...handoffHistory, versions: [{ ...handoffHistory.versions[0]!, untrusted_data: { text } }] });
     const { container } = openOne();

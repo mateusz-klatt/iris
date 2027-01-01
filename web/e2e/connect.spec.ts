@@ -1,43 +1,16 @@
 import { expect, test as base, type APIRequestContext, type Page } from "@playwright/test";
-import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
-import { mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { createInterface } from "node:readline";
-import { promisify } from "node:util";
+
+import { password, signIn, withHub } from "./disposableHub";
 
 const callback = "https://claude.ai/api/mcp/auth_callback";
-const password = "correct synthetic password";
 const verifier = "v".repeat(43);
 type Hub = { origin: string; clientID: string };
 const test = base.extend<{ hub: Hub }>({
   hub: async ({ context }, runWithHub, info) => {
     // The assistant's callback is the only external service in the flow.
     await context.route(`${callback}**`, (route) => route.fulfill({ contentType: "text/html", body: "<title>assistant</title>" }));
-    const root = resolve("..");
-    const binary = info.outputPath(process.platform === "win32" ? "connector-hub.exe" : "connector-hub");
-    await mkdir(dirname(binary), { recursive: true });
-    await promisify(execFile)("go", ["test", "-c", "-tags=playwright", "-o", binary, "./internal/hub"], {
-      cwd: root,
-      env: { ...process.env, CGO_ENABLED: "0" },
-    });
-    const hub = spawn(binary, ["-test.run", "^TestServeConnectorPlaywright$"], { cwd: root });
-    const closed = once(hub, "close");
-    try {
-      const output = createInterface({ input: hub.stdout });
-      for await (const line of output) {
-        const [prefix, origin, clientID] = line.split(" ");
-        if (prefix === "IRIS_CONNECT" && origin && clientID) {
-          await runWithHub({ origin, clientID });
-          return;
-        }
-      }
-      throw new Error("The disposable connector hub did not start");
-    } finally {
-      hub.stdin.end();
-      await closed;
-    }
+    await withHub("TestServeConnectorPlaywright", "IRIS_CONNECT", info, (origin, [clientID]) => runWithHub({ origin, clientID: clientID! }));
   },
 });
 
@@ -60,12 +33,6 @@ function authorizeURL(hub: Hub, scope: string): string {
   return authorize.toString();
 }
 
-async function signIn(page: Page) {
-  await page.getByLabel("Username", { exact: true }).fill("person");
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-}
-
 /** Asks for the scope as an assistant would, signs in and returns the consent card. */
 async function openConsent(page: Page, request: APIRequestContext, hub: Hub, scope: string) {
   const response = await request.get(authorizeURL(hub, scope), { maxRedirects: 0 });
@@ -76,7 +43,7 @@ async function openConsent(page: Page, request: APIRequestContext, hub: Hub, sco
   expect(new URL(location).hash.startsWith("#/connect?request=")).toBe(true);
 
   await page.goto(location);
-  await signIn(page);
+  await signIn(page, "person");
   const card = page.getByRole("region", { name: "Connect an assistant" });
   await expect(card).toBeVisible();
   await expect(card.getByText("Claude asks to use Iris as A person (person).")).toBeVisible();
@@ -118,7 +85,7 @@ test("a person adds an assistant, which connects with the secret on the page unt
   const issuer = `${hub.origin}/mcp`;
 
   await page.goto(`${hub.origin}/#/account`);
-  await signIn(page);
+  await signIn(page, "person");
   const card = page.getByRole("region", { name: "Assistants you added" });
   await expect(card.getByText("You have no added assistants.", { exact: true })).toBeVisible();
   const form = card.getByRole("form", { name: "Add an assistant" });
