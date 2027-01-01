@@ -2669,7 +2669,11 @@ owner's token, tokens without a host, sessions outside Git (ADR 034) and the rec
 
 **A read doesn't wait for the writer.** Lists and reads run in a read-only snapshot, their access check included.
 They write nothing, also when they are refused. So they don't count the use of a token, and a tool that reads
-never registers, renews or recovers a session, as other tools do (D6).
+never registers, renews or recovers a session, as other tools do (D6). On the agent's computer the tool still
+looks whether the session has ended there, and refuses the read if it has or if that record is damaged. It changes
+nothing in the record. One note can come into being beside a read: that one process served two sessions
+([ADR 017](adr/017-wake-codex-by-queue.md)). It depends on the session of the call alone, never on what the read
+found.
 
 **Versions, two times and one floor.** A change adds a version and alters none. A read takes the newest version
 that was recorded by `recorded_at` and applies at `valid_at`. One lower bound, the floor, holds for both times.
@@ -2886,7 +2890,8 @@ On `modernc.org/sqlite`, with real concurrency:
     for every page and every version. Without access the answer is the same whether a note exists or not.
   - Only the account itself, signed in to the console, reaches its preferences. No operator, machine credential or
     connector does.
-  - Listing and reading handoffs write nothing, refusals included: no token use, no session, no expiry.
+  - Listing and reading handoffs write nothing, refusals included: no token use, no session, no expiry. Nothing
+    that is written beside them, on the hub or on the agent's computer, depends on what they found.
   - No event, mail, wake, hook output, search result, diagnosis, refusal or log line contains a note's name, text or
     source.
   - Of two changes at the same head exactly one succeeds. A create needs a free name and the current creation

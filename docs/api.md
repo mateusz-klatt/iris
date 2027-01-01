@@ -356,11 +356,12 @@ alone. A `client_pid` or `client_pid_start_ms` that is missing or not positive b
 lookups above.
 
 `POST /v1/bind/existing` takes the selectors of `POST /v1/bind` and returns
-`{"execution_id":"...","generation":1,"repository_id":"rp_..."}`. It only looks. It registers, renews and
-recovers no session and writes nothing. `iris mcp` calls it to read a
-[handoff](#handoffs-for-local-agents) when it has no binding, and doesn't keep the answer as its binding. It
-refuses what `/v1/bind` refuses. `succession_proof` and `wake_successor` are unknown fields here, so they are
-`bad_request`.
+`{"execution_id":"...","generation":1,"repository_id":"rp_...","session_id":"..."}`. It only looks. It
+registers, renews and recovers no session and writes nothing. `iris mcp` calls it to read a
+[handoff](#handoffs-for-local-agents) when it has no binding for the session of the call, and doesn't keep the
+answer as its binding. It needs the `session_id` to see whether that session has ended on its own computer. The
+route refuses what `/v1/bind` refuses. `succession_proof` and `wake_successor` are unknown fields here, so they
+are `bad_request`.
 
 `POST /v1/executions/{id}/heartbeat` takes `{"generation":1,"source":"shim"}`, where `source` is
 `shim`, `watch` or `hook`. Without `"succession_proof":true`, it returns the byte-compatible legacy
@@ -1067,9 +1068,11 @@ wrote the text.
 
 **Listing and reading write nothing, refusals included.** The hub doesn't count them as a use of the token,
 and every refused token gets `invalid or revoked bearer token`. The tools register, renew and recover no
-session for them. `iris mcp` uses the binding that it has, or asks [`POST /v1/bind/existing`](#sessions). On
-`lost` or `unbound` both tools say: call `whoami`, then try again. `record_handoff` finds its session as
-every other writing tool does.
+session for them. `iris mcp` uses the binding that it has for the session of the call, or asks
+[`POST /v1/bind/existing`](#sessions). A session that has ended on this computer gets no handoff, even if the hub
+doesn't know of the end yet. If the local record of it is damaged, the read is refused too. On `lost` or `unbound`
+both tools say: call `whoami`, then try again. `record_handoff` finds its session as every other writing tool
+does.
 
 The three tools are always listed, also when the hub has notes off. A hub from before notes doesn't know the
 routes, and the tools then say the same as for `notes_off`.
