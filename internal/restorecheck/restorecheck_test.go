@@ -293,7 +293,7 @@ func TestACopyThatIsNotAHubOrNoPortIsAnError(t *testing.T) {
 	}
 	unrelated := filepath.Join(t.TempDir(), "unrelated.db")
 	execBackup(t, unrelated, "CREATE TABLE Unrelated (value TEXT)")
-	if err := Run(t.Context(), unrelated, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil || !strings.Contains(err.Error(), "read the copy") {
+	if err := Run(t.Context(), unrelated, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil || !strings.Contains(err.Error(), "unrecognized backup schema") {
 		t.Fatalf("an intact SQLite database without hub tables returned %v", err)
 	}
 	odd := filepath.Join(t.TempDir(), "odd.db")
@@ -301,7 +301,7 @@ func TestACopyThatIsNotAHubOrNoPortIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"CREATE TABLE Execution(id TEXT, host_id TEXT, client TEXT, session_id TEXT, worktree TEXT, generation INTEGER, state TEXT, recovery_deadline INTEGER)", "INSERT INTO Execution VALUES('ex','h','codex','s','/w',1,'active',NULL)", "CREATE TABLE Repository(wrong TEXT)"} {
+	for _, q := range []string{"PRAGMA user_version=2", "CREATE TABLE Meta(id INTEGER PRIMARY KEY, stream_id TEXT)", "CREATE TABLE Execution(id TEXT, host_id TEXT, client TEXT, session_id TEXT, worktree TEXT, generation INTEGER, state TEXT, recovery_deadline INTEGER)", "INSERT INTO Execution VALUES('ex','h','codex','s','/w',1,'active',NULL)", "CREATE TABLE Repository(wrong TEXT)"} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
