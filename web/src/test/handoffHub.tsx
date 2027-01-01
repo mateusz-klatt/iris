@@ -55,6 +55,13 @@ export function refusal(status: number, code: string, details: unknown = {}) {
   return HttpResponse.json({ error: { code, message: "refused", details } }, { status });
 }
 
+/** Failures that leave open whether the hub made a change. */
+export const silences = [
+  ["a lost connection", () => HttpResponse.error()],
+  ["a broken gateway", () => HttpResponse.text("bad gateway", { status: 502 })],
+  ["an error inside the hub", () => refusal(500, "internal")],
+] as const;
+
 /** An answer that waits until it is let go. */
 export function held() {
   let release = () => {};

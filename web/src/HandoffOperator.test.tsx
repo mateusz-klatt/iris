@@ -3,8 +3,9 @@ import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { formatWhen } from "./i18n";
-import { asked, fact, held, hub, installHub, list, one, open, openOne, refusal, said } from "./test/handoffHub";
+import { asked, fact, held, hub, installHub, list, one, open, openOne, refusal, said, silences } from "./test/handoffHub";
 import { handoffDetail, handoffsPage } from "./test/server";
+import { drainRequests } from "./test/setup";
 
 const button = (name: string) => screen.getByRole("button", { name });
 const text = () => screen.getByRole("textbox", { name: "Text" });
@@ -16,12 +17,16 @@ const group = (name: string) => within(screen.getByRole("group", { name }));
 const unsure = "Iris did not confirm this change. It may have been made. Check before you try again.";
 const newer = "There is a newer version of this handoff. Read it before you go on.";
 const unavailable = "Iris can't show handoffs at the moment. Try again in a minute.";
+const paused = "Iris can't make changes at the moment. Nothing was changed. Try again in a minute.";
+const notLoaded = "Iris could not load this. Try again.";
 /** The refusals that can mean that the person may no longer read, and the text of each on a handoff's page. */
 const losses = [
   ["not_found", 404, {}, "Iris doesn't know this handoff, or you may not read its repository."],
+  ["notes_off", 403, {}, "Handoffs are turned off on this hub."],
   ["scope_closed", 409, { reason: "isolated" }, "The handoffs of this repository are closed until an operator has checked them."],
 ] as const;
 const head = { repository_id: "rp_iris", stream: "st_1", note_id: "nt_42", expected_head: 7 };
+const saved = { stream: "st_1", note_id: "nt_42", head_sequence: 8, recorded_at: "2027-01-01T10:01:00.000Z" };
 const zone = process.env.TZ;
 
 beforeEach(() => {
@@ -127,6 +132,25 @@ describe("a correction of the past", () => {
     await waitFor(() => expect(asked.correct).toEqual([expect.objectContaining({ valid_from: "2027-01-01T10:30:00.000Z" })]));
   });
 
+  it("keeps its draft after a lost connection, and is checked again once the handoff was read again", async () => {
+    hub.correct = () => asked.correct.length === 1 ? HttpResponse.error() : saved;
+    const { user } = await start("Correct the past");
+    await user.type(text(), "It had failed.");
+    set(from(), "2026-12-30T08:00");
+    await user.click(button("Review"));
+    await user.click(button("Save"));
+    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(text()).toHaveValue("It had failed.");
+    expect(from()).toHaveValue("2026-12-30T08:00");
+    await waitFor(() => expect(button("Review")).toBeEnabled());
+    expect([asked.read.length, asked.correct.length]).toEqual([2, 1]);
+    await user.click(button("Review"));
+    await user.click(button("Save"));
+    await screen.findByText("Saved as version 8.");
+    expect(asked.correct).toHaveLength(2);
+  });
+
   it.each([
     [{ earliest: "2026-12-31T00:00:00.000Z" }, `The start can't be before ${formatWhen("2026-12-31T00:00:00.000Z", "en")}.`],
     [{}, "Iris did not accept this change. Check what you entered."],
@@ -182,6 +206,24 @@ describe("a withdrawal", () => {
     expect(await screen.findByText(newer)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(asked.withdraw).toHaveLength(1);
+  });
+
+  it("keeps its time after a lost connection, and is checked again once the handoff was read again", async () => {
+    hub.withdraw = () => asked.withdraw.length === 1 ? HttpResponse.error() : saved;
+    const { user } = await start("Withdraw");
+    await user.click(screen.getByRole("radio", { name: "For a time in the past" }));
+    set(from(), "2026-12-30T08:00");
+    await user.click(button("Review"));
+    await user.click(button("Save"));
+    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(from()).toHaveValue("2026-12-30T08:00");
+    await waitFor(() => expect(button("Review")).toBeEnabled());
+    expect([asked.read.length, asked.withdraw.length]).toEqual([2, 1]);
+    await user.click(button("Review"));
+    await user.click(button("Save"));
+    await screen.findByText("Saved as version 8.");
+    expect(asked.withdraw).toHaveLength(2);
   });
 });
 
@@ -268,15 +310,76 @@ describe("the deletion of a handoff", () => {
     expect(asked.delete).toEqual([head]);
   });
 
+  it("has the question and what it deletes as the description of both buttons", async () => {
+    await start("Delete");
+    // The focus is on the safe one, and a screen reader says the rest with it.
+    await waitFor(() => expect(button("Cancel")).toHaveFocus());
+    for (const name of ["Cancel", "Delete for good"]) {
+      expect(button(name), name).toHaveAccessibleDescription("Delete this handoff and its whole history? This can't be undone. The task name becomes free again. Backups of the hub can still hold a copy. Repository iris Task issue-42");
+    }
+  });
+
   it("does nothing after Cancel, and gives the focus back", async () => {
-    hub.delete = () => HttpResponse.error();
+    hub.delete = () => refusal(503, "temporarily_unavailable");
     const { user } = await start("Delete");
     await user.click(await screen.findByRole("button", { name: "Delete for good" }));
-    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(await screen.findByText(paused)).toBeVisible();
     await user.click(button("Cancel"));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(button("Delete")).toHaveFocus();
     expect(asked.delete).toHaveLength(1);
+  });
+
+  it.each(silences)("starts over after %s, and reads the handoff again", async (_name, silence) => {
+    hub.delete = () => asked.delete.length === 1 ? silence() : { stream: "st_1", creation_generation: "gen_2" };
+    const { onNavigate, user } = await start("Delete");
+    await user.click(await screen.findByRole("button", { name: "Delete for good" }));
+    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(screen.queryByText(notLoaded)).toBeNull();
+    expect(screen.queryByRole("group")).toBeNull();
+    expect(button("Delete")).toHaveFocus();
+    // The hub still has it, so it stays, and so does the line.
+    await waitFor(() => expect(asked.read).toHaveLength(2));
+    await waitFor(() => expect(said(one())).toHaveTextContent("The handoff is loaded."));
+    expect(one().getByText("The parser tests passed.")).toBeVisible();
+    expect(screen.getByText(unsure)).toBeVisible();
+    expect(asked.delete).toHaveLength(1);
+
+    await user.click(button("Delete"));
+    await user.click(await screen.findByRole("button", { name: "Delete for good" }));
+    await waitFor(() => expect(onNavigate).toHaveBeenLastCalledWith({ repositoryId: "rp_iris" }));
+    expect(asked["delete/preview"]).toHaveLength(2);
+    expect(asked.delete).toHaveLength(2);
+  });
+
+  it.each([
+    ["is gone", () => refusal(404, "not_found"), "Iris doesn't know this handoff, or you may not read its repository."],
+    ["can't be read either", () => refusal(503, "temporarily_unavailable"), unavailable],
+  ])("takes the handoff away when it got no answer and the handoff %s", async (_name, answer, message) => {
+    hub.delete = () => {
+      hub.read = answer;
+      return HttpResponse.error();
+    };
+    const { user } = await start("Delete");
+    await user.click(await screen.findByRole("button", { name: "Delete for good" }));
+    expect(await one().findByText(message)).toBeVisible();
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+    expect(screen.queryByText("issue-42")).toBeNull();
+    expect(screen.queryByRole("region", { name: "History" })).toBeNull();
+  });
+
+  it("says no more than that it can't load the preview when that gets no answer, also after an unsure deletion", async () => {
+    hub.delete = () => HttpResponse.error();
+    const { user } = await start("Delete");
+    await user.click(await screen.findByRole("button", { name: "Delete for good" }));
+    await screen.findByText(unsure);
+    hub["delete/preview"] = () => HttpResponse.error();
+    await user.click(button("Delete"));
+    expect(await screen.findByText(notLoaded)).toBeVisible();
+    expect(screen.queryByText(unsure)).toBeNull();
+    // A preview changes nothing, so nothing is read again after it.
+    await act(() => drainRequests());
+    expect(asked.read).toHaveLength(2);
   });
 
   it.each([{ head_sequence: 8 }, { stream: "st_2" }])("first shows a version that the person hasn't seen (%j)", async (change) => {
@@ -331,7 +434,7 @@ describe("the deletion of a handoff", () => {
   it("lets nothing take its answer away while it runs", async () => {
     hub.read = () => asked.read.length === 1 ? handoffDetail : refusal(503, "temporarily_unavailable");
     const answer = held();
-    hub.delete = async () => { await answer.waiting; return HttpResponse.error(); };
+    hub.delete = async () => { await answer.waiting; return refusal(503, "temporarily_unavailable"); };
     const { user } = openOne();
     await screen.findByRole("button", { name: "Delete" });
     await user.click(button("Refresh"));
@@ -343,7 +446,7 @@ describe("the deletion of a handoff", () => {
     await user.click(button("Update"));
     expect(screen.queryByRole("form")).toBeNull();
     answer.release();
-    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(await screen.findByText(paused)).toBeVisible();
     await waitFor(() => { for (const name of others) expect(one().getByRole("button", { name }), name).toBeEnabled(); });
   });
 
@@ -364,7 +467,7 @@ describe("the deletion of a handoff", () => {
     hub.delete = () => refusal(503, "temporarily_unavailable");
     const { user } = await start("Delete");
     await user.click(await screen.findByRole("button", { name: "Delete for good" }));
-    expect(await screen.findByText("Iris can't make changes at the moment. Nothing was changed. Try again in a minute.")).toBeVisible();
+    expect(await screen.findByText(paused)).toBeVisible();
   });
 
   it("says why there is no preview", async () => {
@@ -419,6 +522,39 @@ describe("sharing", () => {
     expect(choice("Nothing")).toBeChecked();
     expect(asked.sharing).toHaveLength(1);
     expect(asked.list).toHaveLength(1);
+  });
+
+  it.each(silences)("shows the hub's value again after %s, and doesn't say that it is saved", async (_name, silence) => {
+    hub.sharing = () => asked.sharing.length === 1 ? silence() : {};
+    const { user } = open();
+    await screen.findByRole("button", { name: "issue-42" });
+    await user.click(choice("Nothing"));
+    hub.list = () => ({ ...handoffsPage, sharing: "read" });
+    await user.click(button("Save sharing"));
+    expect(await screen.findByText(unsure)).toBeVisible();
+    await waitFor(() => expect(choice("Read only")).toBeChecked());
+    expect(screen.queryByText("Sharing is saved.")).toBeNull();
+    expect(screen.getByText(unsure)).toBeVisible();
+    expect(button("Save sharing")).toBeDisabled();
+    expect([asked.list.length, asked.sharing.length]).toEqual([2, 1]);
+
+    await user.click(choice("Nothing"));
+    await user.click(button("Save sharing"));
+    expect(await screen.findByText("Sharing is saved.")).toBeVisible();
+    expect(screen.queryByText(unsure)).toBeNull();
+    expect(asked.sharing).toHaveLength(2);
+  });
+
+  it("isn't sent again after a lost connection while the list can't be read", async () => {
+    hub.sharing = () => HttpResponse.error();
+    const { user } = open();
+    await screen.findByRole("button", { name: "issue-42" });
+    await user.click(choice("Nothing"));
+    hub.list = () => refusal(503, "temporarily_unavailable");
+    await user.click(button("Save sharing"));
+    await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByText(unsure)).toBeVisible();
+    expect(button("Save sharing")).toBeDisabled();
   });
 
   it("can't be saved while the list is read, and then shows the hub's value again", async () => {
@@ -496,19 +632,25 @@ describe("the end of sharing beside a list that the hub doesn't show", () => {
     await user.click(button("Turn sharing off"));
     expect(await screen.findByText(stopped)).toBeVisible();
     expect(screen.queryByText("You may read these handoffs but not change them.")).toBeNull();
+    // Each attempt asks the hub for the stream again.
+    expect(asked["purge/preview"]).toHaveLength(2);
   });
 
-  it("goes with the list when the hub no longer knows the repository", async () => {
+  // While handoffs are turned off the hub shares none, but it still deletes them.
+  it.each([
+    ["no longer knows the repository", 404, "not_found", "Iris doesn't know this repository, or you may not read it.", false],
+    ["has handoffs turned off", 403, "notes_off", "Handoffs are turned off on this hub.", true],
+  ])("goes when the hub %s", async (_name, status, code, message, deletion) => {
     hub.list = paused;
     hub.sharing = () => {
-      hub.list = () => refusal(404, "not_found");
-      return refusal(404, "not_found");
+      hub.list = () => refusal(status, code);
+      return refusal(status, code);
     };
     const { user } = open();
     await user.click(await screen.findByRole("button", { name: "Turn sharing off" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Turn sharing off" })).toBeNull());
-    expect(screen.getByRole("alert")).toHaveTextContent("Iris doesn't know this repository, or you may not read it.");
-    expect(screen.queryByRole("button", { name: "Delete all" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByRole("button", { name: "Delete all" }) !== null).toBe(deletion);
   });
 });
 
@@ -558,6 +700,25 @@ describe("the list", () => {
     expect(button("issue-42")).toBeVisible();
   });
 
+  it("goes when handoffs were turned off meanwhile, and leaves an operator only the deletion of all", async () => {
+    hub.sharing = () => {
+      hub.list = () => refusal(403, "notes_off");
+      return refusal(403, "notes_off");
+    };
+    const { user } = open();
+    await user.click(await screen.findByRole("radio", { name: "Nothing" }));
+    await user.click(button("Save sharing"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull());
+    expect(screen.queryByRole("form", { name: "Sharing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Turn sharing off" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Handoffs are turned off on this hub.");
+    await user.click(button("Delete all"));
+    await user.click(await screen.findByRole("button", { name: "Delete all for good" }));
+    await waitFor(() => expect(asked.purge).toEqual([{ repository_id: "rp_iris", stream: "st_1", creation_generation: "gen_1" }]));
+    await waitFor(() => expect(asked.list).toHaveLength(3));
+    expect(await screen.findByText("Handoffs are turned off on this hub.")).toBeVisible();
+  });
+
   it("goes when the preview of a deletion finds no repository", async () => {
     hub["purge/preview"] = lose;
     const { user } = open();
@@ -594,6 +755,108 @@ describe("the deletion of all handoffs", () => {
     expect(asked.purge).toEqual([{ repository_id: "rp_iris", stream: "st_1", creation_generation: "gen_1" }]);
   });
 
+  it("has the question, the count and the repository as the description of both buttons", async () => {
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Delete all" }));
+    await waitFor(() => expect(button("Cancel")).toHaveFocus());
+    for (const name of ["Cancel", "Delete all for good"]) {
+      expect(button(name), name).toHaveAccessibleDescription(`${question} Repository iris`);
+    }
+  });
+
+  it("takes the rows away at once, and brings none back when the new list can't be read", async () => {
+    const answer = held();
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Delete all" }));
+    await screen.findByText(question);
+    hub.list = async () => { await answer.waiting; return refusal(503, "temporarily_unavailable"); };
+    await user.click(button("Delete all for good"));
+    await waitFor(() => expect(asked.list).toHaveLength(2));
+    expect(said(list())).toHaveTextContent("Loading handoffs…");
+    expect(list().queryByRole("list")).toBeNull();
+    expect(screen.queryByText("issue-42")).toBeNull();
+    expect(screen.getByRole("heading", { name: "iris" })).toHaveFocus();
+    answer.release();
+    expect(await screen.findByText(unavailable)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull();
+  });
+
+  it.each([
+    ["right behind its answer", false],
+    ["while the new list is read", true],
+  ])("brings no row back when a read from before the deletion is answered %s", async (_name, drawn) => {
+    const purged = held();
+    const before = held();
+    const after = held();
+    const pause = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Delete all" }));
+    await screen.findByText(question);
+    hub.list = async () => {
+      await (asked.list.length === 2 ? before : after).waiting;
+      return handoffsPage;
+    };
+    hub.purge = async () => { await purged.waiting; return { stream: "st_1" }; };
+    await user.click(button("Refresh"));
+    await waitFor(() => expect(asked.list).toHaveLength(2));
+    await user.click(button("Delete all for good"));
+    await waitFor(() => expect(asked.purge).toHaveLength(1));
+    // React draws the page only at the end of act, so what arrives within the same one comes before that.
+    await act(async () => {
+      purged.release();
+      await pause();
+      if (!drawn) {
+        before.release();
+        await pause();
+      }
+    });
+    await waitFor(() => expect(asked.list).toHaveLength(3));
+    await act(async () => { before.release(); await pause(); });
+    expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull();
+    expect(said(list())).toHaveTextContent("Loading handoffs…");
+    // What somebody has created since comes with the new list.
+    after.release();
+    expect(await screen.findByRole("button", { name: "issue-42" })).toBeVisible();
+  });
+
+  it.each(silences)("starts over after %s, and reads the list again", async (_name, silence) => {
+    hub.purge = () => asked.purge.length === 1 ? silence() : { stream: "st_1" };
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Delete all" }));
+    await user.click(await screen.findByRole("button", { name: "Delete all for good" }));
+    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(screen.queryByText(notLoaded)).toBeNull();
+    expect(screen.queryByText(question)).toBeNull();
+    expect(button("Delete all")).toHaveFocus();
+    await waitFor(() => expect(asked.list).toHaveLength(2));
+    await waitFor(() => expect(said(list())).toHaveTextContent("The handoffs are loaded."));
+    expect(button("issue-42")).toBeVisible();
+    expect(screen.getByText(unsure)).toBeVisible();
+    expect(asked.purge).toHaveLength(1);
+
+    // The next question has the number that is there now.
+    hub["purge/preview"] = () => ({ stream: "st_1", creation_generation: "gen_2", count: 1 });
+    await user.click(button("Delete all"));
+    expect(await screen.findByText(/Number of handoffs: 1\.$/)).toBeVisible();
+    await user.click(button("Delete all for good"));
+    await waitFor(() => expect(asked.purge).toHaveLength(2));
+    expect(asked.purge[1]).toEqual({ repository_id: "rp_iris", stream: "st_1", creation_generation: "gen_2" });
+  });
+
+  it("keeps no row when it got no answer and the list can't be read either", async () => {
+    hub.purge = () => {
+      hub.list = () => refusal(503, "temporarily_unavailable");
+      return HttpResponse.error();
+    };
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Delete all" }));
+    await user.click(await screen.findByRole("button", { name: "Delete all for good" }));
+    expect(await screen.findByText(unavailable)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull();
+    expect(screen.getByText(unsure)).toBeVisible();
+    expect(button("Delete all")).toBeEnabled();
+  });
+
   it("asks again when the handoffs changed after the preview", async () => {
     hub.purge = () => refusal(409, "stale_generation");
     const { user } = open();
@@ -614,8 +877,10 @@ describe("the deletion of all handoffs", () => {
     [409, "scope_closed", { reason: "isolated" }, true, true, false],
     [409, "scope_closed", { reason: "recovery_pending" }, true, true, true],
     [503, "temporarily_unavailable", {}, true, true, true],
+    [403, "notes_off", {}, true, true, false],
     [409, "scope_closed", { reason: "isolated" }, false, false, false],
     [503, "temporarily_unavailable", {}, false, false, false],
+    [403, "notes_off", {}, false, false, false],
     [409, "scope_closed", { reason: "purge" }, true, false, false],
     [404, "not_found", {}, true, false, false],
   ])("is offered beside a refused list only where the hub allows it (%i %s %j, operator: %s)", async (status, code, details, isOperator, offered, sharing) => {
@@ -651,14 +916,14 @@ describe("the deletion of all handoffs", () => {
   it("lets nothing take its answer away while it runs", async () => {
     hub.list = () => refusal(503, "temporarily_unavailable");
     const answer = held();
-    hub.purge = async () => { await answer.waiting; return HttpResponse.error(); };
+    hub.purge = async () => { await answer.waiting; return refusal(503, "temporarily_unavailable"); };
     const { user } = open();
     await user.click(await screen.findByRole("button", { name: "Delete all" }));
     await user.click(await screen.findByRole("button", { name: "Delete all for good" }));
     expect(button("Refresh")).toBeDisabled();
     expect(button("Try again")).toBeDisabled();
     answer.release();
-    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(await screen.findByText(paused)).toBeVisible();
     await waitFor(() => expect(button("Refresh")).toBeEnabled());
     expect(button("Try again")).toBeEnabled();
     expect(asked.list).toHaveLength(1);
@@ -684,6 +949,21 @@ describe("the deletion of all handoffs", () => {
     await user.click(button("Delete all"));
     expect(await screen.findByText("Iris doesn't know this repository, or you may not read it.")).toBeVisible();
     expect(button("Delete all")).toBeEnabled();
+    expect(asked.list).toEqual([]);
+  });
+
+  it("starts over after a lost connection also where handoffs are turned off", async () => {
+    hub.purge = () => asked.purge.length === 1 ? HttpResponse.error() : { stream: "st_1" };
+    const { user } = open(undefined, { served: false });
+    await user.click(button("Delete all"));
+    await user.click(await screen.findByRole("button", { name: "Delete all for good" }));
+    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(screen.queryByText(question)).toBeNull();
+    expect(button("Delete all")).toHaveFocus();
+    await user.click(button("Delete all"));
+    await user.click(await screen.findByRole("button", { name: "Delete all for good" }));
+    expect(await screen.findByText("Iris is deleting these handoffs.")).toBeVisible();
+    expect(asked["purge/preview"]).toHaveLength(2);
     expect(asked.list).toEqual([]);
   });
 

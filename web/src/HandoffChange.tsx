@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { maxTextBytes, textBytes, validCommit, type ContentDraft } from "./handoffDraft";
@@ -122,16 +122,30 @@ interface EditFormProps extends HandoffEditing {
   children: ReactNode;
 }
 
-/** A change of the newest version that the person has seen. After a conflict they check it again. */
+/**
+ * A change of the newest version that the person has seen. After a conflict they check it again.
+ * They also do after a change that got no answer, because it may have been made. Nothing is sent
+ * then until the page has read the handoff again.
+ */
 export function EditForm({ handoff, repositoryId, repository, current, newer, onSaved, onReread, onLost, onCancel, newerText, ready, send, ...form }: EditFormProps) {
   const change = useNoteChange(onLost);
   const { stream, note_id, head_sequence } = handoff;
+  // The page can show another handoff by the time that a change fails than when it was sent.
+  const shown = useRef(handoff);
+  shown.current = handoff;
+  // How many changes got no answer, and what was shown when the last of them failed. Each successful
+  // read gives a new object, also when the hub's answer is the same.
+  const [unsure, setUnsure] = useState<{ count: number; shown?: Handoff }>({ count: 0 });
+  const onUnsure = () => {
+    setUnsure({ count: unsure.count + 1, shown: shown.current });
+    onReread();
+  };
   return (
     <ChangeForm
       {...form} subject="handoff" change={change} repository={repository} task={handoff.untrusted_data.task}
-      basis={`${stream} ${head_sequence}`} ready={ready && current}
+      basis={`${stream} ${head_sequence} ${unsure.count}`} ready={ready && current && handoff !== unsure.shown}
       notice={newer ? <Notice>{newerText}</Notice> : null}
-      onSave={() => void change.run(() => send({ repository_id: repositoryId, stream, note_id, expected_head: head_sequence }), onSaved, { onMoved: onReread })}
+      onSave={() => void change.run(() => send({ repository_id: repositoryId, stream, note_id, expected_head: head_sequence }), onSaved, { onMoved: onReread, onUnsure })}
       onCancel={onCancel}
     />
   );

@@ -36,7 +36,7 @@ export function Sharing({ repositoryId, page, current, onSaved, onLost }: Sharin
     void change.run(() => shareHandoffs({ repository_id: repositoryId, stream: page.stream, sharing }), () => {
       setSaved(true);
       onSaved();
-    });
+    }, { onUnsure: onSaved });
   };
   return (
     <form className="settings-form handoff-form" aria-label={t("handoffs.sharing")} onSubmit={(event) => { event.preventDefault(); save(); }}>
@@ -85,7 +85,7 @@ interface DeleteAllProps {
   repositoryId: string;
   repository: string;
   onDeleted: () => void;
-  /** Called after a refusal that can mean that the person may no longer read the list. Absent where there is none. */
+  /** Called when the person may no longer read the list, or when it may have been deleted. Absent where there is none. */
   onLost?: () => void;
   onBusy?: (busy: boolean) => void;
 }

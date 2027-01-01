@@ -15,7 +15,7 @@ interface Basis {
 interface Asked {
   /** Where the page starts, and the basis of the pages before it. Absent for the first one. */
   after?: Basis & { before: string };
-  /** Set after a refusal that can mean that the reader has lost access. Then only an answer keeps what is shown. */
+  /** Set when the reader may have lost access, or when what is shown may have been deleted. Then only an answer keeps it. */
   doubted?: boolean;
 }
 
@@ -46,8 +46,8 @@ export function landFocus(section: HTMLElement): void {
  * with one exception: a later page can show that the hub answers from another state than it did for
  * the pages before. Then those pages go at once, because they can hold what the hub no longer
  * gives, and the reading starts again from the first page. A new request ends the one before it.
- * What is shown stays after a failure that will pass, unless a refusal has put the reader's access
- * in doubt. After any other refusal it goes, because the reader may have lost access.
+ * What is shown stays after a failure that will pass, unless the page had a reason to doubt it (see
+ * recheck). After any other refusal it goes, because the reader may have lost access.
  *
  * read and moved keep their identity for as long as the component is mounted: use a key for another list.
  */
@@ -59,8 +59,10 @@ export function useNotePages<Page extends Basis>(
 ) {
   const [asked, setAsked] = useState<Asked>({});
   const [held, setHeld] = useState<Held<Page>>({ asked: null, pages: [], failure: null });
+  const running = useRef<AbortController>(null);
   useEffect(() => {
     const controller = new AbortController();
+    running.current = controller;
     const { after } = asked;
     void read(after?.before, controller.signal).then((page) => () => {
       if (after !== undefined && (after.stream !== page.stream || after.earliest !== page.earliest)) {
@@ -94,7 +96,12 @@ export function useNotePages<Page extends Basis>(
 
   const last = held.pages.at(-1);
   const busy = held.asked !== asked;
-  const refresh = useCallback(() => setAsked({}), []);
+  const refresh = useCallback(() => {
+    // The effect ends the request before only after the next render. Its answer can come in between,
+    // and would bring back what forget has just taken away.
+    running.current!.abort();
+    setAsked({});
+  }, []);
   return {
     pages: held.pages,
     last,
@@ -111,8 +118,9 @@ export function useNotePages<Page extends Basis>(
     /** Reads again from the first page. What is shown stays until the answer. It keeps its identity. */
     refresh,
     /**
-     * Reads again after a refusal that can mean that the reader has lost access. Only an answer of
-     * the hub keeps what is shown: it goes also after a failure that will pass.
+     * Reads again after a refusal that can mean that the reader has lost access, or after a deletion
+     * that may have been made. Only an answer of the hub keeps what is shown: it goes also after a
+     * failure that will pass.
      */
     recheck: () => setAsked({ doubted: true }),
     /**
