@@ -1316,6 +1316,11 @@ opens none of them. The notes stay in the database, and nobody can read them.
 
 In a container, run these commands with the image and the volume of the stopped hub.
 
+Stop everything else that writes to the file as well, such as an SQLite shell. The commands take the hub's lock, and
+another program doesn't look at it. A command that refuses leaves limits, scopes and notes as they were. With
+`--apply` or `--access-reviewed` SQLite can still tidy its own files beside the database. Without them the database is
+opened for reading only.
+
 **To use a scope again that holds notes, give up its notes.** That works for one named scope at a time, again in
 two steps, and it can't be undone:
 
