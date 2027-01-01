@@ -128,8 +128,10 @@ A cold local read also honours local evidence that vetoes an ordinary call, for 
 binding and for one that it looks up. The end marker of the session counts, and for the
 process's own session the live or remembered generation floor. Use a kept binding only
 for the session that the read is for. A call that names no session is for the process's
-own. Only read that evidence. Record no damage and no refusal on this path and refuse
-the read instead. The next ordinary call reports it.
+own session only in a root's process. In a sub-agent's process a call has to name its
+session, and a process in legacy mode keeps its own order of evidence. Only read that
+evidence. Record no damage and no refusal on this path and refuse the read instead. The
+next ordinary call reports it.
 
 The exact record counts for one kind of binding: a kept successor that the process made
 itself and that no hook has seen. [ADR 039](039-session-succession-client-admission.md)
@@ -141,8 +143,10 @@ succession. For every other binding a read does not look at the exact record, so
 session that a hook registered stays readable without one. Read the record without the
 sessions lock, so that a read creates and refreshes no lock file and waits for no hook.
 A check that runs out of time is a failure that will pass, and the session does not
-have to bind again. A binding that is kept only to finish a registration is not used
-for a read before an ordinary call has admitted it.
+have to bind again. A registration that the process keeps only to finish it is used
+for no read before the process has admitted it in the ordinary way. That holds for the
+binding that it kept, and for the same Execution when a lookup finds it. Another
+Execution that the hub finds stays readable.
 
 This evidence is no access control. Whoever can write these files can read the host's
 token too. What a read can give is decided by the hub's check in the snapshot of the
@@ -434,7 +438,9 @@ each restored scope, block MCP sharing and rotate all creation generations in th
 transaction consuming `RestoreMarker`, even when notes are disabled. Bind every
 mutation to the stream observed by the caller, including updates and deletion. An old
 ID and head can recur after rollback. Reject the old stream even if both match.
-Failure must abort startup and leave the old stream, marker and notes intact.
+A failure before that transaction commits must abort startup and leave the old stream,
+marker and notes intact. A failure after it keeps the new stream and the isolation,
+and the hub does not serve.
 
 An older binary can consume the marker without knowing about notes. In the transaction
 that creates the note schema, seed the stream binding from `Meta.stream_id` after the
@@ -497,15 +503,20 @@ and keep a note closed. It never adds a note, a version or a word. In one point 
 design proves less than the rules above ask: see the first limit at the end of this
 section.
 
-**What version 2.1.0 has.** The rules of this section are decided. Version 2.1.0 goes
-out without the ones that judge a note. It has `iris admin notes status` and
-`confirm-day`, `reconcile --no-final`, which installs limits that the operator has
-reviewed, and `reopen` for scopes that hold no notes or that the operator empties with
-`--discard`. It has no `iris admin restore`, no transition record and no plan, and it
-cannot open a scope that still holds notes. Until a later version has them, a scope
-that comes back from a restore with notes stays closed. The operator can empty it, by
-`reopen --discard` for that one scope or by a purge in the console. Its notes are gone
-then, and the scope works again once `reconcile` has ended the recovery.
+**What is built.** The rules of this section are decided. The code for version 2.1.0
+has the ones that judge no note: `iris admin notes status` and `confirm-day`,
+`reconcile --no-final`, which installs limits that the operator has reviewed, and
+`reopen` for scopes that hold no notes or that the operator empties with `--discard`.
+It has no `iris admin restore`, no transition record and no plan, and it cannot open a
+scope that still holds notes. So a scope that comes back from a restore with notes
+stays closed, and only emptying it makes it usable again: by `reopen --discard` for
+that one scope, or by a purge in the console, which an operator starts for handoffs and
+the person for their own notes. The notes are gone then. The scope works again once
+`reconcile` has ended the recovery and the purge has finished.
+
+A later version cannot judge these notes afterwards. Only the step that replaces the
+database makes a plan, and a copy that was installed without one never gets one. This
+section does not decide whether a version is released with that limit.
 
 **Commands.** `iris admin notes status` and `confirm-day` use the owner-only API.
 `iris admin restore`, and `iris admin notes reconcile` and `reopen`, work on stopped
@@ -527,20 +538,19 @@ has it too. Under the lock on both paths the command does this, in order:
 1. It has SQLite write a working copy of the prepared database into the directory of
    `DATABASE`, so that the copy holds what was only in a WAL. It gives the copy the
    owner and mode of `DATABASE`, migrates it, removes any plan from it, brings it into
-   one synced file with no `-wal` or `-shm` file beside it, and requires the restore
-   marker in that file.
-2. It brings the old database into one file, also with no `-wal` or `-shm` file beside
-   it, under a lock that shuts out every other connection. If it cannot, it refuses.
+   one synced file with no `-wal`, `-shm` or `-journal` file beside it, and requires
+   the restore marker in that file.
+2. It brings the old database into one file, also with none of the three beside it,
+   under a lock that shuts out every other connection. If it cannot, it refuses.
 3. It judges every note of the copy against the old database by ID, in memory. It
    reads each of the two databases in one read transaction. SQLite compares the texts.
    The command never selects one.
 4. It writes and syncs the transition record beside the database.
 5. It gives the old file a second name, by a hard link, or by a full synced copy where
    links are not possible. One rename puts the working copy at the path, and the
-   directory is synced. The path is never empty. At the rename neither file has a
-   `-wal` or `-shm` file beside it. SQLite would read one that is left at the path as a
-   part of the database that comes there, and what is only in one beside the working
-   copy would not come along.
+   directory is synced. The path is never empty. At the rename neither file has one of
+   the three beside it. SQLite would use one that is left at the path for the database
+   that comes there, and one that stays beside the working copy would not come along.
 6. It opens the database at the path, verifies that it is the working copy and writes
    the plan in one transaction.
 7. It prints a receipt without text or names: the transition ID, the time, the stream
@@ -555,6 +565,10 @@ without judging, never a default. The record then says that there is no plan, an
 populated scopes stay closed. That flag never overrides the refusal of step 2. A copy
 that somebody puts in place by hand has no plan either.
 
+With no database at the path the command refuses before any other work, also with that
+flag. It replaces a stopped database that exists, and an empty path says nothing about
+what was there.
+
 An interruption before the rename leaves the complete old database at the path. What is
 left of the attempt opens nothing, and the next run removes it. After the rename the
 path holds the marked new database. Without a committed plan its notes stay closed.
@@ -564,8 +578,9 @@ then use it.
 **The record, the plan and the kept file.**
 
 - The transition record is outside the database, so that a copy of the database does
-  not carry it. It has the owner and mode of the database, so that the hub can read and
-  rewrite it. It holds the transition ID, the time, the stream of the old database,
+  not carry it. It has the owner and mode of the database from its creation on, and so
+  has every temporary copy that a rewrite makes of it. The command refuses where it
+  cannot give them. It holds the transition ID, the time, the stream of the old database,
   the SHA-256 of the kept file, the marker of the installed file and its state:
   installed, then bound with the new stream, or ended without a binding. It is used
   once.
@@ -628,16 +643,28 @@ plan, and consuming it deletes a plan that is not bound. So `backup` and
 The first start of the installed file binds the plan in the transaction that consumes
 the marker, and only if the stream and boot epoch are still those that the plan
 recorded and the record beside the database names the same transition and marker in
-the state installed. Before the hub serves, it sets the record to bound. A later start
-that finds a bound plan and a record still installed for the same transition completes
-the record. If a condition fails, the plan goes with the marker and the notes stay
-closed. A missing record is a failed condition. An error in reading or rewriting the
-record is not: it fails the start as any other failure does, and leaves the marker, the
-plan and the notes as they are. Every start that completes without binding ends the
-record, so it is usable only until the first start at that path. Afterwards a plan is
-valid only while its stream is the stream of the database. A scratch start for
-`restore-check` runs on another path, finds no record there, binds nothing and uses up
-nothing.
+the state installed. If a condition fails, the plan goes with the marker and the notes
+stay closed. A record that is not there at that start is a failed condition. Before
+the hub serves, it sets the record to bound.
+
+The record can fail at two points, and they differ.
+
+- **Before the commit,** in reading it. Nothing has changed: the start fails, and the
+  old stream, the marker, the plan and the notes are as they were. The way out of a
+  record that cannot be read is to remove it. That is the case of a missing record, so
+  the plan goes and the notes stay closed.
+- **After the commit,** in rewriting or syncing it, or in syncing its directory after
+  the rename. The marker is used up then. The new stream, the isolation and the
+  binding are committed and stay, and the hub does not serve. The next start finds a
+  bound plan and a record for the same transition that is still installed, or already
+  bound where only the last sync failed. It checks the transition and the bound stream
+  and completes the record. It binds nothing again and keeps the stream. Until the
+  record is complete, `reconcile` and `reopen` do not use the plan.
+
+Every start that completes without binding ends the record, so it is usable only until
+the first start at that path. Afterwards a plan is valid only while its stream is the
+stream of the database. A scratch start for `restore-check` runs on another path, finds
+no record there, binds nothing and uses up nothing.
 
 The plan, the two rules and the mark for a deletion that a recovery made come in a
 migration of their own after the note schema. The compatibility and restore checks
@@ -659,12 +686,14 @@ old database, the later day and cutoff, and a count generation above both sides.
 count sweep that the copy brought along stays pending only for notes that are open.
 Closed notes no longer hold up a change of the limits, and their limits stay recorded.
 It copies no deferred limit of the old database, because each kept note has its part in
-its floor. The target's own deferred limits stay, apart from the row that the schema
-writes when the installed limit is lower. Without a plan, `reconcile` does the same
-with explicitly reviewed limits, once per pending recovery. A later review cannot
-replace the live policy. New scopes work again. An empty closed scope still needs
-`reopen`, and a populated one stays closed. `reopen` runs only after `reconcile` has
-ended the recovery, so an empty scope cannot end the global pause by itself.
+its floor. The target's own deferred limits stay. When the installed limit is lower,
+the schema adds or renews the row of that limit. Without a plan, `reconcile` installs
+explicitly reviewed limits, once per pending recovery. The committed day stays then,
+the cutoff never falls, and the count generation rises only when the version limit
+gets lower. A later review cannot replace the live policy. New scopes work again. An
+empty closed scope still needs `reopen`, and a populated one stays closed. `reopen`
+runs only after `reconcile` has ended the recovery, so an empty scope cannot end the
+global pause by itself.
 
 **Opening.** `reopen` opens one named scope that is empty or whose notes all have an
 applied verdict to keep. `reopen --all` stays what it is in version 2.1.0: it opens
@@ -695,9 +724,14 @@ With an applied plan, `reopen` can first remove the notes that the plan left unp
 The preview shows their number, IDs and reasons. Each removal gets a deletion record
 that names the recovery and its actor, which is the owner for a command on the files.
 Every remaining note must then have an applied verdict to keep, or nothing changes.
-`--discard` removes every note of the scope, as it does in version 2.1.0. It is meant
-for a scope without a plan. It is also allowed beside one, because a scope in which a
-note differs from the plan has no other way to open.
+
+`--discard` removes every note of the scope, as it does in version 2.1.0. Beside a
+plan it stays a choice of its own, for one named closed scope, after `reconcile` and
+with no cleanup pending. It has its own preview, which binds the action, the notes as
+they are and what was read about access. A note that differs from the plan never
+brings it about. It goes neither with `--all` nor with the removal of unproven notes.
+Its transaction writes the deletion records and ends the verdicts of that scope.
+Opening without it still needs an applied verdict to keep for every note that is left.
 
 **What it cannot do.**
 
@@ -717,6 +751,8 @@ note differs from the plan has no other way to open.
   binary.
 - Judge on a computer without the old database. With no database at the path the
   command refuses. To move a hub, move its stopped database file.
+- Judge a restore afterwards. A copy that was installed without a plan never gets one,
+  also not from a later version. Its notes can only be removed.
 - Prove a deletion that is older than its record. After 30 days the record is gone. A
   backup from before the deletion then holds a note that stays unproven.
 - See a hub that opened the target through a hard link or another mount. The hub's lock
@@ -772,8 +808,11 @@ and durable token diagnostics unchanged. Repeat through each interface with a va
 session. Read through a kept binding and through one that the hub finds, at and below
 the session's end marker and below the live generation. Read through a kept successor
 that no hook has seen, with a valid, a changed and a missing exact record, with a dead
-parent and with a check that runs out of time. Verify that a refusal reaches no note
-route and changes no file of the session and no log. Check that an eligible local agent
+parent and with a check that runs out of time. Read without naming a session in a
+root's process, in a sub-agent's and in one in legacy mode. Read while a registration
+waits to be finished, through the binding that the process kept and after a lookup
+that finds the same Execution. Verify that a refusal reaches no note route and changes
+no file of the session and no log. Check that an eligible local agent
 and connected assistant can exchange a new task without an operator creating it. Deny
 attempts to address a console-only object, calls outside Git and stale sessions after
 access is withdrawn. Cover hostile
@@ -832,22 +871,32 @@ start the note-aware binary and check isolation. Rehearse a reviewed candidate
 followed by another backup and a second marker on the target. Reject clearance for
 the previous stream.
 
-The restore check has to pass the rehearsals of this paragraph and the next two.
+The restore check has to pass the rehearsals of this paragraph and the next three.
 Rehearse the step that replaces the database with an error and a stop after the
 second name, after the rename, after the directory sync and before the plan commits.
 Each time the path holds the complete old database or the marked new one, with its
-notes closed. Use committed data that is only in a WAL, for the prepared copy and for
-the old database, and verify that neither file has a `-wal` or `-shm` file beside it
-at the rename. Block the old database with a reader and expect a refusal, also
-without judging. Replay a candidate on another path, a replacement, a second
-replacement, the same backup twice and a second run before the first start. After a
-first start by this binary, put back a raw copy of the installed file from before that
-start and verify that nothing binds. Make the record unreadable and verify that the
-start fails and leaves the marker and the plan. Run `backup` and `mark-restored` of a
-release from before the plan on a file that has one, and let such a binary consume the
-marker. The plan is gone each time.
-After a start of that binary, restore a prepared copy of a file from before that start
-and verify that no plan binds.
+notes closed. Use committed data that is only in a WAL, and a rollback journal that a
+broken-off write left, for the prepared copy and for the old database. The command
+brings them in or refuses, and neither file has a `-wal`, `-shm` or `-journal` file
+beside it at the rename. Block the old database with a reader and expect a refusal,
+also without judging. Run the command with no database at the path and expect a
+refusal before any other work, also without judging. Verify that the record and every
+temporary copy of it have the owner and mode of the database. Replay a candidate on
+another path, a replacement, a second replacement, the same backup twice and a second
+run before the first start. After a first start by this binary, put back a raw copy of
+the installed file from before that start and verify that nothing binds. Run `backup`
+and `mark-restored` of a release from before the plan on a file that has one, and let
+such a binary consume the marker. The plan is gone each time. After a start of that
+binary, restore a prepared copy of a file from before that start and verify that no
+plan binds.
+
+Fail the record at both points. Make it unreadable, and verify that the start fails
+and leaves the old stream, the marker and the plan. Remove it then, and verify that
+the hub starts, the plan is gone and the notes stay closed. Make the rewrite of the
+record fail after the commit, and then only the last sync of its directory. Verify
+that the hub does not serve, that the marker is used up, that `reconcile` and `reopen`
+do not use the plan, and that the next start completes the record without binding
+again or changing the stream.
 
 Apply a count limit before later versions are written and verify that it is not
 applied again. Open a note that missed a limit and verify that it gets its floor first.
@@ -857,7 +906,9 @@ and verify that only its scope fails. Run a drain after the first start. Stop be
 two scopes of an apply, before the limits are installed. The new preview shows what is
 done and what is left, and nothing is applied twice. Remove the unproven notes of one
 scope and verify that every remaining note has an applied verdict to keep. Empty a
-scope in which a note differs from the plan with `--discard`, and open it. Change a
+scope in which a note differs from the plan with `--discard`, and open it. Verify that
+this needs a preview of its own, that it goes with neither `--all` nor the removal of
+unproven notes, and that the verdicts of the scope end with it. Change a
 grant, a mode, an alias, a host token and a password after the comparison and verify
 that the preview shows each change. Change each after the preview and verify that
 `reopen` changes nothing until a new preview. A stale digest changes nothing either.
