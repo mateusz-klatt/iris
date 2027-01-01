@@ -397,11 +397,12 @@ protection. A matching stream alone cannot establish backup provenance.
 
 A start after an older binary ran on the same stream is not a restore. Recognize it
 only with no restore marker, a matching binding and a recorded notes epoch that is
-present and strictly older than the hub's. Rotate all creation generations and block
-MCP sharing pending review, as a merge does. Add no isolation. Nothing was restored,
-so no evidence could ever end that isolation, and every note would have to be purged.
-Keep existing isolation, pending work and recovery state. Missing or inconsistent
-metadata, a changed stream or a marked restore isolate as above.
+present, not negative and strictly older than the hub's. Rotate all creation
+generations and block MCP sharing pending review, as a merge does. Add no isolation.
+Nothing was restored, so no evidence could ever end that isolation, and every note
+would have to be purged. Keep existing isolation, pending work and recovery state.
+Missing or inconsistent metadata, a changed stream or a marked restore isolate as
+above.
 
 Isolation survives restarts and feature toggles. It blocks ordinary reads, edits and
 discovery in the console and both MCP endpoints. Suspend advancement of the note day
@@ -444,17 +445,20 @@ An independently preserved deletion record is left for a later version.
 - **Three files.** B is the untouched backup of the old line. F is the final snapshot:
   `iris admin backup` of the replaced database, made after its hub stopped. T is the
   restored target after a hub has started on it once. The operator records the SHA-256
-  and the stream of B and F outside the database when the files are made, and keeps
-  that record through both restores of the console procedure. If the old hub never ran
-  after B, B is also F. Equal snapshots do not prove custody.
+  and the stream of B and F outside the database when the files are made. The record
+  holds every transition of the console procedure with its two restores: the untouched
+  backup, each prepared copy, the candidate's stream, the second marked backup and the
+  final target's stream. If the old hub never ran after B, B is also F. Equal
+  snapshots do not prove custody.
 - **Commands.** `iris admin notes status` and `confirm-day` use the owner-only API.
   `reconcile` and `reopen` work on the stopped target under the exclusive lock of
   `mark-restored`. They refuse an outstanding marker and open B and F read-only. No
   route accepts a file path. Authority comes from control of the target file. A
-  preview changes nothing and prints one digest of the state it reviewed: the target
-  stream, the scopes with their generations, flags and notes, the planned changes and,
-  for an opening, the access rows of the scope. A change names that digest. The write
-  transaction computes it again and refuses another state.
+  preview changes nothing and prints one digest of what it reviewed: the SHA-256 of B
+  and of F, the target stream, the scopes with their generations, flags and notes, the
+  planned changes and, for an opening, the access rows of the scope. A change names
+  that digest. Its write transaction on the target computes the digest again under the
+  lock and refuses another value.
 - **Proof for a scope.** The target's notes are the backup's: the same owner, kind and
   name, identical versions and no lower counter. The final snapshot accounts for each
   note. Either its deletion records name the note, or it holds the note with no lower
