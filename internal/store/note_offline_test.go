@@ -78,7 +78,7 @@ func TestStoppedNoteReviewValidatesOptionsBeforeOpeningFiles(t *testing.T) {
 	}
 }
 
-func TestStoppedNoteReconcileInstallsLimitsOnceAndPreservesCopiedSweep(t *testing.T) {
+func TestStoppedNoteReconcileInstallsLimitsOnceAndPreservesMissedLimits(t *testing.T) {
 	file, _, _ := stoppedNoteFixture(t)
 	db := stoppedNoteFixtureDB(t, file)
 	if _, err := ReopenStoppedNotes(t.Context(), file, StoppedNoteScope{All: true}, ""); err == nil || !strings.Contains(err.Error(), "recovery") {
@@ -103,8 +103,8 @@ func TestStoppedNoteReconcileInstallsLimitsOnceAndPreservesCopiedSweep(t *testin
 		t.Fatalf("apply = %+v, %v", result, err)
 	}
 	if count := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM NotePolicy WHERE age_days=7 AND recent_limit=1
- AND count_generation=2 AND count_pending=1 AND recovery_pending=0 AND age_cutoff_ms=committed_day_ms-7*86400000`); count != 1 {
-		t.Fatal("reviewed policy did not preserve the pending sweep")
+ AND count_generation=2 AND count_pending=0 AND recovery_pending=0 AND age_cutoff_ms=committed_day_ms-7*86400000`); count != 1 {
+		t.Fatal("reviewed policy did not complete the sweep for isolated notes")
 	}
 	if count := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM NoteCountLimit WHERE
  (recent_limit=2 AND count_generation=1) OR (recent_limit=1 AND count_generation=2)`); count != 2 {
@@ -115,12 +115,38 @@ func TestStoppedNoteReconcileInstallsLimitsOnceAndPreservesCopiedSweep(t *testin
 	}
 }
 
+func TestStoppedNoteReconcileDoesNotDeferTheNextStartupLimit(t *testing.T) {
+	file, _, _ := stoppedNoteFixture(t)
+	reconcileStoppedNoteFixture(t, file, NoteLimits{Days: 30, Versions: 100})
+	s, err := Open(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	// No maintenance worker has run since the offline reconciliation.
+	checkNoteLimits(t, s, NoteLimits{Versions: 90}, NoteLimits{Days: 30, Versions: 90})
+	if count(t, s, `SELECT count(*) FROM NoteCountLimit WHERE
+ (recent_limit=2 AND count_generation=1) OR (recent_limit=90 AND count_generation=2)`) != 2 {
+		t.Fatal("the startup limit lost the tighter obligation on isolated history")
+	}
+}
+
+func TestStoppedNoteReconcileKeepsSweepForEligibleStaleHistory(t *testing.T) {
+	file, _, _ := stoppedNoteFixture(t)
+	db := stoppedNoteFixtureDB(t, file)
+	stoppedNoteFixtureExec(t, db, `UPDATE RepositoryNoteScope SET isolated=0 WHERE repository_id='r'`)
+	reconcileStoppedNoteFixture(t, file, NoteLimits{Days: 30, Versions: 100})
+	if got := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM NotePolicy WHERE count_pending=1 AND count_generation=1 AND recovery_pending=0`); got != 1 {
+		t.Fatal("an eligible note lost its pending count compaction")
+	}
+}
+
 func TestStoppedNoteReopenOnlyEmptyScopesAndBindsReviewedAccess(t *testing.T) {
 	file, handoff, preference := stoppedNoteFixture(t)
 	reconcileStoppedNoteFixture(t, file, NoteLimits{Days: 30, Versions: 100})
 	db := stoppedNoteFixtureDB(t, file)
-	if count := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM NotePolicy WHERE recent_limit=100 AND count_generation=1 AND count_pending=1`); count != 1 {
-		t.Fatal("a reviewed raise dropped the copied generation or sweep")
+	if count := stoppedNoteFixtureCount(t, db, `SELECT count(*) FROM NotePolicy WHERE recent_limit=100 AND count_generation=1 AND count_pending=0`); count != 1 {
+		t.Fatal("a reviewed raise lost the generation or kept an empty sweep open")
 	}
 	if _, err := ReopenStoppedNotes(t.Context(), file, StoppedNoteScope{RepositoryID: "r"}, ""); err == nil || !strings.Contains(err.Error(), "holds notes") {
 		t.Fatalf("reopening a populated scope without discard = %v", err)

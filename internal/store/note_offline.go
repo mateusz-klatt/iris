@@ -246,8 +246,14 @@ func (t *transaction) applyStoppedNoteLimits(policy notePolicy, limits NoteLimit
 	cutoff := max(policy.cutoffMS, policy.dayMS-int64(limits.Days)*noteDayMS)
 	if limits.Versions < policy.Versions {
 		policy.countGeneration++
-		policy.countPending = true
 	}
+	// The copied sweep no longer blocks policy changes merely because old
+	// generations remain in isolation. Their limits stay in NoteCountLimit.
+	work, err := t.nextNoteCompaction(policy.cleanupWindow(), true)
+	if err != nil {
+		return err
+	}
+	policy.countPending = work.head.id != ""
 	result, err := t.execQuiet(`UPDATE NotePolicy SET age_days=?,recent_limit=?,age_cutoff_ms=?,count_generation=?,count_pending=?,recovery_pending=0
  WHERE id=1 AND recovery_pending=1`, limits.Days, limits.Versions, cutoff, policy.countGeneration, policy.countPending)
 	if err != nil {
