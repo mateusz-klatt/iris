@@ -76,7 +76,7 @@ func reopenStoppedNotesCommand(ctx context.Context, filename string, args []stri
 	accessReviewed := flags.Bool("access-reviewed", false, "confirm the scope's current rights were reviewed")
 	reviewed := stoppedNotesReviewFlag(flags)
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || filename == "" || strings.HasPrefix(filename, "-") ||
-		selectors != 1 || !(scope.All || usableTokenText(scope.RepositoryID) || usableTokenText(scope.AccountID)) ||
+		selectors != 1 || (!scope.All && !usableTokenText(scope.RepositoryID) && !usableTokenText(scope.AccountID)) ||
 		(scope.All && scope.Discard) || *accessReviewed != (*reviewed != "") {
 		return errors.New(adminUsage)
 	}
