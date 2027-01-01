@@ -311,6 +311,9 @@ func TestOnlyAnEndedProjectWithoutHandoffsLosesItsRow(t *testing.T) {
 		"an older hub used it":           retire + "INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES('p','p','r','operator','human','',1)",
 		"an older hub gave it an alias":  retire + "INSERT INTO RepositoryAlias VALUES('remote:example.invalid/r','r')",
 		"an older hub gave access to it": retire + "INSERT INTO ConsoleRepositoryAccess SELECT id,'r','ro' FROM ConsoleAccount",
+		"an older hub set a claim scope": retire + "UPDATE Repository SET auto_claim_scope='worktree' WHERE id='r'",
+		"an older hub set a case policy": retire + "UPDATE Repository SET case_policy='sensitive' WHERE id='r'",
+		"an older hub set an action":     retire + "UPDATE Repository SET conflict_action='warn' WHERE id='r'",
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := mutationFixture(t)
@@ -337,6 +340,8 @@ func TestOnlyAnEndedProjectWithoutHandoffsLosesItsRow(t *testing.T) {
 func TestForgettingAProjectDeletesItsHandoffs(t *testing.T) {
 	for name, setup := range map[string]string{
 		"in use":                "UPDATE RepositoryNoteScope SET pending='' WHERE repository_id=?",
+		"with its own settings": "UPDATE Repository SET case_policy='sensitive',conflict_action='warn',auto_claim_scope='worktree' WHERE id=?",
+		"not shared":            "UPDATE RepositoryNoteScope SET mcp_read=0,mcp_update=0 WHERE repository_id=?",
 		"closed by a restore":   closeHandoffs,
 		"a purge has begun":     "UPDATE RepositoryNoteScope SET pending='purge' WHERE repository_id=?; INSERT INTO NoteDeletion SELECT id,'ca_person',7,'purge' FROM ScopedNote",
 		"the project has ended": "UPDATE RepositoryNoteScope SET pending='retire' WHERE repository_id=?; INSERT INTO NoteDeletion SELECT id,'system',7,'retire' FROM ScopedNote",
