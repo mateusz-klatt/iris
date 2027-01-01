@@ -18,6 +18,7 @@ BASE = f"http://{HOST}:{PORT}"
 TEXT = "Rehearsal. Nothing here is real."
 jar = http.cookiejar.CookieJar()
 browser = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
+machine = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # The hub refuses a bearer that comes with the cookie of the console.
 csrf = None
 
 
@@ -32,7 +33,7 @@ def call(path, data=None, bearer=None, headers=None, method=None, timeout=30):
         data = json.dumps(data).encode()
     request = urllib.request.Request(BASE + path, data, sent, method=method)
     try:
-        with browser.open(request, timeout=timeout) as answer:
+        with (machine if bearer else browser).open(request, timeout=timeout) as answer:
             return answer.status, json.load(answer), answer.headers
     except urllib.error.HTTPError as refusal:
         raw = refusal.read()
@@ -169,8 +170,8 @@ def coordination(suffix):
     mine = [d for d in page["deliveries"] if d["id"] == sent["deliveries"][0]["id"]]
     assert len(mine) == 1
     good(f"/v1/deliveries/{mine[0]['id']}/ack", {**b, "attempt": mine[0]["attempt"], "handled": True}, bearer=p["token"])
-    claim = good("/v1/claims", {**a, "kind": "exact", "path": "rehearsal.txt"}, bearer=p["token"])
-    refused("/v1/claims", {**b, "kind": "exact", "path": "rehearsal.txt"}, 409, "conflict", bearer=p["token"])
+    claim = good("/v1/claims", {**a, "key": suffix + "-claim", "kind": "exact", "path": "rehearsal.txt"}, bearer=p["token"])
+    refused("/v1/claims", {**b, "key": suffix + "-claim", "kind": "exact", "path": "rehearsal.txt"}, 409, "conflict", bearer=p["token"])
     good("/v1/claims/release", {**a, "fence": claim["fence"]}, bearer=p["token"])
     return True
 
