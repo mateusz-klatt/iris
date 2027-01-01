@@ -682,7 +682,8 @@ func (m *noteModel) compareRows(n *modelNote, row modelRow, stored []modelVersio
 	}
 }
 
-// compareCallers compares two whole answers: a read at random times, and the list of the note's scope.
+// compareCallers compares whole answers: a read at random times, the list of the note's scope and the
+// note's history.
 func (m *noteModel) compareCallers(tx *transaction, n *modelNote) {
 	m.Helper()
 	now := n.now(m.w)
@@ -720,6 +721,42 @@ func (m *noteModel) compareCallers(tx *transaction, n *modelNote) {
 	if page, err := tx.listNotes(n.owner, m.w, true, "next", ""); err != nil || !reflect.DeepEqual(page, want) {
 		m.Fatalf("list: %v, %v, want %v", page, err, want)
 	}
+
+	// The whole history, and the part of it before some version, which may have gone.
+	head := n.head().sequence
+	for _, before := range []int64{head + 1, 1 + int64(len(m.steps))%head} {
+		versions, cursor := []map[string]any{}, ""
+		if before <= head {
+			cursor = fmt.Sprint(before)
+		}
+		for _, version := range slices.Backward(n.kept(n.bound)) {
+			if version.sequence >= before {
+				continue
+			}
+			data := map[string]any{"author_name": ""}
+			shown := version.shown()
+			shown["state"], shown["untrusted_data"] = "withdrawn", data
+			if version.body != "" {
+				shown["state"], data["text"] = "fact", version.body
+			}
+			versions = append(versions, shown)
+		}
+		want := map[string]any{"stream": m.s.stream, "note_id": n.id, "head_sequence": head,
+			"earliest": noteTime(n.bound), "latest": noteTime(now), "versions": versions}
+		if got, err := tx.noteVersions(n.owner, m.w, n.id, cursor); err != nil || !reflect.DeepEqual(got, want) {
+			m.Fatalf("history before %q: %v, %v, want %v", cursor, got, err, want)
+		}
+	}
+}
+
+// shown is a version as an answer describes it, without what its author wrote.
+func (v modelVersion) shown() map[string]any {
+	shown := map[string]any{"sequence": v.sequence, "valid_from": noteTime(v.from),
+		"recorded_at": noteTime(v.recorded), "author": map[string]any{"kind": "person", "account_id": "a"}}
+	if v.until != math.MaxInt64 {
+		shown["valid_until"] = noteTime(v.until)
+	}
+	return shown
 }
 
 // view is the answer at (v,r). A read has the times and the text, and a list only the size.
@@ -738,12 +775,7 @@ func (m *noteModel) view(n *modelNote, v, r int64, read bool) map[string]any {
 	if version.sequence == 0 {
 		return view
 	}
-	shown := map[string]any{"sequence": version.sequence, "valid_from": noteTime(version.from),
-		"recorded_at": noteTime(version.recorded), "author": map[string]any{"kind": "person", "account_id": "a"}}
-	if version.until != math.MaxInt64 {
-		shown["valid_until"] = noteTime(version.until)
-	}
-	view["version"], view["state"], data["author_name"] = shown, "fact", ""
+	view["version"], view["state"], data["author_name"] = version.shown(), "fact", ""
 	switch {
 	case version.body == "":
 		view["state"] = "withdrawn"

@@ -1,8 +1,12 @@
 package store
 
 import (
+	"math"
 	"regexp"
+	"strconv"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/notehistory"
 )
 
 // time.Parse alone also accepts a comma, a single-digit hour and sub-millisecond precision.
@@ -144,19 +148,30 @@ func (t *transaction) noteItem(o noteOwner, n namedNote, w noteWindow, valid, re
 		out["state"] = "no_fact"
 		return out, nil
 	}
+	version, state, size, err := t.noteVersion(n.id, q.revision, withText, data)
+	if err != nil {
+		return nil, err
+	}
+	out["version"], out["state"] = version, state
+	if size != nil && !withText {
+		out["bytes"] = *size
+	}
+	return out, nil
+}
 
+// noteVersion describes one revision. Everything that its author wrote or chose goes into data, and
+// the text only if the caller wants it. The size of a withdrawal is nil.
+func (t *transaction) noteVersion(noteID string, r notehistory.Revision, withText bool, data map[string]any) (version map[string]any, state string, size *int64, err error) {
 	// Select only public author IDs. A list retrieves the byte length without
 	// bringing the body into Go. A NULL length denotes a withdrawal.
 	var kind, authorID, display, client, connector, source, text string
-	var size *int64
-	r := q.revision
 	err = t.row(`SELECT author_kind,CASE WHEN author_kind='agent' THEN agent_id ELSE author_id END,
  author_display,coalesce(client,''),coalesce(connector_name,''),coalesce(source_commit,''),
  length(CAST(body AS BLOB)),CASE WHEN ? THEN coalesce(body,'') ELSE '' END
- FROM NoteRevision WHERE note_id=? AND sequence=?`, withText, n.id, r.Sequence).
+ FROM NoteRevision WHERE note_id=? AND sequence=?`, withText, noteID, r.Sequence).
 		Scan(&kind, &authorID, &display, &client, &connector, &source, &size, &text)
 	if err != nil {
-		return nil, err
+		return nil, "", nil, err
 	}
 	author := map[string]any{"kind": kind}
 	if kind == "agent" {
@@ -171,23 +186,63 @@ func (t *transaction) noteItem(o noteOwner, n namedNote, w noteWindow, valid, re
 	if source != "" {
 		data["source_commit"] = source
 	}
-	version := map[string]any{
+	version = map[string]any{
 		"sequence": r.Sequence, "valid_from": noteTime(r.ValidFromMS),
 		"recorded_at": noteTime(r.RecordedMS), "author": author,
 	}
 	if r.ValidUntilMS != nil {
 		version["valid_until"] = noteTime(*r.ValidUntilMS)
 	}
-	out["version"] = version
 	if size == nil {
-		out["state"] = "withdrawn"
-	} else {
-		out["state"] = "fact"
-		if withText {
-			data["text"] = text
-		} else {
-			out["bytes"] = *size
+		return version, "withdrawn", nil, nil
+	}
+	if withText {
+		data["text"] = text
+	}
+	return version, "fact", size, nil
+}
+
+// noteVersions is one page of the versions that the hub answers for, newest first and with their
+// texts. One that only waits for its cleanup is not among them.
+//
+// The cursor is the sequence of the last version shown. So a page goes on at its place also when that
+// version has gone meanwhile.
+func (t *transaction) noteVersions(o noteOwner, w noteWindow, noteID, cursor string) (map[string]any, error) {
+	before := int64(math.MaxInt64)
+	if cursor != "" {
+		var err error
+		if before, err = strconv.ParseInt(cursor, 10, 64); err != nil {
+			return nil, fail("bad_request", "invalid note cursor")
 		}
 	}
+	head, err := t.scopedNoteHead(o, noteID, "")
+	if err != nil {
+		return nil, missing(err, "note not found")
+	}
+	h, err := t.noteHistory(head, w)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"stream": t.s.stream, "note_id": head.id, "head_sequence": head.sequence,
+		"earliest": noteTime(h.head.floorMS), "latest": noteTime(h.nowMS)}
+	const pageSize = 20
+	versions := make([]map[string]any, 0, pageSize)
+	for _, r := range notehistory.Retain(h.revisions, h.head.floorMS) {
+		if r.Sequence >= before {
+			continue
+		}
+		if len(versions) == pageSize {
+			out["next"] = strconv.FormatInt(before, 10)
+			break
+		}
+		data := map[string]any{}
+		version, state, _, err := t.noteVersion(head.id, r, true, data)
+		if err != nil {
+			return nil, err
+		}
+		version["state"], version["untrusted_data"] = state, data
+		versions, before = append(versions, version), r.Sequence
+	}
+	out["versions"] = versions
 	return out, nil
 }
