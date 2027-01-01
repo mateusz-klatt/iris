@@ -876,30 +876,36 @@ func TestNoteAttemptsBelongToTheirActor(t *testing.T) {
 // Otherwise a caller could believe that its repository, its session or its time was heeded.
 func TestNoteFieldsOfOtherOperations(t *testing.T) {
 	w := newNoteWorld(t, false, false)
+	optional := map[string]string{"list": " before ", "read": " valid_at recorded_at ", "create": " source_commit ", "update": " source_commit "}
+	forWriter("list read create update", func(_, caller, kind, act string, _ []noteFault) {
+		operation, good := w.good(t, caller, kind, act)
+		w.refusesOtherFields(t, caller, operation, good, optional[act])
+	})
+}
+
+// refusesOtherFields takes each field out of a good request, or puts it in, except for the optional ones.
+func (w *noteWorld) refusesOtherFields(t *testing.T, caller, operation string, good NoteRequest, optional string) {
+	t.Helper()
 	const at = "2027-01-15T00:00:00Z"
 	every := NoteRequest{ExecutionID: w.parties["writer's computer"].scope.ExecutionID, Generation: 1, RepositoryID: w.repos["alpha"], Task: "other", Name: "other",
 		NoteID: "nt_alpha", Before: "nt_alpha", Stream: w.s.stream, CreationGeneration: "other", ExpectedHead: 1, Text: "other", SourceCommit: strings.Repeat("a", 40),
 		ValidAt: at, RecordedAt: at, ValidFrom: at, ValidUntil: at, Sharing: "read"}
-	optional := map[string]string{"list": " before ", "read": " valid_at recorded_at ", "create": " source_commit ", "update": " source_commit "}
-	forWriter("list read create update", func(who, caller, kind, act string, _ []noteFault) {
-		operation, good := w.good(t, caller, kind, act)
-		for i, field := range reflect.VisibleFields(reflect.TypeFor[NoteRequest]()) {
-			value, name := reflect.ValueOf(every).Field(i), strings.Split(field.Tag.Get("json"), ",")[0]
-			if value.IsZero() {
-				t.Fatalf("give the new field %s a value above", name)
-			}
-			r := good
-			if set := reflect.ValueOf(&r).Elem().Field(i); set.IsZero() {
-				set.Set(value)
-			} else {
-				set.SetZero()
-			}
-			if strings.Contains(optional[act], " "+name+" ") {
-				continue
-			}
-			if o := w.try(t, caller, operation, r); o.code != noteCodes[stopForm] {
-				t.Errorf("%s, %s with the wrong %s: got %q", who, act, name, o.code)
-			}
+	for i, field := range reflect.VisibleFields(reflect.TypeFor[NoteRequest]()) {
+		value, name := reflect.ValueOf(every).Field(i), strings.Split(field.Tag.Get("json"), ",")[0]
+		if value.IsZero() {
+			t.Fatalf("give the new field %s a value above", name)
 		}
-	})
+		r := good
+		if set := reflect.ValueOf(&r).Elem().Field(i); set.IsZero() {
+			set.Set(value)
+		} else {
+			set.SetZero()
+		}
+		if strings.Contains(optional, " "+name+" ") {
+			continue
+		}
+		if o := w.try(t, caller, operation, r); o.code != noteCodes[stopForm] {
+			t.Errorf("%s, %s with the wrong %s: got %q", caller, operation, name, o.code)
+		}
+	}
 }

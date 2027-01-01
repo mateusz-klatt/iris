@@ -169,6 +169,17 @@ func (t *transaction) saveNote(o noteOwner, m noteMutation, w noteWindow, edit n
 	return result, nil
 }
 
+// previewNoteDeletion returns what a deletion has to name. It works also while
+// notes are turned off, so it shows neither the note's name nor its text.
+func (t *transaction) previewNoteDeletion(a noteAccess, noteID string) (map[string]any, error) {
+	head, err := t.scopedNoteHead(a.owner, noteID, "")
+	if err != nil {
+		return nil, missing(err, "note not found")
+	}
+	return map[string]any{"stream": t.s.stream, "creation_generation": a.generation,
+		"note_id": head.id, "head_sequence": head.sequence}, nil
+}
+
 // Delete directly by stable ID after an authorized confirmation. The audit
 // entry carries no key, content, source or author display string.
 func (t *transaction) deleteNote(o noteOwner, m noteMutation, actor string, nowMS int64) (string, error) {

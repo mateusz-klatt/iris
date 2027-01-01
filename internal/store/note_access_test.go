@@ -232,7 +232,7 @@ func TestNoteAccessConnector(t *testing.T) {
 	if err := s.db.QueryRow("SELECT id FROM ConnectorGrant WHERE access_digest=?", p.CredentialDigest).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
-	if !a.canRecord || a.canManage || a.rateKey != "grant:"+grant || a.author != (noteAuthor{kind: "assistant", id: f.account.ID, display: f.account.DisplayName, connector: f.client.Name}) {
+	if !a.canRecord || a.canManage || a.rateKey != "grant:"+grant || a.author != (noteAuthor{kind: "assistant", id: f.account.ID, display: f.account.Username, connector: f.client.Name}) {
 		t.Fatal("wrong granting account, client or quota", a)
 	}
 	grantNamed(t, s, f.account, f.repo, "ro")

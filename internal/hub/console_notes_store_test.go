@@ -139,7 +139,7 @@ func TestConsoleOperatorHandsATaskOver(t *testing.T) {
 	version := map[string]any{"sequence": 1.0, "valid_from": saved["recorded_at"], "recorded_at": saved["recorded_at"],
 		"author": map[string]any{"kind": "person", "account_id": account.ID}}
 	item := map[string]any{"note_id": saved["note_id"], "head_sequence": 1.0, "state": "fact", "bytes": float64(len(handoffText)),
-		"version": version, "untrusted_data": map[string]any{"task": "issue-42", "author_name": account.DisplayName, "source_commit": commit}}
+		"version": version, "untrusted_data": map[string]any{"task": "issue-42", "author_name": account.Username, "source_commit": commit}}
 	if items := list["handoffs"].([]any); len(items) != 1 || !reflect.DeepEqual(items[0], item) {
 		t.Fatalf("the list shows %v, wanted %v", items, item)
 	}
@@ -147,7 +147,7 @@ func TestConsoleOperatorHandsATaskOver(t *testing.T) {
 	want := map[string]any{"stream": saved["stream"], "can_record": true, "note_id": saved["note_id"], "head_sequence": 1.0,
 		"state": "fact", "version": version, "earliest": "2026-12-16T00:00:00.000Z", "latest": saved["recorded_at"],
 		"valid_at": saved["recorded_at"], "recorded_at": saved["recorded_at"],
-		"untrusted_data": map[string]any{"task": "issue-42", "text": handoffText, "author_name": account.DisplayName, "source_commit": commit}}
+		"untrusted_data": map[string]any{"task": "issue-42", "text": handoffText, "author_name": account.Username, "source_commit": commit}}
 	for field, value := range map[string]any{"task": "issue-42", "note_id": saved["note_id"]} {
 		if got := n.ask(t, operator, "handoffs/read", n.inRepository(map[string]any{field: value})); !reflect.DeepEqual(got, want) {
 			t.Errorf("read by %s: %v, wanted %v", field, got, want)
@@ -249,7 +249,7 @@ func TestConsolePreferencesBelongToOneAccount(t *testing.T) {
 	}
 	byID := map[string]any{"note_id": saved["note_id"]}
 	read := n.ask(t, owner, "preferences/read", byID)
-	if want := map[string]any{"name": "editor", "text": handoffText, "author_name": account.DisplayName}; !reflect.DeepEqual(read["untrusted_data"], want) {
+	if want := map[string]any{"name": "editor", "text": handoffText, "author_name": account.Username}; !reflect.DeepEqual(read["untrusted_data"], want) {
 		t.Fatalf("the owner reads %v, wanted %v", read["untrusted_data"], want)
 	}
 

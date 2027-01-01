@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -112,7 +113,8 @@ func (t *transaction) noteAccess(c noteCaller, operation string, r NoteRequest) 
 		}
 	} else {
 		accountID = t.console.ID
-		a.author = noteAuthor{kind: "person", id: accountID, display: t.console.DisplayName}
+		// As elsewhere, people who haven't chosen a name go by their username.
+		a.author = noteAuthor{kind: "person", id: accountID, display: cmp.Or(t.console.DisplayName, t.console.Username)}
 		if strings.HasPrefix(operation, "preferences/") {
 			a.owner = noteOwner{id: accountID, preferences: true}
 			a.canRecord, a.canManage = true, true
@@ -155,8 +157,16 @@ func (t *transaction) noteAccess(c noteCaller, operation string, r NoteRequest) 
 		}
 		a.canManage = operator && c.kind == ConsolePrincipal
 		a.canRecord = operator || mode == "rw"
-		if !a.canRecord && operation == "handoffs/record" {
-			return noteAccess{}, fail("forbidden", "a writable repository grant is required")
+		switch operation {
+		case "handoffs/list", "handoffs/read", "handoffs/history":
+		case "handoffs/record":
+			if !a.canRecord {
+				return noteAccess{}, fail("forbidden", "a writable repository grant is required")
+			}
+		default: // Every other operation is an operator's, a new one too.
+			if !a.canManage {
+				return noteAccess{}, fail("forbidden", "only console operators may do this")
+			}
 		}
 	}
 	generation, err := t.noteMutationScope(a.owner, t.s.stream)
