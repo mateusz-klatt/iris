@@ -137,6 +137,124 @@ func TestStoppedNotesRefusesRunningHubAndNonFile(t *testing.T) {
 	}
 }
 
+func TestStoppedNoteDatabasePathRefusesFailedResolutionWithoutCreatingDirectories(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "hub.db")
+	if err := os.WriteFile(file, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "absent", "hub.db")
+	unavailable := errors.New("test path resolution failure")
+	for _, tc := range []struct {
+		name                string
+		absolute, evalLinks func(string) (string, error)
+		want                error
+	}{
+		{"absolute", func(string) (string, error) { return "", unavailable }, filepath.EvalSymlinks, unavailable},
+		{"link resolution", func(string) (string, error) { return missing, nil }, filepath.EvalSymlinks, os.ErrNotExist},
+		{"removed after resolution", filepath.Abs, func(string) (string, error) { return missing, nil }, os.ErrNotExist},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if path, err := stoppedNoteDatabasePath(file, tc.absolute, tc.evalLinks); path != "" || !errors.Is(err, tc.want) {
+				t.Fatalf("resolution = %q, %v; want %v", path, err, tc.want)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 || entries[0].Name() != "hub.db" {
+				t.Fatalf("resolution created a directory or lock: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestStoppedNoteDatabasePathRequiresTheSameRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	requested := filepath.Join(dir, "hub.db")
+	other := filepath.Join(dir, "other.db")
+	for _, path := range []string{requested, other} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{dir, other} {
+		resolve := func(string) (string, error) { return path, nil }
+		if canonical, err := stoppedNoteDatabasePath(requested, filepath.Abs, resolve); canonical != "" || err == nil ||
+			!strings.Contains(err.Error(), "different database file") {
+			t.Errorf("canonical resolution to %q returned %q, %v", path, canonical, err)
+		}
+	}
+}
+
+func TestStoppedNotesRefusesAnAdjustedPathToAnotherDatabase(t *testing.T) {
+	s, _, original := testStore(t)
+	closeNoteRecoveryStore(t, s)
+	contents := readNoteRecoveryFile(t, original)
+	normalizedDir, actualDir := t.TempDir(), t.TempDir()
+	inner := filepath.Join(actualDir, "inner")
+	if err := os.Mkdir(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(normalizedDir, "link")
+	if err := os.Symlink(inner, link); err != nil {
+		t.Skipf("no directory symlinks here: %v", err)
+	}
+	normalized := filepath.Join(normalizedDir, "hub.db")
+	actual := filepath.Join(actualDir, "hub.db")
+	for _, path := range []string{normalized, actual} {
+		if err := os.WriteFile(path, contents, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sep := string(filepath.Separator)
+	alias := link + sep + ".." + sep + "hub.db"
+	info, err := os.Stat(alias)
+	actualInfo, actualErr := os.Stat(actual)
+	if err != nil || actualErr != nil || !os.SameFile(info, actualInfo) {
+		t.Skipf("this platform normalizes parent traversal before following directory links: %v, %v", err, actualErr)
+	}
+	notCalled := func(*transaction, stoppedNoteTarget) error {
+		t.Fatal("an ambiguous database path reached the callback")
+		return nil
+	}
+	for _, apply := range []bool{false, true} {
+		err := withStoppedNotes(t.Context(), alias, apply, notCalled)
+		if err == nil || !strings.Contains(err.Error(), "different database file") {
+			t.Fatalf("apply=%t: wrong refusal: %v", apply, err)
+		}
+		for _, path := range []string{normalized, actual} {
+			if _, err := os.Stat(path + ".lock"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("ambiguous path left a lock file: %v", err)
+			}
+			if !bytes.Equal(contents, readNoteRecoveryFile(t, path)) {
+				t.Fatal("ambiguous path changed one of the files")
+			}
+		}
+	}
+	if err := os.Remove(normalized); err != nil {
+		t.Fatal(err)
+	}
+	if err := withStoppedNotes(t.Context(), alias, true, notCalled); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ambiguous path with a missing canonical file: %v", err)
+	}
+	if _, err := os.Stat(normalized + ".lock"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing canonical file left a lock: %v", err)
+	}
+	fileAlias := filepath.Join(normalizedDir, "same.db")
+	if err := os.Symlink(actual, fileAlias); err != nil {
+		t.Fatal(err)
+	}
+	visited := false
+	if err := withStoppedNotes(t.Context(), fileAlias, false, func(_ *transaction, target stoppedNoteTarget) error {
+		visited = true
+		want, err := filepath.EvalSymlinks(actual)
+		if err != nil || target.path != want {
+			t.Fatalf("same-file alias resolved to %q, want %q (%v)", target.path, want, err)
+		}
+		return nil
+	}); err != nil || !visited {
+		t.Fatalf("same-file alias was refused: %v", err)
+	}
+}
+
 func TestStoppedNotesRefusesUnsafeStateWithoutChangingFile(t *testing.T) {
 	for _, tc := range []struct{ name, mutation, reason string }{
 		{"marker", "INSERT INTO RestoreMarker VALUES(1,100)", "marker"},
