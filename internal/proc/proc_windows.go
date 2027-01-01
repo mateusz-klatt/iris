@@ -36,21 +36,30 @@ func lookupOS(pid int) (Snapshot, bool) {
 	var n uint32
 	// Without a parent the walk stops here, which is the safe outcome of a failed query.
 	_ = windows.NtQueryInformationProcess(h, int32(windows.ProcessBasicInformation), unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), &n)
-	var created, exit, kernel, user windows.Filetime
-	_ = windows.GetProcessTimes(h, &created, &exit, &kernel, &user)
 	// The image path is the executable. The command line is not read on this walk,
 	// so an index.js launcher argument is invisible; an agent image with no Cursor
 	// or Grok path stays an unidentified boundary.
 	image := imageName(h)
 	visible, ev := resolveVisible(image, image, "")
-	return Snapshot{
-		PID:     pid,
-		PPID:    int(info.InheritedFromUniqueProcessId),
-		Name:    visible,
-		Exe:     image,
-		StartMS: created.Nanoseconds() / 1e6,
-		grok:    ev,
-	}, true
+	snap := Snapshot{
+		PID:  pid,
+		PPID: int(info.InheritedFromUniqueProcessId),
+		Name: visible,
+		Exe:  image,
+		grok: ev,
+	}
+	if started, ok := startTime(h); ok {
+		snap.StartMS = started.UnixMilli()
+	}
+	return snap, true
+}
+
+// replaced reports whether p is another process that only has the PID of child's parent. Windows keeps that PID
+// in child after the parent has exited, and it gives the PID to a later process. Such a process started after
+// child. A start that isn't known proves nothing. Neither does one in the future: the clock was set back since
+// then, so the order of the two starts says nothing.
+func replaced(child, p Snapshot) bool {
+	return child.StartMS > 0 && p.StartMS > child.StartMS && p.StartMS <= time.Now().UnixMilli()
 }
 
 func imageName(h windows.Handle) string {
@@ -116,12 +125,16 @@ var (
 	duplicateHandle   = windows.DuplicateHandle
 	getFileType       = windows.GetFileType
 	getConsoleMode    = windows.GetConsoleMode
-	selfProcessTimes  = windows.GetProcessTimes
+	processTimes      = windows.GetProcessTimes
 )
 
-func selfStartTimeOS() (time.Time, bool) {
+func selfStartTimeOS() (time.Time, bool) { return startTime(windows.CurrentProcess()) }
+
+// startTime is when the process of h started. A query that fails leaves a zero Filetime, which would read as the
+// year 2185.
+func startTime(h windows.Handle) (time.Time, bool) {
 	var created, exit, kernel, user windows.Filetime
-	if err := selfProcessTimes(windows.CurrentProcess(), &created, &exit, &kernel, &user); err != nil || created == (windows.Filetime{}) {
+	if err := processTimes(h, &created, &exit, &kernel, &user); err != nil || created == (windows.Filetime{}) {
 		return time.Time{}, false
 	}
 	return time.Unix(0, created.Nanoseconds()), true

@@ -12,11 +12,11 @@ import (
 )
 
 func TestSelfStartTimeUsesWindowsProcessEvidence(t *testing.T) {
-	read := selfProcessTimes
-	t.Cleanup(func() { selfProcessTimes = read })
+	read := processTimes
+	t.Cleanup(func() { processTimes = read })
 
 	want := time.Unix(1_700_000_000, 123_456_700)
-	selfProcessTimes = func(handle windows.Handle, created, _, _, _ *windows.Filetime) error {
+	processTimes = func(handle windows.Handle, created, _, _, _ *windows.Filetime) error {
 		if handle != windows.CurrentProcess() {
 			t.Fatalf("read handle %v, want the current process", handle)
 		}
@@ -27,14 +27,14 @@ func TestSelfStartTimeUsesWindowsProcessEvidence(t *testing.T) {
 		t.Fatalf("SelfStartTime = %v, %v; want %v", got, ok, want)
 	}
 
-	selfProcessTimes = func(windows.Handle, *windows.Filetime, *windows.Filetime, *windows.Filetime, *windows.Filetime) error {
+	processTimes = func(windows.Handle, *windows.Filetime, *windows.Filetime, *windows.Filetime, *windows.Filetime) error {
 		return windows.ERROR_ACCESS_DENIED
 	}
 	if got, ok := SelfStartTime(); ok || !got.IsZero() {
 		t.Fatalf("failed process read returned %v, %v", got, ok)
 	}
 
-	selfProcessTimes = func(windows.Handle, *windows.Filetime, *windows.Filetime, *windows.Filetime, *windows.Filetime) error {
+	processTimes = func(windows.Handle, *windows.Filetime, *windows.Filetime, *windows.Filetime, *windows.Filetime) error {
 		return nil
 	}
 	if got, ok := SelfStartTime(); ok || !got.IsZero() {
@@ -137,6 +137,66 @@ func TestLookupOS(t *testing.T) {
 	}
 	if got.Launcher != "" {
 		t.Fatalf("the walk read a command line it does not query: %q", got.Launcher)
+	}
+}
+
+// A zero Filetime reads as the year 2185. Such a start would make a parent look younger than its child, and two
+// failed queries would confirm each other.
+func TestAStartThatWindowsDoesNotSayIsUnknown(t *testing.T) {
+	read := processTimes
+	t.Cleanup(func() { processTimes = read })
+	for name, query := range map[string]struct {
+		created windows.Filetime
+		err     error
+	}{
+		"the query fails":         {windows.NsecToFiletime(time.Now().UnixNano()), windows.ERROR_ACCESS_DENIED},
+		"it has no creation time": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			processTimes = func(_ windows.Handle, created, _, _, _ *windows.Filetime) error {
+				*created = query.created
+				return query.err
+			}
+			if got, ok := Lookup(os.Getpid()); !ok || got.PID != os.Getpid() || got.StartMS != 0 {
+				t.Errorf("%+v, %v", got, ok)
+			}
+		})
+	}
+}
+
+// Windows keeps the PID of a parent that has exited, and gives it to a later process. So the walk ends at a
+// process that started after its supposed child, as it does where no process has the PID.
+func TestTheWalkEndsWhereAnotherProcessHasThePIDOfTheParent(t *testing.T) {
+	now := time.Now().UnixMilli()
+	const second, hour = int64(1000), int64(3600 * 1000)
+	type process struct {
+		name  string
+		start int64
+	}
+	for name, c := range map[string]struct {
+		chain []process // each one has the PID that the one before names as its parent's
+		want  string
+	}{
+		"every parent is older":                           {[]process{{"iris", now}, {"cmd", now - second}, {"claude", now - hour}}, "claude"},
+		"all in one millisecond":                          {[]process{{"iris", now}, {"cmd", now}, {"claude", now}}, "claude"},
+		"the client is another's":                         {[]process{{"iris", now}, {"cmd", now - hour}, {"claude", now - hour + 1}}, ""},
+		"the helper is its own, the client is another's":  {[]process{{"iris", now}, {"node", now - hour}, {"claude", now - second}}, "node"},
+		"the client of a long-lived process is another's": {[]process{{"iris", now - hour}, {"claude", now - second}}, ""},
+		"the start of the child is unknown":               {[]process{{"iris", now}, {"cmd", 0}, {"claude", now - second}}, "claude"},
+		"the start of the parent is unknown":              {[]process{{"iris", now}, {"cmd", now - hour}, {"claude", 0}}, "claude"},
+		"the clock was set back since the client's start": {[]process{{"iris", now}, {"cmd", now - second}, {"claude", now + hour}}, "claude"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			get := func(pid int) (Snapshot, bool) {
+				if i := 100 - pid; i >= 0 && i < len(c.chain) {
+					return Snapshot{PID: pid, PPID: pid - 1, Name: c.chain[i].name + ".exe", StartMS: c.chain[i].start}, true
+				}
+				return Snapshot{}, false
+			}
+			if got, ok := NearestFrom(100, get, nil); ok != (c.want != "") || baseName(got.Name) != c.want && ok {
+				t.Errorf("%+v, %v, want %q", got, ok, c.want)
+			}
+		})
 	}
 }
 
