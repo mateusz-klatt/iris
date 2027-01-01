@@ -134,9 +134,9 @@ func (s *Store) RunRepositorySearchBuilder(ctx context.Context, retryWait time.D
 			}
 			continue
 		}
+		// The end of ctx leaves the loop at its top.
 		select {
 		case <-ctx.Done():
-			return
 		case <-changed:
 		}
 	}
