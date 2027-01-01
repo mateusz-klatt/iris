@@ -97,7 +97,7 @@ func TestNoteAgeMaintenanceCompactsOnlyOneDueAccessibleNote(t *testing.T) {
 	}
 }
 
-func TestNoteCountMaintenanceWaitsForOutstandingIsolatedScopes(t *testing.T) {
+func TestNoteCountMaintenanceCompletesWithoutIsolatedScopes(t *testing.T) {
 	s, _ := mutationFixture(t)
 	project := addMaintenanceHistory(t, s, noteOwner{id: "r"}, "project", 10, 20, 30)
 	person := addMaintenanceHistory(t, s, noteOwner{id: "a", preferences: true}, "personal", 10, 20, 30)
@@ -111,32 +111,19 @@ func TestNoteCountMaintenanceWaitsForOutstandingIsolatedScopes(t *testing.T) {
 	if sequence, floor, generation, count := maintenanceState(t, s, project.id); sequence != 3 || floor != 20 || generation != 1 || count != 2 {
 		t.Fatalf("count prune: head=%d floor=%d generation=%d revisions=%d", sequence, floor, generation, count)
 	}
-	if compactMaintenanceNote(t, s, w, true) {
-		t.Fatal("count sweep completed while an isolated scope was outstanding")
-	}
-	assertPending := func(want bool) {
-		t.Helper()
-		var pending bool
-		if err := s.readTransact(t.Context(), func(tx *transaction) error {
-			return tx.row(`SELECT count_pending FROM NotePolicy WHERE id=1`).Scan(&pending)
-		}); err != nil || pending != want {
-			t.Fatalf("pending=%t want=%t err=%v", pending, want, err)
-		}
-	}
-	assertPending(true)
-
-	execAll(t, s, `UPDATE AccountNoteScope SET isolated=0 WHERE account_id='a'`)
 	if !compactMaintenanceNote(t, s, w, true) {
-		t.Fatal("cleanup did not resume after scope opened")
+		t.Fatal("an isolated scope held the sweep open")
 	}
-	if _, floor, generation, count := maintenanceState(t, s, person.id); floor != 20 || generation != 1 || count != 2 {
-		t.Fatalf("count prune after release: floor=%d generation=%d revisions=%d", floor, generation, count)
+	if got := maintenancePolicy(t, s); got.countPending || got.countGeneration != 1 {
+		t.Fatalf("count sweep did not complete durably: %+v", got)
 	}
-	assertPending(true)
-	if !compactMaintenanceNote(t, s, w, true) {
-		t.Fatal("did not durably complete count generation")
+	if _, floor, generation, count := maintenanceState(t, s, person.id); floor != 0 || generation != 0 || count != 3 {
+		t.Fatalf("global sweep changed isolated history: floor=%d generation=%d revisions=%d", floor, generation, count)
 	}
-	assertPending(false)
+	checkNoteLimits(t, s, NoteLimits{Versions: 2}, NoteLimits{Days: 30, Versions: 2})
+	if _, floor, _, _ := maintenanceState(t, s, project.id); floor != 20 {
+		t.Fatalf("raising the limit moved an accessible note floor to %d", floor)
+	}
 }
 
 func TestNoteMaintenancePropagatesReadFailure(t *testing.T) {
