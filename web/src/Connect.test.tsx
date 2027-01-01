@@ -1,5 +1,5 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -7,6 +7,7 @@ import { App } from "./App";
 import { loadLocale } from "./i18n";
 import pl from "./locales/pl";
 import { operatorSession as signedIn, server, sessionOverview } from "./test/server";
+import { drainRequests } from "./test/setup";
 import { sentence } from "./test/text";
 
 // The hub reports whether it serves connectors; these tests are against one that does.
@@ -414,6 +415,142 @@ it("asks a signed-out person to sign in first and then shows the request", async
   await user.type(screen.getByLabelText("Password"), "a synthetic password");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
   expect(await screen.findByText(sentence("Claude asks to use Iris as Iris operator (operator)."))).toBeVisible();
+});
+
+/** Another account. Its role, its repositories and its session token are not the operator's. */
+const memberSession = {
+  ...operatorSession,
+  account: { ...operatorSession.account, id: "ca_member", username: "member", display_name: "Iris member", role: "member" },
+  csrf: "synthetic-member-csrf",
+};
+
+const sessionOver = () => new HttpResponse(null, { status: 401 });
+
+/** The overview of an account that can send in one repository. */
+const overviewWith = (name: string) => http.get("*/v1/ui/overview", () => HttpResponse.json({
+  ...sessionOverview, repositories: [{ id: `rp_${name}`, name, aliases: [], console_access: "rw" }],
+}));
+
+/** Fills in the sign-in form. From then on the hub answers for this session. */
+async function signIn(user: UserEvent, session: typeof operatorSession) {
+  server.use(
+    http.get("*/v1/ui/session", () => HttpResponse.json(session)),
+    http.get("*/v1/ui/login", () => HttpResponse.json({ csrf: "login-challenge" })),
+    http.post("*/v1/ui/login", () => HttpResponse.json({ authenticated: true })),
+  );
+  await user.type(await screen.findByLabelText("Username"), session.account.username);
+  await user.type(screen.getByLabelText("Password"), "a synthetic password");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+}
+
+const sendBox = { name: "Send messages as you where you can send" };
+
+it.each(["Approve", "Deny"])("asks for the sign-in when %s finds the session over, and shows the next person the request anew", async (answer) => {
+  const user = userEvent.setup();
+  const decisions: unknown[] = [];
+  consentHandlers(decisions);
+  server.use(
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send", "iris.mark_read"] })),
+    http.post(`*/v1/ui/connector/${answer.toLowerCase()}`, sessionOver, { once: true }),
+    overviewWith("first"),
+  );
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("checkbox", sendBox));
+  await user.click(screen.getByRole("checkbox", { name: "Mark messages as read" }));
+  await user.click(screen.getByRole("button", { name: answer }));
+  expect(await screen.findByLabelText("Username")).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Connect an assistant" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  server.use(overviewWith("second"));
+  await signIn(user, memberSession);
+  expect(await screen.findByText(sentence("Claude asks to use Iris as Iris member (member)."))).toBeVisible();
+  // Neither the repositories nor the ticks of the first account are left.
+  expect(listed("Repositories it can read (1)")).toEqual(["second rp_second"]);
+  expect(screen.getByRole("checkbox", sendBox)).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Mark messages as read" })).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  // The hub got one answer that it could take, and it is the second person's own.
+  expect(decisions).toEqual([{ action: "approve", body: { request, allow_send: false }, csrf: memberSession.csrf }]);
+});
+
+it("asks for the sign-in when another tab has replaced the session", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  // The hub refuses a write with the old session's token as 403. Only the session tells why.
+  server.use(http.post("*/v1/ui/connector/approve", () => new HttpResponse(null, { status: 403 }), { once: true }));
+  render(<App connect={() => () => {}} />);
+  const approve = await screen.findByRole("button", { name: "Approve" });
+  server.use(http.get("*/v1/ui/session", sessionOver));
+  await user.click(approve);
+  await signIn(user, operatorSession);
+  await user.click(await screen.findByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+});
+
+it("keeps the page when the hub refuses an answer but the session holds", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send"] })),
+    http.post("*/v1/ui/connector/approve", () => new HttpResponse(null, { status: 403 })),
+  );
+  render(<App connect={() => () => {}} />);
+  const send = await screen.findByRole("checkbox", sendBox);
+  await user.click(send);
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not reach the hub. Try again.");
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(send).toBeChecked();
+});
+
+it.each([
+  ["request", http.post("*/v1/ui/connector/request", sessionOver, { once: true })],
+  ["overview", http.get("*/v1/ui/overview", sessionOver, { once: true })],
+])("asks for the sign-in when the session is over before the %s has loaded, and then shows the page", async (_, over) => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(over);
+  render(<App connect={() => () => {}} />);
+  await signIn(user, operatorSession);
+  expect(await screen.findByText(sentence("Claude asks to use Iris as Iris operator (operator)."))).toBeVisible();
+});
+
+it("says that the request has expired when that happened before the person signed in again", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/approve", sessionOver));
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(await screen.findByLabelText("Username")).toBeVisible();
+  server.use(http.post("*/v1/ui/connector/request", () => new HttpResponse(null, { status: 404 })));
+  await signIn(user, operatorSession);
+  expect(await screen.findByRole("alert")).toHaveTextContent("This request has expired or was already answered.");
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Open the console" }));
+  expect(await screen.findByRole("navigation", { name: "Primary navigation" })).toBeVisible();
+});
+
+it("leaves the next person's page alone when the first one's refusal comes late", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  let refuse!: () => void;
+  const held = new Promise<void>((resolve) => { refuse = resolve; });
+  server.use(
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send"] })),
+    http.post("*/v1/ui/connector/approve", async () => { await held; return sessionOver(); }, { once: true }),
+  );
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Approve" }));
+  // Another request has found out first that the session is over.
+  act(() => { window.dispatchEvent(new Event("iris:unauthorized")); });
+  await signIn(user, memberSession);
+  await user.click(await screen.findByRole("checkbox", sendBox));
+  refuse();
+  await act(drainRequests);
+  expect(screen.getByText(sentence("Claude asks to use Iris as Iris member (member)."))).toBeVisible();
+  expect(screen.getByRole("checkbox", sendBox)).toBeChecked();
 });
 
 it("shows the page in the account's language", async () => {
