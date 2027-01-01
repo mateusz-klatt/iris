@@ -1206,8 +1206,8 @@ database where this day lies in the future behaves as if that day had come: new 
 stays for longer than the limit until the real time has reached it. No command moves the day back.
 
 - **Before the upgrade:** compare `date -u` on the computer with another clock that you trust.
-- **After it, and again before you turn notes on:** compare the two days in `iris admin notes status`, the one that
-  the hub recorded and the one that its clock shows. They should be the same.
+- **After it, and again before you turn notes on:** compare `recorded day` and `clock day` in
+  `iris admin notes status`. They should be the same.
 - **If the recorded day lies in the future** and nobody has used notes yet, correct the clock and go back to the copy
   from before the upgrade. Then upgrade again. Mail and claims from the time in between are lost.
 
@@ -1239,20 +1239,26 @@ The hub tries again at most once a minute. Look for the cause as for any other f
 
 **The clock is ahead by more days than `--notes-days`.** Then the hub stops recording days by itself, because a
 wrong clock would expire history for good. It checks this at every start as well, so a hub that was off for that
-long stops too, and its log repeats the reason once an hour. `iris admin notes status` shows the last day that the
-hub recorded, the day that its clock shows, and the stream. Check the clock of the computer first:
+long stops too, and its log repeats the reason once an hour. `iris admin notes status` shows three days:
 
-1. **The clock is wrong:** correct it, then restart the hub. The restart drops the wrong day, and nothing has
-   expired.
-2. **The clock is right, and the hub was off for that long:** confirm exactly the day that `status` shows. The hub
-   then records it, and history beyond the limit expires:
+- `recorded day`: the last day that the hub stored in the database;
+- `clock day`: the day that the clock of the computer shows now;
+- `observed day`: the latest day that this process has seen. It goes back only with a restart.
+
+Check the clock of the computer first:
+
+1. **The clock is wrong, or it was wrong until now:** correct it, then restart the hub. The restart drops the wrong
+   day, and nothing has expired. Before the restart `observed day` is later than `clock day`, and the hub refuses to
+   confirm it.
+2. **The clock is right, and the hub was off for that long:** `observed day` and `clock day` are the same. Confirm
+   that day. The hub then records it, and history beyond the limit expires:
 
    ```sh
-   iris admin notes confirm-day --day 2027-03-02 --previous-day 2027-01-12 --stream 7d2e...
+   iris admin notes confirm-day --stream 7d2e... --previous-day 2027-01-12 --day 2027-03-02
    ```
 
-   The hub compares all three values with its clock and its database at that moment, and changes nothing if one of
-   them doesn't match.
+   `--previous-day` takes `recorded day`, and `--day` takes `observed day`. The hub compares all three values with
+   its clock and its database at that moment, and changes nothing if one of them doesn't match.
 
 Don't confirm a day only to end the pause. Nothing brings expired history back.
 
