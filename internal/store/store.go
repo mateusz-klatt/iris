@@ -224,6 +224,8 @@ func absent(err error, code, message string) error {
 }
 
 type Store struct {
+	notes                    noteRuntime
+	noteWrites               noteWriteLimits
 	mu                       writerMutex
 	db                       *sql.DB
 	readDB                   *sql.DB
