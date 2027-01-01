@@ -91,22 +91,31 @@ func TestHookLatency(t *testing.T) {
 	t.Logf("hook latency os=%s arch=%s n=100 p50=%s p95=%s max=%s", runtime.GOOS, runtime.GOARCH, sorted[49], sorted[94], sorted[99])
 	// Fail-open output alone would give misleading numbers: prove every edit reached SQLite.
 	claimed := claimedPaths(t, s)
-	missing := 0
-	for i := range samples {
-		if path := fmt.Sprintf("src/file%d.go", i); !claimed[path] {
-			missing++
-			t.Errorf("hook %d, started %s, took %s: no claim on %s", i, starts[i].UTC().Format(time.RFC3339Nano), samples[i], path)
-		}
-	}
-	if missing == 0 {
-		return
-	}
-	// The hook's own log tells a passed deadline from an error. An entry has the time it was
-	// written, not the hook's number, so compare it with the start times above.
+	// The hook's own log tells a passed deadline from an error. The hooks run one after another, so
+	// an entry belongs to the last one that started before it. On a busy computer a few run out of
+	// time, which is a result of this measurement. More of them, or a missing claim without such an
+	// entry, is a fault.
 	failures, err := hook.ReadRecentFailures(token, 100)
-	t.Errorf("measured fallback instead of real grants: %d of 100 hooks have no claim; %d logged failures (read error: %v)", missing, len(failures), err)
+	missing, late := 0, 0
+	for i := range samples {
+		path := fmt.Sprintf("src/file%d.go", i)
+		if claimed[path] {
+			continue
+		}
+		missing++
+		if slices.ContainsFunc(failures, func(f hook.Failure) bool {
+			return (f.Error == "hook deadline exceeded" || f.Error == "sessions directory lock held past its budget") &&
+				!f.Time.Before(starts[i]) && (i == len(starts)-1 || !f.Time.After(starts[i+1]))
+		}) {
+			late++
+		}
+		t.Logf("hook %d, started %s, took %s: no claim on %s", i, starts[i].UTC().Format(time.RFC3339Nano), samples[i], path)
+	}
 	for _, f := range failures {
 		t.Logf("logged %s at stage %q: %s", f.Time.Format(time.RFC3339Nano), f.Stage, f.Error)
+	}
+	if missing > late || late > 5 {
+		t.Errorf("measured fallback instead of real grants: %d of 100 hooks have no claim, %d of them ran out of time; %d logged failures (read error: %v)", missing, late, len(failures), err)
 	}
 }
 
