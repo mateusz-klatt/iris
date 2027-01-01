@@ -162,3 +162,73 @@ func TestGrokAdoptsAWindowsPathWrittenAsATOMLString(t *testing.T) {
 		t.Fatalf("adopted a command that decodes otherwise\n%s", got)
 	}
 }
+
+func TestRemoveGrokAfterSettingsSave(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "grok", "config-rewritten-1.0.77.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tail := range []string{"", "\n# My settings\n[other]\nkey = 1\n", "\n[[items]]\nname = 'second'\n"} {
+		l := testLayout(t)
+		c, _ := ByName(Grok)
+		if err := c.Install(l, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, path, rewritten := grokConfig(t, l, string(raw)+tail)
+		want := rewritten[:strings.Index(rewritten, "[mcp_servers.iris]")] + tail
+		if err := c.Remove(l, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(mustRead(t, path)); got != want {
+			t.Fatalf("settings after removal\n%s\nwant\n%s", got, want)
+		}
+	}
+}
+
+func TestRemoveGrokWithoutMarkersKeepsOtherServersAndText(t *testing.T) {
+	const table = "[mcp_servers.iris]\ncommand = 'iris'\nargs = ['mcp', '--client', 'grok']\n"
+	for _, text := range []string{
+		strings.Replace(table, "'iris'", "'other'", 1),
+		strings.Replace(table, "'grok'", "'kimi'", 1),
+		"example = \"\"\"\n" + table + "\"\"\"\n",
+		"[\"mcp_servers.iris\"]\ncommand = 'iris'\nargs = ['mcp', '--client', 'grok']\n",
+	} {
+		l := testLayout(t)
+		c, _ := ByName(Grok)
+		if err := c.Install(l, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, path, written := grokConfig(t, l, text)
+		if err := c.Remove(l, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(mustRead(t, path)); got != written {
+			t.Fatalf("changed another setting: %q", got)
+		}
+	}
+}
+
+func TestRemoveGrokRetriesAnUnmarkedTableItCannotSafelyEdit(t *testing.T) {
+	l := testLayout(t)
+	c, _ := ByName(Grok)
+	if err := c.Install(l, nil); err != nil {
+		t.Fatal(err)
+	}
+	const table = "[mcp_servers.iris]\ncommand = 'C:\\old\\iris.exe'\nargs = ['mcp', '--client', 'grok']\n"
+	for _, extra := range []string{"args = [", "env = { MINE = 'yes' }\n", "[mcp_servers.iris.env]\nMINE = 'yes'\n"} {
+		_, path, written := grokConfig(t, l, table+extra)
+		if err := c.Remove(l, nil); !errors.Is(err, ErrBroken) {
+			t.Fatalf("unsafe edit of %q: %v", written, err)
+		}
+		if got := string(mustRead(t, path)); got != written {
+			t.Fatalf("changed a refused file: %q", got)
+		}
+	}
+	_, path, _ := grokConfig(t, l, table)
+	if err := c.Remove(l, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rewritten Iris server survived retry: %v", err)
+	}
+}

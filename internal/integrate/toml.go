@@ -83,7 +83,11 @@ func adoptTable(existing, name string, want map[string]any, block string) string
 			break
 		}
 	}
-	for end > start+1 && strings.TrimSpace(lines[end-1]) == "" {
+	for end > start+1 {
+		last := strings.TrimSpace(lines[end-1])
+		if last != "" && !strings.HasPrefix(last, "#") {
+			break
+		}
 		end--
 	}
 	var got map[string]any

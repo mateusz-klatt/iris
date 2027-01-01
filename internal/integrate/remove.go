@@ -178,6 +178,9 @@ func stripClient(client string) stripFunc {
 				return nil, true, nil
 			}
 			return stripWakeMarker(data, client)
+		case client == Grok && filepath.Base(path) == "config.toml" &&
+			!bytes.Contains(data, []byte(markerStart)) && !bytes.Contains(data, []byte(markerEnd)):
+			return stripGrokTable(data)
 		case strings.HasSuffix(path, ".toml"):
 			return stripBlock(data)
 		case client == Antigravity && filepath.Base(path) == "settings.json":
