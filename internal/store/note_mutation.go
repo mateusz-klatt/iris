@@ -72,17 +72,8 @@ func (t *transaction) noteMutationScope(o noteOwner, stream string) (string, err
 // Use one of the scope indexes for the key. Even a known ID must be looked
 // up in the requested scope, including when both projects are readable.
 func (t *transaction) scopedNoteHead(o noteOwner, noteID, name string) (noteHead, error) {
-	where := "repository_id=? AND kind='handoff'"
-	if o.preferences {
-		where = "account_id=? AND kind='preference'"
-	}
-	key, value := "id=?", noteID
-	if name != "" {
-		key, value = "name=?", name
-	}
-	var h noteHead
-	err := t.row("SELECT id,head_sequence,last_recorded_ms,floor_ms FROM ScopedNote WHERE "+where+" AND "+key, o.id, value).Scan(&h.id, &h.sequence, &h.recordedMS, &h.floorMS)
-	return h, err
+	n, err := t.namedNote(o, noteID, name)
+	return n.noteHead, err
 }
 
 func (t *transaction) rotateNoteGeneration(o noteOwner) (string, error) {
