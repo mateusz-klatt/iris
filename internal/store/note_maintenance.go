@@ -1,8 +1,12 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io"
+	"time"
 )
 
 // A stale generation remains outstanding while its scope is isolated or
@@ -116,4 +120,154 @@ func (t *transaction) drainNextNote() (bool, error) {
 			id(""), drain.owner.id, drain.owner.id)
 	}
 	return err == nil, err
+}
+
+type noteDayConfirmation struct {
+	stream                       string
+	previousDayMS, observedDayMS int64
+}
+
+// A read can detect a proposed day without queuing a writer. The writer
+// observes again and checks the same three values for an operator request.
+func (t *transaction) noteDayTarget(p notePolicy, confirmation *noteDayConfirmation) (int64, bool, error) {
+	day := time.UnixMilli(t.s.noteNow(p.dayMS)).UTC().Truncate(24 * time.Hour).UnixMilli()
+	guarded := day-p.dayMS > int64(p.Days)*noteDayMS
+	if confirmation != nil {
+		if confirmation.stream != t.s.stream {
+			return 0, false, fail("stale_stream", "hub stream changed")
+		}
+		if confirmation.previousDayMS != p.dayMS || confirmation.observedDayMS != day || !guarded {
+			return 0, false, &Error{"conflict", "note day changed", map[string]any{"reason": "day_changed"}}
+		}
+		if p.recoveryPending {
+			return 0, false, &Error{"conflict", "note policy is awaiting recovery", map[string]any{"reason": "recovery_pending"}}
+		}
+	}
+	if p.recoveryPending || day <= p.dayMS {
+		return 0, false, nil
+	}
+	if guarded && confirmation == nil {
+		return 0, false, fmt.Errorf("note day %s follows committed day %s by more than the retention limit; confirmation required",
+			time.UnixMilli(day).UTC().Format(time.DateOnly), time.UnixMilli(p.dayMS).UTC().Format(time.DateOnly))
+	}
+	return day, true, nil
+}
+
+// advanceNoteDay is also used after caller authorization in the operator
+// transaction. A refused confirmation writes nothing and clears no recovery.
+func (t *transaction) advanceNoteDay(confirmation *noteDayConfirmation) (bool, error) {
+	p, err := t.notePolicy()
+	if err != nil {
+		return false, err
+	}
+	day, advance, err := t.noteDayTarget(p, confirmation)
+	if err != nil || !advance {
+		return false, err
+	}
+	cutoff := max(p.cutoffMS, day-int64(p.Days)*noteDayMS)
+	_, err = t.execQuiet(`UPDATE NotePolicy SET committed_day_ms=?,age_cutoff_ms=? WHERE id=1`, day, cutoff)
+	return err == nil, err
+}
+
+func (s *Store) advanceNotesAutomatically(ctx context.Context) error {
+	var advance bool
+	err := s.readTransact(ctx, func(t *transaction) error {
+		p, err := t.notePolicy()
+		if err == nil {
+			_, advance, err = t.noteDayTarget(p, nil)
+		}
+		return err
+	})
+	if err != nil || !advance {
+		return err
+	}
+	return s.transact(ctx, "notes_advance_day", func(t *transaction) error {
+		_, err := t.advanceNoteDay(nil)
+		return err
+	})
+}
+
+func (p notePolicy) cleanupWindow() noteWindow {
+	return noteWindow{observedMS: p.dayMS, cutoffMS: p.cutoffMS, countGeneration: p.countGeneration, limit: p.Versions}
+}
+
+func (s *Store) noteMaintenancePending(ctx context.Context) (bool, error) {
+	var pending bool
+	err := s.readTransact(ctx, func(t *transaction) error {
+		drain, err := t.nextNoteDrain()
+		if err != nil || drain.owner.id != "" {
+			pending = drain.owner.id != ""
+			return err
+		}
+		policy, err := t.notePolicy()
+		if err != nil {
+			return err
+		}
+		work, err := t.nextNoteCompaction(policy.cleanupWindow(), policy.countPending)
+		pending = work.head.id != "" || work.completeCount
+		return err
+	})
+	return pending, err
+}
+
+// Each writer turn completes one bounded action. Yield between actions and
+// leave a backlog for the next tick rather than monopolizing the writer.
+const noteMaintenanceBatch = 16
+
+func (s *Store) sweepNotes(ctx context.Context) error {
+	for i := 0; i < noteMaintenanceBatch; i++ {
+		pending, err := s.noteMaintenancePending(ctx)
+		if err != nil || !pending {
+			return err
+		}
+		var changed bool
+		err = s.transact(ctx, "notes_maintenance", func(t *transaction) error {
+			var err error
+			changed, err = t.drainNextNote()
+			if err != nil || changed {
+				return err
+			}
+			policy, err := t.notePolicy()
+			if err != nil {
+				return err
+			}
+			changed, err = t.compactNextNote(policy.cleanupWindow(), policy.countPending)
+			return err
+		})
+		if err != nil || !changed {
+			return err
+		}
+	}
+	return nil
+}
+
+// RunNoteMaintenance checks at startup and on UTC minute boundaries,
+// including midnight. A failed operation is retried no sooner than a minute
+// later. Turning off note reads and edits does not stop retention or a drain.
+func (s *Store) RunNoteMaintenance(ctx context.Context, interval time.Duration, log io.Writer) {
+	for ctx.Err() == nil {
+		dayErr := s.advanceNotesAutomatically(ctx)
+		sweepErr := s.sweepNotes(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		now := time.Now()
+		delay := now.Truncate(interval).Add(interval).Sub(now)
+		if dayErr != nil {
+			_, _ = fmt.Fprintf(log, "iris: note day maintenance: %v\n", dayErr)
+		}
+		if sweepErr != nil {
+			_, _ = fmt.Fprintf(log, "iris: note cleanup failed: %v\n", sweepErr)
+		}
+		if dayErr != nil || sweepErr != nil {
+			delay = interval
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 }

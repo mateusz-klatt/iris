@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func addMaintenanceHistory(t *testing.T, s *Store, owner noteOwner, key string, stamps ...int64) noteHead {
@@ -259,5 +261,189 @@ func TestNotePurgeCompletionFailureRollsBackFinalDrain(t *testing.T) {
 	execAll(t, s, `DROP TRIGGER note_test_block_purge`)
 	if changed, err := drainMaintenanceNote(t, s); !changed || err != nil {
 		t.Fatalf("retry completion: changed=%t err=%v", changed, err)
+	}
+}
+
+func maintenancePolicy(t *testing.T, s *Store) notePolicy {
+	t.Helper()
+	var policy notePolicy
+	err := s.readTransact(t.Context(), func(tx *transaction) (err error) {
+		policy, err = tx.notePolicy()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}
+
+func confirmMaintenanceDay(t *testing.T, s *Store, confirmation noteDayConfirmation) (bool, error) {
+	t.Helper()
+	var changed bool
+	err := s.transact(t.Context(), "test_confirm_day", func(tx *transaction) (err error) {
+		changed, err = tx.advanceNoteDay(&confirmation)
+		return err
+	})
+	return changed, err
+}
+
+func TestNoteDayCommitsCutoffAtomicallyAcrossRestart(t *testing.T) {
+	s, clock, file := testStore(t)
+	start := maintenancePolicy(t, s)
+	if err := s.advanceNotesAutomatically(t.Context()); err != nil || maintenancePolicy(t, s) != start {
+		t.Fatalf("same day changed policy: %v", err)
+	}
+
+	clock.wall = time.UnixMilli(start.dayMS + noteDayMS)
+	execAll(t, s, `CREATE TRIGGER note_test_block_day BEFORE UPDATE OF committed_day_ms ON NotePolicy
+ BEGIN SELECT RAISE(ABORT,'test day failure'); END`)
+	if err := s.advanceNotesAutomatically(t.Context()); err == nil {
+		t.Fatal("expected writer failure")
+	}
+	if got := maintenancePolicy(t, s); got != start {
+		t.Fatalf("failed day transaction changed policy: %+v", got)
+	}
+	clock.wall = time.UnixMilli(start.dayMS)
+	s = restart(t, s, file, clock)
+	if got := maintenancePolicy(t, s); got != start {
+		t.Fatalf("restart persisted a failed day advance: %+v", got)
+	}
+	execAll(t, s, `DROP TRIGGER note_test_block_day`)
+	clock.wall = time.UnixMilli(start.dayMS + noteDayMS)
+	if err := s.advanceNotesAutomatically(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	clock.wall = time.UnixMilli(start.dayMS)
+	s = restart(t, s, file, clock)
+	got := maintenancePolicy(t, s)
+	if got.dayMS != start.dayMS+noteDayMS || got.cutoffMS != start.cutoffMS+noteDayMS {
+		t.Fatalf("durable time moved backwards after restart: %+v", got)
+	}
+}
+
+func TestNoteDayConfirmationMatchesTheLiveStreamAndDates(t *testing.T) {
+	s, clock, _ := testStore(t)
+	start := maintenancePolicy(t, s)
+	// A gap equal to the current retention limit still advances by itself.
+	clock.wall = time.UnixMilli(start.dayMS + int64(start.Days)*noteDayMS)
+	if changed, err := confirmMaintenanceDay(t, s, noteDayConfirmation{s.stream, start.dayMS, clock.wall.UnixMilli()}); changed {
+		t.Fatal("confirmation accepted an unguarded day")
+	} else {
+		maintenanceDayError(t, err, "conflict", "day_changed")
+	}
+	if err := s.advanceNotesAutomatically(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	policy := maintenancePolicy(t, s)
+	if policy.dayMS != clock.wall.UnixMilli() {
+		t.Fatalf("equal gap did not advance: %+v", policy)
+	}
+
+	target := policy.dayMS + int64(policy.Days+1)*noteDayMS
+	clock.wall = time.UnixMilli(target)
+	if err := s.advanceNotesAutomatically(t.Context()); err == nil || maintenancePolicy(t, s) != policy {
+		t.Fatalf("large jump changed the durable policy: %v", err)
+	}
+
+	confirmation := noteDayConfirmation{s.stream, policy.dayMS, target}
+	for _, tc := range []struct {
+		wrong        noteDayConfirmation
+		code, reason string
+	}{
+		{noteDayConfirmation{"other", policy.dayMS, target}, "stale_stream", ""},
+		{noteDayConfirmation{s.stream, policy.dayMS - noteDayMS, target}, "conflict", "day_changed"},
+		{noteDayConfirmation{s.stream, policy.dayMS, target - noteDayMS}, "conflict", "day_changed"},
+	} {
+		if changed, err := confirmMaintenanceDay(t, s, tc.wrong); changed {
+			t.Fatal("stale confirmation changed the policy")
+		} else {
+			maintenanceDayError(t, err, tc.code, tc.reason)
+		}
+	}
+	execAll(t, s, `UPDATE NotePolicy SET recovery_pending=1 WHERE id=1`)
+	if changed, err := confirmMaintenanceDay(t, s, confirmation); changed {
+		t.Fatal("manual confirmation changed the recovering policy")
+	} else {
+		maintenanceDayError(t, err, "conflict", "recovery_pending")
+	}
+	if err := s.advanceNotesAutomatically(t.Context()); err != nil {
+		t.Fatalf("a recovering policy should pause quietly: %v", err)
+	}
+	if got := maintenancePolicy(t, s); got.dayMS != policy.dayMS || !got.recoveryPending {
+		t.Fatalf("recovery pause was not preserved: %+v", got)
+	}
+	execAll(t, s, `UPDATE NotePolicy SET recovery_pending=0 WHERE id=1`)
+	if changed, err := confirmMaintenanceDay(t, s, confirmation); !changed || err != nil {
+		t.Fatalf("exact confirmation changed=%t err=%v", changed, err)
+	}
+	if got := maintenancePolicy(t, s); got.dayMS != target || got.cutoffMS != target-int64(got.Days)*noteDayMS {
+		t.Fatalf("confirmation persisted the wrong day or cutoff: %+v", got)
+	}
+	if changed, err := confirmMaintenanceDay(t, s, confirmation); changed {
+		t.Fatal("accepted the same confirmation a second time")
+	} else {
+		maintenanceDayError(t, err, "conflict", "day_changed")
+	}
+}
+
+func maintenanceDayError(t *testing.T, err error, code, reason string) {
+	t.Helper()
+	consoleError(t, err, code)
+	var domain *Error
+	errors.As(err, &domain)
+	details, _ := domain.Details.(map[string]any)
+	if got, _ := details["reason"].(string); got != reason {
+		t.Fatalf("reason %q, want %q", got, reason)
+	}
+}
+
+func TestNoteMaintenanceRunsWhileNotesAreOff(t *testing.T) {
+	s, clock, _ := testStore(t)
+	prior := maintenancePolicy(t, s)
+	clock.wall = time.UnixMilli(prior.dayMS + noteDayMS)
+	execAll(t, s, `INSERT INTO Repository(id,root_commit) VALUES('purging','root')`,
+		`UPDATE RepositoryNoteScope SET pending='purge',generation='accepted' WHERE repository_id='purging'`)
+	if s.NotesEnabled() {
+		t.Fatal("expected notes disabled")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	var log bytes.Buffer
+	go func() {
+		defer close(done)
+		s.RunNoteMaintenance(ctx, time.Hour, &log)
+	}()
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var pending string
+		err := s.readTransact(t.Context(), func(tx *transaction) error {
+			return tx.row(`SELECT pending FROM RepositoryNoteScope WHERE repository_id='purging'`).Scan(&pending)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pending == "" {
+			break
+		}
+		select {
+		case <-timeout.C:
+			t.Fatal("startup did not drain pending purge")
+		case <-tick.C:
+		}
+	}
+	cancel()
+	<-done
+	if got := maintenancePolicy(t, s); got.dayMS != prior.dayMS+noteDayMS {
+		t.Fatalf("disabled maintenance did not commit the day: %+v", got)
+	}
+	if log.Len() != 0 {
+		t.Fatalf("unexpected maintenance diagnostic: %s", log.String())
 	}
 }
