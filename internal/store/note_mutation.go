@@ -44,6 +44,19 @@ func noteTooLarge(limit string, n int) error {
 // Recheck the scope before any object lookup. These gates also apply to
 // deletion even when ordinary edits are turned off or the day is stalled.
 func (t *transaction) noteMutationScope(o noteOwner, stream string) (string, error) {
+	generation, err := t.noteScopeGeneration(o, false)
+	if err != nil {
+		return "", err
+	}
+	if stream != t.s.stream {
+		return "", fail("stale_stream", "hub stream changed")
+	}
+	return generation, nil
+}
+
+// Only an authorized whole-scope purge can pass isolation. A pending
+// drain excludes even a repeat confirmation, including after a restore.
+func (t *transaction) noteScopeGeneration(o noteOwner, purge bool) (string, error) {
 	q := "SELECT generation,isolated,pending FROM RepositoryNoteScope WHERE repository_id=?"
 	if o.preferences {
 		q = "SELECT generation,isolated,pending FROM AccountNoteScope WHERE account_id=?"
@@ -53,7 +66,7 @@ func (t *transaction) noteMutationScope(o noteOwner, stream string) (string, err
 	if err := t.row(q, o.id).Scan(&generation, &isolated, &pending); err != nil {
 		return "", missing(err, "note scope not found")
 	}
-	if isolated || pending != "" {
+	if pending != "" || isolated && !purge {
 		reason := pending
 		switch pending {
 		case "retire":
@@ -62,9 +75,6 @@ func (t *transaction) noteMutationScope(o noteOwner, stream string) (string, err
 			reason = "isolated"
 		}
 		return "", &Error{"scope_closed", "note scope is closed", map[string]any{"reason": reason}}
-	}
-	if stream != t.s.stream {
-		return "", fail("stale_stream", "hub stream changed")
 	}
 	return generation, nil
 }
