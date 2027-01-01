@@ -185,27 +185,10 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 					t.Fatalf("replay changed hub state: children %d -> %d, claims %d -> %d, events %d -> %d", children, gotChildren, claims, gotClaims, events, gotEvents)
 				}
 			case "post-publication admit timeout":
-				// Use a real lock clock so the post-publication admitHeld read times out
-				// after AdvanceShimEvidence has already installed G3 on disk.
-				liveSessions := hook.NewSessions(token)
-				liveSessions.SetPublicationGuards(r.SuccessionEnabled, r.ParentAlive)
-				var unlock func()
-				r.Evidence = liveSessions
-				r.Publisher = &afterPublishPublisher{
-					inner: liveSessions,
-					after: func() {
-						var lockErr error
-						unlock, lockErr = liveSessions.Lock(time.Second)
-						if lockErr != nil {
-							t.Fatal(lockErr)
-						}
-						t.Cleanup(func() {
-							if unlock != nil {
-								unlock()
-							}
-						})
-					},
-				}
+				// AdvanceShimEvidence has already installed G3 on disk when the next read
+				// times out.
+				live, lock, release := contendedSessions(t, r, sessions, token)
+				r.Publisher = &afterPublishPublisher{inner: sessions, after: func() { lock(); r.Evidence = live }}
 				base := r.Hub.HTTP.Transport
 				var replies []hubclient.SessionResponse
 				r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
@@ -224,10 +207,7 @@ func TestCodexSecondSuccessionWithNoHookSinceTheFirst(t *testing.T) {
 					return resp, nil
 				})
 				assertEvidenceTimeoutErr(t, r.Heartbeat(t.Context(), "shim"))
-				unlock()
-				unlock = nil
-				r.Evidence = sessions
-				r.Publisher = nil
+				release()
 				snap, err := sessions.InspectEvidence("codex", reg.SessionID, time.Time{}, true, false)
 				if err != nil || len(replies) != 1 || snap.Record.ExecutionID != replies[0].ExecutionID || snap.Generation != 3 || r.bound.ExecutionID != "" {
 					t.Fatalf("post-publication timeout state = %+v, %v, bound=%+v, succeed calls=%d", snap, err, r.bound, len(replies))
@@ -456,6 +436,32 @@ func (p *afterPublishPublisher) AdvanceShimEvidence(ctx context.Context, client,
 	return admitted, veto, observed, genOut, endedOut, err
 }
 
+// contendedSessions returns a view of the session files whose deadline runs on a real clock. Only the
+// step under test may use it: an uncontended read can outlast its 50 ms on a slow computer, and the
+// timeout would then come from a step before the lock is taken. lock takes the sessions lock. release
+// gives it back and puts r on the pinned clock of sessions again.
+func contendedSessions(t *testing.T, r *Resolver, sessions *hook.Sessions, token string) (live *hook.Sessions, lock, release func()) {
+	t.Helper()
+	live = hook.NewSessions(token)
+	live.SetPublicationGuards(r.SuccessionEnabled, r.ParentAlive)
+	var unlock func()
+	lock = func() {
+		var err error
+		if unlock, err = live.Lock(time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release = func() {
+		t.Helper()
+		if unlock == nil {
+			t.Fatal("the timeout came before the lock was taken")
+		}
+		unlock()
+		r.Evidence, r.Publisher = sessions, nil
+	}
+	return live, lock, release
+}
+
 func TestCodexFirstSuccessionIdleRetry(t *testing.T) {
 	for _, path := range []string{
 		"transient before commit",
@@ -526,26 +532,11 @@ func TestCodexFirstSuccessionIdleRetry(t *testing.T) {
 			calls := 0
 			switch path {
 			case "publication lock timeout", "post-publication admit timeout":
-				liveSessions := hook.NewSessions(token)
-				liveSessions.SetPublicationGuards(r.SuccessionEnabled, r.ParentAlive)
-				var unlock func()
-				lockSessions := func() {
-					var lockErr error
-					unlock, lockErr = liveSessions.Lock(time.Second)
-					if lockErr != nil {
-						t.Fatal(lockErr)
-					}
-					t.Cleanup(func() {
-						if unlock != nil {
-							unlock()
-						}
-					})
-				}
+				live, lock, release := contendedSessions(t, r, sessions, token)
 				if path == "publication lock timeout" {
-					r.Publisher = liveSessions
+					r.Publisher = live
 				} else {
-					r.Evidence = liveSessions
-					r.Publisher = &afterPublishPublisher{inner: liveSessions, after: lockSessions}
+					r.Publisher = &afterPublishPublisher{inner: sessions, after: func() { lock(); r.Evidence = live }}
 				}
 				var replies []hubclient.SessionResponse
 				r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
@@ -561,16 +552,13 @@ func TestCodexFirstSuccessionIdleRetry(t *testing.T) {
 					}
 					replies = append(replies, reply)
 					if path == "publication lock timeout" && len(replies) == 1 {
-						lockSessions()
+						lock()
 					}
 					resp.Body = io.NopCloser(bytes.NewReader(body))
 					return resp, nil
 				})
 				assertEvidenceTimeoutErr(t, r.Heartbeat(t.Context(), "shim"))
-				unlock()
-				unlock = nil
-				r.Evidence = sessions
-				r.Publisher = nil
+				release()
 				gotSnap, err := sessions.InspectEvidence("codex", reg.SessionID, time.Time{}, true, false)
 				if err != nil || len(replies) != 1 || r.bound.ExecutionID != "" {
 					t.Fatalf("after timeout: snap=%+v, err=%v, bound=%+v, replies=%d", gotSnap, err, r.bound, len(replies))
@@ -767,25 +755,8 @@ func TestNonCodexFirstSuccessionDoesNotArmIdleRetry(t *testing.T) {
 				return
 			}
 
-			liveSessions := hook.NewSessions(token)
-			liveSessions.SetPublicationGuards(r.SuccessionEnabled, r.ParentAlive)
-			var unlock func()
-			r.Evidence = liveSessions
-			r.Publisher = &afterPublishPublisher{
-				inner: liveSessions,
-				after: func() {
-					var lockErr error
-					unlock, lockErr = liveSessions.Lock(time.Second)
-					if lockErr != nil {
-						t.Fatal(lockErr)
-					}
-					t.Cleanup(func() {
-						if unlock != nil {
-							unlock()
-						}
-					})
-				},
-			}
+			live, lock, release := contendedSessions(t, r, sessions, token)
+			r.Publisher = &afterPublishPublisher{inner: sessions, after: func() { lock(); r.Evidence = live }}
 			r.Hub.HTTP.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Path == "/v1/sessions/succeed/exact" {
 					succeedCalls++
@@ -793,10 +764,7 @@ func TestNonCodexFirstSuccessionDoesNotArmIdleRetry(t *testing.T) {
 				return base.RoundTrip(req)
 			})
 			assertEvidenceTimeoutErr(t, r.Heartbeat(t.Context(), "shim"))
-			unlock()
-			unlock = nil
-			r.Evidence = sessions
-			r.Publisher = nil
+			release()
 			if succeedCalls != 1 || r.succession == nil || r.succession.retry {
 				t.Fatalf("claude post-publication admit timeout: calls=%d, attempt=%+v", succeedCalls, r.succession)
 			}
