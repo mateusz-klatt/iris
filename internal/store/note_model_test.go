@@ -286,22 +286,21 @@ func (m *noteModel) newDay() {
 
 // newLimit asks for another limit, as a start of the hub may do. The limit stays until the open notes
 // have followed the last lower one. Otherwise a higher one could show again what a reader was refused.
-func (m *noteModel) newLimit(limit int) {
-	m.did("limit %d", limit)
+func (m *noteModel) newLimit(wish int) {
+	m.did("limit %d", wish)
 	switch {
-	case limit == m.w.limit:
+	case wish == m.w.limit:
 	case m.pending:
 		m.seen["a limit had to wait for the sweep"]++
-		limit = m.w.limit
-	case limit < m.w.limit:
+	case wish < m.w.limit:
+		m.w.limit, m.pending = wish, true
 		m.w.countGeneration++
-		m.pending = true
 	default:
+		m.w.limit = wish
 		m.seen["higher limit"]++
 	}
-	m.w.limit = limit
-	if got, err := m.s.EnableNotes(m.Context(), NoteLimits{Versions: limit}); err != nil || got != (NoteLimits{30, limit}) {
-		m.Fatalf("limits %+v, %v, want %d versions", got, err, limit)
+	if got, err := m.s.EnableNotes(m.Context(), NoteLimits{Versions: wish}); err != nil || got != (NoteLimits{30, m.w.limit}) {
+		m.Fatalf("limits %+v, %v, want %d versions", got, err, m.w.limit)
 	}
 }
 
