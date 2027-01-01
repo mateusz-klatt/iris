@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// A stale generation remains outstanding while its scope is isolated or
-// draining. Filter it before LIMIT so it cannot starve the other scopes.
+// Isolated scopes wait for recovery, and draining scopes are logically
+// deleted. Filter them before LIMIT so they cannot hold a sweep open.
 const noteCompactionCandidate = `SELECT n.id,n.head_sequence,n.last_recorded_ms,n.floor_ms
  FROM ScopedNote n
  LEFT JOIN RepositoryNoteScope r ON r.repository_id=n.repository_id
@@ -37,14 +37,9 @@ func (t *transaction) nextNoteCompaction(w noteWindow, countPending bool) (noteC
 	if countPending {
 		head, err := scanCompactionHead(t.row(noteCompactionCandidate+
 			`n.count_generation<? ORDER BY n.count_generation,n.id LIMIT 1`, w.countGeneration))
-		if err != nil || head.id != "" {
-			return noteCompaction{head: head}, err
-		}
-		var complete bool
-		if err := t.row(`SELECT NOT EXISTS(SELECT 1 FROM ScopedNote WHERE count_generation<?)`,
-			w.countGeneration).Scan(&complete); err != nil || complete {
-			return noteCompaction{completeCount: complete}, err
-		}
+		// Recovery must apply any deferred count floor before reopening an
+		// isolated scope. The global sweep only covers accessible notes.
+		return noteCompaction{head: head, completeCount: err == nil && head.id == ""}, err
 	}
 	// The cleanup marker is the oldest retained recorded time above the
 	// note's floor. Compare it to the durable cutoff, not the wall clock.
