@@ -11,9 +11,10 @@ const (
 
 // isProject is a query's condition that column names a repository that somebody can still use. The
 // record of the shared resources isn't one. A repository that has ended isn't one either, although its
-// row stays until its handoffs are deleted (ADR 057).
+// row stays until its handoffs are deleted (ADR 057). A column with the name repository_id needs its
+// table's name in front of it.
 func isProject(column string) string {
-	return notResources(column) + " AND " + column + " NOT IN (SELECT repository_id FROM RepositoryNoteScope WHERE pending<>'' AND pending='retire')"
+	return notResources(column) + " AND NOT EXISTS (SELECT 1 FROM RepositoryNoteScope p WHERE p.repository_id=" + column + " AND p.pending='retire')"
 }
 
 // settledNotes says that no handoff of the repository r waits for the recovery after a restore, and that

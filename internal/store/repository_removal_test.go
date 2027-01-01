@@ -137,8 +137,10 @@ func TestAProjectWithHandoffsEndsForEverybodyAtOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(fmt.Sprint(out["repositories"]), alias) {
-			t.Error("another project is listed with an alias of the one that has ended", out["repositories"])
+		// An assistant gets no aliases at all.
+		all := fmt.Sprint(out["repositories"])
+		if strings.Contains(all, alias) || who.Kind == ConsolePrincipal && !strings.Contains(all, "example.com/team/project") {
+			t.Error("another project is listed with an alias of the one that has ended, or without its own", all)
 		}
 		var ids []string
 		for _, row := range out["repositories"].([]map[string]any) {
