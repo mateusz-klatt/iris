@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -111,7 +112,9 @@ func handoffAgent(t *testing.T, h *Hub, url, client, computer string) (handoffWo
 // the tools of its own side and at one hub. Nobody has set anything up for it: the person is a member who may write in
 // the project, and the hub has no operator.
 func TestATaskGoesThroughTheHandsOfAgentsAndAnAssistant(t *testing.T) {
-	h, server, file := consoleSetup(t)
+	// The hub answers no note while its day changes, so the test has a clock of its own.
+	clock := newLockedClock(time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC))
+	h, server, file := consoleSetupClock(t, clock)
 	if err := h.SetPublicURL(connectorOrigin); err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +172,7 @@ func TestATaskGoesThroughTheHandsOfAgentsAndAnAssistant(t *testing.T) {
 				}
 			}
 			for done, worker := range way {
+				clock.Advance(time.Second)
 				list := worker.call(t, "list_handoffs", nil)
 				change := map[string]any{"stream": list["stream"], "text": text(done + 1), "source_commit": commit(done + 1)}
 				if done == 0 {
