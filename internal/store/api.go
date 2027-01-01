@@ -25,6 +25,11 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 	if isConsoleReadOperation(operation) {
 		return s.callRead(ctx, operation, raw)
 	}
+	if operation == "reconcile" {
+		if out, ok := s.readUnchangedShell(ctx, raw); ok {
+			return out, nil
+		}
+	}
 	var out map[string]any
 	var refused *Error
 	var change *GenerationChange

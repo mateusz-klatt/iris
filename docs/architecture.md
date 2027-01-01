@@ -1732,6 +1732,12 @@ without evidence of a receipt has no receipt failure to record.
 An automatic claim on a committed path can then stay until its normal expiry. The hub keeps
 one baseline per session, so overlapping commands can replace each other's baseline.
 Git status cannot say who wrote a file while a command ran.
+
+[ADR 058](adr/058-unchanged-shell-reconciles.md) allows a combined hook reconcile
+with a host-bound credential to answer from a read snapshot when the stored full
+snapshot is identical and the ordinary writer would only refresh recent timings.
+It returns current attention and the time left on the existing lease. Other
+requests take the writer and renew the lease as before.
 At the time limit Iris kills git's whole process group on Linux and macOS, so the status that
 git runs inside a submodule stops with it. A process that has left the group, or work the kernel
 will not interrupt, can still run past the limit, and the hook sends the kill without waiting to
