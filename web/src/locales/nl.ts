@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Overdrachtsnotities lezen: korte notities over onvoltooid werk, met hun eerdere versies",
     handoffsReadNote: "Dit geldt voor elke repository die u nu of later kunt lezen, tenzij een operator het daar heeft uitgeschakeld.",
     scopeHandoffsUpdate: "Ook overdrachtsnotities namens u achterlaten en bijwerken",
-    handoffsUpdateNote: "Dat kan de assistent overal waar u nu of later berichten mag versturen. Iedereen die de repository kan lezen, kan deze notities lezen. Mogelijk baseren agenten zich op deze notities.",
+    handoffsUpdateNote: "Dat kan de assistent overal waar u nu of later berichten mag versturen, tenzij een operator het daar heeft uitgeschakeld. Iedereen die de repository kan lezen, kan deze notities lezen. Mogelijk baseren agenten zich op deze notities.",
     scopeMarkRead: "Berichten als gelezen markeren",
     markReadNote: "Berichten die als gelezen zijn gemarkeerd, kunnen niet opnieuw als ongelezen worden gemarkeerd.",
     scopeOperate: "Doctor-rapporten van hosts lezen, claims van agents vrijgeven en labels van agents bewerken",

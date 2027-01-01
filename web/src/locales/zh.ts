@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "读取交接笔记：关于未完成工作的简短笔记，包括以前的版本",
     handoffsReadNote: "这涵盖你现在或以后能读取的所有仓库，除非操作员已在该仓库中关闭此功能。",
     scopeHandoffsUpdate: "也以你的名义留下和更新交接笔记",
-    handoffsUpdateNote: "凡是你现在或以后可以发送消息的地方，助手都可以这样做。任何能读取该仓库的人都能读取这些笔记，代理也可能依据这些笔记行事。",
+    handoffsUpdateNote: "凡是你现在或以后可以发送消息的地方，助手都可以这样做，除非操作员已在该仓库中关闭此功能。任何能读取该仓库的人都能读取这些笔记，代理也可能依据这些笔记行事。",
     scopeMarkRead: "将消息标记为已读",
     markReadNote: "已标记为已读的消息无法重新标记为未读。",
     scopeOperate: "查看主机的 doctor 报告、释放代理占用并编辑代理标签",

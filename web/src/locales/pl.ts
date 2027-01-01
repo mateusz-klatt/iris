@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Czytać notatki przekazania pracy: krótkie informacje o niedokończonych zadaniach, razem z ich wcześniejszymi wersjami",
     handoffsReadNote: "Dotyczy to każdego repozytorium, które możesz czytać teraz lub później, chyba że operator to w nim wyłączył.",
     scopeHandoffsUpdate: "Także zostawiać i aktualizować notatki przekazania pracy w Twoim imieniu",
-    handoffsUpdateNote: "Może to robić wszędzie tam, gdzie już teraz możesz wysyłać wiadomości lub będziesz mieć taką możliwość w przyszłości. Te notatki może przeczytać każdy, kto może czytać repozytorium. Możliwe, że agenci będą się opierać na ich treści.",
+    handoffsUpdateNote: "Może to robić wszędzie tam, gdzie już teraz możesz wysyłać wiadomości lub będziesz mieć taką możliwość w przyszłości, chyba że operator wyłączył tam dodawanie i aktualizowanie notatek. Te notatki może przeczytać każdy, kto może czytać repozytorium. Możliwe, że agenci będą się opierać na ich treści.",
     scopeMarkRead: "Oznaczać wiadomości jako przeczytane",
     markReadNote: "Wiadomości oznaczonych jako przeczytane nie można oznaczyć z powrotem jako nieprzeczytanych.",
     scopeOperate: "Czytać raporty doctor hostów, zwalniać rezerwacje agentów i edytować etykiety agentów",

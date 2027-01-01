@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Skaityti darbo perdavimo pastabas: trumpas pastabas apie nebaigtą darbą su ankstesnėmis jų versijomis",
     handoffsReadNote: "Tai galioja visoms saugykloms, kurias galite skaityti dabar ar vėliau, nebent operatorius ten tai išjungė.",
     scopeHandoffsUpdate: "Taip pat jūsų vardu palikti ir atnaujinti darbo perdavimo pastabas",
-    handoffsUpdateNote: "Asistentas tai gali daryti visur, kur galite siųsti žinutes dabar ar vėliau. Šias pastabas gali skaityti visi, kas gali skaityti saugyklą, o agentai gali jomis remtis.",
+    handoffsUpdateNote: "Asistentas tai gali daryti visur, kur galite siųsti žinutes dabar ar vėliau, nebent operatorius ten tai išjungė. Šias pastabas gali skaityti visi, kas gali skaityti saugyklą, o agentai gali jomis remtis.",
     scopeMarkRead: "Žymėti žinutes kaip perskaitytas",
     markReadNote: "Perskaitytomis pažymėtų žinučių negalima vėl pažymėti kaip neperskaitytų.",
     scopeOperate: "Skaityti kompiuterių doctor ataskaitas, atlaisvinti agentų rezervacijas ir redaguoti agentų etiketes",

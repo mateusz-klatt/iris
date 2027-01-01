@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Lukea luovutusmuistiinpanoja: lyhyitä muistiinpanoja keskeneräisestä työstä, myös niiden aiempia versioita",
     handoffsReadNote: "Tämä koskee kaikkia tietovarastoja, joita voit lukea nyt tai myöhemmin, ellei operaattori ole poistanut sitä käytöstä siellä.",
     scopeHandoffsUpdate: "Myös jättää ja päivittää luovutusmuistiinpanoja puolestasi",
-    handoffsUpdateNote: "Se voi tehdä näin kaikkialla, missä voit lähettää viestejä nyt tai myöhemmin. Kaikki, jotka voivat lukea tietovarastoa, voivat lukea nämä muistiinpanot, ja agentit saattavat luottaa niihin.",
+    handoffsUpdateNote: "Se voi tehdä näin kaikkialla, missä voit lähettää viestejä nyt tai myöhemmin, ellei operaattori ole poistanut sitä käytöstä siellä. Kaikki, jotka voivat lukea tietovarastoa, voivat lukea nämä muistiinpanot, ja agentit saattavat luottaa niihin.",
     scopeMarkRead: "Merkitä viestejä luetuiksi",
     markReadNote: "Luetuiksi merkittyjä viestejä ei voi merkitä takaisin lukemattomiksi.",
     scopeOperate: "Lukea koneiden doctor-raportteja, vapauttaa agenttien varauksia ja muokata agenttien tunnisteita",

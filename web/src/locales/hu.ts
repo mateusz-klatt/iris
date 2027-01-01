@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Átadási jegyzeteket olvasni: rövid jegyzeteket a befejezetlen munkáról, a korábbi változataikkal együtt",
     handoffsReadNote: "Ez minden olyan tárolóra vonatkozik, amelyet ön most vagy később olvashat, hacsak egy operátor ott ki nem kapcsolta.",
     scopeHandoffsUpdate: "Átadási jegyzeteket hagyni és frissíteni is az ön nevében",
-    handoffsUpdateNote: "Ezt mindenhol megteheti, ahol ön most vagy később üzenetet küldhet. Ezeket a jegyzeteket mindenki elolvashatja, aki olvashatja a tárolót, és az ügynökök támaszkodhatnak rájuk.",
+    handoffsUpdateNote: "Ezt mindenhol megteheti, ahol ön most vagy később üzenetet küldhet, hacsak egy operátor ott ki nem kapcsolta. Ezeket a jegyzeteket mindenki elolvashatja, aki olvashatja a tárolót, és az ügynökök támaszkodhatnak rájuk.",
     scopeMarkRead: "Üzenetek megjelölése olvasottként",
     markReadNote: "Az olvasottként megjelölt üzenetek nem állíthatók vissza olvasatlanra.",
     scopeOperate: "Gazdagépek doctor-jelentéseinek olvasása, ügynökök foglalásainak feloldása és ügynökcímkék szerkesztése",

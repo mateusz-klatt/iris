@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Čitati bilješke za primopredaju posla: kratke bilješke o nedovršenom poslu, s ranijim verzijama",
     handoffsReadNote: "To vrijedi za svaki repozitorij koji možete čitati, sada ili poslije, osim ako je operator to ondje isključio.",
     scopeHandoffsUpdate: "Također ostavljati i ažurirati bilješke za primopredaju posla u vaše ime",
-    handoffsUpdateNote: "To može svugdje gdje vi možete slati poruke, sada ili poslije. Te bilješke može čitati svatko tko može čitati repozitorij, a moguće je da će se agenti na njih oslanjati.",
+    handoffsUpdateNote: "To može svugdje gdje vi možete slati poruke, sada ili poslije, osim ako je operator to ondje isključio. Te bilješke može čitati svatko tko može čitati repozitorij, a moguće je da će se agenti na njih oslanjati.",
     scopeMarkRead: "Označavati poruke kao pročitane",
     markReadNote: "Poruke označene kao pročitane ne mogu se ponovno označiti kao nepročitane.",
     scopeOperate: "Čitati doctor izvješća računala, oslobađati rezervacije agenata i uređivati oznake agenata",

@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Lesið afhendingarglósur: stuttar glósur um ókláruð verk, ásamt fyrri útgáfum þeirra",
     handoffsReadNote: "Þetta nær til allra hirslna sem þú getur lesið, nú eða síðar, nema umsjónarmaður hafi slökkt á því þar.",
     scopeHandoffsUpdate: "Einnig skilið eftir og uppfært afhendingarglósur í þínu nafni",
-    handoffsUpdateNote: "Hann getur gert þetta alls staðar þar sem þú mátt senda skilaboð, nú eða síðar. Allir sem geta lesið hirsluna geta lesið þessar glósur og fulltrúar gætu reitt sig á þær.",
+    handoffsUpdateNote: "Hann getur gert þetta alls staðar þar sem þú mátt senda skilaboð, nú eða síðar, nema umsjónarmaður hafi slökkt á því þar. Allir sem geta lesið hirsluna geta lesið þessar glósur og fulltrúar gætu reitt sig á þær.",
     scopeMarkRead: "Merkja skilaboð sem lesin",
     markReadNote: "Ekki er hægt að merkja skilaboð aftur sem ólesin þegar þau hafa verið merkt lesin.",
     scopeOperate: "Lesa doctor-skýrslur véla, losa frátektir þjóna og breyta merkimiðum þjóna",

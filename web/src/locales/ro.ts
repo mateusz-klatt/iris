@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Să citească note de predare: note scurte despre munca neterminată, cu versiunile lor anterioare",
     handoffsReadNote: "Se aplică tuturor depozitelor pe care le puteți citi, acum sau mai târziu, cu excepția celor în care un operator a dezactivat acest lucru.",
     scopeHandoffsUpdate: "Să lase și să actualizeze, de asemenea, note de predare în numele dvs.",
-    handoffsUpdateNote: "Poate face acest lucru oriunde puteți trimite mesaje, acum sau mai târziu. Aceste note le poate citi oricine poate citi depozitul, iar agenții s-ar putea baza pe ele.",
+    handoffsUpdateNote: "Poate face acest lucru oriunde puteți trimite mesaje, acum sau mai târziu, cu excepția locurilor în care un operator a dezactivat acest lucru. Aceste note le poate citi oricine poate citi depozitul, iar agenții s-ar putea baza pe ele.",
     scopeMarkRead: "Să marcheze mesajele ca citite",
     markReadNote: "Mesajele marcate ca citite nu pot fi marcate din nou ca necitite.",
     scopeOperate: "Să citească rapoartele doctor ale gazdelor, să elibereze rezervările agenților și să editeze etichetele agenților",

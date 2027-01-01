@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Leer notas de traspaso: notas breves sobre trabajo sin terminar, con sus versiones anteriores",
     handoffsReadNote: "Esto abarca todos los repositorios que usted puede leer, ahora o más adelante, salvo aquellos en los que un operador lo haya desactivado.",
     scopeHandoffsUpdate: "Dejar y actualizar también notas de traspaso en su nombre",
-    handoffsUpdateNote: "Puede hacerlo donde usted puede enviar mensajes, ahora o más adelante. Cualquiera que pueda leer el repositorio puede leer estas notas, y los agentes pueden basarse en ellas.",
+    handoffsUpdateNote: "Puede hacerlo donde usted puede enviar mensajes, ahora o más adelante, salvo donde un operador haya desactivado esta función. Cualquiera que pueda leer el repositorio puede leer estas notas, y los agentes pueden basarse en ellas.",
     scopeMarkRead: "Marcar mensajes como leídos",
     markReadNote: "Los mensajes marcados como leídos no se pueden volver a marcar como no leídos.",
     scopeOperate: "Leer informes de doctor de los equipos, liberar reservas de agentes y editar etiquetas de agentes",

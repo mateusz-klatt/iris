@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Lire les notes de passation : de courtes notes sur le travail inachevé, avec leurs versions antérieures",
     handoffsReadNote: "Cela vaut pour tous les dépôts que vous pouvez lire, maintenant ou plus tard, sauf ceux où un opérateur l’a désactivé.",
     scopeHandoffsUpdate: "Laisser et mettre à jour aussi des notes de passation en votre nom",
-    handoffsUpdateNote: "Il peut le faire partout où vous pouvez déjà envoyer des messages ou pourrez en envoyer à l’avenir. Toute personne qui peut lire le dépôt peut lire ces notes, et il se peut que des agents s’y fient.",
+    handoffsUpdateNote: "Il peut le faire partout où vous pouvez déjà envoyer des messages ou pourrez en envoyer à l’avenir, sauf là où un opérateur a désactivé cette fonctionnalité. Toute personne qui peut lire le dépôt peut lire ces notes, et il se peut que des agents s’y fient.",
     scopeMarkRead: "Marquer les messages comme lus",
     markReadNote: "Les messages marqués comme lus ne peuvent pas être remis comme non lus.",
     scopeOperate: "Lire les rapports doctor des hôtes, libérer des réservations d’agents et modifier les libellés d’agents",

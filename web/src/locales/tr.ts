@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Devir notlarını okumak: bitmemiş işlerle ilgili kısa notlar ve önceki sürümleri",
     handoffsReadNote: "Bu izin, bir operatörün bu özelliği devre dışı bıraktığı depolar dışında, şu anda okuyabildiğiniz veya ileride okuyabileceğiniz tüm depoları kapsar.",
     scopeHandoffsUpdate: "Ayrıca sizin adınıza devir notları bırakmak ve güncellemek",
-    handoffsUpdateNote: "Asistan bunu şu anda mesaj gönderebildiğiniz veya ileride mesaj gönderebileceğiniz her yerde yapabilir. Depoyu okuyabilen herkes bu notları okuyabilir. Ajanlar da bu notları temel alarak hareket edebilir.",
+    handoffsUpdateNote: "Asistan bunu, bir operatörün bu özelliği devre dışı bıraktığı yerler dışında, şu anda mesaj gönderebildiğiniz veya ileride mesaj gönderebileceğiniz her yerde yapabilir. Depoyu okuyabilen herkes bu notları okuyabilir. Ajanlar da bu notları temel alarak hareket edebilir.",
     scopeMarkRead: "Mesajları okundu olarak işaretlemek",
     markReadNote: "Okundu olarak işaretlenen mesajlar tekrar okunmadı yapılamaz.",
     scopeOperate: "Sunucu doctor raporlarını okumak, ajan rezervasyonlarını serbest bırakmak ve ajan etiketlerini düzenlemek",

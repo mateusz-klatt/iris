@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Magbasa ng mga handoff: maiikling tala tungkol sa hindi pa tapos na gawain, kasama ang mga naunang bersyon",
     handoffsReadNote: "Saklaw nito ang bawat repository na nababasa mo ngayon o mababasa mo sa hinaharap, maliban kung na-disable na ng isang operator ang feature na ito sa repository na iyon.",
     scopeHandoffsUpdate: "Mag-iwan din ng mga bagong handoff at mag-update ng mga dati nang handoff sa ngalan mo",
-    handoffsUpdateNote: "Magagawa ito ng assistant saanman ka puwedeng magpadala ng mga mensahe ngayon o sa hinaharap. Mababasa ng lahat ng nakakabasa sa repository ang mga talang ito, at maaaring umasa ang mga ahente sa mga ito.",
+    handoffsUpdateNote: "Magagawa ito ng assistant saanman ka puwedeng magpadala ng mga mensahe ngayon o sa hinaharap, maliban kung na-disable na ng isang operator ang feature na ito roon. Mababasa ng lahat ng nakakabasa sa repository ang mga talang ito, at maaaring umasa ang mga ahente sa mga ito.",
     scopeMarkRead: "Markahan ang mga mensahe bilang nabasa na",
     markReadNote: "Hindi na maibabalik sa hindi pa nababasa ang mga mensaheng namarkahan nang nabasa.",
     scopeOperate: "Basahin ang mga ulat ng doctor ng mga host, bitawan ang mga claim ng agent, at i-edit ang mga label ng agent",

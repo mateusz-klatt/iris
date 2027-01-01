@@ -498,9 +498,9 @@ const translation = {
     peopleNote: "De här meddelandena är inte privata: alla som kan läsa arkivet kan läsa dem. Assistenten kan också se en lista över personerna där.",
     // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
     scopeHandoffsRead: "Läsa överlämningsanteckningar: korta anteckningar om oavslutat arbete, med tidigare versioner",
-    handoffsReadNote: "Det gäller alla arkiv som du kan läsa, nu eller senare, om inte en operatör har stängt av det där.",
+    handoffsReadNote: "Det gäller alla arkiv som du kan läsa, nu eller senare, om inte en operatör har stängt av funktionen där.",
     scopeHandoffsUpdate: "Även lämna och uppdatera överlämningsanteckningar i ditt namn",
-    handoffsUpdateNote: "Det kan assistenten göra där du får skicka meddelanden, nu eller senare. Alla som kan läsa arkivet kan läsa anteckningarna, och agenter kan komma att förlita sig på dem.",
+    handoffsUpdateNote: "Det kan assistenten göra där du får skicka meddelanden, nu eller senare, om inte en operatör har stängt av funktionen där. Alla som kan läsa arkivet kan läsa anteckningarna, och agenter kan komma att förlita sig på dem.",
     scopeMarkRead: "Markera meddelanden som lästa",
     markReadNote: "Meddelanden som markerats som lästa kan inte markeras som olästa igen.",
     scopeOperate: "Läsa värdars doctor-rapporter, frigöra agenters reservationer och redigera agenters etiketter",

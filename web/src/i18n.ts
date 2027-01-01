@@ -604,7 +604,7 @@ const resources = {
         scopeHandoffsRead: "Read handoffs: short notes about unfinished work, with their earlier versions",
         handoffsReadNote: "This covers every repository you can read, now or later, unless an operator has turned it off there.",
         scopeHandoffsUpdate: "Also leave and update handoffs in your name",
-        handoffsUpdateNote: "It can do this wherever you can send messages, now or later. Everyone who can read the repository can read these notes, and agents may rely on them.",
+        handoffsUpdateNote: "It can do this wherever you can send messages, now or later, unless an operator has turned it off there. Everyone who can read the repository can read these notes, and agents may rely on them.",
         scopeMarkRead: "Mark messages as read",
         markReadNote: "Messages marked as read cannot be marked unread.",
         scopeOperate: "Read host doctor reports, release agent claims and edit agent labels",

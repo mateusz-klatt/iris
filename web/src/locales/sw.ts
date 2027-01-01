@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Kusoma maelezo ya makabidhiano: maelezo mafupi kuhusu kazi ambayo haijakamilika, pamoja na matoleo ya awali ya maelezo hayo",
     handoffsReadNote: "Hii inahusu kila hazina unayoweza kusoma sasa au baadaye, isipokuwa ikiwa mwendeshaji amezima kipengele hiki katika hazina hiyo.",
     scopeHandoffsUpdate: "Pia kuacha na kusasisha maelezo ya makabidhiano kwa niaba yako",
-    handoffsUpdateNote: "Msaidizi anaweza kufanya hivi popote unapoweza kutuma ujumbe, sasa au baadaye. Kila anayeweza kusoma hazina anaweza kusoma maelezo haya, na mawakala wanaweza kuyategemea.",
+    handoffsUpdateNote: "Msaidizi anaweza kufanya hivi popote unapoweza kutuma ujumbe, sasa au baadaye, isipokuwa ikiwa mwendeshaji amezima kipengele hiki huko. Kila anayeweza kusoma hazina anaweza kusoma maelezo haya, na mawakala wanaweza kuyategemea.",
     scopeMarkRead: "Kuweka alama ujumbe kuwa umesomwa",
     markReadNote: "Ujumbe uliowekwa alama kuwa umesomwa hauwezi kurudishwa kuwa haujasomwa.",
     scopeOperate: "Kusoma ripoti za doctor za kompyuta, kuachilia madai ya mawakala na kuhariri lebo za mawakala",

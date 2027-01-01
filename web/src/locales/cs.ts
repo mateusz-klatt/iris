@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Číst předávací poznámky: krátké poznámky o nedokončené práci i s jejich staršími verzemi",
     handoffsReadNote: "Platí to pro každý repozitář, který můžete číst teď nebo později, pokud to v něm operátor nevypnul.",
     scopeHandoffsUpdate: "Také zanechávat a aktualizovat předávací poznámky vaším jménem",
-    handoffsUpdateNote: "Může to dělat všude, kam můžete posílat zprávy už teď nebo je budete moci posílat později. Tyto poznámky může číst každý, kdo může číst repozitář, a je možné, že z nich agenti budou vycházet.",
+    handoffsUpdateNote: "Může to dělat všude, kam můžete posílat zprávy už teď nebo je budete moci posílat později, pokud to tam operátor nevypnul. Tyto poznámky může číst každý, kdo může číst repozitář, a je možné, že z nich agenti budou vycházet.",
     scopeMarkRead: "Označovat zprávy jako přečtené",
     markReadNote: "Zprávy označené jako přečtené nelze vrátit zpět jako nepřečtené.",
     scopeOperate: "Číst diagnostické zprávy počítačů, uvolňovat rezervace agentů a upravovat štítky agentů",

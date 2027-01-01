@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Lasīt darba nodošanas piezīmes: īsas piezīmes par nepabeigtu darbu kopā ar to iepriekšējām versijām",
     handoffsReadNote: "Tas attiecas uz visiem repozitorijiem, kurus varat lasīt tagad vai vēlāk, ja vien operators to tur nav izslēdzis.",
     scopeHandoffsUpdate: "Arī atstāt un atjaunināt darba nodošanas piezīmes jūsu vārdā",
-    handoffsUpdateNote: "Asistents to var darīt visur, kur jūs tagad varat vai vēlāk varēsiet sūtīt ziņas. Šīs piezīmes var lasīt ikviens, kas var lasīt repozitoriju. Iespējams, ka aģenti uz tām paļausies.",
+    handoffsUpdateNote: "Asistents to var darīt visur, kur jūs tagad varat vai vēlāk varēsiet sūtīt ziņas, ja vien operators to tur nav izslēdzis. Šīs piezīmes var lasīt ikviens, kas var lasīt repozitoriju. Iespējams, ka aģenti uz tām paļausies.",
     scopeMarkRead: "Atzīmēt ziņas kā izlasītas",
     markReadNote: "Ziņas, kas atzīmētas kā izlasītas, nevar atzīmēt atpakaļ kā neizlasītas.",
     scopeOperate: "Lasīt datoru doctor pārskatus, atbrīvot aģentu rezervācijas un rediģēt aģentu birkas",

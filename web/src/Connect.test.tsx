@@ -202,7 +202,11 @@ it("sends mail to people only with its own tick, and only beside sending", async
   expect(people).toBeChecked();
   await user.click(send);
   expect(people).not.toBeChecked();
+  // The right that was taken back doesn't return with the other one.
   await user.click(send);
+  expect(people).toBeEnabled();
+  expect(people).not.toBeChecked();
+  await user.click(people);
   await user.click(screen.getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: true, allow_people: true }]);
@@ -584,7 +588,7 @@ it("lets a member give handoffs, and updates only beside reading", async () => {
   expect(update).toBeDisabled();
   // The grant goes on after this page, so each box says that it covers repositories of the future.
   expect(read).toHaveAccessibleDescription("This covers every repository you can read, now or later, unless an operator has turned it off there.");
-  expect(update).toHaveAccessibleDescription("It can do this wherever you can send messages, now or later. Everyone who can read the repository can read these notes, and agents may rely on them.");
+  expect(update).toHaveAccessibleDescription("It can do this wherever you can send messages, now or later, unless an operator has turned it off there. Everyone who can read the repository can read these notes, and agents may rely on them.");
   // The boxes say what the scopes mean, so the bare names stay off the page.
   expect(screen.queryByText(/iris\.handoffs/)).toBeNull();
   expect(notice).toHaveTextContent(unticked);
@@ -594,12 +598,17 @@ it("lets a member give handoffs, and updates only beside reading", async () => {
   expect(notice).toHaveTextContent(unticked);
   await user.click(update);
   expect(notice).toBeEmptyDOMElement();
-  // Without reading there is no update either, whatever its box said before.
+  // Without reading there is no update either, and it doesn't return with the reading.
   await user.click(read);
   expect(update).not.toBeChecked();
   expect(update).toBeDisabled();
   expect(notice).toHaveTextContent(unticked);
   await user.click(read);
+  expect(update).toBeEnabled();
+  expect(update).not.toBeChecked();
+  expect(notice).toHaveTextContent(unticked);
+  await user.click(update);
+  expect(notice).toBeEmptyDOMElement();
   await user.click(screen.getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: false, allow_handoffs_read: true, allow_handoffs_update: true }]);

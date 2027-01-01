@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Lexojë shënimet e dorëzimit: shënime të shkurtra për punën e papërfunduar, bashkë me versionet e tyre të mëparshme",
     handoffsReadNote: "Kjo vlen për çdo depo që mund të lexoni, tani ose më vonë, përveç nëse një operator e ka çaktivizuar atje.",
     scopeHandoffsUpdate: "Lërë dhe përditësojë edhe shënime dorëzimi në emrin tuaj",
-    handoffsUpdateNote: "Mund ta bëjë këtë kudo ku ju mund të dërgoni mesazhe, tani ose më vonë. Këto shënime mund t’i lexojë kushdo që mund të lexojë depon, dhe agjentët mund të mbështeten te to.",
+    handoffsUpdateNote: "Mund ta bëjë këtë kudo ku ju mund të dërgoni mesazhe, tani ose më vonë, përveç nëse një operator e ka çaktivizuar atje. Këto shënime mund t’i lexojë kushdo që mund të lexojë depon, dhe agjentët mund të mbështeten te to.",
     scopeMarkRead: "Të shënojë mesazhet si të lexuara",
     markReadNote: "Mesazhet e shënuara si të lexuara nuk mund të kthehen si të palexuara.",
     scopeOperate: "Të lexojë raportet doctor të kompjuterëve, të lirojë rezervimet e agjentëve dhe të ndryshojë etiketat e agjentëve",

@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Membaca catatan serah terima: catatan singkat tentang pekerjaan yang belum selesai, beserta versi sebelumnya",
     handoffsReadNote: "Ini mencakup setiap repositori yang dapat Anda baca, sekarang atau nanti, kecuali jika operator telah menonaktifkannya di sana.",
     scopeHandoffsUpdate: "Juga meninggalkan dan memperbarui catatan serah terima atas nama Anda",
-    handoffsUpdateNote: "Asisten dapat melakukannya di mana pun Anda dapat mengirim pesan, sekarang atau nanti. Semua orang yang dapat membaca repositori dapat membaca catatan ini, dan agen mungkin mengandalkannya.",
+    handoffsUpdateNote: "Asisten dapat melakukannya di mana pun Anda dapat mengirim pesan, sekarang atau nanti, kecuali jika operator telah menonaktifkan fitur ini di sana. Semua orang yang dapat membaca repositori dapat membaca catatan ini, dan agen mungkin mengandalkannya.",
     scopeMarkRead: "Menandai pesan sebagai sudah dibaca",
     markReadNote: "Pesan yang sudah ditandai dibaca tidak dapat dikembalikan menjadi belum dibaca.",
     scopeOperate: "Membaca laporan doctor host, melepaskan klaim agen, dan mengedit label agen",

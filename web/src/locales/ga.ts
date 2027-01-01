@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Nótaí aistrithe oibre a léamh: nótaí gearra faoi obair nach bhfuil críochnaithe, mar aon lena leaganacha roimhe seo",
     handoffsReadNote: "Clúdaíonn sé seo gach stór is féidir leat a léamh anois nó níos déanaí, mura bhfuil an ghné seo díchumasaithe ag oibreoir sa stór sin.",
     scopeHandoffsUpdate: "Nótaí aistrithe oibre a fhágáil agus a nuashonrú thar do cheann freisin",
-    handoffsUpdateNote: "Is féidir leis é seo a dhéanamh cibé áit ar féidir leat teachtaireachtaí a sheoladh, anois nó níos déanaí. Is féidir le gach duine atá in ann an stór a léamh na nótaí seo a léamh, agus d’fhéadfadh gníomhairí brath orthu.",
+    handoffsUpdateNote: "Is féidir leis é seo a dhéanamh cibé áit ar féidir leat teachtaireachtaí a sheoladh, anois nó níos déanaí, mura bhfuil an ghné seo díchumasaithe ag oibreoir ansin. Is féidir le gach duine atá in ann an stór a léamh na nótaí seo a léamh, agus d’fhéadfadh gníomhairí brath orthu.",
     scopeMarkRead: "Teachtaireachtaí a mharcáil mar léite",
     markReadNote: "Ní féidir teachtaireachtaí atá marcáilte mar léite a mharcáil mar neamhléite arís.",
     scopeOperate: "Tuairiscí doctor na n-óstach a léamh, éilimh gníomhairí a scaoileadh agus lipéid gníomhairí a chur in eagar",

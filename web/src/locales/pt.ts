@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Ler notas de passagem de trabalho: notas curtas sobre trabalho inacabado, com as versões anteriores",
     handoffsReadNote: "Isto abrange todos os repositórios que pode ler, agora ou mais tarde, exceto aqueles em que um operador o tenha desativado.",
     scopeHandoffsUpdate: "Deixar e atualizar também notas de passagem de trabalho em seu nome",
-    handoffsUpdateNote: "Em qualquer lugar onde tenha permissão para enviar mensagens, agora ou no futuro, o assistente pode deixar e atualizar notas em seu nome. Qualquer pessoa que possa ler o repositório pode ler estas notas, e é possível que os agentes se baseiem nelas.",
+    handoffsUpdateNote: "Em qualquer lugar onde tenha permissão para enviar mensagens, agora ou no futuro, o assistente pode deixar e atualizar notas em seu nome, exceto onde um operador tenha desativado essa funcionalidade. Qualquer pessoa que possa ler o repositório pode ler estas notas, e é possível que os agentes se baseiem nelas.",
     scopeMarkRead: "Marcar mensagens como lidas",
     markReadNote: "Mensagens marcadas como lidas não podem ser marcadas novamente como não lidas.",
     scopeOperate: "Ler relatórios doctor dos hosts, liberar reservas de agentes e editar rótulos de agentes",

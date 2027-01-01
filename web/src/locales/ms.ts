@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Membaca nota serah tugas: nota ringkas tentang kerja yang belum siap, bersama versi terdahulunya",
     handoffsReadNote: "Ini meliputi setiap repositori yang boleh anda baca, sekarang atau kemudian, melainkan operator telah mematikannya di situ.",
     scopeHandoffsUpdate: "Juga meninggalkan dan mengemas kini nota serah tugas bagi pihak anda",
-    handoffsUpdateNote: "Pembantu boleh melakukannya di mana-mana sahaja anda boleh menghantar mesej, sekarang atau kemudian. Sesiapa yang boleh membaca repositori boleh membaca nota ini, dan ejen mungkin bergantung padanya.",
+    handoffsUpdateNote: "Pembantu boleh melakukannya di mana-mana sahaja anda boleh menghantar mesej, sekarang atau kemudian, melainkan operator telah mematikan fungsi ini di situ. Sesiapa yang boleh membaca repositori boleh membaca nota ini, dan ejen mungkin bergantung padanya.",
     scopeMarkRead: "Menandakan mesej sebagai dibaca",
     markReadNote: "Mesej yang ditandakan sebagai dibaca tidak boleh dikembalikan kepada belum dibaca.",
     scopeOperate: "Membaca laporan doctor hos, melepaskan tuntutan ejen dan menyunting label ejen",

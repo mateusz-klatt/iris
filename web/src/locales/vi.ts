@@ -500,7 +500,7 @@ const translation = {
     scopeHandoffsRead: "Đọc ghi chú bàn giao: các ghi chú ngắn về công việc chưa xong, kèm các phiên bản trước",
     handoffsReadNote: "Áp dụng cho mọi kho mà bạn đọc được, bây giờ hoặc sau này, trừ khi người vận hành đã tắt ở kho đó.",
     scopeHandoffsUpdate: "Để lại và cập nhật cả ghi chú bàn giao thay bạn",
-    handoffsUpdateNote: "Trợ lý có thể làm việc này ở bất cứ nơi nào bạn hiện có quyền gửi tin nhắn hoặc sẽ có quyền đó trong tương lai. Bất kỳ ai đọc được kho đều đọc được những ghi chú này, và các tác nhân có thể sẽ dựa vào chúng.",
+    handoffsUpdateNote: "Trợ lý có thể làm việc này ở bất cứ nơi nào bạn hiện có quyền gửi tin nhắn hoặc sẽ có quyền đó trong tương lai, trừ khi người vận hành đã tắt tính năng để lại và cập nhật ghi chú ở đó. Bất kỳ ai đọc được kho đều đọc được những ghi chú này, và các tác nhân có thể sẽ dựa vào chúng.",
     scopeMarkRead: "Đánh dấu tin nhắn là đã đọc",
     markReadNote: "Tin nhắn đã đánh dấu là đã đọc không thể đánh dấu lại thành chưa đọc.",
     scopeOperate: "Đọc báo cáo doctor của máy chủ, giải phóng giữ chỗ của tác nhân và sửa nhãn của tác nhân",
