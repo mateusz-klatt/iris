@@ -553,8 +553,8 @@ person's mailbox, and that nobody has set it up: no console account has been giv
 contact, case policy and claim settings are the defaults. It makes no difference whether its last session
 ended or was lost. While something still names a part of it, it waits for a later sweep. A session that
 comes back later makes the repository again, with a new id, and a merge by `iris admin merge` has to be
-repeated then. [Handoffs](#notes) are no sign of life and go with the repository. While they are isolated after a
-restore, the repository waits.
+repeated then. [Handoffs](#notes) are no sign of life and go with the repository. After a restore a repository whose
+handoffs are still closed waits. One without handoffs doesn't.
 
 Other repositories qualify for removal after 30 continuous days with no client or human mailbox and no
 retained mail, including cross-repository mail. A tombstone alone does not restart the clock. Any
@@ -1197,6 +1197,19 @@ backups](#backups-with-notes).
   tick the new box. Taking a switch away takes the right from every connection at once. Without
   `--connector-handoffs` there is no recording either.
 
+### Check the clock before the first start
+
+**The clock of the hub's computer must be right before a version with notes starts for the first time, on every hub,
+with notes on or off.** That start stores the current UTC day in the database, and the day never goes back. A
+database where this day lies in the future behaves as if that day had come: new versions carry its date, and history
+stays for longer than the limit until the real time has reached it. No command moves the day back.
+
+- **Before the upgrade:** compare `date -u` on the computer with another clock that you trust.
+- **After it, and again before you turn notes on:** compare the two days in `iris admin notes status`, the one that
+  the hub recorded and the one that its clock shows. They should be the same.
+- **If the recorded day lies in the future** and nobody has used notes yet, correct the clock and go back to the copy
+  from before the upgrade. Then upgrade again. Mail and claims from the time in between are lost.
+
 ### Backups with notes
 
 **Turn notes on only if every backup is removed after 30 days, and write that rule down for your hub.** Deleting a
@@ -1225,8 +1238,8 @@ The hub tries again at most once a minute. Look for the cause as for any other f
 
 **The clock is ahead by more days than `--notes-days`.** Then the hub stops recording days by itself, because a
 wrong clock would expire history for good. It checks this at every start as well, so a hub that was off for that
-long stops too. `iris admin notes status` shows the last day that the hub recorded, the day that its clock shows,
-and the stream. Check the clock of the computer first:
+long stops too, and its log repeats the reason once an hour. `iris admin notes status` shows the last day that the
+hub recorded, the day that its clock shows, and the stream. Check the clock of the computer first:
 
 1. **The clock is wrong:** correct it, then restart the hub. The restart drops the wrong day, and nothing has
    expired.
@@ -1281,18 +1294,28 @@ Only this record tells the one that was in use from a copy that lived on somewhe
    iris admin notes reconcile iris.db --backup B.db --final F.db
    ```
 
-   The command shows how many scopes are empty, proven or not proven, how many notes go again because they were
-   deleted after B, how many lose older history, and what was recorded after B and is lost. With `--apply` it
-   makes these changes. The scopes stay closed.
-4. **Open them:**
+   The command changes nothing. It shows how many scopes are empty, proven or not proven, how many notes go again
+   because they were deleted after B, how many lose older history, and what was recorded after B and is lost. Its
+   last line is a value that stands for the state that it looked at. Run it again with that value to make the changes:
 
    ```sh
-   iris admin notes reopen iris.db --all --backup B.db --final F.db --access-reviewed
+   iris admin notes reconcile iris.db --backup B.db --final F.db --apply --reviewed 5c1f...
+   ```
+
+   The scopes stay closed.
+4. **Open them,** in the same two steps. The first command shows which scopes would open, and the value:
+
+   ```sh
+   iris admin notes reopen iris.db --all --backup B.db --final F.db
+   iris admin notes reopen iris.db --all --backup B.db --final F.db --access-reviewed --reviewed 90ab...
    ```
 
    `--all` opens every scope that is empty or proven, and names the others with the reason. Take one scope with
    `--repository` or `--account` and its ID. With `--access-reviewed` you say that you have done the review of
-   step 2. Iris can't check that. Without it the command only shows what it would do.
+   step 2. Iris can't check that.
+
+   If anything has changed since the preview, a role or a grant too, the value doesn't fit any more. The command then
+   changes nothing. Look at a new preview.
 5. **Start the hub and open the public address.** Then turn sharing on again in the console, for each repository
    whose handoffs agents and assistants may use.
 
@@ -1303,14 +1326,16 @@ and F read-only.
 limits yourself and open the empty scopes, so that new repositories can use notes:
 
 ```sh
-iris admin notes reconcile iris.db --no-final --days 30 --versions 100 --apply
-iris admin notes reopen iris.db --all --access-reviewed
+iris admin notes reconcile iris.db --no-final --days 30 --versions 100
+iris admin notes reopen iris.db --all
 ```
 
+Here too the first run of each shows what it would do. Repeat it with `--apply` or `--access-reviewed` and the value.
+
 Scopes that hold notes stay closed. To use one again, give up its notes:
-`iris admin notes reopen iris.db --repository rp_... --discard --access-reviewed` deletes them and opens the scope
-empty. In the console an operator can purge the handoffs of a repository, and each person their own preferences.
-A scope that was purged there is still closed until `reopen`.
+`iris admin notes reopen iris.db --repository rp_... --discard` deletes them and opens the scope empty, again in two
+steps. In the console an operator can purge the handoffs of a repository, and each person their own preferences. A
+scope that was purged there is still closed until `reopen`.
 
 **What this can't do:**
 
