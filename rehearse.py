@@ -545,6 +545,7 @@ def rehearse():
 
     # An old hub starts on a marked copy before the new one does. It uses up the marker, so the notes must still close.
     between = folder("old-hub-between", marked_new)
+    admin(args.old, between, "mark-restored", "--require-host-tokens", "/scratch/iris.db")
     start(args.old, between, "old hub on a marked copy")
     stop("old-hub-between", between)
     start(args.new, between, "new hub after it", "--notes")
@@ -636,9 +637,9 @@ def rehearse():
 
     # The supported way back: the marked backup, checked and restored with the old program. New credentials, new stream.
     supported = folder("way-back-marked", active / "marked-old.db")
+    admin(args.old, supported, "mark-restored", "--require-host-tokens", "/scratch/iris.db")
     for hub, name in ((args.old, "old"), (args.new, "new")):
         report(f"restore check of the old backup with the {name} program", ok=len(re.findall(r"^ok\b", restore_check(hub, supported, "iris.db", "--require-host-tokens"), re.M)))
-    admin(args.old, supported, "mark-restored", "--require-host-tokens", "/scratch/iris.db")
     moved("the way back after its first start", stream, start(args.old, supported, "way back, marked backup"))
     probe(supported, "old-credentials-refused", token=token, cookie=before["cookie"])
     probe(supported, "activate")
