@@ -55,6 +55,32 @@ export function Sharing({ repositoryId, page, current, onSaved, onLost }: Sharin
   );
 }
 
+/**
+ * Ends the sharing of a repository whose list the hub doesn't show now. The hub refuses everything
+ * there except a deletion and less sharing, so nobody has to wait to take access away.
+ */
+export function StopSharing({ repositoryId, onLost }: { repositoryId: string; onLost: () => void }) {
+  const { t } = useTranslation();
+  const change = useNoteChange(onLost);
+  const [stopped, setStopped] = useState(false);
+  const stop = () => {
+    setStopped(false);
+    void change.run(async () => {
+      // The list would have named the stream. The preview of a deletion is the other answer that does.
+      const { stream } = await previewHandoffsPurge({ repository_id: repositoryId });
+      return shareHandoffs({ repository_id: repositoryId, stream, sharing: "off" });
+    }, () => setStopped(true));
+  };
+  return (
+    <div className="handoff-deletion">
+      <p>{t("handoffs.sharingStopHint")}</p>
+      <button type="button" className="secondary-button" disabled={change.busy} onClick={stop}>{t("handoffs.sharingStop")}</button>
+      {change.failure === null ? null : <Unsaved error={change.failure.error} subject="repository" />}
+      <Status>{stopped ? t("handoffs.sharingStopped") : ""}</Status>
+    </div>
+  );
+}
+
 interface DeleteAllProps {
   repositoryId: string;
   repository: string;

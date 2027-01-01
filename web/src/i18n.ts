@@ -643,6 +643,10 @@ const resources = {
         sharingReview: "Sharing was turned off after a merge, a restore or a start of an older version of Iris. Check who has access to this repository, then choose again.",
         sharingSave: "Save sharing",
         sharingSaved: "Sharing is saved.",
+        // Translators: shown to an operator where the list can't be read. The button below it ends the sharing.
+        sharingStopHint: "You can still turn sharing off. Agents and assistants can't read or update the handoffs of this repository then.",
+        sharingStop: "Turn sharing off",
+        sharingStopped: "Sharing is turned off.",
         purge: "Delete all",
         purgeQuestion: "Delete all handoffs of this repository with their history? This can't be undone. Backups of the hub can still hold a copy. Number of handoffs: {{number}}.",
         purgeFinal: "Delete all for good",

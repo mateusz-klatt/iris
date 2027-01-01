@@ -436,6 +436,82 @@ describe("sharing", () => {
   });
 });
 
+describe("the end of sharing beside a list that the hub doesn't show", () => {
+  const paused = () => refusal(503, "temporarily_unavailable");
+  const stopped = "Sharing is turned off.";
+
+  it("sends the stream that the preview of a deletion names, once, and then says so", async () => {
+    hub.list = paused;
+    hub["purge/preview"] = () => ({ stream: "st_9", creation_generation: "gen_4", count: 3 });
+    const answer = held();
+    hub.sharing = async () => { await answer.waiting; return {}; };
+    const { user } = open();
+    expect(await screen.findByText("You can still turn sharing off. Agents and assistants can't read or update the handoffs of this repository then.")).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Sharing" })).toBeNull();
+    await user.click(button("Turn sharing off"));
+    await waitFor(() => expect(asked.sharing).toEqual([{ repository_id: "rp_iris", stream: "st_9", sharing: "off" }]));
+    expect(button("Turn sharing off")).toBeDisabled();
+    expect(screen.queryByText(stopped)).toBeNull();
+    answer.release();
+    expect(await screen.findByText(stopped)).toBeVisible();
+    expect(asked["purge/preview"]).toEqual([{ repository_id: "rp_iris" }]);
+    expect(asked.purge).toHaveLength(0);
+  });
+
+  it("is there beside a list that was read before the hub stopped showing it, for an operator only", async () => {
+    const { user } = open();
+    await screen.findByRole("button", { name: "issue-42" });
+    expect(screen.queryByRole("button", { name: "Turn sharing off" })).toBeNull();
+    hub.list = paused;
+    await user.click(button("Refresh"));
+    await screen.findByRole("button", { name: "Turn sharing off" });
+    // What was read stays, and its form can't be saved.
+    expect(button("issue-42")).toBeVisible();
+    expect(button("Save sharing")).toBeDisabled();
+
+    hub.list = () => ({ ...handoffsPage, can_manage: false });
+    await user.click(button("Refresh"));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Sharing" })).toBeNull());
+    hub.list = paused;
+    await user.click(button("Refresh"));
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Turn sharing off" })).toBeNull();
+  });
+
+  it.each([
+    ["the preview", "purge/preview"],
+    ["the change", "sharing"],
+  ] as const)("says what is wrong when %s is refused, and sends nothing again by itself", async (_what, route) => {
+    hub.list = paused;
+    hub[route] = () => refusal(403, "forbidden");
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Turn sharing off" }));
+    expect(await screen.findByText("You may read these handoffs but not change them.")).toBeVisible();
+    expect(screen.queryByText(stopped)).toBeNull();
+    expect(asked["purge/preview"]).toHaveLength(1);
+    expect(asked.sharing).toHaveLength(route === "sharing" ? 1 : 0);
+
+    // A second attempt takes the old refusal away first.
+    hub[route] = route === "sharing" ? () => ({}) : () => ({ stream: "st_1", creation_generation: "gen_1", count: 3 });
+    await user.click(button("Turn sharing off"));
+    expect(await screen.findByText(stopped)).toBeVisible();
+    expect(screen.queryByText("You may read these handoffs but not change them.")).toBeNull();
+  });
+
+  it("goes with the list when the hub no longer knows the repository", async () => {
+    hub.list = paused;
+    hub.sharing = () => {
+      hub.list = () => refusal(404, "not_found");
+      return refusal(404, "not_found");
+    };
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Turn sharing off" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Turn sharing off" })).toBeNull());
+    expect(screen.getByRole("alert")).toHaveTextContent("Iris doesn't know this repository, or you may not read it.");
+    expect(screen.queryByRole("button", { name: "Delete all" })).toBeNull();
+  });
+});
+
 describe("the list", () => {
   const loss = [404, "not_found"] as const;
   const expectGone = async () => {
@@ -533,17 +609,21 @@ describe("the deletion of all handoffs", () => {
     expect(screen.queryByText(/The handoffs of this repository changed/)).toBeNull();
   });
 
+  // An isolated repository is shared with nobody already, so only the deletion is offered there.
   it.each([
-    [409, "scope_closed", { reason: "isolated" }, true, true],
-    [503, "temporarily_unavailable", {}, true, true],
-    [409, "scope_closed", { reason: "isolated" }, false, false],
-    [409, "scope_closed", { reason: "purge" }, true, false],
-    [404, "not_found", {}, true, false],
-  ])("is offered beside a refused list only where the hub allows it (%i %s %j, operator: %s)", async (status, code, details, isOperator, offered) => {
+    [409, "scope_closed", { reason: "isolated" }, true, true, false],
+    [409, "scope_closed", { reason: "recovery_pending" }, true, true, true],
+    [503, "temporarily_unavailable", {}, true, true, true],
+    [409, "scope_closed", { reason: "isolated" }, false, false, false],
+    [503, "temporarily_unavailable", {}, false, false, false],
+    [409, "scope_closed", { reason: "purge" }, true, false, false],
+    [404, "not_found", {}, true, false, false],
+  ])("is offered beside a refused list only where the hub allows it (%i %s %j, operator: %s)", async (status, code, details, isOperator, offered, sharing) => {
     hub.list = () => refusal(status, code, details);
     open(undefined, { isOperator });
     await screen.findByRole("alert");
     expect(screen.queryByRole("button", { name: "Delete all" }) !== null).toBe(offered);
+    expect(screen.queryByRole("button", { name: "Turn sharing off" }) !== null).toBe(sharing);
   });
 
   it("keeps its question while a refused list is read again, also when another read replaces that one", async () => {

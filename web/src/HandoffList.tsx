@@ -4,15 +4,20 @@ import { useTranslation } from "react-i18next";
 import { CreateHandoff } from "./HandoffForm";
 import { Author, Refused, State, Status } from "./HandoffParts";
 import { refusalOf } from "./handoffRefusals";
-import { DeleteAll, Sharing } from "./HandoffScope";
+import { DeleteAll, Sharing, StopSharing } from "./HandoffScope";
 import { formatWhen, formatWhenShort } from "./i18n";
 import { listHandoffs, type HandoffHeadVersion, type HandoffsPage } from "./notesApi";
 import { useNotePages } from "./useNotePages";
 
-/** Whether the hub still deletes all handoffs of a repository that it doesn't list for this reason. */
-function canStillPurge(error: unknown): boolean {
+/**
+ * What an operator can still do in a repository whose handoffs the hub doesn't list for this reason.
+ * The hub lets a deletion and an end of sharing pass where it refuses everything else. An isolated
+ * repository is shared with nobody already.
+ */
+function closedTools(error: unknown): { purge: boolean; stopSharing: boolean } {
   const { code, details } = refusalOf(error);
-  return code === "temporarily_unavailable" || (code === "scope_closed" && details?.reason === "isolated");
+  const waits = code === "temporarily_unavailable" || (code === "scope_closed" && details?.reason === "recovery_pending");
+  return { purge: waits || (code === "scope_closed" && details?.reason === "isolated"), stopSharing: waits };
 }
 
 interface ListProps {
@@ -36,6 +41,8 @@ export function HandoffList({ repositoryId, repository, isOperator, heading, onO
   const [creating, setCreating] = useState<HandoffsPage | null>(null);
   const [deleting, setDeleting] = useState(false);
   const current = last !== undefined && failure === null && !busy;
+  // The last answer decides, so that a tool stays open while the list is read again.
+  const closed = lastFailure !== null && (last?.can_manage ?? isOperator) ? closedTools(lastFailure.error) : null;
   const handoffs = pages.flatMap((page) => page.handoffs);
   const focusHeading = () => heading.current!.focus();
   return (
@@ -84,8 +91,8 @@ export function HandoffList({ repositoryId, repository, isOperator, heading, onO
       {failure !== null ? <Refused error={failure.error} subject="repository" disabled={deleting} onRetry={list.retry} />
         : last?.next ? <button type="button" className="back-link" disabled={busy} onClick={() => list.more(last.next!)}>{t("handoffs.more")}</button> : null}
       {last?.can_manage ? <Sharing repositoryId={repositoryId} page={last} current={current} onSaved={list.refresh} onLost={list.recheck} /> : null}
-      {/* The last answer decides, so that a question stays open while the list is read again. */}
-      {last?.can_manage || (last === undefined && isOperator && lastFailure !== null && canStillPurge(lastFailure.error)) ? (
+      {closed?.stopSharing ? <StopSharing repositoryId={repositoryId} onLost={list.recheck} /> : null}
+      {last?.can_manage || closed?.purge ? (
         <DeleteAll
           repositoryId={repositoryId} repository={repository}
           onDeleted={() => { focusHeading(); list.refresh(); }} onLost={list.recheck} onBusy={setDeleting}
