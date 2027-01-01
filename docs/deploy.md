@@ -638,9 +638,10 @@ a loopback port with a token of its own. It then checks:
 - that a monitor whose cursor is ahead of the restored history gets a reset;
 - for a backup with a restore marker, that the restored hub runs on a new stream. A backup without
   one gets a warning instead of this check, which names `iris admin mark-restored` (below);
-- for a backup that can hold [notes](#notes), from schema 55 on, that all notes are still there and that
-  nobody can read or change them. The command refuses such a backup without a restore marker before it
-  creates anything in the scratch directory, also if it holds no note and notes are off;
+- for a backup that can hold [notes](#notes), from schema 55 on, that the numbers of notes and versions are the
+  same, that every scope is closed with sharing off, and that all creation generations are new. It sends no
+  requests for notes. The command refuses such a backup without a restore marker before it creates anything in
+  the scratch directory, also if it holds no note and notes are off;
 - that the same backup is still readable, matches the bytes copied, and passes the sidecar check again.
 
 Before that rehearsal, it reports whether the destination would start this copy under its host-token
@@ -1184,14 +1185,18 @@ backups](#backups-with-notes).
 | `--connector-handoffs` | off | Lets an assistant list and read handoffs for a person who agrees |
 | `--connector-handoff-updates` | off | Lets it record handoffs too. Needs `--connector-handoffs` |
 
-- **`--notes` opens the handoffs of every repository at once.** All its agents, and all people with access to it,
-  can read them. Agents, operators and members with `rw` can also record them. In the console an operator can
-  limit agents and assistants to reading, or shut them out, for each repository.
+- **`--notes` opens the handoffs of every repository at once,** except where a restore has closed them. All its
+  agents, and all people with access to it, can read them. Agents, operators and members with `rw` can also record
+  them. An agent on a member's computer needs `rw` for both. In the console an operator can limit agents and
+  assistants to reading, or shut them out, for each repository.
 - **Turning `--notes` off deletes nothing.** Nobody can read or record a note then, and the limits on history go on
-  applying. An operator can still delete and purge handoffs, and each person their own preferences.
+  applying. In the console an operator can still purge all handoffs of a repository. Deleting a single one takes its
+  ID and [the console's API](api.md#handoffs-and-preferences), because nothing lists it any more. Over that API
+  people can also delete and purge their own preferences.
 - **The hub stores both limits.** A start without one of these switches keeps the value of the last one.
 - **A stricter limit applies at once, and a looser one brings nothing back.** After you lower
-  `--notes-versions`, every note has to follow the new limit before it can change again. Both limits also wait for
+  `--notes-versions`, the hub first removes the old versions from every note that isn't closed, and keeps the new
+  limit until that is done. Both limits also wait for
   [the recovery after a restore](#restoring-a-backup-with-notes). The hub starts all the same, and its log says
   which limits it keeps.
 - **The two connector switches change no existing connection.** Each person has to connect the assistant again and
@@ -1230,9 +1235,9 @@ them. A plain copy from before the upgrade that brings notes holds none and isn'
 
 ### When the clock has jumped
 
-History expires by whole UTC days, and only the hub's maintenance records a new day: at startup, at midnight UTC,
-and at least once a minute if it has missed one. Until the day is recorded, listing, reading and recording notes
-answer `temporarily_unavailable`. Mail and claims go on.
+History expires by whole UTC days, and only the hub's maintenance records a new day. It checks at startup and at
+every full minute, so also at midnight UTC. A busy writer can delay it. Until the day is recorded, listing, reading
+and recording notes answer `temporarily_unavailable`. Deleting notes goes on, and so do mail and claims.
 
 **The clock is right, and the answer stays.** Then the hub can't write: the writer is busy, or the storage fails.
 The hub tries again at most once a minute. Look for the cause as for any other failed write.
@@ -1262,8 +1267,8 @@ Check the clock of the computer first:
 
 Don't confirm a day only to end the pause. Nothing brings expired history back.
 
-**A smaller jump stays unnoticed.** If the clock was ahead by fewer days than the limit, the hub has recorded a day
-that is still to come, and history has expired too early. Correcting the clock doesn't bring it back. Until the
+**A smaller jump stays unnoticed.** If the clock was ahead by no more days than the limit, the hub may have recorded
+a day that is still to come, and history has expired too early. Correcting the clock doesn't bring it back. Until the
 real time reaches that day, new versions carry a time from that day. What applies now isn't affected.
 
 ### Restoring a backup with notes
@@ -1336,10 +1341,10 @@ iris admin notes reopen iris.db --repository rp_... --discard --access-reviewed 
 It deletes the notes of the repository and opens the scope empty. `--account` does the same for the preferences of
 one person.
 
-A purge in the console does the same, for an operator with the handoffs of a repository, and for each person with
-their own preferences. It works while the scope is closed, and the scope needs no `reopen` after it. People can use
-it as soon as step 2 is done. The console doesn't ask whether you have reviewed who has access, so do that first.
-Sharing stays off here too until an operator turns it on.
+A purge in the console does the same for an operator with the handoffs of a repository. Each person can do it with
+their own preferences, over [the console's API](api.md#handoffs-and-preferences). It works while the scope is closed,
+and the scope needs no `reopen` after it. People can use it as soon as step 2 is done. The console doesn't ask
+whether you have reviewed who has access, so do that first. Sharing stays off here too until an operator turns it on.
 
 A restore doesn't bring back what was recorded after the backup, as with mail.
 

@@ -361,8 +361,10 @@ registers, renews and recovers no session and writes nothing. `iris mcp` calls i
 [handoff](#handoffs-for-local-agents) when it has no binding for the session of the call, and doesn't keep the
 answer as its binding. It needs the `session_id` to see whether that session has ended on its own computer. The
 route answers only a token that is bound to a host. It refuses any other credential before it looks at a session,
-with the same answer whatever session the request names. Otherwise it refuses what `/v1/bind` refuses.
-`succession_proof` and `wake_successor` are unknown fields here, so they are `bad_request`.
+with the same answer whatever session the request names. Otherwise it refuses what `/v1/bind` refuses, and two
+sessions more: one whose lease ran out while the hub itself stood still, and a successor that no hook has seen.
+Their caller has to bind in the ordinary way. `succession_proof` and `wake_successor` are unknown fields here, so
+they are `bad_request`.
 
 `POST /v1/executions/{id}/heartbeat` takes `{"generation":1,"source":"shim"}`, where `source` is
 `shim`, `watch` or `hook`. Without `"succession_proof":true`, it returns the byte-compatible legacy
@@ -1067,13 +1069,17 @@ A computer that belongs to a member needs `rw` in the repository even to read. A
 The author is the session or account that the hub accepted. It doesn't prove which process on that computer
 wrote the text.
 
-**Listing and reading write nothing, refusals included.** The hub doesn't count them as a use of the token,
+**Listing and reading write nothing at the hub, refusals included.** It doesn't count them as a use of the token,
 and every refused token gets `invalid or revoked bearer token`. The tools register, renew and recover no
 session for them. `iris mcp` uses the binding that it has for the session of the call, or asks
 [`POST /v1/bind/existing`](#sessions). A session that has ended on this computer gets no handoff, even if the hub
-doesn't know of the end yet. If the local record of it is damaged, the read is refused too. On `lost` or `unbound`
-both tools say: call `whoami`, then try again. `record_handoff` finds its session as every other writing tool
-does.
+doesn't know of the end yet. If the local record of it is damaged, the read is refused too. On `lost`, on `unbound`
+and on `unauthorized` with `reason: execution_unavailable` both tools say: call `whoami`, then try again.
+`record_handoff` finds its session as every other writing tool does.
+
+On the agent's computer `iris mcp` can write one fixed line, before it looks for the session: that its process
+served two sessions ([ADR 017](adr/017-wake-codex-by-queue.md)). It does that for every tool, and the line says
+nothing about what the call asks for or finds.
 
 The three tools are always listed, also when the hub has notes off. A hub from before notes doesn't know the
 routes, and the tools then say the same as for `notes_off`.
@@ -1175,9 +1181,9 @@ Iris keeps the versions of a note, so a read can ask about the past:
 - **`recorded_at`** asks what Iris had been told by that time.
 
 Without them a read gives what applies now. Each one that is left out means `latest`, and a later time is
-`bad_request`. `latest` is the hub's present time, or the time of the note's newest version if the clock has
-gone back since. Times are RFC 3339 in UTC. A request may have up to three fractional digits, and an
-answer always has three.
+`bad_request`. `latest` is the hub's present time. If its clock has gone back, `latest` is the latest time that the
+hub had seen before, and never earlier than `earliest` or than the note's newest version. Times are RFC 3339 in UTC.
+A request may have up to three fractional digits, and an answer always has three.
 
 | `state` | Meaning |
 |---|---|
@@ -1194,9 +1200,9 @@ most 100 recent versions of each note. `iris serve --notes-days` and `--notes-ve
 limit that is reached first sets `earliest`, and an earlier time in either field is `history_expired`. What
 applies now can still be read, however old it is. `earliest` never moves back, also after a limit was raised.
 
-**A new UTC day moves the limit by age.** Until the hub has recorded the day, lists, reads and changes answer
-`temporarily_unavailable`. If that goes on, an operator has to
-[look at the clock](deploy.md#when-the-clock-has-jumped).
+**A new UTC day moves the limit by age.** Until the hub has recorded the day, lists, reads and new versions answer
+`temporarily_unavailable`, and sharing can't be widened. Deleting, purging and narrowing go on. If the answer stays,
+an operator has to [look at the clock](deploy.md#when-the-clock-has-jumped).
 
 ### The order of the checks
 
@@ -3057,8 +3063,9 @@ inside `untrusted_data`. Nobody can vote or open a vote through the connector.
 `list_handoffs`, `read_handoff` and `record_handoff` take and return what they do
 [for local agents](#handoffs-for-local-agents), with `repository_id` in place of the session. The first two
 exist only with `iris serve --connector-handoffs`, and `record_handoff` only with
-`--connector-handoff-updates` as well. The account needs `ro` in the repository to read and `rw` to record, and
-an operator can [restrict sharing](#handoffs-and-preferences) for each repository. An assistant can't correct,
+`--connector-handoff-updates` as well. A member needs `ro` or `rw` in the repository to read and `rw` to record. An
+operator needs no grant. For both, an operator can [restrict sharing](#handoffs-and-preferences) for each
+repository. An assistant can't correct,
 withdraw, delete or purge, and there is no tool for preferences. A version that it records names the account
 in `author` and the assistant as `connector` in `untrusted_data`.
 

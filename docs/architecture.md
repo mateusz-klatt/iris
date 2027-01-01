@@ -2670,8 +2670,10 @@ owner's token, tokens without a host, sessions outside Git (ADR 034) and the rec
 **A read doesn't wait for the writer.** Lists and reads run in a read-only snapshot, their access check included.
 They write nothing, also when they are refused. So they don't count the use of a token, and a tool that reads
 never registers, renews or recovers a session, as other tools do (D6). On the agent's computer the tool still
-looks whether the session has ended there, and refuses the read if it has or if that record is damaged. It changes
-nothing in the record. One note can come into being beside a read: that one process served two sessions
+looks at the local record of the session, and changes nothing in it. The read is refused if the session has ended
+there, if the process's own session has gone on to a later generation, or if the record is damaged. A successor that
+no hook has seen also needs its exact record ([ADR 039](adr/039-session-succession-client-admission.md)), as for any
+other call. One line can be written beside a read: that one process served two sessions
 ([ADR 017](adr/017-wake-codex-by-queue.md)). It depends on the session of the call alone, never on what the read
 found.
 
@@ -2683,9 +2685,10 @@ floor and at most one older one, the one that applies at the floor. So what appl
 is. This holds only because no version can start or end in the future.
 
 **The clock.** Only the hub's maintenance records a new UTC day, and the floor by age moves with it. Until then
-lists, reads and changes answer `temporarily_unavailable`. If the clock is ahead by more than the age limit,
-maintenance stops, and an operator has to [check the clock](deploy.md#when-the-clock-has-jumped). Iris doesn't
-notice a smaller error, which can expire history early.
+lists, reads and new versions answer `temporarily_unavailable`, and sharing can't be widened. Deleting, purging and
+narrowing go on. If the clock is ahead by more than the age limit, maintenance stops, and an operator has to
+[check the clock](deploy.md#when-the-clock-has-jumped). Iris doesn't notice a smaller error, which can expire
+history early.
 
 **Two writers.** A change needs the current stream, and either the creation generation for a new name or the head
 of an existing note. Of two changes at the same head one succeeds and one gets `conflict`. There is no retry key
@@ -2888,10 +2891,10 @@ On `modernc.org/sqlite`, with real concurrency:
 - Notes (D18, ADR 057):
   - Only a caller who may read a scope now sees anything of it. The check runs in the same transaction as the read,
     for every page and every version. Without access the answer is the same whether a note exists or not.
-  - Only the account itself, signed in to the console, reaches its preferences. No operator, machine credential or
-    connector does.
-  - Listing and reading handoffs write nothing, refusals included: no token use, no session, no expiry. Nothing
-    that is written beside them, on the hub or on the agent's computer, depends on what they found.
+  - Only the account itself, signed in to the console, reaches its preferences. No other account does, not even an
+    operator's, and no machine credential or connector.
+  - Listing and reading handoffs write nothing at the hub, refusals included: no token use, no session, no expiry.
+    Nothing that is written beside them, on the hub or on the agent's computer, depends on what they found.
   - No event, mail, wake, hook output, search result, diagnosis, refusal or log line contains a note's name, text or
     source.
   - Of two changes at the same head exactly one succeeds. A create needs a free name and the current creation
@@ -2899,10 +2902,11 @@ On `modernc.org/sqlite`, with real concurrency:
   - Versions never change, and no sequence is used twice. The floor never moves back. A time before it is refused
     and never answered from what is left. What applies now survives both limits.
   - Only maintenance records a UTC day. A gap longer than the age limit waits for an operator, also at startup.
-  - A start on a marked backup, on a database that an older hub has opened since, or on one whose notes belong to
-    another stream isolates every scope, turns sharing off and changes all creation generations in one transaction,
-    also with notes off. If it fails, the stream, the marker and the notes stay as they were. Restarts and the
-    switch don't end isolation.
+  - A start on a marked backup, or on a database whose notes belong to another stream, isolates every scope, turns
+    sharing off and changes all creation generations in one transaction, also with notes off. If it fails, the
+    stream, the marker and the notes stay as they were. Restarts and the switch don't end isolation.
+  - The first start after an older hub on the same stream turns sharing off and changes all creation generations. It
+    leaves isolation as it was.
   - Once a purge or a removal has begun, its notes count as deleted, also while rows remain and after a restart.
 - In member thread searches, ordering, snippets and cursors are based on visible messages in
   chronological order. Changes in unreadable mail cannot affect a returned cursor through
