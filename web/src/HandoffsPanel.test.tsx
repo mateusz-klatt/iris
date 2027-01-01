@@ -431,7 +431,22 @@ describe("the history of a handoff", () => {
     expect(screen.queryByRole("region", { name: "History" })).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus());
 
+    // A new read that is slow, and then fails in a way that will pass, brings nothing back.
+    const answer = held();
+    hub.read = async () => { await answer.waiting; return refusal(503, "temporarily_unavailable"); };
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(asked.read).toHaveLength(2));
+    expect(said(one())).toHaveTextContent("Loading the handoff…");
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "issue-42" })).toBeNull();
+    answer.release();
+    expect(await one().findByRole("alert")).toHaveTextContent("Iris can't show handoffs at the moment. Try again in a minute.");
+    expect(screen.queryByText("The parser tests passed.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "History" })).toBeNull();
+
     // Everything is read again, and the history from its first page.
+    hub.read = () => handoffDetail;
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Show older" })).toBeVisible();
     expect(one().getByText("The parser tests passed.")).toBeVisible();

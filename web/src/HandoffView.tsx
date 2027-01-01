@@ -86,20 +86,25 @@ export function HandoffView({ repositoryId, repository, noteId, isOperator, save
   ));
   // A refresh reads the history again too, from its first page.
   const [round, setRound] = useState(0);
-  // A refusal of the history takes the text away as well.
+  // A refusal of the history takes the text away as well, until the hub answers a new read: a
+  // read that fails in a way that will pass must not bring back what the hub has just refused.
   const [lost, setLost] = useState<{ error: unknown } | null>(null);
   useEffect(() => {
     if (lost !== null) {
       landFocus(section.current!);
     }
   }, [lost]);
-  const onLost = useCallback((error: unknown) => setLost({ error }), []);
+  const { forget } = reading;
+  const onLost = useCallback((error: unknown) => {
+    setLost({ error });
+    forget();
+  }, [forget]);
   // The open form, and the handoff that it was opened for.
   const [editing, setEditing] = useState<{ form: keyof typeof forms; handoff: Handoff } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const failure = lost ?? reading.failure;
-  const handoff = lost === null ? reading.last : undefined;
+  const handoff = reading.last;
   const current = failure === null && !reading.busy;
   // The fields can hold the hub's text, so the form goes with the handoff. Any other failure leaves the draft.
   if (editing !== null && handoff === undefined) {
