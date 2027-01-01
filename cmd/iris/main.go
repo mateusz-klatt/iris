@@ -133,7 +133,7 @@ func run(args []string) error {
 	connectorMarkRead := flags.Bool("connector-mark-read", false, "let connectors mark messages read for a person who allows it (needs --connectors; ADR 053)")
 	connectorOperate := flags.Bool("connector-operate", false, "let an operator's connector inspect doctor reports, release claims and set agent labels (needs --connectors; ADR 053)")
 	connectorAccess := flags.Bool("connector-access", false, "let an operator's connector inspect console accounts and change other accounts' access (needs --connectors; ADR 053)")
-	connectorHandoffs := flags.Bool("connector-handoffs", false, "let connectors read project handoffs with consent (needs --connectors; ADR 057)")
+	connectorHandoffs := flags.Bool("connector-handoffs", false, "let connectors read project handoffs with consent (needs --connectors and --notes; ADR 057)")
 	connectorHandoffUpdates := flags.Bool("connector-handoff-updates", false, "let connectors record project handoffs with consent (needs --connector-handoffs; ADR 057)")
 	connectorSelfRegister := flags.Bool("connector-self-register", false, "let a signed-in person register their own assistant in the console (needs --connectors; ADR 050)")
 	hostSelfRegister := flags.Bool("host-self-register", false, "let a signed-in person add their own computer in the console (ADR 051)")
@@ -190,6 +190,9 @@ func run(args []string) error {
 	}
 	if *connectorHandoffs && !*connectors {
 		return errors.New("--connector-handoffs needs --connectors")
+	}
+	if *connectorHandoffs && !notes.on {
+		return errors.New("--connector-handoffs needs --notes")
 	}
 	if *connectorHandoffUpdates && !*connectorHandoffs {
 		return errors.New("--connector-handoff-updates needs --connector-handoffs")
