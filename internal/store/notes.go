@@ -166,6 +166,10 @@ func (t *transaction) admitNote(p Principal, operation string, r NoteRequest) (n
 // complete without waiting for the writer, including on refusal.
 func (s *Store) Notes(ctx context.Context, operation string, r NoteRequest) (map[string]any, error) {
 	p, _ := ctx.Value(authorizationKey{}).(Principal)
+	switch operation {
+	case "handoffs/sharing", "handoffs/purge/preview", "preferences/purge/preview", "handoffs/purge", "preferences/purge":
+		return s.manageNoteScope(ctx, p, operation, r)
+	}
 	_, action, _ := strings.Cut(operation, "/")
 	var out map[string]any
 	var rateKey string

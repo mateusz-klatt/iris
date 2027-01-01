@@ -118,7 +118,7 @@ func (t *transaction) noteAccess(c noteCaller, operation string, r NoteRequest) 
 		if strings.HasPrefix(operation, "preferences/") {
 			a.owner = noteOwner{id: accountID, preferences: true}
 			a.canRecord, a.canManage = true, true
-			a.generation, err = t.noteMutationScope(a.owner, t.s.stream)
+			a.generation, err = t.noteScopeGeneration(a.owner, operation == "preferences/purge" || operation == "preferences/purge/preview")
 			if err != nil {
 				return noteAccess{}, err
 			}
@@ -169,7 +169,7 @@ func (t *transaction) noteAccess(c noteCaller, operation string, r NoteRequest) 
 			}
 		}
 	}
-	generation, err := t.noteMutationScope(a.owner, t.s.stream)
+	generation, err := t.noteScopeGeneration(a.owner, operation == "handoffs/purge" || operation == "handoffs/purge/preview")
 	if err != nil {
 		return noteAccess{}, err
 	}
