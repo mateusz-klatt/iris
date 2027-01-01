@@ -16,7 +16,7 @@ const scopeKeys: Record<string, string> = {
   offline_access: "connect.scopeOffline",
 };
 
-const checkboxScopes = new Set(["iris.send", "iris.people", "iris.mark_read", "iris.operate", "iris.access"]);
+const checkboxScopes = new Set(["iris.send", "iris.people", "iris.handoffs.read", "iris.handoffs.update", "iris.mark_read", "iris.operate", "iris.access"]);
 
 type Loaded =
   | { kind: "loading" }
@@ -80,8 +80,12 @@ export default function Connect({ request, session, onDone }: { request: string;
   const [attempt, setAttempt] = useState(0);
   const [deciding, setDeciding] = useState(false);
   const [decisionFailed, setDecisionFailed] = useState(false);
+  // People need sending, and handoff updates need reading. A change of the first box empties the second,
+  // so a right that the person took back never returns without its own tick.
   const [allowSend, setAllowSend] = useState(false);
   const [allowPeople, setAllowPeople] = useState(false);
+  const [allowHandoffsRead, setAllowHandoffsRead] = useState(false);
+  const [allowHandoffsUpdate, setAllowHandoffsUpdate] = useState(false);
   const [allowMarkRead, setAllowMarkRead] = useState(false);
   const [allowOperate, setAllowOperate] = useState(false);
   const [allowAccess, setAllowAccess] = useState(false);
@@ -110,7 +114,9 @@ export default function Connect({ request, session, onDone }: { request: string;
     try {
       const callback = await decideConnectorRequest(request, approve, {
         allowSend,
-        allowPeople: allowSend && allowPeople,
+        allowPeople,
+        allowHandoffsRead,
+        allowHandoffsUpdate,
         allowMarkRead,
         allowOperate: isOperator && allowOperate,
         allowAccess: isOperator && allowAccess,
@@ -134,10 +140,12 @@ export default function Connect({ request, session, onDone }: { request: string;
     }
   };
 
-  /** Whether a box shown on the page is empty. People need both ticks, as in decide. */
+  /** Whether a box shown on the page is empty. */
   const unticked = (scopes: string[]) =>
     (scopes.includes("iris.send") && !allowSend) ||
-    (scopes.includes("iris.people") && !(allowSend && allowPeople)) ||
+    (scopes.includes("iris.people") && !allowPeople) ||
+    (scopes.includes("iris.handoffs.read") && !allowHandoffsRead) ||
+    (scopes.includes("iris.handoffs.update") && !allowHandoffsUpdate) ||
     (scopes.includes("iris.mark_read") && !allowMarkRead) ||
     (isOperator && scopes.includes("iris.operate") && !allowOperate) ||
     (isOperator && scopes.includes("iris.access") && !allowAccess);
@@ -168,15 +176,28 @@ export default function Connect({ request, session, onDone }: { request: string;
         {/* Sending acts in the person's name, so it is their separate, unticked choice. */}
         {loaded.consent.scopes.includes("iris.send") ? <>
           <label className="iris-connect-send">
-            <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => setAllowSend(event.target.checked)} /> <span>{t("connect.scopeSend")}</span>
+            <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => { setAllowSend(event.target.checked); setAllowPeople(false); }} /> <span>{t("connect.scopeSend")}</span>
           </label>
           <RepositoryList title={t("connect.sendRepositoriesTitle")} repositories={loaded.repositories.filter((repository) => repository.console_access === "rw")} all={loaded.repositories} />
         </> : null}
         {loaded.consent.scopes.includes("iris.people") ? <>
           <label className="iris-connect-send">
-            <input type="checkbox" aria-describedby="iris-connect-people-note" checked={allowSend && allowPeople} disabled={deciding || !allowSend} onChange={(event) => setAllowPeople(event.target.checked)} /> <span>{t("connect.scopePeople")}</span>
+            <input type="checkbox" aria-describedby="iris-connect-people-note" checked={allowPeople} disabled={deciding || !allowSend} onChange={(event) => setAllowPeople(event.target.checked)} /> <span>{t("connect.scopePeople")}</span>
           </label>
           <p id="iris-connect-people-note">{t("connect.peopleNote")}</p>
+        </> : null}
+        {/* A grant outlives this page, so the notes say that it covers later repositories too. */}
+        {loaded.consent.scopes.includes("iris.handoffs.read") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" aria-describedby="iris-connect-handoffs-read-note" checked={allowHandoffsRead} disabled={deciding} onChange={(event) => { setAllowHandoffsRead(event.target.checked); setAllowHandoffsUpdate(false); }} /> <span>{t("connect.scopeHandoffsRead")}</span>
+          </label>
+          <p id="iris-connect-handoffs-read-note">{t("connect.handoffsReadNote")}</p>
+        </> : null}
+        {loaded.consent.scopes.includes("iris.handoffs.update") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" aria-describedby="iris-connect-handoffs-update-note" checked={allowHandoffsUpdate} disabled={deciding || !allowHandoffsRead} onChange={(event) => setAllowHandoffsUpdate(event.target.checked)} /> <span>{t("connect.scopeHandoffsUpdate")}</span>
+          </label>
+          <p id="iris-connect-handoffs-update-note">{t("connect.handoffsUpdateNote")}</p>
         </> : null}
         {loaded.consent.scopes.includes("iris.mark_read") ? <>
           <label className="iris-connect-send">

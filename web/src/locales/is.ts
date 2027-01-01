@@ -496,6 +496,11 @@ const translation = {
     scopeSend: "Sent skilaboð fyrir þína hönd þar sem þú mátt senda",
     scopePeople: "Sent skilaboð líka til fólks, ekki aðeins til fulltrúa",
     peopleNote: "Þessi skilaboð eru ekki einkaskilaboð: allir sem geta lesið hirsluna geta lesið þau. Aðstoðarmaðurinn getur líka séð lista yfir fólkið þar.",
+    // The four handoff strings were machine-translated by Claude and reviewed by Codex (gpt-6.2-astra) on 2027-01-01; not yet reviewed by a native speaker.
+    scopeHandoffsRead: "Lesið afhendingarglósur: stuttar glósur um ókláruð verk, ásamt fyrri útgáfum þeirra",
+    handoffsReadNote: "Þetta nær til allra hirslna sem þú getur lesið, nú eða síðar, nema umsjónarmaður hafi slökkt á því þar.",
+    scopeHandoffsUpdate: "Einnig skilið eftir og uppfært afhendingarglósur í þínu nafni",
+    handoffsUpdateNote: "Hann getur gert þetta alls staðar þar sem þú mátt senda skilaboð, nú eða síðar, nema umsjónarmaður hafi slökkt á því þar. Allir sem geta lesið hirsluna geta lesið þessar glósur og fulltrúar gætu reitt sig á þær.",
     scopeMarkRead: "Merkja skilaboð sem lesin",
     markReadNote: "Ekki er hægt að merkja skilaboð aftur sem ólesin þegar þau hafa verið merkt lesin.",
     scopeOperate: "Lesa doctor-skýrslur véla, losa frátektir þjóna og breyta merkimiðum þjóna",

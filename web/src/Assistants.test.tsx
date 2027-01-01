@@ -12,7 +12,7 @@ import { operatorSession, server } from "./test/server";
 
 const claude: ConnectedAssistant = {
   id: "cg_claude", client_id: "cc_claude", client_name: "Claude",
-  scopes: ["iris.read", "iris.send", "iris.people", "iris.mark_read", "iris.operate", "iris.access", "offline_access"],
+  scopes: ["iris.read", "iris.send", "iris.people", "iris.mark_read", "iris.operate", "iris.access", "iris.handoffs.read", "iris.handoffs.update", "offline_access"],
   resource: "https://iris.example.test/mcp", created_ms: Date.UTC(2026, 11, 12, 9, 30),
 };
 const gemini: ConnectedAssistant = { ...claude, id: "cg_gemini", client_id: "cc_gemini", client_name: "Gemini", scopes: ["iris.read", "iris.future"] };
@@ -60,6 +60,8 @@ it("lists each assistant with its date and what it can do", async () => {
     "Mark messages as read",
     "Read host doctor reports, release agent claims and edit agent labels",
     "View console accounts and change other accounts’ roles and repository access",
+    "Read handoffs: short notes about unfinished work, with their earlier versions",
+    "Also leave and update handoffs in your name",
     "Stay connected for up to 90 days without asking you again",
   ]);
   // A scope this console does not know is still shown.
