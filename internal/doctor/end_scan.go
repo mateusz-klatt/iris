@@ -250,11 +250,17 @@ func canonicalEndMarkerPath(dir, name string) (string, bool) {
 	}
 	path := filepath.Join(dir, name)
 	canonicalPath := filepath.Join(dir, canonicalName)
-	pathInfo, err := endMarkerStat(path)
+	stat := endMarkerStat
+	pathInfo, err := stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// A dangling symlink fails Stat with ErrNotExist, so compare the directory entries directly.
+		stat = endMarkerLstat
+		pathInfo, err = stat(path)
+	}
 	if err != nil {
 		return "", false
 	}
-	canonicalInfo, err := endMarkerStat(canonicalPath)
+	canonicalInfo, err := stat(canonicalPath)
 	if err != nil || !os.SameFile(pathInfo, canonicalInfo) {
 		return "", false
 	}
