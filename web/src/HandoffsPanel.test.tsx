@@ -6,6 +6,7 @@ import type { HandoffTarget } from "./consoleRoute";
 import { HandoffsPanel } from "./HandoffsPanel";
 import { formatWhen, formatWhenShort } from "./i18n";
 import type { HandoffHistoryVersion, HandoffItem } from "./notesApi";
+import { landFocus } from "./useNotePages";
 import { asked, fact, held, history, hub, installHub, list, one, open, openOne, refusal, repositories, said } from "./test/handoffHub";
 import { handoffDetail, handoffHistory, handoffsPage } from "./test/server";
 import { drainRequests } from "./test/setup";
@@ -18,8 +19,6 @@ const named = (task: string, change: Partial<HandoffItem> = {}): HandoffItem => 
 const entry = (sequence: number, change: Partial<HandoffHistoryVersion> = {}): HandoffHistoryVersion => ({
   ...version, sequence, state: "fact", untrusted_data: { text: `Text ${sequence}`, author_name: "claude-host" }, ...change,
 });
-/** A browser takes the focus from a control that is disabled. This DOM doesn't. */
-const loseFocus = () => act(() => (document.activeElement as HTMLElement).blur());
 
 beforeEach(installHub);
 
@@ -167,15 +166,21 @@ describe("the list of handoffs", () => {
     const answer = held();
     hub.list = async ({ before }) => {
       if (before !== undefined) await answer.waiting;
-      return before === undefined ? { ...handoffsPage, next: "cur_2" } : { ...handoffsPage, handoffs: [named("second")] };
+      return before === undefined ? { ...handoffsPage, next: "cur_2" } : { ...handoffsPage, handoffs: [named("second")], next: "cur_3" };
     };
     const { user } = open();
     const more = await screen.findByRole("button", { name: "Show more" });
     await user.click(more);
     expect(more).toBeDisabled();
     answer.release();
-    expect(await screen.findByRole("button", { name: "second" })).toBeVisible();
+    const second = await screen.findByRole("button", { name: "second" });
+    await waitFor(() => expect(second).toHaveFocus());
+    expect(more).toBeEnabled();
     expect(asked.list).toHaveLength(2);
+    // WebKit blurs a disabled button on the next frame, after a fast local answer has enabled it again.
+    more.focus();
+    landFocus(screen.getByRole("region", { name: "List of handoffs" }));
+    expect(second).toHaveFocus();
   });
 
   it("starts over when the next page comes from another stream", async () => {
@@ -577,11 +582,13 @@ describe("the history of a handoff", () => {
     await user.click(older);
     expect(older).toBeDisabled();
     expect(said(history())).toHaveTextContent("Loading the history…");
-    loseFocus();
     answer.release();
     await screen.findByText("Text 5");
     await waitFor(() => expect(history().getAllByRole("listitem")[1]).toHaveFocus());
     expect(older).toBeEnabled();
+    older.focus();
+    landFocus(screen.getByRole("region", { name: "History" }));
+    expect(history().getAllByRole("listitem")[1]).toHaveFocus();
   });
 });
 

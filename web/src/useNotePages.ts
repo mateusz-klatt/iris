@@ -33,10 +33,11 @@ function passes(error: unknown): boolean {
 
 /**
  * Moves the focus that a removed or disabled control has lost: to the button that tries again, to
- * the first new row, or else to the heading.
+ * the first new row, or else to the heading. WebKit blurs a disabled button only on the next
+ * frame, after a fast answer has enabled it again, so a button for another page still has focus.
  */
 export function landFocus(section: HTMLElement): void {
-  if (focusLost(section)) {
+  if (focusLost(section) || document.activeElement === section.querySelector("[data-more]")) {
     (section.querySelector<HTMLElement>("[data-retry]") ?? section.querySelector<HTMLElement>("[data-new]") ?? section.querySelector("h2")!).focus();
   }
 }

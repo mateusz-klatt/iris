@@ -97,7 +97,7 @@ export function HandoffList({ scope, repository, canManage, heading, onOpen }: L
         </ul>
       )}
       {failure !== null ? <Refused error={failure.error} kind={scope.kind} subject="scope" disabled={deleting} onRetry={list.retry} />
-        : last?.next ? <button type="button" className="back-link" disabled={busy} onClick={() => list.more(last.next!)}>{t("handoffs.more")}</button> : null}
+        : last?.next ? <button type="button" data-more className="back-link" disabled={busy} onClick={() => list.more(last.next!)}>{t("handoffs.more")}</button> : null}
       {scope.kind === "handoffs" ? <>
         {last?.can_manage ? <Sharing scope={scope} page={last} current={current} onSaved={list.refresh} onLost={list.recheck} /> : null}
         {closed?.stopSharing ? <StopSharing scope={scope} onLost={list.recheck} /> : null}

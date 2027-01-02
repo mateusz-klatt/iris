@@ -57,7 +57,7 @@ function HandoffHistory({ scope, noteId, onLost, onMoved }: HistoryProps) {
         </ol>
       )}
       {failure !== null ? <Refused error={failure.error} kind={scope.kind} subject="note" onRetry={history.retry} />
-        : last?.next ? <button type="button" className="back-link" disabled={busy} onClick={() => history.more(last.next!)}>{t("handoffs.older")}</button> : null}
+        : last?.next ? <button type="button" data-more className="back-link" disabled={busy} onClick={() => history.more(last.next!)}>{t("handoffs.older")}</button> : null}
     </section>
   );
 }
