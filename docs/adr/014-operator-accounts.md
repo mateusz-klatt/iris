@@ -134,8 +134,9 @@ an Iris operator can grant `rw` explicitly after account import and review.
 
 `ro` reads repository names, aliases, agents, sessions, claims, message lists/
 details, receipts and delivery state in that repository. `rw` includes exactly
-those reads and the ability to send messages and reply to agents. Neither mode
-permits acknowledging/marking shared mail read, creating/releasing/revoking claims,
+those reads and the ability to send messages and reply to agents. On a hub with notes,
+`ro` also reads the repository's handoffs, and `rw` records them
+([ADR 057](057-scoped-notes.md)). Neither mode permits acknowledging/marking shared mail read, creating/releasing/revoking claims,
 managing accounts or grants, changing repository contacts, merging/forgetting
 repositories, token management, hub administration or uploading diagnostics.
 Opening a thread uses GET only: the existing POST read action is a mutation even

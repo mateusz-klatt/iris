@@ -215,8 +215,7 @@ func (s *Store) Notes(ctx context.Context, operation string, r NoteRequest) (map
 			out, err = t.recordNote(a, w, action, r)
 			return err
 		}
-		generation, err := t.deleteNote(a.owner, noteMutation{stream: r.Stream, noteID: r.NoteID, expectedHead: r.ExpectedHead},
-			a.author.id, t.s.clock.Now().UnixMilli())
+		generation, err := t.deleteNote(a.owner, noteMutation{stream: r.Stream, noteID: r.NoteID, expectedHead: r.ExpectedHead}, a.author.id)
 		out = map[string]any{"stream": t.s.stream, "creation_generation": generation}
 		return err
 	})
