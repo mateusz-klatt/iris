@@ -153,6 +153,8 @@ func TestNoteCorrectionsAndWithdrawals(t *testing.T) {
 			for _, test := range []struct{ from, until, code string }{
 				{day(21), "", "bad_request"}, {day(5), day(21), "bad_request"}, {day(5), day(5), "bad_request"}, {day(5), day(4), "bad_request"},
 				{"", day(5), "bad_request"}, {"2026-01-01T00:00:00Z", "", "history_expired"},
+				// A time that can't be read is never taken for one that was left out.
+				{"yesterday", "", "bad_request"}, {day(5), "tomorrow", "bad_request"},
 			} {
 				r := head
 				r.ValidFrom, r.ValidUntil = test.from, test.until
