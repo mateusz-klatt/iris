@@ -1194,9 +1194,9 @@ Handoffs and preferences ([ADR 057](adr/057-scoped-notes.md), [api.md](api.md#no
   them. An agent on a member's computer needs `rw` for both. In the console an operator can limit agents and
   assistants to reading, or shut them out, for each repository.
 - **Turning `--notes` off deletes nothing.** Nobody can read or record a note then, and the limits on history go on
-  applying. In the console an operator can still purge all handoffs of a repository. Deleting a single one takes its
-  ID and [the console's API](api.md#handoffs-and-preferences), because nothing lists it any more. Over that API
-  people can also delete and purge their own preferences.
+  applying. In the console an operator can still purge all handoffs of a repository, and each person can still purge
+  their own notes on the Account page. Deleting a single handoff or preference takes its ID and
+  [the console's API](api.md#handoffs-and-preferences), because nothing lists it any more.
 - **Take the other four switches away together with `--notes`.** With any of them and without `--notes` the hub
   doesn't start, and then there is no mail and no claim either.
 - **The hub stores both limits.** A start without one of these switches keeps the value of the last one.
@@ -1348,8 +1348,8 @@ iris admin notes reopen iris.db --repository rp_... --discard --access-reviewed 
 It deletes the notes of the repository and opens the scope empty. `--account` does the same for the preferences of
 one person.
 
-A purge in the console does the same for an operator with the handoffs of a repository. Each person can do it with
-their own preferences, over [the console's API](api.md#handoffs-and-preferences). It works while the scope is closed,
+A purge in the console does the same for an operator with the handoffs of a repository, and for each person with
+their own notes on the Account page. It works while the scope is closed,
 and the scope needs no `reopen` after it. People can use it as soon as step 2 is done. The console doesn't ask
 whether you have reviewed who has access, so do that first. Sharing stays off here too until an operator turns it on.
 
