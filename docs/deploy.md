@@ -1209,6 +1209,30 @@ Handoffs and preferences ([ADR 057](adr/057-scoped-notes.md), [api.md](api.md#no
   tick the new box. Taking a switch away takes the right from every connection at once. Without
   `--connector-handoffs` there is no recording either.
 
+### The commands for notes
+
+The commands below are written for a hub without a container. There are two kinds:
+
+- **`iris admin notes status` and `confirm-day` ask the running hub,** and it answers only the owner's token. For a
+  hub in a container, run them inside it:
+
+  ```sh
+  docker exec iris /iris admin --owner-token-file /data/hub.token notes status
+  ```
+
+  On a computer whose client has a token of its own, they need `--owner-token-file` too
+  ([the owner's file](#separating-the-owner-token-on-a-local-hub)).
+- **`iris admin notes reconcile` and `reopen` work on the database of a stopped hub.** They ask no hub, and they
+  refuse `--owner-token-file`. For a hub in a container, stop it, and give each command a container of its own, with
+  the image and the volume of the stopped one:
+
+  ```sh
+  docker stop iris
+  docker run --rm --pull never --network none --volumes-from iris \
+    "$(docker inspect --format '{{.Config.Image}}' iris)" \
+    admin notes reconcile /data/iris.db --no-final --days 30 --versions 100
+  ```
+
 ### Check the clock before the first start
 
 **The clock of the hub's computer must be right before a version with notes starts for the first time, on every hub,
@@ -1218,7 +1242,7 @@ stays for longer than the limit until the real time has reached it. No command m
 
 - **Before the upgrade:** compare `date -u` on the computer with another clock that you trust.
 - **After it, and again before you turn notes on:** compare `recorded day` and `clock day` in
-  `iris admin notes status`. They should be the same.
+  [`iris admin notes status`](#the-commands-for-notes). They should be the same.
 - **If the recorded day lies in the future** and nobody has used notes yet, correct the clock and go back to the copy
   from before the upgrade. Then upgrade again. Mail and claims from the time in between are lost.
 
@@ -1330,7 +1354,7 @@ can open these notes in the copy that you installed. They stay in the database, 
 4. **Start the hub and open the public address.** Then turn sharing on again in the console, for each repository
    whose handoffs agents and assistants may use.
 
-In a container, run these commands with the image and the volume of the stopped hub.
+For a hub in a container, run these commands [as shown above](#the-commands-for-notes).
 
 Stop everything else that writes to the file as well, such as an SQLite shell. The commands take the hub's lock, and
 another program doesn't look at it. A command that refuses leaves limits, scopes and notes as they were. With
