@@ -3,6 +3,7 @@ import { setupServer } from "msw/node";
 
 import type { Agent, AgentsPage, Claim, DeliveryProblems, DoctorReport, DoctorReports, Overview, ThreadDetail, ThreadsPage } from "../api";
 import type { AccountSession } from "../accountApi";
+import type { Handoff, HandoffHistoryPage, HandoffsPage, NoteVersion } from "../notesApi";
 
 export const operatorSession: AccountSession = {
   account: { id: "ca_operator", username: "operator", display_name: "Iris operator", role: "operator", disabled: false, ui_locale: "en", correspondence_locale: "en", edit_revision: 1, auth_version: 1 },
@@ -122,6 +123,55 @@ export const threadDetail: ThreadDetail = {
   ],
 };
 
+const handoffVersion: NoteVersion = {
+  sequence: 7,
+  valid_from: "2026-12-30T08:00:00.000Z",
+  recorded_at: "2026-12-30T09:00:00.000Z",
+  author: { kind: "agent", agent_id: "ag_claude" },
+};
+
+export const handoffsPage: HandoffsPage = {
+  stream: "st_1", can_record: true, creation_generation: "gen_1", can_manage: true, sharing: "update", sharing_review: false,
+  handoffs: [{
+    note_id: "nt_42", head_sequence: 7, state: "fact", version: handoffVersion, bytes: 812,
+    untrusted_data: { task: "issue-42", author_name: "claude-host", client: "claude" },
+  }],
+};
+
+export const handoffDetail: Handoff = {
+  stream: "st_1", can_record: true, note_id: "nt_42", head_sequence: 7, state: "fact", version: handoffVersion,
+  earliest: "2026-12-02T00:00:00.000Z", latest: "2027-01-01T10:00:00.000Z",
+  valid_at: "2027-01-01T10:00:00.000Z", recorded_at: "2027-01-01T10:00:00.000Z",
+  untrusted_data: { task: "issue-42", text: "The parser tests passed.", author_name: "claude-host", client: "claude" },
+};
+
+export const handoffHistory: HandoffHistoryPage = {
+  stream: "st_1", note_id: "nt_42", head_sequence: 7, earliest: handoffDetail.earliest, latest: handoffDetail.latest,
+  versions: [{ ...handoffVersion, state: "fact", untrusted_data: { text: "The parser tests passed.", author_name: "claude-host", client: "claude" } }],
+};
+
+const preferenceVersion: NoteVersion = { ...handoffVersion, author: { kind: "person", account_id: "ca_operator" } };
+
+// A person's own notes as the hub answers them, before the console gives them the shape of handoffs.
+export const preferencesPage = {
+  stream: "st_1", can_record: true, creation_generation: "gen_1",
+  preferences: [{
+    note_id: "nt_42", head_sequence: 7, state: "fact", version: preferenceVersion, bytes: 22,
+    untrusted_data: { name: "review-style", author_name: "Anna" },
+  }],
+};
+
+export const preferenceDetail = {
+  stream: "st_1", can_record: true, note_id: "nt_42", head_sequence: 7, state: "fact", version: preferenceVersion,
+  earliest: "2026-12-02T00:00:00.000Z", latest: "2027-01-01T10:00:00.000Z",
+  valid_at: "2027-01-01T10:00:00.000Z", recorded_at: "2027-01-01T10:00:00.000Z",
+  untrusted_data: { name: "review-style", text: "Short answers, please.", author_name: "Anna" },
+};
+
+export const preferenceHistory: HandoffHistoryPage = {
+  ...handoffHistory, versions: [{ ...preferenceVersion, state: "fact", untrusted_data: { text: "Short answers, please.", author_name: "Anna" } }],
+};
+
 let claims: Claim[] = sessionOverview.claims.map((claim) => ({ ...claim }));
 let humanUnread = sessionOverview.human_unread;
 let profile = { ...operatorSession.account };
@@ -194,6 +244,9 @@ export const server = setupServer(
     return HttpResponse.json(threadDetail);
   }),
   http.post("*/v1/ui/threads/:id/read/:message", () => HttpResponse.json({ read: 1 })),
+  http.post("*/v1/ui/handoffs/list", () => HttpResponse.json(handoffsPage)),
+  http.post("*/v1/ui/handoffs/read", () => HttpResponse.json(handoffDetail)),
+  http.post("*/v1/ui/handoffs/history", () => HttpResponse.json(handoffHistory)),
   http.post("*/v1/ui/messages", () => new HttpResponse(null, { status: 204 })),
   http.post("*/v1/ui/claims/:fence/revoke", ({ params }) => {
     const fence = Number(params.fence);
