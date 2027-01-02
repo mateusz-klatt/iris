@@ -286,8 +286,9 @@ describe("a new handoff", () => {
     const { user } = await startCreate();
     await reviewCreate(user);
     await user.click(button("Save"));
-    expect(await one().findByRole("alert")).toHaveTextContent("Iris can't show handoffs at the moment.");
-    expect(said(one())).toHaveTextContent("Saved as version 8.");
+    const region = within(await screen.findByRole("region", { name: "Handoff" }));
+    expect(await region.findByRole("alert")).toHaveTextContent("Iris can't show handoffs at the moment.");
+    expect(said(region)).toHaveTextContent("Saved as version 8.");
   });
 
   it("takes an old refusal away while it saves again, and can't be saved beside a list that failed", async () => {
@@ -345,7 +346,8 @@ describe("a new handoff", () => {
     await waitFor(() => expect(asked.record).toHaveLength(1));
     act(() => button("Save").blur());
     answer.release();
-    expect(await screen.findByText(unsure)).toHaveFocus();
+    const message = await screen.findByText(unsure);
+    await waitFor(() => expect(message).toHaveFocus());
     await user.click(button("Back"));
     expect(text()).toHaveValue("My draft.");
   });

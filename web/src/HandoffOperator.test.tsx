@@ -306,7 +306,7 @@ describe("the deletion of a handoff", () => {
     expect(button("Delete for good")).toBeDisabled();
     answer.release();
     await waitFor(() => expect(onNavigate).toHaveBeenLastCalledWith({ repositoryId: "rp_iris" }));
-    expect(screen.getByRole("heading", { name: "iris" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "iris" })).toHaveFocus());
     expect(asked.delete).toEqual([head]);
   });
 
@@ -797,6 +797,7 @@ describe("the deletion of all handoffs", () => {
       return handoffsPage;
     };
     hub.purge = async () => { await purged.waiting; return { stream: "st_1" }; };
+    await waitFor(() => expect(button("Refresh")).toBeEnabled());
     await user.click(button("Refresh"));
     await waitFor(() => expect(asked.list).toHaveLength(2));
     await user.click(button("Delete all for good"));
@@ -857,6 +858,31 @@ describe("the deletion of all handoffs", () => {
     expect(button("Delete all")).toBeEnabled();
   });
 
+  it("keeps no row when it got no answer and a read from before it arrives after the new read failed", async () => {
+    const before = held();
+    const { user } = open();
+    await user.click(await screen.findByRole("button", { name: "Delete all" }));
+    await screen.findByText(question);
+    await waitFor(() => expect(button("Refresh")).toBeEnabled());
+    hub.list = async () => {
+      if (asked.list.length === 2) {
+        await before.waiting;
+        return handoffsPage;
+      }
+      return refusal(503, "temporarily_unavailable");
+    };
+    hub.purge = () => HttpResponse.error();
+    await user.click(button("Refresh"));
+    await waitFor(() => expect(asked.list).toHaveLength(2));
+    await user.click(button("Delete all for good"));
+    expect(await screen.findByText(unavailable)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull();
+    before.release();
+    await act(() => drainRequests());
+    expect(screen.queryByRole("button", { name: "issue-42" })).toBeNull();
+    expect(screen.getByText(unavailable)).toBeVisible();
+  });
+
   it("asks again when the handoffs changed after the preview", async () => {
     hub.purge = () => refusal(409, "stale_generation");
     const { user } = open();
@@ -899,6 +925,7 @@ describe("the deletion of all handoffs", () => {
     await screen.findByText(question);
     const answer = held();
     hub.list = async () => { await answer.waiting; return isolated(); };
+    await waitFor(() => expect(button("Try again")).toBeEnabled());
     await user.click(button("Try again"));
     await waitFor(() => expect(asked.list).toHaveLength(2));
     expect(screen.getByText(question)).toBeVisible();
