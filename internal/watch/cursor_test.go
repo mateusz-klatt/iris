@@ -128,7 +128,7 @@ func failingSaves(t *testing.T, frames []string, fail map[string]bool) *httptest
 				return
 			}
 		}
-		<-r.Context().Done()
+		_, _, _ = conn.Read(r.Context())
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -170,18 +170,20 @@ func TestASaveAfterTheHeldLineFailsEndsTheConnection(t *testing.T) {
 	}
 }
 
-// After a reset the monitor announces the waiting mail and saves the snapshot's cursor.
-// A failed save ends the connection, so the next one is told about the mail again.
+// The reset may be at zero, even when the snapshot already counts mail.
+// Failure to save that position ends the connection for a retry.
 func TestASaveAfterAResetFailsEndsTheConnection(t *testing.T) {
-	srv := failingSaves(t, []string{`{"kind":"reset"}`}, map[string]bool{"9": true})
+	srv := failingSaves(t, []string{`{"stream":"s","cursor":0,"kind":"reset"}`}, map[string]bool{"0": true})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	out := &lines{}
 	r := &Runner{Resolver: &binding.Resolver{Hub: &hubclient.Client{Config: testConfig{url: srv.URL}}}}
 	cursor, stream := int64(1), "old"
-	err := r.connect(context.Background(), binding.Bound{ExecutionID: "ex"}, &cursor, &stream, &Coalescer{Output: out})
+	err := r.connect(ctx, binding.Bound{ExecutionID: "ex"}, &cursor, &stream, &Coalescer{Output: out})
 	if err == nil || !strings.Contains(err.Error(), "502") || !strings.Contains(out.String(), "2 new messages") {
 		t.Fatalf("err %v, output %q", err, out.String())
 	}
-	if r.acked != 0 {
-		t.Fatalf("saved cursor %d after a failed save", r.acked)
+	if cursor != 0 || stream != "s" || r.acked != 0 || r.ackedStream != "" {
+		t.Fatalf("position %s/%d, saved %s/%d after a failed save", stream, cursor, r.ackedStream, r.acked)
 	}
 }

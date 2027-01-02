@@ -174,6 +174,9 @@ type Runner struct {
 	acked       int64
 	ackedStream string
 	received    func(Frame)
+	// mailThrough is the last position covered by the reset's count of
+	// waiting mail. A reconnect can still replay frames up to that point.
+	mailThrough int64
 	// checkpointed, when set, sees each cursor once its save has finished on this side. A test
 	// that watches the hub instead sees the save before the client has its answer, and must
 	// not stop the client then.
@@ -245,6 +248,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			if b.ExecutionID != current {
 				if current != "" {
 					cursor, stream, r.acked, r.ackedStream = 0, "", 0, ""
+					r.mailThrough = 0
 				}
 				current = b.ExecutionID
 				if r.stopped {
@@ -499,11 +503,20 @@ func (r *Runner) connect(ctx context.Context, b binding.Bound, cursor *int64, st
 					} `json:"snapshot"`
 				}
 				path := "/v1/events?execution_id=" + url.QueryEscape(b.ExecutionID) + "&after=" + fmt.Sprint(*cursor) + "&stream=" + url.QueryEscape(*stream)
-				if err = h.Do(ctx, "GET", path, nil, &snapshot); err != nil {
+				call, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err = h.Do(call, "GET", path, nil, &snapshot)
+				cancel()
+				if err != nil {
 					return err
 				}
-				*cursor = snapshot.High
+				// The socket replays from the reset frame. The later snapshot
+				// counts mail but says nothing about a claim freed in between.
+				if f.Stream != snapshot.Stream || f.Cursor > snapshot.High {
+					return errors.New("watch reset and snapshot no longer agree")
+				}
+				*cursor = f.Cursor
 				*stream = snapshot.Stream
+				r.mailThrough = snapshot.High
 				// Nothing saved before the reset still counts. A hub restored from an unmarked copy
 				// keeps the stream but holds only the cursor saved before the backup, so this
 				// position must be saved although it is below the last one.
@@ -520,13 +533,17 @@ func (r *Runner) connect(ctx context.Context, b binding.Bound, cursor *int64, st
 				}
 				continue
 			}
-			if *stream == f.Stream && f.Cursor <= *cursor {
+			if *stream != f.Stream {
+				r.mailThrough = 0
+			} else if f.Cursor <= *cursor {
 				continue
 			}
 			*stream = f.Stream
 			*cursor = f.Cursor
-			if err = c.Add(r.now(), f.Kind, 1); err != nil {
-				return err
+			if f.Kind != "inbox_changed" || f.Cursor > r.mailThrough {
+				if err = c.Add(r.now(), f.Kind, 1); err != nil {
+					return err
+				}
 			}
 			if err = r.checkpoint(ctx, b, *cursor, *stream, c); err != nil {
 				return err

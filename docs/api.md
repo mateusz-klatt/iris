@@ -1390,8 +1390,8 @@ is compared as a prefix.
 
 When undelivered mail is waiting too, the start moves before the oldest of those messages' newest
 `inbox_changed` events as well. The replay then announces that mail and the path in cursor order,
-and the monitor gets no `reset`. A reset would not work here. A monitor moves its cursor to the
-newest event on a reset, so a reset first would skip the replay. A reset after it would arrive
+and the monitor gets no `reset`. Older monitors move their cursor to the newest event in the
+snapshot, so a reset first would make them skip the replay. A reset after it would arrive
 once the monitor had saved a cursor past the replay, and would count the replayed mail again. If
 any waiting message's newest event is gone or older than an hour, the monitor instead starts at
 the newest event and gets the `reset`. That wakes the session for the mail, but the freed path is
@@ -1418,10 +1418,12 @@ That is the price of never losing a wake.
 
 A monitor gets a reset with a snapshot when its cursor has expired, when its stream has changed, or
 when its cursor is ahead of the log because the hub was restored from a copy without the restore
-marker (ADR 006). It follows the log from the snapshot's `high_water` and saves its cursor from there
-on, also where that is below the cursor it saved before. The snapshot counts mail only. A
-`claim_available` lost that way, pruned or from before a restore, is not announced. Its path may have
-been taken again since, and the claims tool shows who holds what.
+marker (ADR 006). On a reset, `iris watch` gives the snapshot request five seconds and reconnects
+on failure. It follows the log from the reset frame's cursor, even when that is below the cursor it
+saved before. The snapshot counts mail through its `high_water`, so the monitor skips counting that
+mail again as the frames arrive. It still announces a `claim_available` between the reset and the
+snapshot. A claim freed before the reset and lost to pruning or a restore cannot be announced.
+The claims tool shows who holds what now.
 
 `POST /v1/wake-tickets` takes `{"execution_id":"...","generation":1}`, and returns
 `{"url":"ws://...","protocols":["iris.wake","<ticket>"],"expires_at":"..."}`.
