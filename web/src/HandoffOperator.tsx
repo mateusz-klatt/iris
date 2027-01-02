@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 
 import { CheckedContent, ContentFields, EditForm, type HandoffEditing } from "./HandoffChange";
 import { checkInterval, sentContent, validContent, type CheckedInterval, type IntervalDraft } from "./handoffDraft";
-import { Notice, Unsaved } from "./HandoffParts";
+import { Notice, RepositoryRow, Unsaved } from "./HandoffParts";
 import { refusalText, type Subject } from "./handoffRefusals";
 import { formatWhen } from "./i18n";
-import { correctHandoff, deleteHandoff, previewHandoffDeletion, sameHead, withdrawHandoff, type Handoff, type HandoffInterval } from "./notesApi";
+import { correctHandoff, deleteHandoff, previewHandoffDeletion, sameHead, withdrawHandoff, type Handoff, type HandoffInterval, type NoteKind, type NoteScope } from "./notesApi";
+import { noteWords } from "./noteWords";
 import { useNoteChange } from "./useNoteChange";
 
 const noInterval: IntervalDraft = { from: "", until: "" };
@@ -35,34 +36,38 @@ function CheckedTimes({ sent }: { sent: HandoffInterval | undefined }) {
 /** Says what applied during a time in the past. */
 export function CorrectHandoff(editing: HandoffEditing) {
   const { t } = useTranslation();
+  const { scope } = editing;
+  const words = noteWords[scope.kind];
   const [draft, setDraft] = useState({ text: "", commit: "" });
   const [interval, setInterval] = useState(noInterval);
   const { sent, problem } = checkInterval(interval, editing.handoff);
   return (
     <EditForm
-      {...editing} title={t("handoffs.correct")} newerText={t("handoffs.newerDraft")}
-      intro={<><p>{t("handoffs.correctHint")}</p><p>{t("handoffs.warning")}</p></>}
-      ready={sent !== undefined && validContent(draft)}
+      {...editing} title={t("handoffs.correct")} newerText={t(words.newerDraft)}
+      intro={<><p>{t("handoffs.correctHint")}</p><p>{t(words.warning)}</p></>}
+      ready={sent !== undefined && validContent(draft, scope.kind)}
       checked={<><CheckedTimes sent={sent} /><CheckedContent {...draft} /></>}
-      send={(head) => correctHandoff({ ...head, ...sent!, ...sentContent(draft) })}
+      send={(head) => correctHandoff(scope, { ...head, ...sent!, ...sentContent(draft) })}
     >
       <IntervalFields value={interval} problem={problem} earliest={editing.handoff.earliest} onChange={setInterval} />
-      <ContentFields value={draft} onChange={setDraft} />
+      <ContentFields kind={scope.kind} value={draft} onChange={setDraft} />
     </EditForm>
   );
 }
 
-/** Says that a handoff no longer applies, or didn't during a time in the past. */
+/** Says that a note no longer applies, or didn't during a time in the past. */
 export function WithdrawHandoff(editing: HandoffEditing) {
   const { t } = useTranslation();
+  const { scope } = editing;
+  const words = noteWords[scope.kind];
   const [past, setPast] = useState(false);
   const [interval, setInterval] = useState(noInterval);
   const { sent, problem } = past ? checkInterval(interval, editing.handoff) : {};
   return (
     <EditForm
-      {...editing} title={t("handoffs.withdraw")} intro={<p>{t("handoffs.withdrawHint")}</p>} newerText={t("handoffs.newer")}
+      {...editing} title={t("handoffs.withdraw")} intro={<p>{t(words.withdrawHint)}</p>} newerText={t(words.newer)}
       ready={!past || sent !== undefined} checked={<CheckedTimes sent={sent} />}
-      send={(head) => withdrawHandoff({ ...head, ...sent })}
+      send={(head) => withdrawHandoff(scope, { ...head, ...sent })}
     >
       <fieldset className="handoff-choices">
         <legend>{t("handoffs.when")}</legend>
@@ -75,13 +80,14 @@ export function WithdrawHandoff(editing: HandoffEditing) {
 }
 
 interface DeletionProps<Preview> {
+  kind: NoteKind;
   subject: Subject;
   /** The button that asks for the preview, and the one that deletes. */
   label: string;
   finalLabel: string;
   question: (preview: Preview) => string;
-  /** What is deleted, as rows of a description list. */
-  facts: ReactNode;
+  /** What is deleted, as rows of a description list. Absent when the question has said it. */
+  facts?: ReactNode;
   /** Said when the deletion stopped because of a change. Null for as long as the page doesn't show that change. */
   movedText: string | null;
   /** Answers null when the hub has something else than the person has seen. */
@@ -96,12 +102,12 @@ interface DeletionProps<Preview> {
 }
 
 /**
- * Deletes after a preview and a question. The deletion of one handoff stops when somebody saved a
- * version after the preview. The deletion of all stops only when a handoff was created or deleted
+ * Deletes after a preview and a question. The deletion of one note stops when somebody saved a
+ * version after the preview. The deletion of all stops only when a note was created or deleted
  * after it. It also deletes texts that were updated in between, because an update doesn't change
  * the hub's generation.
  */
-export function Deletion<Preview>({ subject, label, finalLabel, question, facts, movedText, preview, remove, onRemoved, onMoved, onLost, onBusy }: DeletionProps<Preview>) {
+export function Deletion<Preview>({ kind, subject, label, finalLabel, question, facts, movedText, preview, remove, onRemoved, onMoved, onLost, onBusy }: DeletionProps<Preview>) {
   const { t } = useTranslation();
   const change = useNoteChange(onLost);
   const { busy } = change;
@@ -117,6 +123,7 @@ export function Deletion<Preview>({ subject, label, finalLabel, question, facts,
   const [returning, setReturning] = useState(false);
   const questionId = useId();
   const factsId = useId();
+  const describedBy = facts === undefined ? questionId : `${questionId} ${factsId}`;
   const startOver = () => {
     setAsked(null);
     setMoved(true);
@@ -149,17 +156,17 @@ export function Deletion<Preview>({ subject, label, finalLabel, question, facts,
         <button key="ask" type="button" className="secondary-button" autoFocus={returning} disabled={change.busy} onClick={ask}>{label}</button>
         {moved && movedText !== null ? <Notice>{movedText}</Notice> : null}
         {change.failure === null ? null
-          : removing ? <Unsaved error={change.failure.error} subject={subject} />
-          : <Notice>{refusalText(change.failure.error, subject, t)}</Notice>}
+          : removing ? <Unsaved error={change.failure.error} kind={kind} subject={subject} />
+          : <Notice>{refusalText(change.failure.error, kind, subject, t)}</Notice>}
       </> : (
         <div role="group" aria-label={label} className="draft-review">
           <p id={questionId}>{question(asked.preview)}</p>
-          <dl id={factsId}>{facts}</dl>
-          {change.failure === null ? null : <Unsaved error={change.failure.error} subject={subject} />}
+          {facts === undefined ? null : <dl id={factsId}>{facts}</dl>}
+          {change.failure === null ? null : <Unsaved error={change.failure.error} kind={kind} subject={subject} />}
           <div className="draft-review-actions">
-            <button type="button" className="primary-button" aria-describedby={`${questionId} ${factsId}`} disabled={change.busy} onClick={() => removeNow(asked.preview)}>{finalLabel}</button>
+            <button type="button" className="primary-button" aria-describedby={describedBy} disabled={change.busy} onClick={() => removeNow(asked.preview)}>{finalLabel}</button>
             {/* The safe choice has the focus. Its description says what is asked, which the focus alone would pass over. */}
-            <button type="button" className="secondary-button" aria-describedby={`${questionId} ${factsId}`} autoFocus disabled={change.busy} onClick={() => { change.clear(); setAsked(null); }}>{t("handoffs.cancel")}</button>
+            <button type="button" className="secondary-button" aria-describedby={describedBy} autoFocus disabled={change.busy} onClick={() => { change.clear(); setAsked(null); }}>{t("handoffs.cancel")}</button>
           </div>
         </div>
       )}
@@ -169,35 +176,37 @@ export function Deletion<Preview>({ subject, label, finalLabel, question, facts,
 
 interface DeleteHandoffProps {
   handoff: Handoff;
-  repositoryId: string;
-  repository: string;
+  scope: NoteScope;
+  /** The name of the repository. Absent for a person's own note. */
+  repository?: string;
   onDeleted: () => void;
-  /** Reads the handoff again. */
+  /** Reads the note again. */
   onReread: () => void;
   onLost: () => void;
   onBusy: (busy: boolean) => void;
 }
 
-export function DeleteHandoff({ handoff, repositoryId, repository, onDeleted, onReread, onLost, onBusy }: DeleteHandoffProps) {
+export function DeleteHandoff({ handoff, scope, repository, onDeleted, onReread, onLost, onBusy }: DeleteHandoffProps) {
   const { t } = useTranslation();
   const { note_id } = handoff;
+  const words = noteWords[scope.kind];
   // What the page showed when the person began to delete.
   const [seen, setSeen] = useState(handoff);
   return (
     <Deletion
-      subject="handoff" label={t("handoffs.delete")} finalLabel={t("handoffs.deleteFinal")}
-      movedText={sameHead(handoff, seen) ? null : t("handoffs.newer")}
-      question={() => t("handoffs.deleteQuestion")}
+      kind={scope.kind} subject="note" label={t("handoffs.delete")} finalLabel={t("handoffs.deleteFinal")}
+      movedText={sameHead(handoff, seen) ? null : t(words.newer)}
+      question={() => t(words.deleteQuestion)}
       facts={<>
-        <dt>{t("operator.repository")}</dt><dd><bdi>{repository}</bdi></dd>
-        <dt>{t("handoffs.checkedTask")}</dt><dd><bdi>{handoff.untrusted_data.task}</bdi></dd>
+        <RepositoryRow name={repository} />
+        <dt>{t(words.checkedName)}</dt><dd><bdi>{handoff.untrusted_data.task}</bdi></dd>
       </>}
       preview={async () => {
         setSeen(handoff);
-        const answer = await previewHandoffDeletion({ repository_id: repositoryId, note_id });
+        const answer = await previewHandoffDeletion(scope, { note_id });
         return sameHead(answer, handoff) ? answer : null;
       }}
-      remove={({ stream, head_sequence }) => deleteHandoff({ repository_id: repositoryId, stream, note_id, expected_head: head_sequence })}
+      remove={({ stream, head_sequence }) => deleteHandoff(scope, { stream, note_id, expected_head: head_sequence })}
       onRemoved={onDeleted} onMoved={onReread} onLost={onLost} onBusy={onBusy}
     />
   );

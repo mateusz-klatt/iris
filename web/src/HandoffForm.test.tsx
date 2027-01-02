@@ -4,8 +4,9 @@ import { HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UpdateHandoff } from "./HandoffForm";
+import { HandoffsPanel } from "./HandoffsPanel";
 import type { Handoff } from "./notesApi";
-import { asked, fact, held, hub, installHub, list, one, open, openOne, refusal, said, silences, type Body } from "./test/handoffHub";
+import { asked, fact, held, hub, installHub, list, one, open, openOne, refusal, repositories, said, silences, type Body } from "./test/handoffHub";
 import { handoffDetail, handoffsPage } from "./test/server";
 import { drainRequests } from "./test/setup";
 
@@ -598,6 +599,17 @@ describe("an update", () => {
     expect(screen.queryByRole("form")).toBeNull();
   });
 
+  it("can't be saved while the handoff is read again", async () => {
+    const answer = held();
+    const { user } = await startUpdate();
+    await reviewUpdate(user);
+    hub.read = async () => { await answer.waiting; return handoffDetail; };
+    await user.click(button("Refresh"));
+    expect(button("Save")).toBeDisabled();
+    answer.release();
+    await waitFor(() => expect(button("Save")).toBeEnabled());
+  });
+
   it("needs a new check when the hub was restored and its version has the same number", async () => {
     hub.record = ({ stream }) => stream === "st_1" ? refusal(409, "stale_stream") : { stream, note_id: "nt_42", head_sequence: 8, recorded_at: "2027-01-01T10:02:00.000Z" };
     const { user } = await startUpdate();
@@ -692,7 +704,7 @@ describe("an update", () => {
     const onReread = vi.fn();
     const form = (handoff: Handoff) => (
       <UpdateHandoff
-        handoff={handoff} repositoryId="rp_iris" repository="iris" current newer={false}
+        handoff={handoff} scope={{ kind: "handoffs", repositoryId: "rp_iris" }} repository="iris" current newer={false}
         onSaved={() => {}} onReread={onReread} onLost={() => {}} onCancel={() => {}}
       />
     );
@@ -786,6 +798,18 @@ describe("the line about a save", () => {
     await user.click(button("Refresh"));
     await one().findByRole("alert");
     expect(said(one())).toBeEmptyDOMElement();
+  });
+
+  it("isn't shown on another handoff that the address leads to", async () => {
+    const page = (noteId: string) => <HandoffsPanel repositories={repositories} served isOperator target={{ repositoryId: "rp_iris", noteId }} onNavigate={() => {}} />;
+    const view = render(page("nt_42"));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Update" }));
+    await save(user);
+    await screen.findByText("Saved as version 8.");
+    view.rerender(page("nt_43"));
+    await waitFor(() => expect(said(one())).toHaveTextContent("The handoff is loaded."));
+    expect(screen.queryByText("Saved as version 8.")).toBeNull();
   });
 });
 

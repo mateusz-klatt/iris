@@ -1,4 +1,9 @@
-/* The rows of the list are those of the votes. */
+/* The rows of the list are those of the votes. The panel also shows a person's own notes, in the
+   account view below the cards, where it keeps the distance that the cards have between them. */
+.operator-console .settings-grid + .handoffs-panel {
+  margin-top: 1rem;
+}
+
 .operator-console .handoffs-panel > .handoff-picker {
   display: grid;
   gap: 0.35rem;
@@ -24,6 +29,14 @@
 
 .operator-console .handoffs-panel .back-link {
   margin: 0.6rem 1rem;
+}
+
+/* What a list is for, under its heading, in the look of the cards' own hints. */
+.operator-console .note-hint {
+  margin: 0;
+  padding: 0.75rem 1.2rem 0;
+  color: var(--muted);
+  line-height: 1.55;
 }
 
 .operator-console .handoff-body {

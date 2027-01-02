@@ -676,6 +676,51 @@ const resources = {
         },
         failed: "Iris could not load this. Try again.",
       },
+      // What a person's own notes say in another way than handoffs. Their pages take every other text from "handoffs".
+      preferences: {
+        // Translators: here and below, a note is a short text that a person writes down. Not a musical note and not a banknote.
+        title: "Your notes",
+        hint: "Short notes about how you like to work. Only you can read them, here in the console. Agents and assistants can't read them in this version of Iris. People who administer the database or its backups can see stored text.",
+        list: "List of your notes",
+        loading: "Loading your notes…",
+        loaded: "Your notes are loaded.",
+        grown: "More notes are shown.",
+        empty: "You have no notes.",
+        one: "Note",
+        opening: "Loading the note…",
+        opened: "The note is loaded.",
+        noVersions: "Iris keeps no version of this note.",
+        create: "New note",
+        warning: "Only you can read this note, here in the console. People who administer the database or its backups can see stored text, so don't write passwords, keys or tokens.",
+        name: "Note name",
+        // Translators: the name of the note, not of a person.
+        checkedName: "Name",
+        // Translators: the button below leaves this form, and what the person typed is gone then.
+        exists: "A note with this name exists already. Copy your text first, then open it and update it there.",
+        // Translators: nobody but the reader saves a version, for example in another window. Don't say that somebody else did.
+        newerDraft: "There is a newer version of this note. Read it before you save. Your text is still in the form.",
+        newer: "There is a newer version of this note. Read it before you go on.",
+        stillFree: "Your list of notes changed while you wrote. No note has this name. Save again if you still want to.",
+        withdrawHint: "A withdrawn note stays in the list with its history, and its name stays taken. The list says that it no longer applies.",
+        deleteQuestion: "Delete this note and its whole history? This can't be undone. The name becomes free again. Backups of the hub can still hold a copy.",
+        purgeQuestion: "Delete all your notes with their history? This can't be undone. Backups of the hub can still hold a copy. Number of notes: {{number}}.",
+        purgeChanged: "Your notes changed. Check the number again before you delete them.",
+        purging: "Iris is deleting your notes.",
+        off: "Notes are turned off on this hub. You can still delete all your notes.",
+        unsaved: {
+          countLimit: "You have {{max}} notes already. Delete one before you add another.",
+          listChanged: "Your list of notes changed while you wrote, and Iris could not read it again. Nothing was saved. Try again.",
+        },
+        refused: {
+          notesOff: "Notes are turned off on this hub.",
+          noNote: "Iris doesn't know this note.",
+          // Translators: here and below, closed means that nobody can open the notes now. It doesn't mean finished.
+          isolated: "The hub was restored from a backup, so your notes are closed. This version of Iris can't open them again. You can delete them all and write new ones.",
+          purge: "Iris is deleting your notes. Try again in a minute.",
+          recovery: "The hub was restored, and an operator has to finish the recovery. Until then, your notes are closed. Tell an operator.",
+          unavailable: "Iris can't show your notes at the moment. Try again in a minute.",
+        },
+      },
       ownHosts: {
         title: "Your computers",
         hint: "Agents on a computer that you add can work in every repository that you can change.",

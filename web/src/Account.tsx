@@ -7,6 +7,7 @@ import { changePassword, getSession, updateProfile, validNewPassword, type Accou
 import Assistants from "./Assistants";
 import Computers from "./Computers";
 import { localeMetadata, supportedLocales } from "./i18n";
+import OwnNotes from "./OwnNotes";
 import "./account.css";
 
 interface AccountProps {
@@ -186,5 +187,6 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
       <Assistants session={session} onSignedOut={onSignedOut} onHasOwn={setHasOwnAssistants} />
       <Computers session={session} onSignedOut={onSignedOut} onHasOwn={setHasOwnComputers} />
     </div>
+    <OwnNotes served={session.notes} />
   </section>;
 }

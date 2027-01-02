@@ -1,6 +1,18 @@
 import type { AccountSession } from "./accountApi";
 import { readByPost } from "./api";
 
+export interface RepositoryScope {
+  kind: "handoffs";
+  repositoryId: string;
+}
+
+/**
+ * Whose notes: the handoffs of a repository, or the signed-in person's own notes (ADR 057). The kind
+ * is also the hub's name for them in its routes.
+ */
+export type NoteScope = RepositoryScope | { kind: "preferences" };
+export type NoteKind = NoteScope["kind"];
+
 /** Whether the hub serves handoffs (iris serve --notes). An older hub does not say. */
 export function servesHandoffs(session: AccountSession): boolean {
   return session.notes === true;
@@ -44,6 +56,9 @@ export interface NoteVersion {
 /** `no_fact`: no version applies at the time that was asked for. */
 export type NoteState = "fact" | "withdrawn" | "no_fact";
 
+// Every type and function below serves both kinds of notes, also where its name says handoff. In all
+// of them `task` is the name of a note, because a handoff is named after its task.
+
 export interface HandoffItem {
   note_id: string;
   head_sequence: number;
@@ -58,14 +73,14 @@ export interface HandoffItem {
 /** What agents and assistants may do with the handoffs of a repository. */
 export type HandoffSharing = "update" | "read" | "off";
 
-/** At most 16 handoffs, in the order of their tasks. */
+/** At most 16 notes, in the order of their names. */
 export interface HandoffsPage {
   stream: string;
   /** Whether this account may create and update. */
   can_record: boolean;
   /** Needed to create. Present when the account can record. */
   creation_generation?: string;
-  /** Whether this account may do what only an operator does. */
+  /** Whether this account may delete all. In a repository only an operator may. */
   can_manage: boolean;
   sharing: HandoffSharing;
   /** Iris turned sharing off, for example after a merge, and no operator has chosen again. */
@@ -91,7 +106,7 @@ export interface Handoff {
   untrusted_data: NoteUntrusted & { task: string };
 }
 
-/** The newest version of a handoff. Its number grows within a stream; a restored hub has another stream. */
+/** The newest version of a note. Its number grows within a stream; a restored hub has another stream. */
 export type HandoffHeadVersion = Pick<Handoff, "stream" | "head_sequence">;
 
 export const sameHead = (one: HandoffHeadVersion, other: HandoffHeadVersion) => one.stream === other.stream && one.head_sequence === other.head_sequence;
@@ -113,9 +128,8 @@ export interface HandoffHistoryPage {
   next?: string;
 }
 
-/** The handoff that a change is for, as the person has seen it. */
+/** The note that a change is for, as the person has seen it. */
 export interface HandoffHead {
-  repository_id: string;
   stream: string;
   note_id: string;
   expected_head: number;
@@ -128,7 +142,7 @@ export interface HandoffContent {
   source_commit?: string;
 }
 
-export type NewHandoff = HandoffContent & { repository_id: string; stream: string; task: string; creation_generation?: string };
+export type NewHandoff = HandoffContent & { stream: string; task: string; creation_generation?: string };
 
 /** An interval in the past, in UTC. Without `valid_until` it has no end. */
 export interface HandoffInterval {
@@ -156,52 +170,78 @@ export interface HandoffDeletion {
 export interface HandoffsPurge {
   stream: string;
   creation_generation: string;
-  /** How many handoffs there are, not how many versions. */
+  /** How many notes there are, not how many versions. */
   count: number;
 }
 
-// All of these are POSTs, because a proxy logs addresses.
-export function listHandoffs(query: { repository_id: string; before?: string }, signal?: AbortSignal): Promise<HandoffsPage> {
-  return readByPost("/v1/ui/handoffs/list", query, signal);
+/**
+ * Asks for one operation on the notes of a scope. For a person's own notes the hub takes the account
+ * from the session, and it says `name` where it says `task` in a handoff. All of these are POSTs,
+ * because a proxy logs addresses.
+ */
+function ask<Answer>(scope: NoteScope, operation: string, request: object & { task?: string }, signal?: AbortSignal): Promise<Answer> {
+  const { task, ...fields } = request;
+  return readByPost(`/v1/ui/${scope.kind}/${operation}`, scope.kind === "handoffs"
+    ? { repository_id: scope.repositoryId, task, ...fields }
+    : { name: task, ...fields }, signal);
 }
 
-export function readHandoff(query: { repository_id: string } & ({ note_id: string } | { task: string }), signal?: AbortSignal): Promise<Handoff> {
-  return readByPost("/v1/ui/handoffs/read", query, signal);
+/** A person's own note, as the hub answers it. */
+type Own<Note> = Omit<Note, "untrusted_data"> & { untrusted_data: NoteUntrusted & { name: string } };
+
+/** Gives a person's own note the shape of a handoff, which is the only one that the pages know. */
+function asHandoff<Note extends Own<object>>({ untrusted_data: { name, ...untrusted }, ...note }: Note) {
+  return { ...note, untrusted_data: { ...untrusted, task: name } };
 }
 
-export function readHandoffHistory(query: { repository_id: string; note_id: string; before?: string }, signal: AbortSignal): Promise<HandoffHistoryPage> {
-  return readByPost("/v1/ui/handoffs/history", query, signal);
+export async function listHandoffs(scope: NoteScope, query: { before?: string } = {}, signal?: AbortSignal): Promise<HandoffsPage> {
+  if (scope.kind === "handoffs") {
+    return ask(scope, "list", query, signal);
+  }
+  const { preferences, ...page } = await ask<Omit<HandoffsPage, "handoffs"> & { preferences: Own<HandoffItem>[] }>(scope, "list", query, signal);
+  // The hub has no words for these: a person's own notes are theirs alone.
+  return { ...page, can_manage: true, sharing: "off", sharing_review: false, handoffs: preferences.map(asHandoff) };
 }
 
-export function recordHandoff(change: NewHandoff | (HandoffHead & HandoffContent)): Promise<RecordedHandoff> {
-  return readByPost("/v1/ui/handoffs/record", change);
+export async function readHandoff(scope: NoteScope, query: { note_id: string } | { task: string }, signal?: AbortSignal): Promise<Handoff> {
+  return scope.kind === "handoffs" ? ask(scope, "read", query, signal) : asHandoff(await ask<Own<Handoff>>(scope, "read", query, signal));
 }
 
-export function correctHandoff(change: HandoffHead & HandoffContent & HandoffInterval): Promise<RecordedHandoff> {
-  return readByPost("/v1/ui/handoffs/correct", change);
+export function readHandoffHistory(scope: NoteScope, query: { note_id: string; before?: string }, signal: AbortSignal): Promise<HandoffHistoryPage> {
+  return ask(scope, "history", query, signal);
 }
 
-/** Without an interval the handoff is withdrawn from now on. */
-export function withdrawHandoff(change: HandoffHead & Partial<HandoffInterval>): Promise<RecordedHandoff> {
-  return readByPost("/v1/ui/handoffs/withdraw", change);
+export function recordHandoff(scope: NoteScope, change: NewHandoff | (HandoffHead & HandoffContent)): Promise<RecordedHandoff> {
+  return ask(scope, "record", change);
 }
 
-export function previewHandoffDeletion(query: { repository_id: string; note_id: string }): Promise<HandoffDeletion> {
-  return readByPost("/v1/ui/handoffs/delete/preview", query);
+export function correctHandoff(scope: NoteScope, change: HandoffHead & HandoffContent & HandoffInterval): Promise<RecordedHandoff> {
+  return ask(scope, "correct", change);
 }
 
-export function deleteHandoff(change: HandoffHead): Promise<unknown> {
-  return readByPost("/v1/ui/handoffs/delete", change);
+/** Without an interval the note is withdrawn from now on. */
+export function withdrawHandoff(scope: NoteScope, change: HandoffHead & Partial<HandoffInterval>): Promise<RecordedHandoff> {
+  return ask(scope, "withdraw", change);
 }
 
-export function shareHandoffs(change: { repository_id: string; stream: string; sharing: HandoffSharing }): Promise<unknown> {
-  return readByPost("/v1/ui/handoffs/sharing", change);
+export function previewHandoffDeletion(scope: NoteScope, query: { note_id: string }): Promise<HandoffDeletion> {
+  return ask(scope, "delete/preview", query);
 }
 
-export function previewHandoffsPurge(query: { repository_id: string }): Promise<HandoffsPurge> {
-  return readByPost("/v1/ui/handoffs/purge/preview", query);
+export function deleteHandoff(scope: NoteScope, change: HandoffHead): Promise<unknown> {
+  return ask(scope, "delete", change);
 }
 
-export function purgeHandoffs(change: { repository_id: string; stream: string; creation_generation: string }): Promise<unknown> {
-  return readByPost("/v1/ui/handoffs/purge", change);
+/** Nobody can share their own notes. */
+export function shareHandoffs(scope: RepositoryScope, change: { stream: string; sharing: HandoffSharing }): Promise<unknown> {
+  return ask(scope, "sharing", change);
+}
+
+/** The hub answers this also in some states in which it shows no list, and where notes are turned off. */
+export function previewHandoffsPurge(scope: NoteScope): Promise<HandoffsPurge> {
+  return ask(scope, "purge/preview", {});
+}
+
+export function purgeHandoffs(scope: NoteScope, change: { stream: string; creation_generation: string }): Promise<unknown> {
+  return ask(scope, "purge", change);
 }

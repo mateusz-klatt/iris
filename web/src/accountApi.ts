@@ -25,7 +25,7 @@ export interface AccountSession {
   connector_mcp_url?: string;
   /** Whether people can add their own computers (iris serve --host-self-register). Absent on older hubs. */
   host_self_register?: boolean;
-  /** Whether the hub serves handoffs (iris serve --notes). Absent on older hubs. */
+  /** Whether the hub serves handoffs and people's own notes (iris serve --notes). Absent on older hubs. */
   notes?: boolean;
 }
 

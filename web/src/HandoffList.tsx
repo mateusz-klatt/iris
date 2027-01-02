@@ -2,18 +2,19 @@ import { useCallback, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CreateHandoff } from "./HandoffForm";
-import { Author, Refused, State, Status } from "./HandoffParts";
+import { Author, Refused, ScopeName, State, Status } from "./HandoffParts";
 import { refusalOf } from "./handoffRefusals";
 import { DeleteAll, Sharing, StopSharing } from "./HandoffScope";
 import { formatWhen, formatWhenShort } from "./i18n";
-import { listHandoffs, type HandoffHeadVersion, type HandoffsPage } from "./notesApi";
+import { listHandoffs, type HandoffHeadVersion, type HandoffsPage, type NoteScope } from "./notesApi";
+import { noteWords } from "./noteWords";
 import { useNotePages } from "./useNotePages";
 
 /**
- * What an operator can still do in a repository whose handoffs the hub doesn't list for this reason.
- * The hub lets a deletion and an end of sharing pass where it refuses everything else. An isolated
- * repository is shared with nobody already. Nor does the hub share anything while handoffs are turned
- * off, and it refuses to change the sharing then.
+ * What an operator, or a person with their own notes, can still do while the hub doesn't list the
+ * notes for this reason. The hub lets a deletion and an end of sharing pass where it refuses
+ * everything else. An isolated repository is shared with nobody already. Nor does the hub share
+ * anything while notes are turned off, and it refuses to change the sharing then.
  */
 function closedTools(error: unknown): { purge: boolean; stopSharing: boolean } {
   const { code, details } = refusalOf(error);
@@ -22,19 +23,23 @@ function closedTools(error: unknown): { purge: boolean; stopSharing: boolean } {
 }
 
 interface ListProps {
-  repositoryId: string;
-  repository: string;
-  isOperator: boolean;
+  /** Needs a stable identity. */
+  scope: NoteScope;
+  /** The name of the repository. Absent for a person's own notes. */
+  repository?: string;
+  /** Whether this account may delete all. Once the hub has listed the notes, its answer says so instead. */
+  canManage: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
   onOpen: (noteId: string, saved?: HandoffHeadVersion) => void;
 }
 
-export function HandoffList({ repositoryId, repository, isOperator, heading, onOpen }: ListProps) {
+export function HandoffList({ scope, repository, canManage, heading, onOpen }: ListProps) {
   const { t, i18n } = useTranslation();
+  const words = noteWords[scope.kind];
   const section = useRef<HTMLElement>(null);
   const list = useNotePages(section, useCallback(
-    (before: string | undefined, signal: AbortSignal) => listHandoffs({ repository_id: repositoryId, before }, signal),
-    [repositoryId],
+    (before: string | undefined, signal: AbortSignal) => listHandoffs(scope, { before }, signal),
+    [scope],
   ));
   const { last, pages, failure, lastFailure, busy } = list;
   // The page that the form was opened for. The form holds only what the person typed, so it keeps
@@ -43,27 +48,29 @@ export function HandoffList({ repositoryId, repository, isOperator, heading, onO
   const [deleting, setDeleting] = useState(false);
   const current = last !== undefined && failure === null && !busy;
   // The last answer decides, so that a tool stays open while the list is read again.
-  const closed = lastFailure !== null && (last?.can_manage ?? isOperator) ? closedTools(lastFailure.error) : null;
+  const closed = lastFailure !== null && (last?.can_manage ?? canManage) ? closedTools(lastFailure.error) : null;
   const handoffs = pages.flatMap((page) => page.handoffs);
   const focusHeading = () => heading.current!.focus();
   return (
-    <section ref={section} aria-label={t("handoffs.list")} aria-busy={busy}>
+    <section ref={section} aria-label={t(words.list)} aria-busy={busy}>
       <div className="panel-heading">
-        <h2 ref={heading} tabIndex={-1}><bdi>{repository}</bdi></h2>
+        <h2 ref={heading} tabIndex={-1}><ScopeName repository={repository} /></h2>
         <div className="handoff-buttons">
-          {last?.can_record && creating === null ? <button type="button" className="secondary-button" onClick={() => setCreating(last)}>{t("handoffs.create")}</button> : null}
+          {last?.can_record && creating === null ? <button type="button" className="secondary-button" onClick={() => setCreating(last)}>{t(words.create)}</button> : null}
           <button type="button" className="secondary-button" disabled={deleting} onClick={list.refresh}>{t("handoffs.refresh")}</button>
         </div>
       </div>
-      <Status>{busy ? t("handoffs.loading") : failure !== null ? "" : t(pages.length > 1 ? "handoffs.grown" : "handoffs.loaded")}</Status>
+      {/* The page of handoffs has its hint above the panel. */}
+      {scope.kind === "preferences" ? <p className="note-hint">{t("preferences.hint")}</p> : null}
+      <Status>{busy ? t(words.loading) : failure !== null ? "" : t(pages.length > 1 ? words.grown : words.loaded)}</Status>
       {last?.can_manage && last.sharing_review ? <p className="readonly-notice handoff-review">{t("handoffs.sharingReview")}</p> : null}
       {creating === null ? null : (
         <CreateHandoff
-          repositoryId={repositoryId} repository={repository} page={last ?? creating} current={current}
+          scope={scope} repository={repository} page={last ?? creating} current={current}
           onOpen={onOpen} onLost={list.recheck} onCancel={() => { setCreating(null); focusHeading(); }}
         />
       )}
-      {last !== undefined && handoffs.length === 0 ? <p className="state-panel">{t("handoffs.empty")}</p> : null}
+      {last !== undefined && handoffs.length === 0 ? <p className="state-panel">{t(words.empty)}</p> : null}
       {handoffs.length === 0 ? null : (
         <ul className="vote-list">
           {handoffs.map((handoff) => {
@@ -89,13 +96,15 @@ export function HandoffList({ repositoryId, repository, isOperator, heading, onO
           })}
         </ul>
       )}
-      {failure !== null ? <Refused error={failure.error} subject="repository" disabled={deleting} onRetry={list.retry} />
-        : last?.next ? <button type="button" className="back-link" disabled={busy} onClick={() => list.more(last.next!)}>{t("handoffs.more")}</button> : null}
-      {last?.can_manage ? <Sharing repositoryId={repositoryId} page={last} current={current} onSaved={list.refresh} onLost={list.recheck} /> : null}
-      {closed?.stopSharing ? <StopSharing repositoryId={repositoryId} onLost={list.recheck} /> : null}
+      {failure !== null ? <Refused error={failure.error} kind={scope.kind} subject="scope" disabled={deleting} onRetry={list.retry} />
+        : last?.next ? <button type="button" data-more className="back-link" disabled={busy} onClick={() => list.more(last.next!)}>{t("handoffs.more")}</button> : null}
+      {scope.kind === "handoffs" ? <>
+        {last?.can_manage ? <Sharing scope={scope} page={last} current={current} onSaved={list.refresh} onLost={list.recheck} /> : null}
+        {closed?.stopSharing ? <StopSharing scope={scope} onLost={list.recheck} /> : null}
+      </> : null}
       {last?.can_manage || closed?.purge ? (
         <DeleteAll
-          repositoryId={repositoryId} repository={repository}
+          scope={scope} repository={repository}
           // The rows go with the hub's answer to the deletion. They don't wait for the new list.
           onDeleted={() => { focusHeading(); list.forget(); list.refresh(); }} onLost={list.recheck} onBusy={setDeleting}
         />

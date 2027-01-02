@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { UpdateHandoff } from "./HandoffForm";
 import { CorrectHandoff, DeleteHandoff, WithdrawHandoff } from "./HandoffOperator";
 import { Facts, PlainText, Refused, State, Status, When } from "./HandoffParts";
-import { readHandoff, readHandoffHistory, sameHead, type Handoff, type HandoffHeadVersion } from "./notesApi";
+import { readHandoff, readHandoffHistory, sameHead, type Handoff, type HandoffHeadVersion, type NoteScope } from "./notesApi";
+import { noteWords } from "./noteWords";
 import { Isolated } from "./SharedAuthor";
 import { landFocus, useNotePages } from "./useNotePages";
 
@@ -17,20 +18,20 @@ const entryKeys = {
 const forms = { update: UpdateHandoff, correct: CorrectHandoff, withdraw: WithdrawHandoff };
 
 interface HistoryProps {
-  repositoryId: string;
+  scope: NoteScope;
   noteId: string;
-  /** Called with a refusal after which the page may no longer show the handoff. */
+  /** Called with a refusal after which the page may no longer show the note. */
   onLost: (error: unknown) => void;
   /** Called when the history starts again by itself, because the hub answers from another state than before. It keeps its identity. */
   onMoved: () => void;
 }
 
-function HandoffHistory({ repositoryId, noteId, onLost, onMoved }: HistoryProps) {
+function HandoffHistory({ scope, noteId, onLost, onMoved }: HistoryProps) {
   const { t } = useTranslation();
   const section = useRef<HTMLElement>(null);
   const history = useNotePages(section, useCallback(
-    (before: string | undefined, signal: AbortSignal) => readHandoffHistory({ repository_id: repositoryId, note_id: noteId, before }, signal),
-    [repositoryId, noteId],
+    (before: string | undefined, signal: AbortSignal) => readHandoffHistory(scope, { note_id: noteId, before }, signal),
+    [scope, noteId],
   ), onMoved);
   const { last, pages, failure, lost, busy } = history;
   useEffect(() => {
@@ -43,7 +44,7 @@ function HandoffHistory({ repositoryId, noteId, onLost, onMoved }: HistoryProps)
     <section ref={section} aria-label={t("handoffs.history")} aria-busy={busy}>
       <div className="panel-heading"><h2 tabIndex={-1}>{t("handoffs.history")}</h2></div>
       <Status>{busy ? t("handoffs.historyLoading") : failure !== null ? "" : t(pages.length > 1 ? "handoffs.historyGrown" : "handoffs.historyLoaded")}</Status>
-      {last !== undefined && versions.length === 0 ? <p className="state-panel">{t("handoffs.noVersions")}</p> : null}
+      {last !== undefined && versions.length === 0 ? <p className="state-panel">{t(noteWords[scope.kind].noVersions)}</p> : null}
       {versions.length === 0 ? null : (
         <ol className="vote-list">
           {versions.map((version) => (
@@ -55,17 +56,20 @@ function HandoffHistory({ repositoryId, noteId, onLost, onMoved }: HistoryProps)
           ))}
         </ol>
       )}
-      {failure !== null ? <Refused error={failure.error} subject="handoff" onRetry={history.retry} />
-        : last?.next ? <button type="button" className="back-link" disabled={busy} onClick={() => history.more(last.next!)}>{t("handoffs.older")}</button> : null}
+      {failure !== null ? <Refused error={failure.error} kind={scope.kind} subject="note" onRetry={history.retry} />
+        : last?.next ? <button type="button" data-more className="back-link" disabled={busy} onClick={() => history.more(last.next!)}>{t("handoffs.older")}</button> : null}
     </section>
   );
 }
 
 interface ViewProps {
-  repositoryId: string;
-  repository: string;
+  /** Needs a stable identity. */
+  scope: NoteScope;
+  /** The name of the repository. Absent for a person's own note. */
+  repository?: string;
   noteId: string;
-  isOperator: boolean;
+  /** Whether this account may also correct the past, withdraw and delete. */
+  canManage: boolean;
   /** The version that this account has just saved. */
   saved: HandoffHeadVersion | undefined;
   heading: RefObject<HTMLHeadingElement | null>;
@@ -74,17 +78,18 @@ interface ViewProps {
   onBack: () => void;
 }
 
-/** Whether a page that shows this handoff has gone past the saved version. Until it is read again, it shows an older one. */
+/** Whether a page that shows this note has gone past the saved version. Until it is read again, it shows an older one. */
 function goesPast(handoff: HandoffHeadVersion, saved: HandoffHeadVersion): boolean {
   return handoff.stream !== saved.stream || handoff.head_sequence > saved.head_sequence;
 }
 
-export function HandoffView({ repositoryId, repository, noteId, isOperator, saved, heading, onSaved, onBack }: ViewProps) {
+export function HandoffView({ scope, repository, noteId, canManage, saved, heading, onSaved, onBack }: ViewProps) {
   const { t } = useTranslation();
+  const words = noteWords[scope.kind];
   const section = useRef<HTMLElement>(null);
   const reading = useNotePages(section, useCallback(
-    (_before: string | undefined, signal: AbortSignal) => readHandoff({ repository_id: repositoryId, note_id: noteId }, signal),
-    [repositoryId, noteId],
+    (_before: string | undefined, signal: AbortSignal) => readHandoff(scope, { note_id: noteId }, signal),
+    [scope, noteId],
   ));
   // A refresh reads the history again too, from its first page.
   const [round, setRound] = useState(0);
@@ -97,14 +102,14 @@ export function HandoffView({ repositoryId, repository, noteId, isOperator, save
     }
   }, [lost]);
   const onLost = useCallback((error: unknown) => setLost({ error }), []);
-  // The open form, and the handoff that it was opened for.
+  // The open form, and the version that it was opened for.
   const [editing, setEditing] = useState<{ form: keyof typeof forms; handoff: Handoff } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const failure = lost ?? reading.failure;
   const handoff = lost === null ? reading.last : undefined;
   const current = failure === null && !reading.busy;
-  // The fields can hold the hub's text, so the form goes with the handoff. Any other failure leaves the draft.
+  // The fields can hold the hub's text, so the form goes with the note. Any other failure leaves the draft.
   if (editing !== null && handoff === undefined) {
     setEditing(null);
   }
@@ -118,7 +123,7 @@ export function HandoffView({ repositoryId, repository, noteId, isOperator, save
   const savedLine = saved === undefined || passed ? undefined : t("handoffs.saved", { sequence: saved.head_sequence });
   const read = (how: () => void) => () => {
     // What was read before the history was refused stays away: while the new read runs, and when
-    // it fails in a way that will pass. Only a new answer of the hub shows the handoff again.
+    // it fails in a way that will pass. Only a new answer of the hub shows the note again.
     if (lost !== null) {
       reading.forget();
     }
@@ -141,17 +146,18 @@ export function HandoffView({ repositoryId, repository, noteId, isOperator, save
   return (
     <>
       <button type="button" className="back-link" onClick={onBack}>{t("handoffs.back")}</button>
-      <section ref={section} aria-label={t("handoffs.one")} aria-busy={reading.busy}>
+      <section ref={section} aria-label={t(words.one)} aria-busy={reading.busy}>
         <div className="panel-heading">
-          <h2 ref={heading} tabIndex={-1}>{handoff === undefined ? t("handoffs.one") : <bdi>{handoff.untrusted_data.task}</bdi>}</h2>
+          <h2 ref={heading} tabIndex={-1}>{handoff === undefined ? t(words.one) : <bdi>{handoff.untrusted_data.task}</bdi>}</h2>
           <button type="button" className="secondary-button" disabled={deleting} onClick={again}>{t("handoffs.refresh")}</button>
         </div>
-        <Status>{savedLine ?? (reading.busy ? t("handoffs.opening") : failure !== null ? "" : t("handoffs.opened"))}</Status>
-        {failure === null ? null : <Refused error={failure.error} subject="handoff" disabled={deleting} onRetry={again} />}
+        <Status>{savedLine ?? (reading.busy ? t(words.opening) : failure !== null ? "" : t(words.opened))}</Status>
+        {failure === null ? null : <Refused error={failure.error} kind={scope.kind} subject="note" disabled={deleting} onRetry={again} />}
         {handoff === undefined ? null : (
           <div className="handoff-body">
             {handoff.untrusted_data.text === undefined ? <p>{t("handoffs.noText")}</p> : <>
-              <p>{t("handoffs.unchecked")}</p>
+              {/* A person's own note holds only what that person wrote. */}
+              {scope.kind === "handoffs" ? <p>{t("handoffs.unchecked")}</p> : null}
               <PlainText text={handoff.untrusted_data.text} />
             </>}
             <Facts version={handoff.version} untrusted={handoff.untrusted_data}>
@@ -162,7 +168,7 @@ export function HandoffView({ repositoryId, repository, noteId, isOperator, save
         )}
         {handoff === undefined ? null : Form !== null ? (
           <Form
-            handoff={handoff} repositoryId={repositoryId} repository={repository} current={current}
+            handoff={handoff} scope={scope} repository={repository} current={current}
             newer={!sameHead(handoff, editing!.handoff)}
             onSaved={(answer) => { onSaved(answer); close(); again(); }}
             onReread={again} onLost={recheck} onCancel={close}
@@ -170,16 +176,16 @@ export function HandoffView({ repositoryId, repository, noteId, isOperator, save
         ) : (
           <div className="handoff-actions">
             {handoff.can_record ? action("update", t("handoffs.update")) : null}
-            {isOperator ? <>
+            {canManage ? <>
               {action("correct", t("handoffs.correct"))}
               {action("withdraw", t("handoffs.withdraw"))}
-              <DeleteHandoff handoff={handoff} repositoryId={repositoryId} repository={repository} onDeleted={onBack} onReread={again} onLost={recheck} onBusy={setDeleting} />
+              <DeleteHandoff handoff={handoff} scope={scope} repository={repository} onDeleted={onBack} onReread={again} onLost={recheck} onBusy={setDeleting} />
             </> : null}
           </div>
         )}
       </section>
-      {/* When the history starts again, the times that the handoff gives for the hub's answers are old too. */}
-      {handoff === undefined ? null : <HandoffHistory key={round} repositoryId={repositoryId} noteId={noteId} onLost={onLost} onMoved={reading.refresh} />}
+      {/* When the history starts again, the times that the note gives for the hub's answers are old too. */}
+      {handoff === undefined ? null : <HandoffHistory key={round} scope={scope} noteId={noteId} onLost={onLost} onMoved={reading.refresh} />}
     </>
   );
 }

@@ -373,6 +373,7 @@ describe("the deletion of a handoff", () => {
     const { user } = await start("Delete");
     await user.click(await screen.findByRole("button", { name: "Delete for good" }));
     await screen.findByText(unsure);
+    await waitFor(() => expect(asked.read).toHaveLength(2));
     hub["delete/preview"] = () => HttpResponse.error();
     await user.click(button("Delete"));
     expect(await screen.findByText(notLoaded)).toBeVisible();

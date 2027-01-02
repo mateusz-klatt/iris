@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { focusLost } from "./focusLost";
 import { changeText, refusalText, type Subject } from "./handoffRefusals";
 import { formatWhen } from "./i18n";
-import type { NoteState, NoteUntrusted, NoteVersion } from "./notesApi";
+import type { NoteKind, NoteState, NoteUntrusted, NoteVersion } from "./notesApi";
 
 const stateKeys = {
   fact: "handoffs.applies",
@@ -18,11 +18,11 @@ const authorKeys = {
   assistant: "handoffs.assistant",
 } as const;
 
-export function Refused({ error, subject, disabled, onRetry }: { error: unknown; subject: Subject; disabled?: boolean; onRetry: () => void }) {
+export function Refused({ error, kind, subject, disabled, onRetry }: { error: unknown; kind: NoteKind; subject: Subject; disabled?: boolean; onRetry: () => void }) {
   const { t } = useTranslation();
   return (
     <div className="state-panel state-error" role="alert">
-      <p>{refusalText(error, subject, t)}</p>
+      <p>{refusalText(error, kind, subject, t)}</p>
       <button type="button" data-retry className="primary-button" disabled={disabled} onClick={onRetry}>{t("operator.retry")}</button>
     </div>
   );
@@ -39,9 +39,9 @@ export function Notice({ children }: { children: ReactNode }) {
   return <div ref={box} className="readonly-notice" role="alert" tabIndex={-1}>{children}</div>;
 }
 
-export function Unsaved({ error, subject }: { error: unknown; subject: Subject }) {
+export function Unsaved({ error, kind, subject }: { error: unknown; kind: NoteKind; subject: Subject }) {
   const { t, i18n } = useTranslation();
-  return <Notice>{changeText(error, subject, t, i18n.language)}</Notice>;
+  return <Notice>{changeText(error, kind, subject, t, i18n.language)}</Notice>;
 }
 
 /** Stays on the page, so that a screen reader hears each new text. */
@@ -49,7 +49,19 @@ export function Status({ children }: { children: string }) {
   return <p className="form-status handoff-status" role="status">{children}</p>;
 }
 
-/** Whether a handoff applies now. */
+/** The heading for all notes of a repository, which is its name, or for the person's own. */
+export function ScopeName({ repository }: { repository: string | undefined }) {
+  const { t } = useTranslation();
+  return repository === undefined ? t("preferences.title") : <bdi>{repository}</bdi>;
+}
+
+/** The row for the repository in a list of facts. A person's own notes belong to none, and get no row. */
+export function RepositoryRow({ name }: { name: string | undefined }) {
+  const { t } = useTranslation();
+  return name === undefined ? null : <><dt>{t("operator.repository")}</dt><dd><bdi>{name}</bdi></dd></>;
+}
+
+/** Whether a note applies now. */
 export function State({ of }: { of: NoteState }) {
   const { t } = useTranslation();
   return t(stateKeys[of]);
