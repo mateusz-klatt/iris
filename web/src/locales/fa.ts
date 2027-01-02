@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris نتوانست این را بارگذاری کند. دوباره تلاش کنید.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "یادداشت‌های شما",
     hint: "یادداشت‌های کوتاهی دربارهٔ اینکه دوست دارید چگونه کار کنید. اینجا در کنسول، فقط شما می‌توانید آن‌ها را بخوانید. در این نسخه از Iris، عامل‌ها و دستیارها نمی‌توانند آن‌ها را بخوانند. کسانی که پایگاه داده یا نسخه‌های پشتیبان آن را مدیریت می‌کنند می‌توانند متن ذخیره‌شده را ببینند.",
     list: "فهرست یادداشت‌های شما",

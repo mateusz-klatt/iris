@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris kunne ikke indlæse dette. Prøv igen.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Dine noter",
     hint: "Korte noter om, hvordan du helst vil arbejde. Her i konsollen er det kun dig, der kan læse dem. Agenter og assistenter kan ikke læse dem i denne version af Iris. Personer, der administrerer databasen eller dens sikkerhedskopier, kan se den gemte tekst.",
     list: "Liste over dine noter",

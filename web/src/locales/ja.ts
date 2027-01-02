@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris はこれを読み込めませんでした。もう一度お試しください。",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "あなたのメモ",
     hint: "仕事の進め方の好みについての短いメモです。このコンソールで読めるのは、あなただけです。このバージョンの Iris では、エージェントやアシスタントは読めません。データベースやそのバックアップを管理する人は、保存されている本文を見ることができます。",
     list: "あなたのメモの一覧",

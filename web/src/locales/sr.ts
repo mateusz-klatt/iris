@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris није могао ово да учита. Покушајте поново.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Ваше белешке",
     hint: "Кратке белешке о томе како волите да радите. Овде у конзоли само ви можете да их читате. Агенти и асистенти не могу да их читају у овој верзији система Iris. Особе које администрирају базу података или њене резервне копије могу да виде сачувани текст.",
     list: "Листа ваших белешки",

@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris to nemohl načíst. Zkuste to znovu.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Vaše poznámky",
     hint: "Krátké poznámky o tom, jaký způsob práce vám vyhovuje. Tady v konzoli je můžete číst jen vy. Agenti a asistenti je v této verzi Iris číst nemohou. Lidé, kteří spravují databázi nebo její zálohy, mohou uložený text vidět.",
     list: "Seznam vašich poznámek",

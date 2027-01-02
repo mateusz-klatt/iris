@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris nuk mundi ta ngarkonte këtë. Provoni përsëri.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Shënimet tuaja",
     hint: "Shënime të shkurtra për mënyrën se si ju pëlqen të punoni. Këtu në konsolë, vetëm ju mund t’i lexoni. Agjentët dhe asistentët nuk mund t’i lexojnë në këtë version të Iris. Personat që administrojnë bazën e të dhënave ose kopjet e saj rezervë mund ta shohin tekstin e ruajtur.",
     list: "Lista e shënimeve tuaja",

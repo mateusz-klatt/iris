@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris kunde inte läsa in det här. Försök igen.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Dina anteckningar",
     hint: "Korta anteckningar om hur du helst arbetar. Här i konsolen kan bara du läsa dem. Agenter och assistenter kan inte läsa dem i den här versionen av Iris. Personer som administrerar databasen eller dess säkerhetskopior kan se den sparade texten.",
     list: "Lista över dina anteckningar",

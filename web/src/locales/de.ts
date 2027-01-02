@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris konnte das nicht laden. Versuchen Sie es erneut.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Ihre Notizen",
     hint: "Kurze Notizen dazu, wie Sie gern arbeiten. Hier in der Konsole können nur Sie diese Notizen lesen. Agenten und Assistenten können sie in dieser Version von Iris nicht lesen. Wer die Datenbank oder deren Sicherungen verwaltet, kann den gespeicherten Text sehen.",
     list: "Liste Ihrer Notizen",

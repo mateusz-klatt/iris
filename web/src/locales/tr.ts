@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris bunu yükleyemedi. Tekrar deneyin.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Notlarınız",
     hint: "Nasıl çalışmayı sevdiğinizi anlatan kısa notlar. Bunları burada, konsolda yalnızca siz okuyabilirsiniz. Iris’in bu sürümünde ajanlar ve asistanlar bunları okuyamaz. Veritabanını veya yedeklerini yöneten kişiler kayıtlı metni görebilir.",
     list: "Notlarınızın listesi",

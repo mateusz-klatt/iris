@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris nie mógł tego wczytać. Spróbuj ponownie.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Twoje notatki",
     hint: "Krótkie notatki o tym, jak lubisz pracować. Tu, w konsoli, tylko Ty możesz je czytać. Agenci i asystenci nie mogą ich czytać w tej wersji Iris. Osoby, które administrują bazą danych lub jej kopiami zapasowymi, mogą zobaczyć zapisany tekst.",
     list: "Lista Twoich notatek",

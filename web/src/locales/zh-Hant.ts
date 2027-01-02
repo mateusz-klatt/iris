@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris 無法載入此內容。請重試。",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "您的筆記",
     hint: "關於您喜歡的工作方式的簡短筆記。在此主控台中，只有您可以讀取這些筆記。在此版本的 Iris 中，代理程式和助理無法讀取這些筆記。管理資料庫或其備份的人員可以看到已儲存的內容。",
     list: "您的筆記清單",

@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris nu a putut încărca acest conținut. Încercați din nou.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Notele dvs.",
     hint: "Note scurte despre felul în care vă place să lucrați. Aici, în consolă, numai dvs. le puteți citi. Agenții și asistenții nu le pot citi în această versiune de Iris. Persoanele care administrează baza de date sau copiile ei de rezervă pot vedea textul salvat.",
     list: "Lista notelor dvs.",

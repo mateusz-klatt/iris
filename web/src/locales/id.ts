@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris tidak dapat memuat ini. Coba lagi.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Catatan Anda",
     hint: "Catatan singkat tentang cara kerja yang Anda sukai. Di konsol ini, hanya Anda yang dapat membacanya. Dalam versi Iris ini, agen dan asisten tidak dapat membacanya. Orang yang mengelola basis data atau cadangannya dapat melihat teks yang tersimpan.",
     list: "Daftar catatan Anda",

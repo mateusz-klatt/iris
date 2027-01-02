@@ -534,9 +534,9 @@ const translation = {
     sharingStopHint: "Vous pouvez toujours désactiver le partage. Les agents et les assistants ne pourront alors ni lire ni mettre à jour les notes de passation de ce dépôt.",
     sharingStop: "Désactiver le partage",
     sharingStopped: "Le partage est désactivé.",
-    purge: "Tout supprimer",
+    purge: "Supprimer toutes les notes",
     purgeQuestion: "Supprimer toutes les notes de passation de ce dépôt avec leur historique ? Cette action est irréversible. Les sauvegardes du hub peuvent encore en contenir une copie. Nombre de notes de passation : {{number}}.",
-    purgeFinal: "Tout supprimer définitivement",
+    purgeFinal: "Supprimer définitivement toutes les notes",
     purgeChanged: "Les notes de passation de ce dépôt ont changé. Vérifiez de nouveau leur nombre avant de les supprimer.",
     purging: "Iris est en train de supprimer ces notes de passation.",
     off: "Les notes de passation sont désactivées sur ce hub. Vous pouvez toujours supprimer toutes les notes de passation d’un dépôt.",
@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris n’a pas pu charger cela. Réessayez.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Vos notes",
     hint: "De courtes notes sur la façon dont vous aimez travailler. Ici, dans la console, personne d’autre que vous ne peut les lire. Les agents et les assistants ne peuvent pas les lire dans cette version d’Iris. Les personnes qui administrent la base de données ou ses sauvegardes peuvent voir le texte enregistré.",
     list: "Liste de vos notes",

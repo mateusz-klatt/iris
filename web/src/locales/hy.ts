@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris-ը չկարողացավ սա բեռնել։ Փորձեք կրկին։",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Ձեր գրառումները",
     hint: "Կարճ գրառումներ այն մասին, թե ինչպես եք սիրում աշխատել։ Այստեղ՝ վահանակում, միայն դուք կարող եք կարդալ դրանք։ Iris-ի այս տարբերակում գործակալներն ու օգնականները չեն կարող դրանք կարդալ։ Տվյալների բազան կամ դրա պահուստային պատճենները կառավարող մարդիկ կարող են տեսնել պահպանված տեքստը։",
     list: "Ձեր գրառումների ցանկը",

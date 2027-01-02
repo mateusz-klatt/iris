@@ -562,7 +562,7 @@ const translation = {
     failed: "Hindi ito ma-load ng Iris. Subukang muli.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Ang iyong mga tala",
     hint: "Maiikling tala tungkol sa kung paano mo gustong magtrabaho. Dito sa console, ikaw lang ang makakabasa ng mga ito. Sa bersyong ito ng Iris, hindi mababasa ng mga ahente at assistant ang mga ito. Makikita ng mga taong nangangasiwa sa database o sa mga backup nito ang naka-save na teksto.",
     list: "Listahan ng iyong mga tala",

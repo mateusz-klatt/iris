@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris โหลดข้อมูลนี้ไม่ได้ โปรดลองอีกครั้ง",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "บันทึกของคุณ",
     hint: "บันทึกสั้น ๆ เกี่ยวกับวิธีทำงานที่คุณชอบ มีเพียงคุณเท่านั้นที่อ่านบันทึกเหล่านี้ในคอนโซลนี้ได้ เอเจนต์และผู้ช่วยอ่านบันทึกเหล่านี้ไม่ได้ใน Iris เวอร์ชันนี้ แต่ผู้ที่ดูแลฐานข้อมูลหรือข้อมูลสำรองของฐานข้อมูลมองเห็นข้อความที่จัดเก็บไว้ได้",
     list: "รายการบันทึกของคุณ",

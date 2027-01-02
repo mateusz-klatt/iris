@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris không thể tải nội dung này. Hãy thử lại.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Ghi chú của bạn",
     hint: "Các ghi chú ngắn về cách làm việc mà bạn thích. Trong bảng điều khiển này, chỉ bạn mới đọc được chúng. Trong phiên bản Iris này, tác nhân và trợ lý không thể đọc chúng. Những người quản trị cơ sở dữ liệu hoặc các bản sao lưu của nó có thể xem nội dung đã lưu.",
     list: "Danh sách ghi chú của bạn",

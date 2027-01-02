@@ -562,7 +562,7 @@ const translation = {
     failed: "Ní raibh Iris in ann é seo a lódáil. Bain triail eile as.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Do chuid nótaí",
     hint: "Nótaí gearra faoin gcaoi ar maith leat oibriú. Is tusa amháin atá in ann iad a léamh anseo sa chonsól. Ní féidir le gníomhairí ná le cúntóirí iad a léamh sa leagan seo d’Iris. Is féidir leis na daoine a riarann an bunachar sonraí nó a chúltacaí an téacs atá stóráilte a fheiceáil.",
     list: "Liosta de do chuid nótaí",

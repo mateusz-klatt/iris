@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris nevarēja to ielādēt. Mēģiniet vēlreiz.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Jūsu piezīmes",
     hint: "Īsas piezīmes par to, kā jums patīk strādāt. Šeit, konsolē, tās varat lasīt tikai jūs. Šajā Iris versijā aģenti un asistenti tās nevar lasīt. Cilvēki, kuri administrē datubāzi vai tās rezerves kopijas, var redzēt saglabāto tekstu.",
     list: "Jūsu piezīmju saraksts",

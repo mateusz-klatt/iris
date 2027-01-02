@@ -554,15 +554,15 @@ const translation = {
       notesOff: "Overleveringsnotater er slått av på denne huben.",
       noRepository: "Iris kjenner ikke til dette depotet, eller du har ikke lov til å lese det.",
       noHandoff: "Iris kjenner ikke til dette overleveringsnotatet, eller du har ikke lov til å lese depotet det hører til.",
-      isolated: "Huben ble gjenopprettet fra en sikkerhetskopi, så overleveringsnotatene for dette depotet er utilgjengelige. Denne versjonen av Iris kan ikke gjøre dem tilgjengelige igjen. En operatør kan slette alle sammen, og deretter kan det skrives nye.",
+      isolated: "Huben ble gjenopprettet fra en sikkerhetskopi, så overleveringsnotatene for dette depotet er sperret. Denne versjonen av Iris kan ikke låse dem opp igjen. En operatør kan slette alle sammen, og deretter kan det skrives nye.",
       purge: "Iris holder på å slette disse overleveringsnotatene. Prøv igjen om et minutt.",
-      recovery: "Huben er gjenopprettet, og en operatør må fullføre gjenopprettingsarbeidet. Fram til da er overleveringsnotatene på huben utilgjengelige.",
+      recovery: "Huben er gjenopprettet, og en operatør må fullføre gjenopprettingsarbeidet. Fram til da er overleveringsnotatene på huben sperret.",
       unavailable: "Iris kan ikke vise overleveringsnotater for øyeblikket. Prøv igjen om et minutt.",
     },
     failed: "Iris kunne ikke laste inn dette. Prøv igjen.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Notatene dine",
     hint: "Korte notater om hvordan du liker å jobbe. Her i konsollen er det bare du som kan lese dem. Agenter og assistenter kan ikke lese dem i denne versjonen av Iris. Personer som administrerer databasen eller sikkerhetskopiene av den, kan se den lagrede teksten.",
     list: "Liste over notatene dine",
@@ -595,9 +595,9 @@ const translation = {
     refused: {
       notesOff: "Notater er slått av på denne huben.",
       noNote: "Iris kjenner ikke til dette notatet.",
-      isolated: "Huben ble gjenopprettet fra en sikkerhetskopi, så notatene dine er utilgjengelige. Denne versjonen av Iris kan ikke gjøre dem tilgjengelige igjen. Du kan slette alle sammen og skrive nye.",
+      isolated: "Huben ble gjenopprettet fra en sikkerhetskopi, så notatene dine er sperret. Denne versjonen av Iris kan ikke låse dem opp igjen. Du kan slette alle sammen og skrive nye.",
       purge: "Iris holder på å slette notatene dine. Prøv igjen om et minutt.",
-      recovery: "Huben er gjenopprettet, og en operatør må fullføre gjenopprettingsarbeidet. Fram til da er notatene dine utilgjengelige. Si fra til en operatør.",
+      recovery: "Huben er gjenopprettet, og en operatør må fullføre gjenopprettingsarbeidet. Fram til da er notatene dine sperret. Si fra til en operatør.",
       unavailable: "Iris kan ikke vise notatene dine for øyeblikket. Prøv igjen om et minutt.",
     },
   },

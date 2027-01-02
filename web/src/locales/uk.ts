@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris не вдалося це завантажити. Спробуйте ще раз.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Ваші нотатки",
     hint: "Короткі нотатки про те, як вам зручно працювати. Тут, у консолі, читати їх можете лише ви. Агенти й асистенти в цій версії Iris читати їх не можуть. Ті, хто адмініструє базу даних або її резервні копії, можуть побачити збережений текст.",
     list: "Список ваших нотаток",

@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris gat ekki hlaðið þessu. Reyndu aftur.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Glósurnar þínar",
     hint: "Stuttar glósur um hvernig þú vilt helst vinna. Aðeins þú getur lesið þær hér í stjórnborðinu. Fulltrúar og aðstoðarmenn geta ekki lesið þær í þessari útgáfu af Iris. Fólk sem hefur umsjón með gagnagrunninum eða öryggisafritum af honum getur séð vistaðan texta.",
     list: "Listi yfir glósurnar þínar",

@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris לא הצליח לטעון את זה. יש לנסות שוב.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "ההערות שלכם",
     hint: "הערות קצרות על הדרך שבה אתם אוהבים לעבוד. כאן בקונסולה, רק אתם יכולים לקרוא אותן. בגרסה הזו של Iris, סוכנים ועוזרים לא יכולים לקרוא אותן. אנשים שמנהלים את מסד הנתונים או את הגיבויים שלו יכולים לראות את הטקסט השמור.",
     list: "רשימת ההערות שלכם",

@@ -562,7 +562,7 @@ const translation = {
     failed: "Az Iris ezt nem tudta betölteni. Próbálja újra.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Saját jegyzetek",
     hint: "Rövid jegyzetek arról, hogyan szeret dolgozni. Itt, a konzolon csak ön olvashatja őket. Az Irisnek ebben a verziójában az ügynökök és az asszisztensek nem olvashatják őket. Az adatbázist vagy annak biztonsági mentéseit kezelő személyek láthatják a tárolt szöveget.",
     list: "Saját jegyzetek listája",

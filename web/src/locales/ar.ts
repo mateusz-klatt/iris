@@ -562,7 +562,7 @@ const translation = {
     failed: "تعذّر على Iris تحميل هذا. حاول مرة أخرى.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "ملاحظاتك",
     hint: "ملاحظات قصيرة عن الطريقة التي تفضّل العمل بها. أنت وحدك من يستطيع قراءتها هنا في وحدة التحكم. لا يستطيع الوكلاء والمساعدون قراءتها في هذا الإصدار من Iris. أما من يديرون قاعدة البيانات أو نسخها الاحتياطية فيمكنهم رؤية النص المخزّن.",
     list: "قائمة ملاحظاتك",

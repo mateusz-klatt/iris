@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris tidak dapat memuatkan ini. Cuba lagi.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Nota anda",
     hint: "Nota ringkas tentang cara kerja yang anda sukai. Dalam konsol ini, hanya anda yang boleh membacanya. Dalam versi Iris ini, ejen dan pembantu tidak boleh membacanya. Orang yang mentadbir pangkalan data atau sandarannya boleh melihat teks yang disimpan.",
     list: "Senarai nota anda",

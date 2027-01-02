@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris ei voinut ladata tätä. Yritä uudelleen.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Omat muistiinpanosi",
     hint: "Lyhyitä muistiinpanoja siitä, miten työskentelet mieluiten. Täällä konsolissa vain sinä voit lukea ne. Agentit ja avustajat eivät voi lukea niitä tässä Irisin versiossa. Tietokannan tai sen varmuuskopioiden ylläpitäjät voivat nähdä tallennetun tekstin.",
     list: "Luettelo muistiinpanoistasi",

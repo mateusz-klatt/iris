@@ -534,9 +534,9 @@ const translation = {
     sharingStopHint: "U kunt het delen nog wel uitschakelen. Agents en assistenten kunnen de overdrachtsnotities van deze repository dan niet lezen en niet bijwerken.",
     sharingStop: "Delen uitschakelen",
     sharingStopped: "Het delen is uitgeschakeld.",
-    purge: "Alles verwijderen",
+    purge: "Alle notities verwijderen",
     purgeQuestion: "Alle overdrachtsnotities van deze repository met hun geschiedenis verwijderen? Dit kan niet ongedaan worden gemaakt. Back-ups van de hub kunnen nog een kopie bevatten. Aantal overdrachtsnotities: {{number}}.",
-    purgeFinal: "Alles definitief verwijderen",
+    purgeFinal: "Alle notities definitief verwijderen",
     purgeChanged: "De overdrachtsnotities van deze repository zijn gewijzigd. Controleer het aantal opnieuw voordat u ze verwijdert.",
     purging: "Iris is deze overdrachtsnotities aan het verwijderen.",
     off: "Overdrachtsnotities zijn op deze hub uitgeschakeld. U kunt nog wel alle overdrachtsnotities van een repository verwijderen.",
@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris kon dit niet laden. Probeer het opnieuw.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Uw notities",
     hint: "Korte notities over hoe u graag werkt. Alleen u kunt ze hier in de console lezen. Agents en assistenten kunnen ze in deze versie van Iris niet lezen. Wie de database of de back-ups ervan beheert, kan de opgeslagen tekst zien.",
     list: "Lijst met uw notities",

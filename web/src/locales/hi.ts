@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris इसे लोड नहीं कर सका। फिर से कोशिश करें।",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "आपके नोट",
     hint: "आप किस तरह काम करना पसंद करते हैं, इस बारे में छोटे-छोटे नोट। यहाँ कंसोल में इन्हें केवल आप पढ़ सकते हैं। Iris के इस संस्करण में एजेंट और सहायक इन्हें नहीं पढ़ सकते। डेटाबेस या उसके बैकअप का प्रबंधन करने वाले लोग सहेजा गया टेक्स्ट देख सकते हैं।",
     list: "आपके नोटों की सूची",

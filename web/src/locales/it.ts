@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris non è riuscito a caricare questi dati. Riprova.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Le tue note",
     hint: "Brevi note su come ti piace lavorare. Qui nella console solo tu puoi leggerle. Gli agenti e gli assistenti non possono leggerle in questa versione di Iris. Le persone che amministrano il database o i suoi backup possono vedere il testo salvato.",
     list: "Elenco delle tue note",

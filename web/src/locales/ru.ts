@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris не удалось это загрузить. Попробуйте ещё раз.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Ваши заметки",
     hint: "Короткие заметки о том, как вы предпочитаете работать. Здесь, в консоли, читать их можете только вы. Агенты и ассистенты в этой версии Iris читать их не могут. Те, кто администрирует базу данных или её резервные копии, могут увидеть сохранённый текст.",
     list: "Список ваших заметок",

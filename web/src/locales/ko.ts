@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris가 이 내용을 불러오지 못했습니다. 다시 시도하세요.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "내 메모",
     hint: "내가 선호하는 작업 방식을 적어 두는 짧은 메모입니다. 이 콘솔에서는 나만 읽을 수 있습니다. 이 버전의 Iris에서는 에이전트와 어시스턴트가 읽을 수 없습니다. 데이터베이스나 그 백업을 관리하는 사람은 저장된 내용을 볼 수 있습니다.",
     list: "내 메모 목록",

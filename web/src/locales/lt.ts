@@ -562,7 +562,7 @@ const translation = {
     failed: "Iris nepavyko to įkelti. Bandykite dar kartą.",
   },
   preferences: {
-    // Machine-translated by Claude on 2027-01-01; not yet reviewed.
+    // Machine-translated by Claude on 2027-01-01; reviewed by Gemini (AGY) on 2027-01-02; not yet reviewed by a native speaker.
     title: "Jūsų pastabos",
     hint: "Trumpos pastabos apie tai, kaip mėgstate dirbti. Čia, konsolėje, jas skaityti galite tik jūs. Šioje Iris versijoje agentai ir asistentai jų skaityti negali. Žmonės, administruojantys duomenų bazę arba jos atsargines kopijas, gali matyti išsaugotą tekstą.",
     list: "Jūsų pastabų sąrašas",
