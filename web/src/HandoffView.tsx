@@ -132,7 +132,8 @@ export function HandoffView({ scope, repository, noteId, canManage, saved, headi
     setRound((count) => count + 1);
   };
   const again = read(reading.refresh);
-  // After a refusal that can mean lost access, only an answer of the hub keeps the text and the history.
+  // After a refusal that can mean lost access, and after a deletion that may have been made, only an
+  // answer of the hub keeps the text and the history.
   const recheck = read(reading.recheck);
   const close = () => {
     setEditing(null);

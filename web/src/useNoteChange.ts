@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
-import { mayHaveLostAccess, refusalOf } from "./handoffRefusals";
+import { mayHaveChanged, mayHaveLostAccess, refusalOf } from "./handoffRefusals";
 
 interface RefusalHandlers {
   /** Takes a refusal that says that the data has changed since the person read it. */
   onMoved?: () => void;
   /** Called when the hub was restored, so that what the person checked can't be sent any more. */
   onRestored?: () => void;
+  /** Called after a failure that leaves open whether the change was made. The page then reads before anything is sent again. */
+  onUnsure?: () => void;
 }
 
 /**
@@ -25,7 +27,7 @@ export function useNoteChange(onLost?: () => void) {
     return () => { mounted.current = false; };
   }, []);
 
-  const run = async <T>(request: () => Promise<T>, onDone: (answer: T) => void, { onMoved, onRestored }: RefusalHandlers = {}): Promise<void> => {
+  const run = async <T>(request: () => Promise<T>, onDone: (answer: T) => void, { onMoved, onRestored, onUnsure }: RefusalHandlers = {}): Promise<void> => {
     setBusy(true);
     setFailure(null);
     const finish = await request().then((answer) => () => onDone(answer), (error: unknown) => () => {
@@ -40,6 +42,9 @@ export function useNoteChange(onLost?: () => void) {
       }
       if (mayHaveLostAccess(error)) {
         onLost?.();
+      }
+      if (mayHaveChanged(error)) {
+        onUnsure?.();
       }
     });
     if (mounted.current) {

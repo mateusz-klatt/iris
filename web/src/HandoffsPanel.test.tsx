@@ -143,7 +143,8 @@ describe("the list of handoffs", () => {
     const { user } = open();
     await user.click(await screen.findByRole("button", { name: "Show more" }));
     // The button has gone, so the first new row has the focus.
-    expect(await screen.findByRole("button", { name: "second" })).toHaveFocus();
+    const second = await screen.findByRole("button", { name: "second" });
+    await waitFor(() => expect(second).toHaveFocus());
     expect(said(list())).toHaveTextContent("More handoffs are shown.");
     expect(screen.getByRole("button", { name: "first" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
@@ -199,7 +200,7 @@ describe("the list of handoffs", () => {
     await user.click(await screen.findByRole("button", { name: "Show more" }));
     const first = await screen.findByRole("alert");
     expect(first).toHaveTextContent(text);
-    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus());
     expect(screen.getByRole("button", { name: "issue-42" })).toBeVisible();
 
     // A new element makes a screen reader say the same failure again.
@@ -210,7 +211,8 @@ describe("the list of handoffs", () => {
 
     broken = false;
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: "second" })).toHaveFocus();
+    const second = await screen.findByRole("button", { name: "second" });
+    await waitFor(() => expect(second).toHaveFocus());
     expect(screen.queryByRole("alert")).toBeNull();
     expect(asked.list.map(({ before }) => before)).toEqual([undefined, "cur_2", "cur_2", "cur_2"]);
   });
@@ -375,7 +377,7 @@ describe("an open handoff", () => {
     await waitFor(() => expect(asked.history).toHaveLength(1));
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(asked.history).toHaveLength(2));
-    expect(asked.read).toHaveLength(2);
+    await waitFor(() => expect(asked.read).toHaveLength(2));
 
     hub.read = () => refusal(404, "not_found");
     await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -385,7 +387,8 @@ describe("an open handoff", () => {
 
     hub.read = () => handoffDetail;
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("heading", { name: "issue-42" })).toHaveFocus();
+    const heading = await screen.findByRole("heading", { name: "issue-42" });
+    await waitFor(() => expect(heading).toHaveFocus());
     expect(await screen.findByRole("region", { name: "History" })).toBeVisible();
   });
 });

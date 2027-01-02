@@ -13,12 +13,13 @@ import { useNotePages } from "./useNotePages";
 /**
  * What an operator, or a person with their own notes, can still do while the hub doesn't list the
  * notes for this reason. The hub lets a deletion and an end of sharing pass where it refuses
- * everything else. An isolated repository is shared with nobody already.
+ * everything else. An isolated repository is shared with nobody already. Nor does the hub share
+ * anything while notes are turned off, and it refuses to change the sharing then.
  */
 function closedTools(error: unknown): { purge: boolean; stopSharing: boolean } {
   const { code, details } = refusalOf(error);
   const waits = code === "temporarily_unavailable" || (code === "scope_closed" && details?.reason === "recovery_pending");
-  return { purge: waits || (code === "scope_closed" && details?.reason === "isolated"), stopSharing: waits };
+  return { purge: waits || code === "notes_off" || (code === "scope_closed" && details?.reason === "isolated"), stopSharing: waits };
 }
 
 interface ListProps {
@@ -104,7 +105,8 @@ export function HandoffList({ scope, repository, canManage, heading, onOpen }: L
       {last?.can_manage || closed?.purge ? (
         <DeleteAll
           scope={scope} repository={repository}
-          onDeleted={() => { focusHeading(); list.refresh(); }} onLost={list.recheck} onBusy={setDeleting}
+          // The rows go with the hub's answer to the deletion. They don't wait for the new list.
+          onDeleted={() => { focusHeading(); list.forget(); list.refresh(); }} onLost={list.recheck} onBusy={setDeleting}
         />
       ) : null}
     </section>

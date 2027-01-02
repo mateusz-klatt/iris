@@ -37,7 +37,7 @@ export function refusalOf(error: unknown): Refusal {
 
 /** Whether the refusal of a change can mean that the person may no longer read what the page shows. */
 export function mayHaveLostAccess(error: unknown): boolean {
-  return ["not_found", "scope_closed"].includes(String(refusalOf(error).code));
+  return ["not_found", "scope_closed", "notes_off"].includes(String(refusalOf(error).code));
 }
 
 /** The code, with the detail that makes the difference for a reader. */
@@ -56,6 +56,20 @@ export function refusalText(error: unknown, kind: NoteKind, subject: Subject, t:
   return t(sharedKeys(noteWords[kind]).get(refusalName(error, subject)) ?? "handoffs.failed");
 }
 
+/** The text for a refusal of a change, if it has one of its own. After each of these nothing was changed. */
+function changeKey(words: Words, name: string) {
+  return changeKeys(words).get(name) ?? sharedKeys(words).get(name);
+}
+
+/**
+ * Whether the hub may have made a change although this failure came in place of its answer. Both the
+ * text for the person and what the page does next depend on it.
+ */
+export function mayHaveChanged(error: unknown): boolean {
+  // The kind and the subject make no difference here, because `temporarily_unavailable` has a text for all of them.
+  return changeKey(noteWords.handoffs, refusalName(error, "scope")) === undefined && !(error instanceof ApiError && error.status < 500);
+}
+
 /** Why a change was not made, or that this isn't known. */
 export function changeText(error: unknown, kind: NoteKind, subject: Subject, t: TFunction, language: string): string {
   const name = refusalName(error, subject);
@@ -63,11 +77,9 @@ export function changeText(error: unknown, kind: NoteKind, subject: Subject, t: 
   if (name === "history_expired" && details?.earliest !== undefined) {
     return t("handoffs.startEarly", { earliest: formatWhen(details.earliest, language) });
   }
-  const words = noteWords[kind];
-  const key = changeKeys(words).get(name) ?? sharedKeys(words).get(name);
+  const key = changeKey(noteWords[kind], name);
   if (key !== undefined) {
     return t(key, { max: details?.max });
   }
-  // Without an answer of the hub, the change may have been made.
-  return t(error instanceof ApiError && error.status < 500 ? "handoffs.unsaved.rejected" : "handoffs.unsaved.unsure");
+  return t(mayHaveChanged(error) ? "handoffs.unsaved.unsure" : "handoffs.unsaved.rejected");
 }

@@ -1,22 +1,26 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ChangeForm, CheckedContent, ContentFields, EditForm, type HandoffEditing } from "./HandoffChange";
 import { sentContent, validContent, validTask } from "./handoffDraft";
 import { Notice } from "./HandoffParts";
-import { mayHaveLostAccess, refusalOf } from "./handoffRefusals";
+import { mayHaveChanged, mayHaveLostAccess, refusalOf } from "./handoffRefusals";
 import { listHandoffs, readHandoff, recordHandoff, type HandoffHeadVersion, type HandoffsPage, type NewHandoff, type NoteScope, type RecordedHandoff } from "./notesApi";
 import { noteWords } from "./noteWords";
 import { useNoteChange } from "./useNoteChange";
 
+/** What came of an attempt. With `unsure` nobody knows yet whether the note was or will be created. */
 type Created =
   | { kind: "saved"; answer: RecordedHandoff }
   | { kind: "exists"; noteId: string }
-  | { kind: "free"; page: HandoffsPage }
-  | { kind: "unread" };
+  | { kind: "free"; page: HandoffsPage; unsure: boolean }
+  | { kind: "unread"; unsure: boolean };
 
-/** Reads the list again after the hub refused to create because it had changed, and looks for the name. */
-async function lookUp(scope: NoteScope, task: string): Promise<Created> {
+/**
+ * Reads the list again, and looks for the name. `sent` is the create that got no answer. It is absent
+ * when the hub refused to create because the list had changed.
+ */
+async function lookUp(scope: NoteScope, task: string, sent: NewHandoff | undefined): Promise<Created> {
   try {
     const page = await listHandoffs(scope);
     try {
@@ -25,33 +29,46 @@ async function lookUp(scope: NoteScope, task: string): Promise<Created> {
       if (refusalOf(error).code !== "not_found") {
         throw error;
       }
-      return { kind: "free", page };
+      // A create changes the generation. While it is the same, the hub can still be about to make the one that was sent.
+      return { kind: "free", page, unsure: page.stream === sent?.stream && page.creation_generation === sent.creation_generation };
     }
   } catch (error) {
     if (mayHaveLostAccess(error)) {
       throw error;
     }
-    return { kind: "unread" };
+    return { kind: "unread", unsure: sent !== undefined };
   }
 }
 
 /**
- * Creates a note. When the list has changed since it was read, this looks for the name. It never
- * creates a second time by itself: the person decides.
+ * Creates a note. When the list has changed since it was read, or when the hub gave no answer, this
+ * looks for the name. It never creates a second time by itself: the person decides.
+ *
+ * `unanswered` holds what was sent without an answer, by name, until the hub has said whether the note
+ * is there. Until then another attempt only looks for the name.
  */
-async function create(scope: NoteScope, draft: NewHandoff): Promise<Created> {
-  try {
-    return { kind: "saved", answer: await recordHandoff(scope, draft) };
-  } catch (error) {
-    const { code, details } = refusalOf(error);
-    if (code === "conflict" && details?.note_id !== undefined) {
-      return { kind: "exists", noteId: details.note_id };
-    }
-    if (code !== "stale_generation") {
-      throw error;
+async function create(scope: NoteScope, draft: NewHandoff, unanswered: Map<string, NewHandoff>): Promise<Created> {
+  const { task } = draft;
+  if (!unanswered.has(task)) {
+    try {
+      return { kind: "saved", answer: await recordHandoff(scope, draft) };
+    } catch (error) {
+      const { code, details } = refusalOf(error);
+      if (code === "conflict" && details?.note_id !== undefined) {
+        return { kind: "exists", noteId: details.note_id };
+      }
+      if (mayHaveChanged(error)) {
+        unanswered.set(task, draft);
+      } else if (code !== "stale_generation") {
+        throw error;
+      }
     }
   }
-  return lookUp(scope, draft.task);
+  const found = await lookUp(scope, task, unanswered.get(task));
+  if (found.kind !== "unread") {
+    unanswered.delete(task);
+  }
+  return found;
 }
 
 interface CreateProps {
@@ -78,6 +95,7 @@ export function CreateHandoff({ scope, repository, page, current, onOpen, onLost
   const [found, setFound] = useState<{ task: string; result: Created } | null>(null);
   // The page that create read, until the list has a newer one.
   const [fresh, setFresh] = useState<{ instead: HandoffsPage; page: HandoffsPage } | null>(null);
+  const unanswered = useRef(new Map<string, NewHandoff>());
   const { stream, creation_generation, can_record } = fresh?.instead === page ? fresh.page : page;
   const { task } = draft;
   const validName = validTask(task);
@@ -86,7 +104,7 @@ export function CreateHandoff({ scope, repository, page, current, onOpen, onLost
   const save = () => {
     setFound(null);
     void change.run(
-      () => create(scope, { stream, task, creation_generation, ...sentContent(draft) }),
+      () => create(scope, { stream, task, creation_generation, ...sentContent(draft) }, unanswered.current),
       (created) => {
         if (created.kind === "saved") {
           onOpen(created.answer.note_id, created.answer);
@@ -111,8 +129,8 @@ export function CreateHandoff({ scope, repository, page, current, onOpen, onLost
           <p>{t(words.exists)}</p>
           <button type="button" className="secondary-button" onClick={() => onOpen(result.noteId)}>{t("handoffs.openExisting")}</button>
         </Notice>
-        : result?.kind === "free" ? <Notice key="free">{t(words.stillFree)}</Notice>
-        : result?.kind === "unread" ? <Notice key="unread">{t(words.listChanged)}</Notice> : null}
+        : result?.kind === "free" ? <Notice key="free">{t(result.unsure ? "handoffs.unsaved.unsure" : words.stillFree)}</Notice>
+        : result?.kind === "unread" ? <Notice key="unread">{t(result.unsure ? "handoffs.unsaved.unsure" : words.listChanged)}</Notice> : null}
     >
       <label htmlFor="iris-handoff-task">{t(words.name)}</label>
       <input id="iris-handoff-task" name="task" autoComplete="off" autoCapitalize="none" spellCheck={false} value={task} aria-invalid={task !== "" && !validName} aria-describedby="iris-handoff-task-note" onChange={(event) => setDraft({ ...draft, task: event.target.value })} />

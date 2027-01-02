@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CheckedContent, ContentFields, EditForm, type HandoffEditing } from "./HandoffChange";
@@ -95,7 +95,7 @@ interface DeletionProps<Preview> {
   remove: (preview: Preview) => Promise<unknown>;
   onRemoved: () => void;
   onMoved?: () => void;
-  /** Called after a refusal that can mean that the person may no longer read what the page shows. */
+  /** Called when the person may no longer read what the page shows, or when that may have been deleted. */
   onLost?: () => void;
   /** Says whether a request runs. Its answer has no place to go if the page removes this meanwhile. Needs a stable identity. */
   onBusy?: (busy: boolean) => void;
@@ -117,8 +117,13 @@ export function Deletion<Preview>({ kind, subject, label, finalLabel, question, 
   }, [busy, onBusy]);
   const [asked, setAsked] = useState<{ preview: Preview } | null>(null);
   const [moved, setMoved] = useState(false);
+  // Whether the last request was the deletion and not the preview. Its failure can close the question too.
+  const [removing, setRemoving] = useState(false);
   // The button comes back after a question, and then takes the focus that the question had.
   const [returning, setReturning] = useState(false);
+  const questionId = useId();
+  const factsId = useId();
+  const describedBy = facts === undefined ? questionId : `${questionId} ${factsId}`;
   const startOver = () => {
     setAsked(null);
     setMoved(true);
@@ -126,6 +131,7 @@ export function Deletion<Preview>({ kind, subject, label, finalLabel, question, 
   };
   const ask = () => {
     setMoved(false);
+    setRemoving(false);
     void change.run(preview, (answer) => {
       if (answer === null) {
         startOver();
@@ -135,21 +141,32 @@ export function Deletion<Preview>({ kind, subject, label, finalLabel, question, 
       }
     });
   };
+  const removeNow = (confirmed: Preview) => {
+    setRemoving(true);
+    void change.run(() => remove(confirmed), onRemoved, {
+      onMoved: startOver,
+      onRestored: () => setAsked(null),
+      // What the page shows may be gone. Another attempt begins with a new preview.
+      onUnsure: () => { setAsked(null); onLost?.(); },
+    });
+  };
   return (
     <div className="handoff-deletion">
       {asked === null ? <>
         <button key="ask" type="button" className="secondary-button" autoFocus={returning} disabled={change.busy} onClick={ask}>{label}</button>
         {moved && movedText !== null ? <Notice>{movedText}</Notice> : null}
-        {change.failure === null ? null : <Notice>{refusalText(change.failure.error, kind, subject, t)}</Notice>}
+        {change.failure === null ? null
+          : removing ? <Unsaved error={change.failure.error} kind={kind} subject={subject} />
+          : <Notice>{refusalText(change.failure.error, kind, subject, t)}</Notice>}
       </> : (
         <div role="group" aria-label={label} className="draft-review">
-          <p>{question(asked.preview)}</p>
-          {facts === undefined ? null : <dl>{facts}</dl>}
+          <p id={questionId}>{question(asked.preview)}</p>
+          {facts === undefined ? null : <dl id={factsId}>{facts}</dl>}
           {change.failure === null ? null : <Unsaved error={change.failure.error} kind={kind} subject={subject} />}
           <div className="draft-review-actions">
-            <button type="button" className="primary-button" disabled={change.busy} onClick={() => void change.run(() => remove(asked.preview), onRemoved, { onMoved: startOver, onRestored: () => setAsked(null) })}>{finalLabel}</button>
-            {/* The safe choice has the focus. */}
-            <button type="button" className="secondary-button" autoFocus disabled={change.busy} onClick={() => { change.clear(); setAsked(null); }}>{t("handoffs.cancel")}</button>
+            <button type="button" className="primary-button" aria-describedby={describedBy} disabled={change.busy} onClick={() => removeNow(asked.preview)}>{finalLabel}</button>
+            {/* The safe choice has the focus. Its description says what is asked, which the focus alone would pass over. */}
+            <button type="button" className="secondary-button" aria-describedby={describedBy} autoFocus disabled={change.busy} onClick={() => { change.clear(); setAsked(null); }}>{t("handoffs.cancel")}</button>
           </div>
         </div>
       )}

@@ -372,6 +372,10 @@ describe("the deletion of all one's own notes", () => {
     await user.click(await find("Delete all"));
     expect(await screen.findByText(question)).toBeVisible();
     expect(screen.getByRole("group", { name: "Delete all" }).querySelector("dl")).toBeNull();
+    for (const choice of ["Cancel", "Delete all for good"]) {
+      expect(button(choice), choice).toHaveAccessibleDescription(question);
+      expect(button(choice).getAttribute("aria-describedby")).not.toContain(" ");
+    }
     hub.list = () => refusal(409, "scope_closed", { reason: "purge" });
     await user.click(button("Delete all for good"));
     expect(await screen.findByText("Iris is deleting your notes. Try again in a minute.")).toBeVisible();
@@ -397,7 +401,7 @@ describe("a hub that doesn't show the notes", () => {
     [409, "scope_closed", { reason: "recovery_pending" }, "The hub was restored, and an operator has to finish the recovery. Until then, your notes are closed. Tell an operator.", true],
     [503, "temporarily_unavailable", {}, unavailable, true],
     [409, "scope_closed", { reason: "purge" }, "Iris is deleting your notes. Try again in a minute.", false],
-    [403, "notes_off", {}, "Notes are turned off on this hub.", false],
+    [403, "notes_off", {}, "Notes are turned off on this hub.", true],
     [404, "not_found", {}, "Iris could not load this. Try again.", false],
     [403, "forbidden", {}, "Iris could not load this. Try again.", false],
   ])("says why, and still deletes them all where it can (%i %s %j)", async (status, code, details, message, deletes) => {
