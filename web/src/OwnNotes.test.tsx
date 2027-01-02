@@ -194,7 +194,8 @@ describe("a new note", () => {
     expect(fact(within(check()), "Text")).toHaveTextContent("Be direct.");
     await user.click(button("Save"));
     expect(await screen.findByText("Saved as version 1.")).toBeVisible();
-    expect(await screen.findByRole("heading", { level: 2, name: "tone" })).toHaveFocus();
+    const heading = await screen.findByRole("heading", { level: 2, name: "tone" });
+    await waitFor(() => expect(heading).toHaveFocus());
     expect(asked.record).toEqual([{ stream: "st_1", name: "tone", creation_generation: "gen_1", text: "Be direct." }]);
     expect(asked.read).toEqual([{ note_id: "nt_7" }]);
   });
@@ -350,9 +351,13 @@ describe("a change of one's own note", () => {
     const asks = screen.getByRole("group", { name: "Delete" });
     expect(facts(asks)).toEqual(["Name"]);
     expect(fact(within(asks), "Name")!.innerHTML).toBe("<bdi>review-style</bdi>");
+    await waitFor(() => expect(button("Cancel")).toHaveFocus());
+    for (const choice of ["Cancel", "Delete for good"]) {
+      expect(button(choice), choice).toHaveAccessibleDescription("Delete this note and its whole history? This can't be undone. The name becomes free again. Backups of the hub can still hold a copy. Name review-style");
+    }
     await user.click(button("Delete for good"));
     expect(await find("review-style")).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Your notes" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Your notes" })).toHaveFocus());
     expect(asked["delete/preview"]).toEqual([{ note_id: "nt_42" }]);
     expect(asked.delete).toEqual([head]);
   });
