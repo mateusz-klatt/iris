@@ -1,0 +1,149 @@
+/* The rows of the list are those of the votes. */
+.operator-console .handoffs-panel > .handoff-picker {
+  display: grid;
+  gap: 0.35rem;
+  border-bottom: 1px solid var(--line);
+  padding: 1rem 1.2rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.operator-console .handoffs-panel .state-panel {
+  margin: 1rem;
+}
+
+.operator-console .handoffs-panel .panel-heading {
+  flex-wrap: wrap;
+}
+
+.operator-console .handoffs-panel .panel-heading h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.operator-console .handoffs-panel .back-link {
+  margin: 0.6rem 1rem;
+}
+
+.operator-console .handoff-body {
+  padding: 1rem 1.2rem;
+}
+
+.operator-console .handoff-body > p {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* Plain text that keeps its line breaks and wraps long lines. */
+.operator-console .handoff-text {
+  margin: 0 0 1rem;
+  font: inherit;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.operator-console .handoff-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.3rem 1rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+/* The sentence after the facts stands apart from their last row. */
+.operator-console .handoff-facts + p {
+  margin-top: 0.75rem;
+}
+
+.operator-console .handoff-facts dt {
+  color: var(--muted);
+}
+
+.operator-console .handoff-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.operator-console .handoff-status {
+  margin: 0.4rem 1.2rem;
+}
+
+.operator-console .handoff-buttons,
+.operator-console .handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.operator-console .handoff-actions,
+.operator-console .handoffs-panel section > .handoff-deletion {
+  border-top: 1px solid var(--line);
+  padding: 1rem 1.2rem;
+}
+
+.operator-console .handoff-review {
+  margin: 1rem;
+}
+
+.operator-console .handoff-form {
+  border-top: 1px solid var(--line);
+  padding: 1rem 1.2rem;
+}
+
+.operator-console .handoff-form h3,
+.operator-console .handoff-form > p,
+.operator-console .handoff-form .handoff-text,
+.operator-console .handoff-form .handoff-status {
+  margin: 0;
+}
+
+.operator-console .handoff-form small[data-state="error"] {
+  color: #7b3011;
+  font-weight: 700;
+}
+
+.operator-console .handoff-choices {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.operator-console .handoff-choices legend {
+  padding: 0;
+  font-weight: 800;
+}
+
+.operator-console .handoff-choices label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.operator-console .handoff-choices input {
+  width: auto;
+}
+
+@media (max-width: 640px) {
+  .operator-console .handoff-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .operator-console .handoff-facts dd {
+    margin-bottom: 0.5rem;
+  }
+
+  .operator-console .handoff-facts + p {
+    margin-top: 0.25rem;
+  }
+}

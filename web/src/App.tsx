@@ -45,11 +45,13 @@ import { formatWhen, formatWhenShort, loadLocale, type SupportedLocale } from ".
 import {
   canonicalRouteHash,
   connectRequestFromHash,
+  handoffToHash,
   messageTargetToHash,
   resolveConsoleHash,
   routeToHash,
   type ConsoleRoute,
   type ConsoleView,
+  type HandoffTarget,
   type MailFilters,
   type MailScope,
   type MessageTarget,
@@ -99,6 +101,8 @@ import { consoleLabel, replySubject } from "./consoleText";
 import { ThreadRow } from "./ThreadRow";
 import { VoteResult } from "./VoteResult";
 import { VotesPanel } from "./VotesPanel";
+import { HandoffsPanel } from "./HandoffsPanel";
+import { hasHandoffsPage, servesHandoffs } from "./notesApi";
 import "./app.css";
 import "./console.css";
 
@@ -425,6 +429,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const me = session.account.id;
   const member = session.account.role === "member";
   const isOperator = session.account.role === "operator";
+  const notes = hasHandoffsPage(session);
   const [locale, setLocale] = useState<SupportedLocale>("en");
   const quietSettingsId = useId();
   const quietSettingsButton = useRef<HTMLButtonElement>(null);
@@ -462,9 +467,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const onUnauthorized = useCallback(() => onSignedOut(), [onSignedOut]);
   const [stream, setStream] = useState<WatchStatus>("connecting");
   const [initialRoute] = useState(() =>
-    resolveConsoleHash(window.location.hash, { member, isOperator, canSend: member ? null : true }),
+    resolveConsoleHash(window.location.hash, { member, isOperator, canSend: member ? null : true, notes }),
   );
   const initialFilters = initialRoute.kind === "allowed" ? initialRoute.route.filters : undefined;
+  const [handoff, setHandoff] = useState<HandoffTarget>(() => (initialRoute.kind === "allowed" ? initialRoute.route.handoff : undefined) ?? {});
   const [repositoryId, setRepositoryId] = useState(initialFilters?.repositoryId ?? "");
   const [agent, setAgent] = useState(initialFilters?.agent ?? "");
   const [view, setView] = useState<ConsoleView | null>(
@@ -989,7 +995,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         setCompose((draft) => edited(draft, { origin: writableRepositories[0]!.id }));
       }
     }
-    const current = resolveConsoleHash(window.location.hash, { member, isOperator, canSend: canCompose });
+    const current = resolveConsoleHash(window.location.hash, { member, isOperator, canSend: canCompose, notes });
     const desired = canonicalRouteHash({
       view,
       mailScope,
@@ -997,11 +1003,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         ? { messageTarget: openedThread.link ?? { threadId: openedThread.id } }
         : {}),
       ...(activeView === "messages" ? { filters: mailFiltersRef.current() } : {}),
+      ...(activeView === "handoffs" ? { handoff } : {}),
     });
     if (current.kind !== "allowed" || window.location.hash !== desired) {
       window.history.replaceState(null, "", desired);
     }
-  }, [activeView, agent, canCompose, hubListsVotes, isOperator, mailScope, member, compose.origin, openedThread, query, repositoryId, searchSort, showInactive, toYou, unreadOnly, view, writableRepositories]);
+  }, [activeView, agent, canCompose, handoff, hubListsVotes, isOperator, mailScope, member, notes, compose.origin, openedThread, query, repositoryId, searchSort, showInactive, toYou, unreadOnly, view, writableRepositories]);
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -1010,6 +1017,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         member,
         isOperator,
         canSend: currentCanCompose,
+        notes,
       });
       const target: ConsoleRoute = resolved.kind === "none"
         ? { view: latchedViewRef.current, mailScope: "mine" }
@@ -1019,6 +1027,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       }
       setView(target.view);
       setMailScope(target.mailScope);
+      if (target.handoff !== undefined) {
+        setHandoff(target.handoff);
+      }
       if (target.view === "messages") {
         const nextFilters = target.filters ?? {};
         const nextRepo = nextFilters.repositoryId ?? "";
@@ -1047,7 +1058,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       window.removeEventListener("popstate", onLocationChange);
       window.removeEventListener("hashchange", onLocationChange);
     };
-  }, [isOperator, member]);
+  }, [isOperator, member, notes]);
 
   // Reloads the overview on the watch's current connection. What the operator does reloads it
   // this way: reconnecting instead would make every action open a new socket and refresh again.
@@ -1705,17 +1716,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     resetThread();
     window.history.pushState(null, "", routeToHash("messages", mailScope, mailFiltersFor()));
   };
-  const chooseView = (next: ConsoleView) => {
+  const chooseView = (next: ConsoleView, targetHash = routeToHash(next, mailScope)) => {
     if (next !== activeView) {
       replyReview.stop();
       composeReview.stop();
       cancelThreadRead();
     }
     setView(next);
-    const targetHash = routeToHash(next, mailScope);
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, "", targetHash);
     }
+  };
+  const openHandoffs = (target: HandoffTarget) => {
+    setHandoff(target);
+    chooseView("handoffs", handoffToHash(target));
   };
   const openListedThread = (id: string, trigger: HTMLButtonElement, link?: MessageTarget, filters: Parameters<typeof mailFiltersFor>[0] = {}) => {
     returnToList.current = false;
@@ -1853,6 +1867,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     : activeView === "fleet" ? t("console.fleet")
     : activeView === "claims" ? t("operator.claims")
     : activeView === "votes" ? t("vote.list")
+    : activeView === "handoffs" ? t("handoffs.title")
     : activeView === "diagnostics" ? t("console.diagnostics") : activeView === "account" ? t("accountUi.account") : activeView === "access" ? t("access.title") : t("operator.compose");
 
   return (
@@ -1902,6 +1917,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               <button type="button" className="console-nav-item" aria-current={activeView === "fleet" ? "page" : undefined} onClick={() => chooseView("fleet")}>{t("console.fleet")}<span className="nav-count">{activeAgents.length}</span></button>
               <button type="button" className="console-nav-item" aria-current={activeView === "claims" ? "page" : undefined} onClick={() => chooseView("claims")}>{t("operator.claims")}<span className="nav-count">{overview.claims.length + heldResources}</span></button>
               {hubListsVotes ? <button type="button" className="console-nav-item" aria-current={activeView === "votes" ? "page" : undefined} onClick={() => chooseView("votes")}>{t("vote.list")}<span className="nav-count">{overview.open_votes}</span></button> : null}
+              {/* It leads to the list, also from an open handoff, and keeps the chosen repository. */}
+              {notes ? <button type="button" className="console-nav-item" aria-current={activeView === "handoffs" ? "page" : undefined} onClick={() => openHandoffs({ repositoryId: handoff.repositoryId })}>{t("handoffs.title")}</button> : null}
               {!member ? <button type="button" className="console-nav-item" aria-current={activeView === "diagnostics" ? "page" : undefined} onClick={() => chooseView("diagnostics")}>{t("console.diagnostics")}</button> : null}
               <button type="button" className="console-nav-item" aria-current={activeView === "account" ? "page" : undefined} onClick={() => chooseView("account")}>{t("accountUi.account")}</button>
               {session.account.role === "operator" ? <button type="button" className="console-nav-item" aria-current={activeView === "access" ? "page" : undefined} onClick={() => chooseView("access")}>{t("access.title")}</button> : null}
@@ -1934,7 +1951,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           <>
             {activeView !== "account" && activeView !== "access" ? <header className="console-heading">
               <div><p className="console-kicker">{t("appName")}</p><h1>{member && activeView === "messages" && !toYou ? t("accountUi.messages") : title}</h1>
-                <p>{activeView === "messages" ? t(toYou ? "people.notPrivate" : "accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : activeView === "votes" ? t("vote.note") : null}</p>
+                <p>{activeView === "messages" ? t(toYou ? "people.notPrivate" : "accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : activeView === "votes" ? t("vote.note") : activeView === "handoffs" ? t("handoffs.hint") : null}</p>
               </div>
               {activeView === "fleet" ? (
                 <>
@@ -2326,6 +2343,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             {hubListsVotes ? <div hidden={activeView !== "votes"} className="console-view">
               <VotesPanel active={activeView === "votes"} repositories={overview.repositories} revision={threadRevision} onOpenThread={openVoteThread} />
             </div> : null}
+            {activeView === "handoffs" ? <div className="console-view"><HandoffsPanel repositories={overview.repositories} served={servesHandoffs(session)} isOperator={isOperator} target={handoff} onNavigate={openHandoffs} /></div> : null}
             {canCompose ? <section id="compose" hidden={activeView !== "compose"} className="panel console-view" aria-labelledby="compose-title">
               <div className="panel-heading">
                 <h2 id="compose-title">{t("operator.compose")}</h2>
