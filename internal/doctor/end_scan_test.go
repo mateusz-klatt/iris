@@ -133,12 +133,63 @@ func TestCanonicalEndMarkerPathRequiresTheSameHookFile(t *testing.T) {
 		}
 	})
 	t.Run("same file through canonical path", func(t *testing.T) {
-		original := endMarkerStat
-		t.Cleanup(func() { endMarkerStat = original })
+		originalStat, originalLstat := endMarkerStat, endMarkerLstat
+		t.Cleanup(func() { endMarkerStat, endMarkerLstat = originalStat, originalLstat })
 		endMarkerStat = func(string) (fs.FileInfo, error) { return pathInfo, nil }
+		endMarkerLstat = func(string) (fs.FileInfo, error) {
+			t.Fatal("Stat proved the same file without needing Lstat")
+			return nil, nil
+		}
 		got, ok := canonicalEndMarkerPath(dir, name)
 		if !ok || got != canonicalPath {
 			t.Fatalf("canonicalEndMarkerPath() = %q, %v; want %q, true", got, ok, canonicalPath)
+		}
+	})
+	t.Run("dangling symlink on case-insensitive disk", func(t *testing.T) {
+		originalStat, originalLstat := endMarkerStat, endMarkerLstat
+		t.Cleanup(func() { endMarkerStat, endMarkerLstat = originalStat, originalLstat })
+		endMarkerStat = func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }
+		endMarkerLstat = func(string) (fs.FileInfo, error) { return pathInfo, nil }
+		got, ok := canonicalEndMarkerPath(dir, name)
+		if !ok || got != canonicalPath {
+			t.Fatalf("canonicalEndMarkerPath() = %q, %v; want %q, true", got, ok, canonicalPath)
+		}
+	})
+	t.Run("dangling symlink on case-sensitive disk", func(t *testing.T) {
+		originalStat, originalLstat := endMarkerStat, endMarkerLstat
+		t.Cleanup(func() { endMarkerStat, endMarkerLstat = originalStat, originalLstat })
+		endMarkerStat = func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }
+		endMarkerLstat = func(p string) (fs.FileInfo, error) {
+			if p == canonicalPath {
+				return nil, fs.ErrNotExist
+			}
+			return pathInfo, nil
+		}
+		if got, ok := canonicalEndMarkerPath(dir, name); ok || got != "" {
+			t.Fatalf("missing canonical link resolved as %q, %v", got, ok)
+		}
+	})
+	t.Run("dangling symlink with distinct canonical entry", func(t *testing.T) {
+		originalStat, originalLstat := endMarkerStat, endMarkerLstat
+		t.Cleanup(func() { endMarkerStat, endMarkerLstat = originalStat, originalLstat })
+		endMarkerStat = func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }
+		endMarkerLstat = func(p string) (fs.FileInfo, error) {
+			if p == canonicalPath {
+				return otherInfo, nil
+			}
+			return pathInfo, nil
+		}
+		if got, ok := canonicalEndMarkerPath(dir, name); ok || got != "" {
+			t.Fatalf("distinct canonical entry resolved as %q, %v", got, ok)
+		}
+	})
+	t.Run("candidate removed before lstat", func(t *testing.T) {
+		originalStat, originalLstat := endMarkerStat, endMarkerLstat
+		t.Cleanup(func() { endMarkerStat, endMarkerLstat = originalStat, originalLstat })
+		endMarkerStat = func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }
+		endMarkerLstat = func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }
+		if got, ok := canonicalEndMarkerPath(dir, name); ok || got != "" {
+			t.Fatalf("removed candidate resolved as %q, %v", got, ok)
 		}
 	})
 	t.Run("different canonical file", func(t *testing.T) {
@@ -175,6 +226,38 @@ func TestCanonicalEndMarkerPathRequiresTheSameHookFile(t *testing.T) {
 			t.Fatalf("unresolved canonical path resolved as %q, %v", got, ok)
 		}
 	})
+}
+
+func TestDoctorScanReportsDanglingUppercaseEndMarker(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "hub.token")
+	sessionsDir := hook.NewSessions(token).Dir()
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	probeLower := filepath.Join(sessionsDir, "probe.ended")
+	probeUpper := filepath.Join(sessionsDir, "probe.ENDED")
+	if err := os.WriteFile(probeLower, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, upperErr := os.Stat(probeUpper)
+	caseInsensitive := upperErr == nil
+	if err := os.Remove(probeLower); err != nil {
+		t.Fatal(err)
+	}
+	if !caseInsensitive {
+		t.Skip("filesystem is case-sensitive")
+	}
+
+	const id = "deadbeefdeadbeefdeadbeefdeadbeef"
+	upperLink := filepath.Join(sessionsDir, id+".ENDED")
+	lowerPath := filepath.Join(sessionsDir, id+".ended")
+	symlinkToMissing(t, upperLink)
+
+	snap := scanDamagedEndMarkers(t.Context(), token, "", nil, defaultEndMarkerScanConfig())
+	if snap.incomplete != "" || len(snap.damaged) != 1 || snap.damaged[0] != lowerPath {
+		t.Fatalf("scan = %+v, want single damaged marker %q", snap, lowerPath)
+	}
 }
 
 func TestDoctorTreatsAnEntryPrunedBeforeMetadataAsAbsent(t *testing.T) {

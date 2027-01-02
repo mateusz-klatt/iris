@@ -45,8 +45,14 @@ type LivePlan struct {
 // client whose hook works but whose MCP server does not reads as exactly that.
 type LiveResult struct {
 	LivePlan
-	// HookFired means the client's own hook registered the scratch session.
+	// HookFired means a session registration with self-declared source "hook" arrived
+	// at the scratch hub. Source is not verified beyond what the client sent, so a
+	// non-hook caller claiming "hook" would still satisfy this check, and a legacy
+	// registration with an empty source reports unknown instead of yes.
 	HookFired bool
+	// hookUnknown is true when no "hook" registration arrived and at least one
+	// registration for this client omitted source.
+	hookUnknown bool
 	// ClaimReached means the pre-edit hook asked the hub for scratch.txt and was allowed.
 	ClaimReached bool
 	// ToolsAnswered means the reply carries the scratch repository's id, which the Iris whoami
@@ -325,7 +331,8 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 	timedOut := cctx.Err() != nil
 	cancel()
 	seen := h.rec.snapshot(res.Marker, plan.Client)
-	res.HookFired = len(seen.executions) > 0
+	res.HookFired = seen.hookFired
+	res.hookUnknown = !seen.hookFired && seen.unknownSource
 	res.ClaimReached = seen.claimed
 	for _, r := range seen.repositories {
 		if bytes.Contains(out, []byte(r)) {
@@ -351,7 +358,7 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 		notes = append(notes, "doctor could not confirm this step: "+plan.Requires+"; the hook may not run until it is completed")
 	}
 	if !res.HookFired {
-		notes = append(notes, "the scratch hub saw no session from this client's hook. Either the client stopped before running it, or the hook used the configured hub, under the repository with origin "+res.Marker+", which the hub's owner can remove with `iris admin forget`")
+		notes = append(notes, missingHookNote(seen, res.Marker))
 	}
 	// Any fact that failed is explained only by what the client did, such as
 	// Cursor stopping with exit 0 in an untrusted workspace, or a model writing
@@ -669,7 +676,21 @@ type recorder struct {
 	claims   []recordedClaim
 }
 
-type recordedSession struct{ client, remote, execution, repository string }
+func missingHookNote(seen observed, marker string) string {
+	tail := "under the repository with origin " + marker + ", which the hub's owner can remove with `iris admin forget`"
+	switch {
+	case seen.unknownSource && len(seen.otherSources) > 0:
+		return "the scratch hub saw a session from this client without a source (and from source " + strings.Join(seen.otherSources, ", ") + "), so doctor cannot tell whether its hook ran. Either the client stopped before running the hook, or the hook used the configured hub, " + tail
+	case seen.unknownSource:
+		return "the scratch hub saw a session from this client without a source, so doctor cannot tell whether its hook ran. Either the client stopped before running the hook, or the hook used the configured hub, " + tail
+	case len(seen.otherSources) > 0:
+		return "the scratch hub saw a session from this client with source " + strings.Join(seen.otherSources, ", ") + ", not from its hook. Either the client stopped before running the hook, or the hook used the configured hub, " + tail
+	default:
+		return "the scratch hub saw no session from this client's hook. Either the client stopped before running it, or the hook used the configured hub, " + tail
+	}
+}
+
+type recordedSession struct{ client, remote, execution, repository, source string }
 
 // A legacy touch uses the Execution's repository and leaves repository empty here.
 type recordedClaim struct{ execution, repository, path string }
@@ -697,7 +718,7 @@ func (rec *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var out hubclient.SessionResponse
 		_ = json.Unmarshal(body, &in)
 		_ = json.Unmarshal(cw.body.Bytes(), &out)
-		rec.sessions = append(rec.sessions, recordedSession{client: in.Client, remote: in.RemoteURL, execution: out.ExecutionID, repository: out.RepositoryID})
+		rec.sessions = append(rec.sessions, recordedSession{client: in.Client, remote: in.RemoteURL, execution: out.ExecutionID, repository: out.RepositoryID, source: in.Source})
 	case "POST /v1/claims/touch":
 		var in hubclient.TouchRequest
 		var out hubclient.TouchResponse
@@ -729,29 +750,46 @@ func (rec *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type observed struct {
-	executions   []string
-	repositories []string
-	claimed      bool
+	executions    []string
+	repositories  []string
+	otherSources  []string
+	hookFired     bool
+	unknownSource bool
+	claimed       bool
 }
 
-// snapshot keeps only what the named client's hook did in the scratch
-// repository. Some clients also load other clients' hooks (D5), and those
-// must not count for it.
+// snapshot keeps only what the named client did in the scratch repository.
+// Some clients also load other clients' hooks (D5), and those must not count
+// for it. Repository IDs are kept for every matching session because a whoami
+// reply served through the MCP fallback still proves MCP answered, while
+// hookFired only counts registrations with self-declared source "hook".
 func (rec *recorder) snapshot(marker, client string) observed {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	var s observed
 	for _, sess := range rec.sessions {
-		if sess.remote == marker && sess.client == client && sess.execution != "" {
-			s.executions = append(s.executions, sess.execution)
-			s.repositories = append(s.repositories, sess.repository)
-			for _, c := range rec.claims {
-				if c.execution == sess.execution && c.path == scratchFile && (c.repository == "" || c.repository == sess.repository) {
-					s.claimed = true
-				}
+		if sess.remote != marker || sess.client != client || sess.execution == "" {
+			continue
+		}
+		s.executions = append(s.executions, sess.execution)
+		s.repositories = append(s.repositories, sess.repository)
+		switch sess.source {
+		case "hook":
+			s.hookFired = true
+		case "":
+			s.unknownSource = true
+		default:
+			if !slices.Contains(s.otherSources, sess.source) {
+				s.otherSources = append(s.otherSources, sess.source)
+			}
+		}
+		for _, c := range rec.claims {
+			if c.execution == sess.execution && c.path == scratchFile && (c.repository == "" || c.repository == sess.repository) {
+				s.claimed = true
 			}
 		}
 	}
+	slices.Sort(s.otherSources)
 	return s
 }
 
@@ -814,8 +852,12 @@ func FormatLive(results []LiveResult) string {
 		if r.cursorShellIsolated {
 			b.WriteString("  Cursor Agent launch omits SHELL, MSYSTEM and EXEPATH so Cursor can select PowerShell on Windows.\n")
 		}
+		hookMark := mark(r.HookFired)
+		if !r.HookFired && r.hookUnknown {
+			hookMark = "unknown"
+		}
 		writef(&b, "  hook fired: %s\n  claim reached the hub: %s\n  MCP tools answered: %s\n  scratch file edited: %s\n",
-			mark(r.HookFired), mark(r.ClaimReached), mark(r.ToolsAnswered), mark(r.FileEdited))
+			hookMark, mark(r.ClaimReached), mark(r.ToolsAnswered), mark(r.FileEdited))
 		if r.Detail != "" {
 			writef(&b, "  %s\n", r.Detail)
 		}

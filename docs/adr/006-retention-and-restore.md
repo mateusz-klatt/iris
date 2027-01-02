@@ -285,7 +285,9 @@ concurrent call return incomplete immediately with "previous end-marker scan sti
 abandoned workers and descriptors cannot accumulate.
 
 Suffix matching is case-insensitive. A mixed-case candidate is graded at its lowercase canonical
-hook path only when Stat and `os.SameFile` prove that both paths resolve to the same file; a case
+hook path only when Stat and `os.SameFile` prove that both paths resolve to the same file (or, when
+Stat reports not exist for a dangling symlink, when Lstat and `os.SameFile` prove that both names
+are the same entry); a case
 variant of another file is ignored. Before opening an examined entry, the worker requires a regular
 file or a symlink to a regular target. Hooks only ever write regular files, so a directory, FIFO,
 socket, device or other non-regular entry is never valid and is damaged without being opened.

@@ -110,8 +110,12 @@ func fakeLiveClient(mode string, args []string) int {
 		if mode == "otherclient" {
 			client = "grok"
 		}
+		source := "hook"
+		if s, ok := os.LookupEnv("IRIS_FAKE_LIVE_SOURCE"); ok {
+			source = s
+		}
 		register := func(session string) hubclient.SessionResponse {
-			resp, err := hub.RegisterSession(ctx, hubclient.SessionRequest{CommonDir: repo.CommonDir, Client: client, SessionID: session, Host: host, CWD: cwd, Worktree: repo.Worktree, RemoteURL: repo.RemoteURL, Source: "hook"})
+			resp, err := hub.RegisterSession(ctx, hubclient.SessionRequest{CommonDir: repo.CommonDir, Client: client, SessionID: session, Host: host, CWD: cwd, Worktree: repo.Worktree, RemoteURL: repo.RemoteURL, Source: source})
 			if err != nil {
 				fmt.Print(err)
 				os.Exit(6)
@@ -129,9 +133,11 @@ func fakeLiveClient(mode string, args []string) int {
 		// A refused request proves nothing and must not count.
 		_, _ = hub.Touch(ctx, hubclient.TouchRequest{ExecutionID: "ex_unknown", Paths: []string{scratchFile}})
 		own := register("fake-session")
-		if _, err := hub.Touch(ctx, hubclient.TouchRequest{ExecutionID: own.ExecutionID, Generation: own.Generation, ToolCallID: "t1", Paths: []string{"other.txt", scratchFile}}); err != nil {
-			fmt.Print(err)
-			return 8
+		if source == "hook" {
+			if _, err := hub.Touch(ctx, hubclient.TouchRequest{ExecutionID: own.ExecutionID, Generation: own.Generation, ToolCallID: "t1", Paths: []string{"other.txt", scratchFile}}); err != nil {
+				fmt.Print(err)
+				return 8
+			}
 		}
 		switch mode {
 		case "nomcp":
@@ -1251,3 +1257,108 @@ func TestClipRedactsClientOutput(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLiveRunDoesNotCountNonHookOrSourcelessSessionsAsHookFired(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		source   string
+		hookLine string
+		detail   string
+	}{
+		{
+			name:     "mcp fallback",
+			source:   "mcp",
+			hookLine: "  hook fired: no\n",
+			detail:   "the scratch hub saw a session from this client with source mcp, not from its hook.",
+		},
+		{
+			name:     "legacy empty source",
+			source:   "",
+			hookLine: "  hook fired: unknown\n",
+			detail:   "the scratch hub saw a session from this client without a source, so doctor cannot tell whether its hook ran.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("IRIS_FAKE_LIVE_SOURCE", tc.source)
+			res := RunLive(context.Background(), LiveOptions{Timeout: time.Minute}, fakePlan(t, "full"))
+			if res.OK() || res.HookFired || res.ClaimReached || !res.ToolsAnswered || !res.FileEdited {
+				t.Fatalf("%+v", res)
+			}
+			if !strings.Contains(res.Detail, tc.detail) || !strings.Contains(res.Detail, res.Marker) || !strings.Contains(res.Detail, "iris admin forget") {
+				t.Fatalf("detail %q", res.Detail)
+			}
+			if !strings.Contains(res.Detail, "client output: ") {
+				t.Fatalf("missing client output: %q", res.Detail)
+			}
+			text := FormatLive([]LiveResult{res})
+			if !strings.Contains(text, tc.hookLine) || !strings.Contains(text, "  MCP tools answered: yes\n") {
+				t.Fatalf("unexpected format:\n%s", text)
+			}
+		})
+	}
+}
+
+func TestRecorderSeparatesHookAndNonHookSessionSources(t *testing.T) {
+	const marker = "https://example.invalid/iris-doctor-live/sources.git"
+	for _, tc := range []struct {
+		name        string
+		sources     []string
+		wantHook    bool
+		wantUnknown bool
+		wantDetail  string
+	}{
+		{
+			name:       "hook overrides non-hook and empty",
+			sources:    []string{"mcp", "", "hook"},
+			wantHook:   true,
+			wantDetail: "",
+		},
+		{
+			name:       "other sources are deduplicated and sorted",
+			sources:    []string{"watch", "shim", "watch"},
+			wantDetail: "the scratch hub saw a session from this client with source shim, watch, not from its hook.",
+		},
+		{
+			name:        "empty and non-hook together stay unknown and name source",
+			sources:     []string{"mcp", "", "mcp"},
+			wantUnknown: true,
+			wantDetail:  "the scratch hub saw a session from this client without a source (and from source mcp), so doctor cannot tell whether its hook ran.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recorder{next: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"execution_id":"ex-1","repository_id":"rp-1"}`))
+			})}
+			for _, src := range tc.sources {
+				body, err := json.Marshal(hubclient.SessionRequest{Client: integrate.Claude, RemoteURL: marker, Source: src})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions", strings.NewReader(string(body)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.ServeHTTP(&responseCapture{ResponseWriter: noopResponseWriter{}}, req)
+			}
+			seen := rec.snapshot(marker, integrate.Claude)
+			if seen.hookFired != tc.wantHook || (!seen.hookFired && seen.unknownSource) != tc.wantUnknown {
+				t.Fatalf("seen = %+v, want hook=%v unknown=%v", seen, tc.wantHook, tc.wantUnknown)
+			}
+			if len(seen.repositories) != len(tc.sources) {
+				t.Fatalf("repositories = %v, want %d entries", seen.repositories, len(tc.sources))
+			}
+			if !tc.wantHook {
+				if got := missingHookNote(seen, marker); !strings.Contains(got, tc.wantDetail) {
+					t.Fatalf("missingHookNote = %q, want %q", got, tc.wantDetail)
+				}
+			}
+		})
+	}
+}
+
+type noopResponseWriter struct{}
+
+func (noopResponseWriter) Header() http.Header         { return http.Header{} }
+func (noopResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (noopResponseWriter) WriteHeader(int)             {}
