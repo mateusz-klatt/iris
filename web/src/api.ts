@@ -1,6 +1,15 @@
+/** What the hub says about a request that it refused. */
+export interface Refusal {
+  code?: string;
+  details?: { reason?: string; limit?: string; max?: number; earliest?: string; note_id?: string };
+}
+
 export class ApiError extends Error {
-  /** `field` is the part of the request the hub refused, when it names one. */
-  constructor(readonly status: number, readonly field?: string) {
+  /**
+   * `field` is the part of the request the hub refused, when it names one. `refusal` is there only
+   * for a request that asked for it.
+   */
+  constructor(readonly status: number, readonly field?: string, readonly refusal?: Refusal) {
     super(`Iris request failed with HTTP ${status}.`);
     this.name = "ApiError";
   }
@@ -405,9 +414,18 @@ function requireConsoleSession(token: string): void {
   }
 }
 
+async function refusalOf(response: Response): Promise<Refusal | undefined> {
+  try {
+    return (await response.json() as { error?: Refusal }).error;
+  } catch {
+    return undefined;
+  }
+}
+
 async function request(
   path: string,
   init: RequestInit = {},
+  explained = false,
 ): Promise<Response> {
   const requestCsrf = consoleCsrf;
   const response = await fetch(new URL(path, window.location.origin), {
@@ -424,7 +442,7 @@ async function request(
     if (response.status === 401 && requestCsrf !== "" && requestCsrf === consoleCsrf) {
       window.dispatchEvent(new Event("iris:unauthorized"));
     }
-    throw new ApiError(response.status);
+    throw new ApiError(response.status, undefined, explained ? await refusalOf(response) : undefined);
   }
   requireConsoleSession(requestCsrf);
   return response;
@@ -445,6 +463,23 @@ async function postJson(path: string, body: unknown, signal?: AbortSignal): Prom
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+/**
+ * Posts and returns the hub's answer: for reads of what may not be in an address, and for changes
+ * that answer. An error says why the hub refused.
+ */
+export async function readByPost<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const token = consoleCsrf;
+  const response = await request(path, {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }, true);
+  const value = await response.json() as T;
+  requireConsoleSession(token);
+  return value;
 }
 
 export interface OverviewOptions {
